@@ -34,16 +34,6 @@ fn spawn_log_refresh_while_busy(
     .detach();
 }
 
-pub(crate) fn stage_all_changes(
-    cli: &GitCli,
-    context: &githunk_git_core::RepoContext,
-) -> Result<(), githunk_git_core::CliError> {
-    cli.run(
-        &context.work_dir,
-        &["--literal-pathspecs", "add", "--all", "--"],
-    )
-}
-
 pub(crate) fn custom_command_result_is_stale(
     tab: &RepoTab,
     worktree: &Path,
@@ -53,35 +43,6 @@ pub(crate) fn custom_command_result_is_stale(
     tab.active_worktree != worktree
         || tab.generation != generation
         || !tab.accepts_operation(operation_generation)
-}
-
-pub(crate) fn unstage_all_changes(
-    cli: &GitCli,
-    context: &githunk_git_core::RepoContext,
-) -> Result<(), githunk_git_core::CliError> {
-    let has_head = cli
-        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
-        .status
-        .success();
-    if has_head {
-        cli.run(
-            &context.work_dir,
-            &["--literal-pathspecs", "reset", "--quiet", "HEAD", "--"],
-        )
-    } else {
-        cli.run(
-            &context.work_dir,
-            &[
-                "--literal-pathspecs",
-                "rm",
-                "-r",
-                "--cached",
-                "--quiet",
-                "--",
-                ".",
-            ],
-        )
-    }
 }
 
 impl GitHunk {
@@ -347,7 +308,8 @@ impl GitHunk {
         self.run_toolbar_git_operation(
             tab.clone(),
             t!("commit_menu.aborting_rebase").to_string(),
-            vec!["rebase".into(), "--abort".into()],
+            "rebase --abort".to_owned(),
+            |cli, context| git_abort_rebase(cli, context),
             Some(t!("commit_menu.rebase_aborted").to_string()),
             cx,
         );
@@ -706,7 +668,8 @@ impl GitHunk {
                         app.run_toolbar_git_operation(
                             current.clone(),
                             t!("commit.pushing").to_string(),
-                            vec!["push".into()],
+                            "push".to_owned(),
+                            |cli, context| push(cli, context),
                             Some(t!("commit.push_complete").to_string()),
                             cx,
                         );
@@ -1459,11 +1422,27 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        let mode = action.to_pull_mode();
         self.run_toolbar_git_operation(
             tab,
             action.busy_message(),
-            action.git_args(),
+            action.log_label().to_owned(),
+            move |cli, context| pull_with_mode(cli, context, mode),
             Some(action.success_message()),
+            cx,
+        );
+    }
+
+    pub(crate) fn run_push_action(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.run_toolbar_git_operation(
+            tab,
+            t!("commit.pushing").to_string(),
+            "push".to_owned(),
+            |cli, context| push(cli, context),
+            Some(t!("commit.push_complete").to_string()),
             cx,
         );
     }
@@ -1484,54 +1463,63 @@ impl GitHunk {
     pub(crate) fn run_toolbar_git_operation(
         &mut self,
         tab: Entity<RepoTab>,
-        operation: String,
-        args: Vec<String>,
+        busy_message: String,
+        log_detail: String,
+        operation: impl FnOnce(&GitCli, &githunk_git_core::RepoContext) -> Result<(), CliError>
+        + Send
+        + 'static,
         success: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.run_toolbar_git_operation_inner(tab, operation, args, success, false, cx);
+        self.run_toolbar_git_operation_inner(
+            tab,
+            busy_message,
+            log_detail,
+            operation,
+            success,
+            false,
+            cx,
+        );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_toolbar_git_operation_inner(
         &mut self,
         tab: Entity<RepoTab>,
-        operation: String,
-        args: Vec<String>,
+        busy_message: String,
+        log_detail: String,
+        operation: impl FnOnce(&GitCli, &githunk_git_core::RepoContext) -> Result<(), CliError>
+        + Send
+        + 'static,
         success: Option<String>,
         clear_commit_draft: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some((id, worktree, generation)) = tab.update(cx, |tab, cx| {
+        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
             if tab.busy.is_some() {
                 return None;
             }
+            let context = tab.snapshot.as_ref()?.context.clone();
             let worktree = tab.active_worktree.clone();
-            tab.busy = Some(operation);
+            tab.busy = Some(busy_message);
             tab.error = None;
             tab.notice = None;
             tab.generation += 1;
             cx.notify();
-            Some((tab.id, worktree, tab.begin_operation()))
+            Some((tab.id, context, worktree, tab.begin_operation()))
         }) else {
             return;
         };
         cx.notify();
         let started = Instant::now();
         let cli = self.cli.clone();
-        let operation_worktree = worktree.clone();
-        let log_args = args.join(" ");
-        let log_command = format!("git {log_args}");
-        githunk_git_core::oplog::repo_action(&worktree, "git-op", &log_command);
+        githunk_git_core::oplog::repo_action(&worktree, "git-op", &log_detail);
         let app = cx.entity();
         spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
         cx.spawn(async move |_, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    let worktree = operation_worktree;
-                    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-                    cli.output(&worktree, &args, None).map(|_| ())
-                })
+                .spawn(async move { operation(&cli, &context) })
                 .await;
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
@@ -1547,7 +1535,7 @@ impl GitHunk {
                     }
                     match result {
                         Ok(()) => {
-                            app_log::timed("git", "git-op", &log_command, started);
+                            app_log::timed("git", "git-op", &log_detail, started);
                             if clear_commit_draft {
                                 tab.clear_commit_draft();
                             }
@@ -1560,7 +1548,7 @@ impl GitHunk {
                                 app_log::AppLogLevel::Error,
                                 "git",
                                 "git-op",
-                                format!("{log_command}: {error}"),
+                                format!("{log_detail}: {error}"),
                                 started,
                             );
                             tab.error = Some(error.to_string());
@@ -1595,15 +1583,12 @@ impl GitHunk {
         {
             return;
         }
+        let log_detail = format!("switch {branch}");
         self.run_toolbar_git_operation(
             tab,
             t!("commit.switching_branch").to_string(),
-            vec![
-                "switch".into(),
-                "--recurse-submodules".into(),
-                "--".into(),
-                branch,
-            ],
+            log_detail,
+            move |cli, context| checkout_branch(cli, context, &branch),
             Some(t!("commit.branch_switched").to_string()),
             cx,
         );
@@ -2009,15 +1994,34 @@ impl GitHunk {
         {
             return false;
         }
-        if let ui::sidebar::SidebarGitAction::CheckoutRemoteBranch(remote_branch) = action {
+        use ui::sidebar::{SidebarGitAction, SidebarStashAction};
+        if let SidebarGitAction::CheckoutRemoteBranch(remote_branch) = action {
             return self.checkout_remote_branch_for_tab(tab, remote_branch, window, cx);
         }
-        let args = action.command_args();
+        let busy_message = action.busy_message();
+        let success_message = action.success_message();
+        let log_detail = action.log_detail();
         self.run_toolbar_git_operation(
             tab,
-            action.busy_message(),
-            args,
-            Some(action.success_message()),
+            busy_message,
+            log_detail,
+            move |cli, context| match action {
+                SidebarGitAction::CheckoutBranch(name) => checkout_branch(cli, context, &name),
+                SidebarGitAction::CheckoutRemoteBranch(_) => unreachable!(),
+                SidebarGitAction::CheckoutTag(name) => checkout_tag(cli, context, &name),
+                SidebarGitAction::DeleteTag(name) => delete_tag(cli, context, &name),
+                SidebarGitAction::Stash { reference, action } => match action {
+                    SidebarStashAction::Apply => stash_apply(cli, context, &reference),
+                    SidebarStashAction::Pop => stash_pop(cli, context, Some(&reference)),
+                    SidebarStashAction::Drop => stash_drop(cli, context, &reference),
+                },
+                SidebarGitAction::RemoveWorktree(path) => remove_worktree(cli, context, &path),
+                SidebarGitAction::UpdateSubmodule(path) => update_submodule(cli, context, &path),
+                SidebarGitAction::AddSubmodule { url, path } => {
+                    add_submodule(cli, context, &url, path.as_deref())
+                }
+            },
+            Some(success_message),
             cx,
         );
         true
@@ -2217,7 +2221,8 @@ impl GitHunk {
             self.run_toolbar_git_operation(
                 tab,
                 t!("commit.popping_stash").to_string(),
-                vec!["stash".into(), "pop".into()],
+                "stash pop".to_owned(),
+                |cli, context| stash_pop(cli, context, None),
                 Some(t!("commit.stash_popped").to_string()),
                 cx,
             );
@@ -2236,18 +2241,13 @@ impl GitHunk {
                 });
                 return;
             }
-            let (args, clear_commit_draft) = if draft.is_empty() {
-                (vec!["stash".into(), "push".into()], false)
-            } else {
-                (
-                    vec!["stash".into(), "push".into(), "-m".into(), draft],
-                    true,
-                )
-            };
+            let clear_commit_draft = !draft.is_empty();
+            let message = (!draft.is_empty()).then_some(draft);
             self.run_toolbar_git_operation_inner(
                 tab,
                 t!("commit.stashing_changes").to_string(),
-                args,
+                "stash push".to_owned(),
+                move |cli, context| stash_push(cli, context, message.as_deref()),
                 Some(t!("commit.changes_stashed").to_string()),
                 clear_commit_draft,
                 cx,

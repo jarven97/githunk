@@ -167,14 +167,14 @@ impl SidebarEntry {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarStashAction {
     Apply,
     Pop,
     Drop,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SidebarGitAction {
     CheckoutBranch(String),
     CheckoutRemoteBranch(String),
@@ -281,74 +281,20 @@ pub(crate) fn resolve_remote_branch_double_click(
 }
 
 impl SidebarGitAction {
-    pub(crate) fn command_args(&self) -> Vec<String> {
+    pub(crate) fn log_detail(&self) -> String {
         match self {
-            Self::CheckoutBranch(name) => vec![
-                "switch".into(),
-                "--recurse-submodules".into(),
-                "--".into(),
-                name.clone(),
-            ],
-            Self::CheckoutRemoteBranch(name) => {
-                let short = name
-                    .split_once('/')
-                    .map(|(_, rest)| rest)
-                    .filter(|rest| !rest.is_empty())
-                    .unwrap_or(name.as_str());
-                vec![
-                    "switch".into(),
-                    "--recurse-submodules".into(),
-                    "-c".into(),
-                    short.to_owned(),
-                    "--track".into(),
-                    format!("refs/remotes/{name}"),
-                ]
-            }
-            Self::CheckoutTag(name) => vec![
-                "switch".into(),
-                "--recurse-submodules".into(),
-                "--detach".into(),
-                "--".into(),
-                name.clone(),
-            ],
-            Self::DeleteTag(name) => vec!["tag".into(), "-d".into(), "--".into(), name.clone()],
+            Self::CheckoutBranch(name) => format!("checkout branch {name}"),
+            Self::CheckoutRemoteBranch(name) => format!("checkout remote branch {name}"),
+            Self::CheckoutTag(name) => format!("checkout tag {name}"),
+            Self::DeleteTag(name) => format!("delete tag {name}"),
             Self::Stash { reference, action } => match action {
-                SidebarStashAction::Apply => vec![
-                    "stash".into(),
-                    "apply".into(),
-                    "--".into(),
-                    reference.clone(),
-                ],
-                SidebarStashAction::Pop => {
-                    vec!["stash".into(), "pop".into(), "--".into(), reference.clone()]
-                }
-                SidebarStashAction::Drop => vec![
-                    "stash".into(),
-                    "drop".into(),
-                    "--".into(),
-                    reference.clone(),
-                ],
+                SidebarStashAction::Apply => format!("stash apply {reference}"),
+                SidebarStashAction::Pop => format!("stash pop {reference}"),
+                SidebarStashAction::Drop => format!("stash drop {reference}"),
             },
-            Self::RemoveWorktree(path) => vec![
-                "worktree".into(),
-                "remove".into(),
-                "--".into(),
-                path.display().to_string(),
-            ],
-            Self::UpdateSubmodule(path) => vec![
-                "submodule".into(),
-                "update".into(),
-                "--init".into(),
-                "--".into(),
-                path.display().to_string(),
-            ],
-            Self::AddSubmodule { url, path } => {
-                let mut args = vec!["submodule".into(), "add".into(), "--".into(), url.clone()];
-                if let Some(path) = path.as_ref().filter(|path| !path.is_empty()) {
-                    args.push(path.clone());
-                }
-                args
-            }
+            Self::RemoveWorktree(path) => format!("remove worktree {}", path.display()),
+            Self::UpdateSubmodule(path) => format!("update submodule {}", path.display()),
+            Self::AddSubmodule { url, .. } => format!("add submodule {url}"),
         }
     }
 

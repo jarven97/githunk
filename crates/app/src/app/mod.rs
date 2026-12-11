@@ -37,17 +37,18 @@ use lru::LruCache;
 
 use githunk_git_core::{
     CliError, CommitPatchKind, FileChange, FileDiff, GitCli, HISTORY_FIRST_PAGE_SIZE, RepoSnapshot,
-    ResetMode, Rewrite, VisibilityTarget, WatchEvent, add_remote, add_worktree, apply_patch,
-    capture_login_shell_environment, checkout_branch, checkout_commit, checkout_remote_branch,
-    cherry_pick_commit, commit, commit_branch_name, commit_url_from_remote, create_branch,
-    create_tag, delete_branch, delete_remote_branch, edit_remote, fetch_remote,
-    head_commit_message, load_commit_file_diff, load_commit_files, load_commit_pair_file_diff,
-    load_commit_pair_files, load_commit_patch, load_file_diff,
-    load_history_at_head_with_visibility, load_history_page_at_head,
-    load_history_page_with_visibility, load_history_with_visibility, load_snapshot_fast,
-    load_snapshot_with_parents, load_staged_file_diff, load_working_tree_snapshot, pull, push,
-    remove_remote, rename_branch, reset_commit, revert_commit, rewrite, set_upstream,
-    spawn_watcher, stage_file, unstage_file,
+    ResetMode, Rewrite, VisibilityTarget, WatchEvent, abort_rebase as git_abort_rebase, add_remote,
+    add_submodule, add_worktree, apply_patch, capture_login_shell_environment, checkout_branch,
+    checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit, commit,
+    commit_branch_name, commit_url_from_remote, create_branch, create_tag, delete_branch,
+    delete_remote_branch, delete_tag, edit_remote, fetch_remote, head_commit_message,
+    load_commit_file_diff, load_commit_files, load_commit_pair_file_diff, load_commit_pair_files,
+    load_commit_patch, load_file_diff, load_history_at_head_with_visibility,
+    load_history_page_at_head, load_history_page_with_visibility, load_history_with_visibility,
+    load_snapshot_fast, load_snapshot_with_parents, load_staged_file_diff,
+    load_working_tree_snapshot, pull, pull_with_mode, push, remove_remote, remove_worktree,
+    rename_branch, reset_commit, revert_commit, rewrite, set_upstream, spawn_watcher,
+    stage_file, stash_apply, stash_drop, stash_pop, stash_push, unstage_file, update_submodule,
 };
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};
@@ -68,7 +69,8 @@ use crate::{
 #[cfg(test)]
 pub(crate) use diff_trees::combine_change_diffs;
 #[cfg(test)]
-pub(crate) use git_ops::{custom_command_result_is_stale, stage_all_changes, unstage_all_changes};
+pub(crate) use git_ops::custom_command_result_is_stale;
+pub(crate) use githunk_git_core::{stage_all_changes, unstage_all_changes};
 pub(crate) use types::*;
 
 pub(crate) struct TabState {
