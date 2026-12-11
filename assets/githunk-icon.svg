@@ -1,24 +1,97 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title description">
-  <title id="title">GitHunk — GitKraken-inspired Flat Graph</title>
-  <desc id="description">A flipped H commit graph using flat GitKraken-inspired blocks of violet, electric blue, pink, cyan, and deep aubergine.</desc>
-  <rect width="1024" height="1024" fill="#141422"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg-grad" x1="120" y1="60" x2="904" y2="964" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D2236"/>
+      <stop offset="48%" stop-color="#111422"/>
+      <stop offset="100%" stop-color="#090B14"/>
+    </linearGradient>
+    <radialGradient id="ambient-glow" cx="512" cy="480" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7C3AED" stop-opacity="0.28"/>
+      <stop offset="55%" stop-color="#06B6D4" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#090B14" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-grad" x1="512" y1="44" x2="512" y2="980" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="left-lane" x1="316" y1="248" x2="316" y2="776" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E879F9"/>
+      <stop offset="50%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+    <linearGradient id="right-lane" x1="708" y1="248" x2="708" y2="776" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="50%" stop-color="#06B6D4"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+    <linearGradient id="bridge-grad" x1="316" y1="588" x2="708" y2="436" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EC4899"/>
+      <stop offset="48%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+    <linearGradient id="hub-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DBEAFE"/>
+    </linearGradient>
+    <filter id="bridge-glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="22" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
 
-  <g transform="translate(512 512) scale(1.25) translate(-512 -512)">
-    <g fill="none" stroke-linecap="round">
-      <path d="M278 220V780" stroke="#F589FF" stroke-width="36"/>
-      <path d="M746 220V780" stroke="#196FFF" stroke-width="36"/>
-      <path d="M278 574C420 574 604 450 746 450" stroke="#9300F5" stroke-width="38"/>
-    </g>
+  <!-- macOS squircle base -->
+  <g data-tray-exclude="true">
+    <rect x="44" y="44" width="936" height="936" rx="214" fill="url(#bg-grad)"/>
+    <rect x="44" y="44" width="936" height="936" rx="214" fill="url(#ambient-glow)"/>
+    <rect x="46" y="46" width="932" height="932" rx="212" fill="none" stroke="url(#rim-grad)" stroke-width="4"/>
+  </g>
 
-    <g>
-      <circle cx="278" cy="220" r="46" fill="#141422"/><circle cx="278" cy="220" r="32" fill="#F8ABFF"/>
-      <circle cx="278" cy="574" r="55" fill="#141422"/><circle cx="278" cy="574" r="41" fill="#FBFFD2"/>
-      <circle cx="278" cy="780" r="46" fill="#141422"/><circle cx="278" cy="780" r="32" fill="#F8ABFF"/>
-      <circle cx="746" cy="220" r="46" fill="#141422"/><circle cx="746" cy="220" r="32" fill="#00FFE0"/>
-      <circle cx="746" cy="450" r="55" fill="#141422"/><circle cx="746" cy="450" r="41" fill="#FBFFD2"/>
-      <circle cx="746" cy="780" r="46" fill="#141422"/><circle cx="746" cy="780" r="32" fill="#00FFE0"/>
-      <circle cx="267" cy="563" r="11" fill="#FFFFFF"/>
-      <circle cx="735" cy="439" r="11" fill="#FFFFFF"/>
-    </g>
+  <!-- Commit graph H monogram -->
+  <g>
+    <!-- Merge bridge -->
+    <path d="M 316 592 C 470 592, 554 432, 708 432"
+          fill="none"
+          stroke="url(#bridge-grad)"
+          stroke-width="64"
+          stroke-linecap="round"
+          filter="url(#bridge-glow)"/>
+
+    <!-- Left vertical branch -->
+    <line x1="316" y1="248" x2="316" y2="776"
+          stroke="url(#left-lane)"
+          stroke-width="64"
+          stroke-linecap="round"/>
+
+    <!-- Right vertical branch -->
+    <line x1="708" y1="248" x2="708" y2="776"
+          stroke="url(#right-lane)"
+          stroke-width="64"
+          stroke-linecap="round"/>
+
+    <!-- Terminal commit nodes -->
+    <circle cx="316" cy="248" r="56" fill="#0F121F" data-tray-exclude="true"/>
+    <circle cx="316" cy="248" r="38" fill="#F5D0FE"/>
+
+    <circle cx="316" cy="776" r="56" fill="#0F121F" data-tray-exclude="true"/>
+    <circle cx="316" cy="776" r="38" fill="#FBCFE8"/>
+
+    <circle cx="708" cy="248" r="56" fill="#0F121F" data-tray-exclude="true"/>
+    <circle cx="708" cy="248" r="38" fill="#99F6E4"/>
+
+    <circle cx="708" cy="776" r="56" fill="#0F121F" data-tray-exclude="true"/>
+    <circle cx="708" cy="776" r="38" fill="#93C5FD"/>
+
+    <!-- Merge junction hubs -->
+    <circle cx="316" cy="592" r="74" fill="#0E111E" data-tray-exclude="true"/>
+    <circle cx="316" cy="592" r="50" fill="url(#hub-grad)"/>
+    <circle cx="316" cy="592" r="22" fill="#A855F7" data-tray-exclude="true"/>
+
+    <circle cx="708" cy="432" r="74" fill="#0E111E" data-tray-exclude="true"/>
+    <circle cx="708" cy="432" r="50" fill="url(#hub-grad)"/>
+    <circle cx="708" cy="432" r="22" fill="#06B6D4" data-tray-exclude="true"/>
   </g>
 </svg>
