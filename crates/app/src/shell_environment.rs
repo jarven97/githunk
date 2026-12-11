@@ -20,19 +20,10 @@ const FILE_NAME: &str = "shell-env.json";
 const VERSION: u8 = 1;
 
 /// The shell-supplied variables that decide where git is found and how it
-/// reaches a remote. Everything else is inherited from the application, so only
-/// these are written to disk — a login shell's environment also holds tokens
-/// and credentials that have no business in a cache file.
-const CACHED_VARIABLES: &[&str] = &[
-    "PATH",
-    "HOME",
-    "SSH_AUTH_SOCK",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "GIT_ASKPASS",
-    "SSH_ASKPASS",
-];
+/// formats text. Volatile session sockets (`SSH_AUTH_SOCK`) and IDE-injected
+/// askpass helpers (`GIT_ASKPASS`, `SSH_ASKPASS`) are intentionally excluded
+/// so stale sockets or external askpass scripts cannot stall git commands.
+const CACHED_VARIABLES: &[&str] = &["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE"];
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Record {
@@ -133,6 +124,8 @@ mod tests {
         let captured = environment(&[
             ("PATH", "/opt/homebrew/bin:/usr/bin"),
             ("SSH_AUTH_SOCK", "/tmp/agent.sock"),
+            ("GIT_ASKPASS", "/tmp/ide-askpass.sh"),
+            ("SSH_ASKPASS", "/tmp/ide-ssh-askpass.sh"),
             ("AWS_SECRET_ACCESS_KEY", "secret"),
             ("GITHUB_TOKEN", "ghp_secret"),
         ]);
@@ -144,7 +137,9 @@ mod tests {
 
         let variables = saved["variables"].as_object().expect("variables object");
         assert!(variables.contains_key("PATH"));
-        assert!(variables.contains_key("SSH_AUTH_SOCK"));
+        assert!(!variables.contains_key("SSH_AUTH_SOCK"));
+        assert!(!variables.contains_key("GIT_ASKPASS"));
+        assert!(!variables.contains_key("SSH_ASKPASS"));
         assert!(!variables.contains_key("AWS_SECRET_ACCESS_KEY"));
         assert!(!variables.contains_key("GITHUB_TOKEN"));
 
