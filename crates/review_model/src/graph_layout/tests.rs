@@ -1,0 +1,574 @@
+use super::*;
+
+fn oid(value: u8) -> [u8; 20] {
+    [value; 20]
+}
+
+fn lanes(values: &[LaneIndex]) -> LaneList {
+    values.iter().copied().collect()
+}
+
+fn refs(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+#[test]
+fn marks_only_the_stash_line_as_dashed() {
+    // `git log --all` reports the stash tip, which hangs off the commit it
+    // was made on. That side branch is history the user set aside, so its
+    // lane is dashed down to the commit it rejoins.
+    let commits = [
+        (oid(1), vec![oid(2)], refs(&[])),
+        (oid(3), vec![oid(2)], refs(&["refs/stash"])),
+        (oid(2), vec![oid(4)], refs(&[])),
+        (oid(4), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    assert_eq!(layout.rows[1].lane, 1, "the stash gets a lane of its own");
+    assert_eq!(layout.rows[0].dashed_lanes, lanes(&[]));
+    assert_eq!(layout.rows[1].dashed_lanes, lanes(&[1]));
+    assert_eq!(
+        layout.rows[2].dashed_lanes,
+        lanes(&[1]),
+        "the dash follows the stash line into the commit it rejoins"
+    );
+    assert_eq!(
+        layout.rows[3].dashed_lanes,
+        lanes(&[]),
+        "below the merge the history is ordinary again"
+    );
+}
+
+#[test]
+fn lays_out_a_linear_history_in_one_lane() {
+    let commits = [
+        (oid(1), vec![oid(2)], refs(&[])),
+        (oid(2), vec![oid(3)], refs(&[])),
+        (oid(3), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+    assert_eq!(layout.lane_count, 1);
+    assert_eq!(layout.lane_colors, [0]);
+    assert!(layout.rows.iter().all(|row| row.lane == 0));
+    assert!(
+        layout
+            .rows
+            .iter()
+            .all(|row| row.outgoing_lanes.iter().all(|lane| *lane == row.lane))
+    );
+}
+
+#[test]
+fn new_lane_nodes_and_first_parent_edges_share_a_color() {
+    let commits = [
+        (oid(1), vec![oid(2)], refs(&[])),
+        (oid(2), vec![oid(3)], refs(&[])),
+        (oid(3), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    for row in &layout.rows[..2] {
+        assert_eq!(row.outgoing_lanes, lanes(&[row.lane]));
+        assert_eq!(row.color, layout.lane_color(row.lane) as LaneIndex);
+    }
+    assert_eq!(layout.rows[0].color, layout.rows[1].color);
+    assert_eq!(layout.rows[1].incoming_lanes, lanes(&[0]));
+    assert_eq!(layout.rows[1].color, layout.rows[2].color);
+}
+
+#[test]
+fn converging_children_keep_distinct_lanes() {
+    let commits = [
+        (oid(1), vec![oid(3)], refs(&[])),
+        (oid(2), vec![oid(3)], refs(&[])),
+        (oid(3), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+    assert_eq!(layout.lane_count, 2);
+    assert_eq!(layout.rows[0].lane, 0);
+    assert_eq!(layout.rows[0].outgoing_lanes, lanes(&[0]));
+    assert_eq!(layout.rows[1].lane, 1);
+    assert_eq!(layout.rows[1].outgoing_lanes, lanes(&[1]));
+    assert_eq!(layout.rows[2].incoming_lanes, lanes(&[0, 1]));
+}
+
+#[test]
+fn same_named_branches_get_distinct_lanes_and_converge() {
+    let commits = [
+        (oid(1), vec![oid(2), oid(3)], refs(&[])),
+        (oid(2), vec![oid(4)], refs(&[])),
+        (oid(3), vec![oid(4)], refs(&[])),
+        (oid(4), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+    assert_eq!(layout.lane_count, 2);
+    assert_eq!(layout.rows[0].lane, 0);
+    assert_eq!(layout.rows[0].outgoing_lanes, lanes(&[0, 1]));
+    assert_eq!(layout.rows[2].lane, 1);
+    assert_eq!(layout.rows[3].incoming_lanes, lanes(&[0, 1]));
+}
+
+#[test]
+fn disconnected_roots_do_not_share_a_lane() {
+    let commits = [
+        (oid(1), vec![], refs(&[])),
+        (oid(2), vec![], refs(&[])),
+        (oid(3), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    assert_eq!(layout.lane_count, commits.len());
+    assert_eq!(
+        layout.rows.iter().map(|row| row.lane).collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+}
+
+#[test]
+fn merge_parent_lanes_keep_their_own_colors() {
+    let commits = [
+        (oid(1), vec![oid(2), oid(3)], refs(&["HEAD -> main"])),
+        (oid(2), vec![oid(4)], refs(&["feature"])),
+        (oid(3), vec![oid(4)], refs(&["origin/main"])),
+        (oid(4), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+    assert_eq!(layout.lane_colors, [0, 1]);
+    assert_eq!(layout.rows[0].outgoing_lanes, lanes(&[0, 1]));
+    assert_eq!(layout.rows[0].color, layout.lane_color(0) as LaneIndex);
+    assert_eq!(layout.rows[1].color, layout.lane_color(0) as LaneIndex);
+    assert_eq!(layout.rows[2].color, layout.lane_color(1) as LaneIndex);
+    assert_ne!(layout.lane_color(0), layout.lane_color(1));
+}
+
+#[test]
+fn missing_shallow_parents_do_not_create_dangling_lanes() {
+    let commits = [
+        (oid(1), vec![oid(99)], refs(&["HEAD -> main"])),
+        (oid(2), vec![oid(3), oid(98)], refs(&[])),
+        (oid(3), vec![oid(97)], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    assert_eq!(layout.lane_count, 2);
+    assert_eq!(layout.rows[0].outgoing_lanes, lanes(&[]));
+    assert_eq!(layout.rows[1].outgoing_lanes, lanes(&[1]));
+    assert_eq!(layout.rows[2].incoming_lanes, lanes(&[1]));
+    assert_eq!(layout.rows[2].outgoing_lanes, lanes(&[]));
+    for (index, row) in layout.rows.iter().enumerate() {
+        assert!(layout.through_lanes(index).is_empty());
+        assert!(usize::from(row.color) < layout.color_count);
+    }
+}
+
+#[test]
+fn through_lanes_keep_the_colors_of_the_commits_they_lead_to() {
+    let commits = [
+        (oid(1), vec![oid(2), oid(3)], refs(&[])),
+        (oid(2), vec![oid(4)], refs(&["HEAD -> main"])),
+        (oid(3), vec![oid(5)], refs(&["feature"])),
+        (oid(4), vec![oid(6)], refs(&[])),
+        (oid(5), vec![oid(6)], refs(&[])),
+        (oid(6), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    assert_eq!(layout.through_lanes(1), [1]);
+    assert_eq!(layout.lane_color(1), layout.lane_color(layout.rows[2].lane));
+    assert_eq!(layout.through_lanes(4), [0]);
+    assert_eq!(layout.lane_color(0), layout.lane_color(layout.rows[3].lane));
+    for (index, row) in layout.rows.iter().enumerate() {
+        assert!(usize::from(row.color) < layout.color_count);
+        for lane in row
+            .incoming_lanes
+            .iter()
+            .chain(&row.outgoing_lanes)
+            .chain(&layout.through_lanes(index))
+        {
+            assert!(usize::from(*lane) < layout.lane_count);
+            assert!(layout.lane_color(*lane) < layout.color_count);
+        }
+    }
+}
+
+#[test]
+fn empty_input_has_no_rows_or_lanes() {
+    let commits: [GraphCommit<'_>; 0] = [];
+    let layout = layout_graph(commits);
+
+    assert!(layout.rows.is_empty());
+    assert_eq!(layout.lane_count, 0);
+    assert_eq!(layout.color_count, GRAPH_COLOR_COUNT);
+    assert_eq!(GraphLayout::default().color_count, GRAPH_COLOR_COUNT);
+}
+
+#[test]
+fn merge_parent_lanes_cycle_through_the_palette() {
+    let parent_count = GRAPH_COLOR_COUNT * 2 + 1;
+    let parents = (1..=parent_count).map(|value| oid(value as u8)).collect();
+    let mut commits = vec![(oid(0), parents, refs(&[]))];
+    for value in 1..=parent_count {
+        commits.push((oid(value as u8), vec![], refs(&[])));
+    }
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+    let expected_colors: Vec<_> = (0..parent_count)
+        .map(|index| index % GRAPH_COLOR_COUNT)
+        .collect();
+
+    assert_eq!(layout.rows.len(), parent_count + 1);
+    assert_eq!(layout.lane_count, parent_count);
+    assert_eq!(layout.color_count, GRAPH_COLOR_COUNT);
+    assert_eq!(layout.lane_colors, expected_colors);
+    assert_eq!(layout.rows[0].outgoing_lanes.len(), parent_count);
+    for (parent_index, lane) in layout.rows[0].outgoing_lanes.iter().enumerate() {
+        assert_eq!(layout.lane_color(*lane), expected_colors[parent_index]);
+        assert_eq!(
+            layout.rows[parent_index + 1].color,
+            layout.lane_color(*lane) as LaneIndex
+        );
+    }
+    for (index, row) in layout.rows.iter().enumerate() {
+        assert!(usize::from(row.color) < layout.color_count);
+        for lane in row
+            .incoming_lanes
+            .iter()
+            .chain(&row.outgoing_lanes)
+            .chain(&layout.through_lanes(index))
+        {
+            assert!(usize::from(*lane) < layout.lane_count);
+            assert!(layout.lane_color(*lane) < layout.color_count);
+        }
+    }
+}
+
+#[test]
+fn partial_layout_keeps_edges_to_unloaded_parents() {
+    let commits = [
+        (oid(1), vec![oid(99)], refs(&["HEAD -> main"])),
+        (oid(2), vec![oid(3), oid(98)], refs(&["feature"])),
+        (oid(3), vec![], refs(&["root-branch"])),
+        (oid(4), vec![oid(97)], refs(&["other"])),
+    ];
+    let layout = layout_graph_partial(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    assert_eq!(layout.lane_count, 4);
+    assert_eq!(layout.rows[0].lane, 0);
+    assert_eq!(layout.rows[0].outgoing_lanes, lanes(&[0]));
+    assert_eq!(layout.rows[1].lane, 1);
+    assert_eq!(layout.through_lanes(1), [0]);
+    assert_eq!(layout.rows[1].outgoing_lanes, lanes(&[1, 2]));
+    assert_eq!(layout.rows[2].lane, 1);
+    assert_eq!(layout.rows[2].incoming_lanes, lanes(&[1]));
+    assert_eq!(layout.through_lanes(2), [0, 2]);
+    assert_eq!(layout.rows[2].outgoing_lanes, lanes(&[]));
+    // Lane 1 belonged to a true root commit, so it stays retired; lane 3 is newly allocated.
+    assert_eq!(layout.rows[3].lane, 3);
+    assert_eq!(layout.through_lanes(3), [0, 2]);
+    assert_eq!(layout.rows[3].outgoing_lanes, lanes(&[3]));
+}
+
+#[test]
+fn partial_layout_matches_full_layout_prefix() {
+    let commits = [
+        (oid(1), vec![oid(8)], refs(&["tip-near-end"])),
+        (oid(2), vec![oid(3), oid(9)], refs(&["merge-2nd-after"])),
+        (oid(3), vec![oid(10)], refs(&[])),
+        (oid(4), vec![oid(11), oid(5)], refs(&["merge-1st-after"])),
+        (oid(5), vec![oid(12)], refs(&[])),
+        (oid(6), vec![oid(13)], refs(&["converge-a"])),
+        (oid(7), vec![oid(13)], refs(&["converge-b"])),
+        (oid(8), vec![oid(14)], refs(&[])),
+        (oid(9), vec![oid(14)], refs(&[])),
+        (oid(10), vec![oid(14)], refs(&[])),
+        (oid(11), vec![oid(14)], refs(&[])),
+        (oid(12), vec![oid(14)], refs(&[])),
+        (oid(13), vec![oid(14)], refs(&[])),
+        (oid(14), vec![], refs(&[])),
+    ];
+    let full = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    for prefix in 1..commits.len() {
+        let partial = layout_graph_partial(
+            commits[..prefix]
+                .iter()
+                .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        );
+        assert_eq!(partial.rows, full.rows[..prefix], "prefix {prefix} rows");
+        assert_eq!(
+            partial.lane_colors,
+            full.lane_colors[..partial.lane_count],
+            "prefix {prefix} colors"
+        );
+        for row_idx in 0..prefix {
+            assert_eq!(
+                partial.through_lanes(row_idx),
+                full.through_lanes(row_idx),
+                "prefix {prefix} row {row_idx} through_lanes"
+            );
+        }
+    }
+}
+
+#[test]
+fn checkpointed_through_lanes_match_across_stride_boundaries() {
+    let mut commits = Vec::new();
+    let make_oid = |id: usize| {
+        let mut bytes = [0u8; 20];
+        bytes[..8].copy_from_slice(&(id as u64).to_be_bytes());
+        bytes
+    };
+    // 160 commits crossing multiple 64-row checkpoint boundaries, with 8
+    // parallel branches and periodic merges / forks.
+    for index in 0..152 {
+        let mut parents = vec![make_oid(index + 8)];
+        if index % 17 == 0 && index + 9 < 160 {
+            parents.push(make_oid(index + 9));
+        }
+        commits.push((make_oid(index), parents, Vec::new()));
+    }
+    for index in 152..160 {
+        let parents = if index + 1 < 160 {
+            vec![make_oid(index + 1)]
+        } else {
+            Vec::new()
+        };
+        commits.push((make_oid(index), parents, Vec::new()));
+    }
+
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    let mut expected_active = vec![false; layout.lane_count];
+    for (row_idx, row) in layout.rows.iter().enumerate() {
+        for &lane in &row.incoming_lanes {
+            expected_active[usize::from(lane)] = false;
+        }
+        let expected_through: Vec<LaneIndex> = expected_active
+            .iter()
+            .enumerate()
+            .filter_map(|(lane, active)| active.then_some(lane as LaneIndex))
+            .collect();
+        assert_eq!(layout.through_lanes(row_idx), expected_through);
+        for &lane in &row.outgoing_lanes {
+            expected_active[usize::from(lane)] = true;
+        }
+    }
+
+    for start in [0, 63, 64, 65, 127, 128, 130] {
+        let range = start..(start + 25).min(layout.rows.len());
+        let lane_range = 2..=5;
+        let mut visited = Vec::new();
+        layout.for_each_visible_through_lanes(range.clone(), lane_range.clone(), |idx, lanes| {
+            visited.push((idx, lanes.to_vec()));
+        });
+        assert_eq!(visited.len(), range.len());
+        for (idx, actual) in visited {
+            let expected: Vec<LaneIndex> = layout
+                .through_lanes(idx)
+                .into_iter()
+                .filter(|lane| lane_range.contains(lane))
+                .collect();
+            assert_eq!(actual, expected, "row {idx}");
+        }
+    }
+}
+
+#[test]
+fn multi_row_stash_keeps_through_lanes_dashed_and_stops_at_base_commit_on_same_lane() {
+    let commits = [
+        (oid(10), vec![oid(3)], refs(&["refs/stash"])),
+        (oid(20), vec![oid(21)], refs(&["main"])),
+        (oid(3), vec![oid(4)], refs(&[])),
+        (oid(21), vec![oid(4)], refs(&[])),
+        (oid(4), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    assert!(layout.rows[0].is_stash);
+    assert_eq!(layout.rows[0].lane, 0);
+    assert_eq!(layout.rows[0].dashed_outgoing_lanes, lanes(&[0]));
+    assert_eq!(
+        layout.rows[1].dashed_lanes,
+        lanes(&[0]),
+        "through-lane below stash must stay dashed on intermediate rows"
+    );
+    assert_eq!(layout.rows[2].lane, 0);
+    assert_eq!(
+        layout.rows[2].dashed_incoming_lanes,
+        lanes(&[0]),
+        "edge entering the base commit from the stash stays dashed"
+    );
+    assert!(
+        layout.rows[2].dashed_outgoing_lanes.is_empty(),
+        "rejoining a non-stash commit on the same lane must NOT keep the outgoing edge dashed"
+    );
+    assert!(layout.rows[3].dashed_lanes.is_empty());
+    assert!(layout.rows[4].dashed_lanes.is_empty());
+}
+
+#[test]
+fn layout_graph_with_head_reserves_lane_zero_above_head_without_solid_through_lines() {
+    let commits = [
+        (oid(1), vec![oid(2)], refs(&["feature"])),
+        (oid(2), vec![oid(4)], refs(&[])),
+        (oid(3), vec![oid(4)], refs(&["HEAD -> main"])),
+        (oid(4), vec![], refs(&[])),
+    ];
+    let layout = layout_graph_with_head(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        Some(oid(3)),
+        false,
+        true,
+    );
+
+    assert_ne!(layout.rows[0].lane, 0);
+    assert_ne!(layout.rows[1].lane, 0);
+    assert!(!layout.through_lanes(0).contains(&0));
+    assert!(!layout.through_lanes(1).contains(&0));
+    assert_eq!(layout.rows[2].lane, 0);
+    assert_eq!(layout.rows[2].outgoing_lanes, lanes(&[0]));
+    assert_eq!(layout.rows[3].lane, 0);
+}
+
+#[test]
+fn first_stash_on_head_drops_straight_down_lane_zero_only_when_clean() {
+    let commits = [
+        (oid(10), vec![oid(3)], refs(&["refs/stash@{0}"])),
+        (oid(11), vec![oid(3)], refs(&["refs/stash@{1}"])),
+        (oid(3), vec![oid(4)], refs(&["HEAD -> main"])),
+        (oid(4), vec![], refs(&[])),
+    ];
+    let iter = commits
+        .iter()
+        .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice()));
+    assert!(head_has_stash_above(iter.clone(), Some(oid(3))));
+
+    let clean = layout_graph_with_head(iter.clone(), Some(oid(3)), false, false);
+    assert_eq!(clean.rows[0].lane, 0);
+    assert_eq!(clean.rows[0].dashed_outgoing_lanes, lanes(&[0]));
+    assert_ne!(clean.rows[1].lane, 0);
+    assert_eq!(clean.rows[2].lane, 0);
+    assert_eq!(clean.rows[2].dashed_incoming_lanes, lanes(&[0, 1]));
+
+    let dirty = layout_graph_with_head(iter, Some(oid(3)), false, true);
+    assert_ne!(dirty.rows[0].lane, 0);
+    assert_ne!(dirty.rows[1].lane, 0);
+    assert!(!dirty.through_lanes(0).contains(&0));
+    assert!(!dirty.through_lanes(1).contains(&0));
+    assert_eq!(dirty.rows[2].lane, 0);
+}
+
+#[test]
+fn pinned_colors_preserve_commit_and_edge_colors_across_solo() {
+    let full_commits = [
+        (oid(1), vec![oid(3)], refs(&["HEAD -> main"])),
+        (oid(2), vec![oid(3)], refs(&["refs/stash"])),
+        (oid(4), vec![oid(3)], refs(&["feature/side"])),
+        (oid(3), vec![], refs(&[])),
+    ];
+    let full = layout_graph_with_head(
+        full_commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        Some(oid(1)),
+        false,
+        false,
+    );
+    let pinned: HashMap<[u8; 20], usize> = full_commits
+        .iter()
+        .zip(full.rows.iter())
+        .map(|((id, _, _), row)| (*id, usize::from(row.color)))
+        .collect();
+    let side_color = pinned[&oid(4)];
+    let base_color = pinned[&oid(3)];
+    assert_ne!(side_color, base_color);
+
+    // When soloing `feature/side` (`oid(4)` + intermediate row `oid(2)` as a
+    // parallel passing branch -> base `oid(3)`), `oid(4)` compacts onto lane 0
+    // but must retain its original node, outgoing, through-lane, and incoming edge colors.
+    let solo_commits = [
+        (oid(4), vec![oid(3)], refs(&["feature/side"])),
+        (oid(2), vec![oid(3)], refs(&["refs/stash"])),
+        (oid(3), vec![], refs(&[])),
+    ];
+    let solo = layout_graph_with_head_and_colors(
+        solo_commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        None,
+        false,
+        false,
+        Some(&pinned),
+    );
+
+    assert_eq!(solo.rows[0].lane, 0);
+    assert_eq!(usize::from(solo.rows[0].color), side_color);
+    assert_eq!(solo.outgoing_lane_color(&solo.rows[0], 0), side_color);
+    assert_eq!(usize::from(solo.rows[2].color), base_color);
+    assert_eq!(solo.incoming_lane_color(&solo.rows[2], 0), side_color);
+
+    let mut through_at_row_1 = Vec::new();
+    solo.for_each_visible_through_lanes_with_colors(1..2, 0..=1, |row_idx, entries| {
+        assert_eq!(row_idx, 1);
+        through_at_row_1.extend_from_slice(entries);
+    });
+    assert_eq!(through_at_row_1, vec![(0, side_color as LaneIndex)]);
+}
