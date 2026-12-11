@@ -333,8 +333,7 @@ pub(super) fn paint_history(
             if conn_right > conn_left {
                 let (_, center_y, _) =
                     graph_row_geometry(row_bounds, graph_metrics, scale_factor);
-                let opaque_color = visuals.background.blend(row_lane_color.opacity(0.75));
-                head_connectors.push((conn_left, conn_right, center_y, opaque_color));
+                head_connectors.push((conn_left, conn_right, center_y, row_lane_color));
             }
         }
     }
