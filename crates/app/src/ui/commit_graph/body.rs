@@ -1,0 +1,872 @@
+use super::*;
+
+pub(super) const SCROLL_GESTURE_TIMEOUT: Duration = Duration::from_millis(120);
+pub(super) const SCROLL_AXIS_UNLOCK_RATIO: f32 = 1.9;
+pub(super) const SCROLL_AXIS_UNLOCK_MIN_DELTA: f32 = 6.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GraphScrollAxis {
+    Horizontal,
+    Vertical,
+}
+
+#[derive(Default)]
+pub(super) struct GraphScrollGesture {
+    pub(super) last_event: Option<Instant>,
+    pub(super) axis: Option<GraphScrollAxis>,
+}
+
+impl GraphScrollGesture {
+    pub(super) fn resolve(
+        &mut self,
+        delta: Point<Pixels>,
+        precise: bool,
+        touch_phase: TouchPhase,
+        shift: bool,
+        can_scroll_x: bool,
+    ) -> Point<Pixels> {
+        self.resolve_at(
+            delta,
+            precise,
+            touch_phase,
+            shift,
+            can_scroll_x,
+            Instant::now(),
+        )
+    }
+
+    pub(super) fn resolve_at(
+        &mut self,
+        mut delta: Point<Pixels>,
+        precise: bool,
+        touch_phase: TouchPhase,
+        shift: bool,
+        can_scroll_x: bool,
+        now: Instant,
+    ) -> Point<Pixels> {
+        if shift && delta.x == px(0.0) && delta.y != px(0.0) {
+            delta = if can_scroll_x {
+                point(delta.y, px(0.0))
+            } else {
+                point(px(0.0), px(0.0))
+            };
+        } else if !can_scroll_x {
+            delta.x = px(0.0);
+        }
+
+        let abs_x = f32::from(delta.x).abs();
+        let abs_y = f32::from(delta.y).abs();
+        let lock = |axis: GraphScrollAxis| match axis {
+            GraphScrollAxis::Horizontal => point(delta.x, px(0.0)),
+            GraphScrollAxis::Vertical => point(px(0.0), delta.y),
+        };
+        let dominant = || {
+            if abs_x > abs_y {
+                GraphScrollAxis::Horizontal
+            } else {
+                GraphScrollAxis::Vertical
+            }
+        };
+
+        if matches!(touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            let axis = self.axis.unwrap_or_else(dominant);
+            self.last_event = None;
+            self.axis = None;
+            return if abs_x == 0.0 && abs_y == 0.0 {
+                point(px(0.0), px(0.0))
+            } else {
+                lock(axis)
+            };
+        }
+
+        if abs_x == 0.0 && abs_y == 0.0 {
+            if touch_phase == TouchPhase::Started {
+                self.last_event = None;
+                self.axis = None;
+            }
+            return point(px(0.0), px(0.0));
+        }
+
+        if !precise {
+            self.last_event = None;
+            self.axis = None;
+            return lock(dominant());
+        }
+
+        let starts_new_gesture = touch_phase == TouchPhase::Started
+            || self
+                .last_event
+                .is_none_or(|last| now.duration_since(last) >= SCROLL_GESTURE_TIMEOUT);
+        let mut axis = if starts_new_gesture {
+            dominant()
+        } else {
+            self.axis.unwrap_or_else(dominant)
+        };
+        if !starts_new_gesture && abs_x.max(abs_y) >= SCROLL_AXIS_UNLOCK_MIN_DELTA {
+            match axis {
+                GraphScrollAxis::Vertical
+                    if abs_x > abs_y && abs_x >= abs_y * SCROLL_AXIS_UNLOCK_RATIO =>
+                {
+                    axis = GraphScrollAxis::Horizontal;
+                }
+                GraphScrollAxis::Horizontal
+                    if abs_y > abs_x && abs_y >= abs_x * SCROLL_AXIS_UNLOCK_RATIO =>
+                {
+                    axis = GraphScrollAxis::Vertical;
+                }
+                _ => {}
+            }
+        }
+
+        self.last_event = Some(now);
+        self.axis = Some(axis);
+        lock(axis)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct CommitGraphThemeKey {
+    pub(super) mode: ThemeMode,
+    pub(super) radius_bits: u32,
+    pub(super) colors_hash: u64,
+}
+
+impl CommitGraphThemeKey {
+    pub(super) fn from_app(cx: &gpui_kit::App) -> Self {
+        let theme = cx.theme();
+        let colors = theme.colors;
+        let mut hasher = DefaultHasher::new();
+        for color in [
+            colors.background,
+            colors.foreground,
+            colors.accent,
+            colors.accent_foreground,
+            colors.muted_foreground,
+            colors.list_hover,
+            colors.list_even,
+            colors.list_active,
+            colors.info,
+            colors.success,
+            colors.primary,
+            colors.border,
+        ] {
+            hsla_bits(color).hash(&mut hasher);
+        }
+        lane_palette_hash(colors).hash(&mut hasher);
+        Self {
+            mode: theme.mode,
+            radius_bits: f32::from(theme.radius).to_bits(),
+            colors_hash: hasher.finish(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct CommitGraphBodyState {
+    pub(super) tab_id: u64,
+    pub(super) worktree: PathBuf,
+    pub(super) commits: Arc<git_core::CommitHistory>,
+    pub(super) layout: Arc<GraphLayout>,
+    pub(super) selected_commits: SelectedCommits,
+    pub(super) comparison_pair: Option<git_core::CommitPair>,
+    pub(super) search_match: Option<[u8; 20]>,
+    pub(super) search_query: SharedString,
+    pub(super) author_filter_active: bool,
+    pub(super) author_filter_matches: Arc<HashSet<[u8; 20]>>,
+    pub(super) ref_metadata: Arc<RefSlotMetadata>,
+    pub(super) working_tree_change_count: usize,
+    pub(super) working_tree_selected: bool,
+    pub(super) column_widths: [f32; 6],
+}
+
+impl CommitGraphBodyState {
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        self.tab_id == other.tab_id
+            && self.worktree == other.worktree
+            && Arc::ptr_eq(&self.commits, &other.commits)
+            && Arc::ptr_eq(&self.layout, &other.layout)
+            && self.selected_commits == other.selected_commits
+            && self.comparison_pair == other.comparison_pair
+            && self.search_match == other.search_match
+            && self.search_query == other.search_query
+            && self.author_filter_active == other.author_filter_active
+            && Arc::ptr_eq(&self.author_filter_matches, &other.author_filter_matches)
+            && self.ref_metadata.fingerprint == other.ref_metadata.fingerprint
+            && self.working_tree_change_count == other.working_tree_change_count
+            && self.working_tree_selected == other.working_tree_selected
+            && self.column_widths.map(f32::to_bits) == other.column_widths.map(f32::to_bits)
+    }
+}
+
+pub(crate) struct CommitGraphBodyView {
+    pub(super) app: Option<WeakEntity<GitHunk>>,
+    pub(super) tab: Option<Entity<RepoTab>>,
+    pub(super) state: Option<CommitGraphBodyState>,
+    pub(super) scroll_handle: ScrollHandle,
+    pub(super) horizontal_scroll: ScrollHandle,
+    pub(super) hover: CommitGraphHover,
+    pub(super) text_cache: CommitTextCacheHandle,
+    pub(super) scroll_gesture: GraphScrollGesture,
+    pub(super) last_scroll_offset: Point<Pixels>,
+    pub(super) last_horizontal_offset: Pixels,
+    pub(super) last_rem_size: Pixels,
+    pub(super) last_scale_factor: f32,
+    pub(super) last_theme_key: Option<CommitGraphThemeKey>,
+    pub(super) last_locale: String,
+    #[cfg(test)]
+    pub(super) render_count: usize,
+}
+
+impl CommitGraphBodyView {
+    pub(crate) fn new(scroll_handle: ScrollHandle, horizontal_scroll: ScrollHandle) -> Self {
+        Self {
+            app: None,
+            tab: None,
+            state: None,
+            scroll_handle,
+            horizontal_scroll,
+            hover: CommitGraphHover::default(),
+            text_cache: CommitTextCacheHandle::default(),
+            scroll_gesture: GraphScrollGesture::default(),
+            last_scroll_offset: point(px(0.0), px(0.0)),
+            last_horizontal_offset: px(0.0),
+            last_rem_size: px(0.0),
+            last_scale_factor: 0.0,
+            last_theme_key: None,
+            last_locale: String::new(),
+            #[cfg(test)]
+            render_count: 0,
+        }
+    }
+}
+
+pub(super) fn snapped_row_height(window: &gpui_kit::Window) -> Pixels {
+    px(snap_physical_pixels(
+        f32::from(gpui_kit::rems(BASE_ROW_HEIGHT_REMS).to_pixels(window.rem_size())),
+        window.scale_factor(),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn sync_body(
+    view: &Entity<CommitGraphBodyView>,
+    app: &mut GitHunk,
+    tab: &Entity<RepoTab>,
+    next_state: CommitGraphBodyState,
+    window: &mut gpui_kit::Window,
+    cx: &mut Context<GitHunk>,
+) -> bool {
+    let rem_size = window.rem_size();
+    let scale_factor = window.scale_factor();
+    let theme_key = CommitGraphThemeKey::from_app(cx);
+    let scroll_offset = app.commit_graph_scroll.offset();
+    let horizontal_offset = app.commit_graph_horizontal_scroll.offset().x;
+    let locale = crate::i18n::current();
+
+    let unchanged = {
+        let current = view.read(cx);
+        let state_matches = current
+            .state
+            .as_ref()
+            .is_some_and(|state| state.matches(&next_state));
+        state_matches
+            && current.tab.as_ref().is_some_and(|t| t == tab)
+            && current.last_scroll_offset == scroll_offset
+            && current.last_horizontal_offset == horizontal_offset
+            && current.last_rem_size == rem_size
+            && current.last_scale_factor.to_bits() == scale_factor.to_bits()
+            && current.last_theme_key == Some(theme_key)
+            && current.last_locale == locale
+    };
+
+    app.commit_graph_row_height = f32::from(snapped_row_height(window));
+    app.commit_graph_lane_step = f32::from(px(snap_physical_pixels(BASE_LANE_STEP, scale_factor)));
+    app.commit_graph_offset_y = f32::from((-scroll_offset.y).max(px(0.0)));
+
+    if unchanged {
+        return false;
+    }
+
+    let app_weak = cx.weak_entity();
+    let tab_entity = tab.clone();
+    view.update(cx, |view, _| {
+        let context_changed = view.state.as_ref().is_none_or(|prev| {
+            prev.tab_id != next_state.tab_id || prev.worktree != next_state.worktree
+        });
+        if context_changed {
+            view.hover = CommitGraphHover::default();
+            view.scroll_gesture = GraphScrollGesture::default();
+        }
+        view.app = Some(app_weak);
+        view.tab = Some(tab_entity);
+        view.state = Some(next_state);
+        view.last_scroll_offset = scroll_offset;
+        view.last_horizontal_offset = horizontal_offset;
+        view.last_rem_size = rem_size;
+        view.last_scale_factor = scale_factor;
+        view.last_theme_key = Some(theme_key);
+        view.last_locale = locale;
+    });
+    true
+}
+
+/// Width of the graph column's scrollable content: every lane plus the insets
+/// the paint pass puts around the nodes.
+///
+/// The scrollbar range and a horizontal reveal both read it, so they cannot
+/// disagree about where the content ends.
+pub(super) fn graph_content_width(
+    lane_count: usize,
+    lane_step: gpui_kit::Pixels,
+    viewport_width: gpui_kit::Pixels,
+) -> gpui_kit::Pixels {
+    let lanes = lane_count.max(1) as f32 * f32::from(lane_step);
+    // Three extra pixels past the trailing inset keep the last node's stroke
+    // from sitting exactly on the content edge.
+    let content = lanes + LANE_INSET_LEFT + LANE_INSET_RIGHT + 3.0;
+    px(content.max(f32::from(viewport_width)))
+}
+
+/// Scrolls the graph horizontally so `lane`'s node is inside the column.
+///
+/// Revealing a commit used to stop at its row. A commit can be on screen
+/// vertically and still be off to the side: the graph column only shows as
+/// many lanes as fit, and the rest need the horizontal scrollbar. The node is
+/// centered when it is outside and left alone when it is already visible,
+/// mirroring what the vertical reveal does.
+pub(crate) fn reveal_commit_lane(app: &mut GitHunk, lane: LaneIndex, lane_count: usize) -> bool {
+    let graph_col_width = app.commit_graph_column_widths[CommitGraphColumn::Graph.index()];
+    let ref_width = app.commit_graph_column_widths[CommitGraphColumn::Ref.index()];
+    let scroll_width = f32::from(app.commit_graph_scroll.bounds().size.width);
+    let visible_graph_width = if scroll_width > 0.0 {
+        graph_col_width.min((scroll_width - ref_width - COLUMN_GAP).max(0.0))
+    } else {
+        graph_col_width
+    };
+    let lane_step = if app.commit_graph_lane_step > 0.0 {
+        app.commit_graph_lane_step
+    } else {
+        BASE_LANE_STEP
+    };
+    if graph_col_width <= 0.0 || visible_graph_width <= 0.0 || lane_step <= 0.0 {
+        return false;
+    }
+    let content_width = f32::from(graph_content_width(
+        lane_count,
+        px(lane_step),
+        px(graph_col_width),
+    ));
+    let max_horizontal = (content_width - graph_col_width).max(0.0);
+    if max_horizontal <= 0.0 {
+        return false;
+    }
+    // `paint_history` draws lanes at `graph_column_left + COLUMN_GAP + LANE_INSET_LEFT + LANE_INSET_RIGHT + offset_x`.
+    let graph_column_width = visible_graph_width + COLUMN_GAP;
+    let lane_x_unscrolled =
+        COLUMN_GAP + LANE_INSET_LEFT + LANE_INSET_RIGHT + lane_step * f32::from(lane);
+    let offset = f32::from(app.commit_graph_horizontal_scroll.offset().x);
+    let safe_margin = f32::from(commit_node_radius(px(lane_step))) + GRAPH_NODE_EDGE_GAP + 4.0;
+    let on_screen = lane_x_unscrolled + offset;
+    if on_screen >= safe_margin && on_screen <= graph_column_width - safe_margin {
+        return false;
+    }
+    let target = (graph_column_width * 0.5 - lane_x_unscrolled).clamp(-max_horizontal, 0.0);
+    if (target - offset).abs() < 0.5 {
+        return false;
+    }
+    app.commit_graph_horizontal_scroll.set_offset(point(
+        px(target),
+        app.commit_graph_horizontal_scroll.offset().y,
+    ));
+    true
+}
+
+impl gpui_kit::Render for CommitGraphBodyView {
+    fn render(
+        &mut self,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.render_count += 1;
+        }
+        let Some(state) = self.state.clone() else {
+            return div().size_full().into_any_element();
+        };
+        if state.commits.commits.is_empty() {
+            return div().size_full().into_any_element();
+        }
+        let Some(app_weak) = self.app.clone() else {
+            return div().size_full().into_any_element();
+        };
+        let Some(tab) = self.tab.clone() else {
+            return div().size_full().into_any_element();
+        };
+
+        let commits = state.commits;
+        let layout = state.layout;
+        let selected_commits = state.selected_commits;
+        let comparison_pair = state.comparison_pair;
+        let search_match = state.search_match;
+        let search_query = state.search_query;
+        let author_filter_active = state.author_filter_active;
+        let author_filter_matches = state.author_filter_matches;
+        let column_widths = state.column_widths;
+        let colors = cx.theme().colors;
+
+        let row_height = snapped_row_height(window);
+        let lane_step = px(snap_physical_pixels(BASE_LANE_STEP, window.scale_factor()));
+        let graph_viewport_width = px(column_widths[CommitGraphColumn::Graph.index()]);
+        let graph_width = graph_content_width(layout.lane_count, lane_step, graph_viewport_width);
+        let max_horizontal = (graph_width - graph_viewport_width).max(px(0.0));
+        let clamped_x = self
+            .horizontal_scroll
+            .offset()
+            .x
+            .clamp(-max_horizontal, px(0.0));
+        if clamped_x != self.horizontal_scroll.offset().x {
+            self.horizontal_scroll.set_offset(point(clamped_x, px(0.0)));
+        }
+        self.last_scroll_offset = self.scroll_handle.offset();
+        self.last_horizontal_offset = clamped_x;
+
+        let ref_width = px(column_widths[CommitGraphColumn::Ref.index()]);
+        let viewport = self.scroll_handle.bounds();
+        let paint_offset_y = f32::from((-self.scroll_handle.offset().y).max(px(0.0)));
+        let wip_row = wip_row_for(&commits, &layout, state.working_tree_change_count);
+        let wip_offset = usize::from(wip_row.is_some());
+        let working_tree_selected = state.working_tree_selected;
+        let paint_hovered_wip = self.hover.hovered_wip(
+            wip_offset,
+            viewport,
+            paint_offset_y,
+            row_height,
+            commits.commits.len(),
+        );
+        let paint_hovered =
+            self.hover
+                .hovered_commit(&commits, wip_offset, viewport, paint_offset_y, row_height);
+        let tooltip_target = self.hover.tooltip_target(
+            &commits,
+            wip_offset,
+            viewport,
+            paint_offset_y,
+            row_height,
+            column_widths,
+            window.rem_size(),
+        );
+        let tooltip_gutter = rems(1.0).to_pixels(window.rem_size());
+        let tooltip_viewport_size = size(
+            f32::from(viewport.size.width).min(f32::from(window.viewport_size().width)),
+            f32::from(viewport.size.height).min(f32::from(window.viewport_size().height)),
+        );
+        let tooltip_max_width =
+            px((tooltip_viewport_size.width - f32::from(tooltip_gutter) * 2.0).max(0.0));
+        let tooltip_max_height =
+            px((tooltip_viewport_size.height - f32::from(tooltip_gutter) * 2.0).max(0.0));
+        let text_tooltip = tooltip_target.and_then(|target| {
+            let commit = commits.commits.get(target.commit.index)?;
+            let is_selected = selected_commits.contains(commit.oid);
+            let is_search_match = search_match == Some(commit.oid);
+            let is_dimmed = author_filter_active
+                && !author_filter_matches.contains(&commit.oid)
+                && !is_selected
+                && !is_search_match;
+            let content_opacity = if is_dimmed { 0.28 } else { 1.0 };
+            let lane_palette = lane_palette(colors);
+            let fitted = self.text_cache.0.borrow_mut().get_or_fit(
+                &commits,
+                &layout,
+                &state.ref_metadata,
+                target.commit.index,
+                column_widths,
+                window.rem_size(),
+                lane_color(
+                    usize::from(layout.rows[target.commit.index].color),
+                    &lane_palette,
+                )
+                .opacity(content_opacity),
+                colors,
+                is_selected,
+                is_search_match,
+                content_opacity,
+                author_filter_active,
+                is_dimmed,
+                &search_query,
+                window,
+            );
+            let text = fitted.tooltip_text(target.column)?.to_owned();
+            Some(CommitGraphTooltip {
+                target,
+                text,
+                bounds: tooltip_target_bounds(
+                    viewport,
+                    target.visual_index,
+                    row_height,
+                    column_widths,
+                    target.column,
+                    px(paint_offset_y),
+                    window.rem_size(),
+                ),
+            })
+        });
+        let text_tooltip =
+            text_tooltip.filter(|_| tooltip_max_width > px(0.0) && tooltip_max_height > px(0.0));
+
+        let total_rows = commits.commits.len() + wip_offset;
+        let content_height = row_height * total_rows as f32;
+        let paint_commits = commits.clone();
+        let paint_layout = layout.clone();
+        let paint_search_query = search_query.clone();
+        let paint_author_filter_matches = author_filter_matches.clone();
+        let paint_ref_metadata = state.ref_metadata.clone();
+        let paint_horizontal_scroll = self.horizontal_scroll.clone();
+        let paint_text_cache = self.text_cache.clone();
+        let history_canvas = div()
+            .absolute()
+            .inset_0()
+            .id("commit-history-canvas")
+            .debug_selector(|| "commit-history-canvas".into())
+            .test_support()
+            .child(
+                canvas(
+                    move |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        window.with_content_mask(
+                            Some(gpui_kit::ContentMask { bounds }),
+                            |window| {
+                                paint_history(
+                                    bounds,
+                                    &paint_commits,
+                                    &paint_layout,
+                                    wip_row,
+                                    working_tree_selected,
+                                    &selected_commits,
+                                    paint_hovered_wip,
+                                    paint_hovered,
+                                    comparison_pair,
+                                    search_match,
+                                    &paint_search_query,
+                                    author_filter_active,
+                                    &paint_author_filter_matches,
+                                    &paint_ref_metadata,
+                                    colors,
+                                    paint_offset_y,
+                                    paint_horizontal_scroll.clone(),
+                                    row_height,
+                                    column_widths,
+                                    graph_viewport_width,
+                                    lane_step,
+                                    &paint_text_cache,
+                                    window,
+                                    cx,
+                                );
+                            },
+                        );
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element();
+
+        let tooltip_trigger = text_tooltip
+            .as_ref()
+            .map(|tooltip| commit_graph_tooltip_trigger(tooltip, state.tab_id, viewport));
+        let tooltip_overlay = text_tooltip.as_ref().map(|tooltip| {
+            commit_graph_tooltip_overlay(
+                tooltip,
+                state.tab_id,
+                tooltip_max_width,
+                tooltip_max_height,
+                window,
+                cx,
+            )
+        });
+
+        let click_commits = commits.clone();
+        let click_ref_metadata = state.ref_metadata.clone();
+        let click_column_widths = column_widths;
+        let click_app = app_weak.clone();
+        let hover_commits = commits.clone();
+        let hover_rem_size = window.rem_size();
+        let move_commits = commits.clone();
+        let context_commits = commits.clone();
+        let context_app = app_weak.clone();
+        let context_tab = tab.clone();
+        let context_scope = crate::ui::commit_menu::CommitMenuScope::new(tab.read(cx));
+        let context_text_cache = self.text_cache.clone();
+        let context_view = cx.entity();
+        let scroll_app = app_weak;
+
+        let history_scroll = div()
+            .relative()
+            .size_full()
+            .min_h_0()
+            .id("commit-history-scroll")
+            .debug_selector(|| "commit-history-scroll".into())
+            .test_support()
+            .track_scroll(&self.scroll_handle)
+            .overflow_hidden()
+            .cursor_pointer()
+            .on_click(move |event, _, cx| {
+                let Some(app_entity) = click_app.upgrade() else {
+                    return;
+                };
+                app_entity.update(cx, |app, cx| {
+                    if app.commit_graph_resize_origin.is_some() {
+                        return;
+                    }
+                    let viewport = app.commit_graph_scroll.bounds();
+                    let offset_y = f32::from((-app.commit_graph_scroll.offset().y).max(px(0.0)));
+                    let Some(visual_index) = commit_at_position(
+                        event.position(),
+                        viewport,
+                        offset_y,
+                        row_height,
+                        click_commits.commits.len() + wip_offset,
+                    ) else {
+                        return;
+                    };
+                    if wip_offset > 0 && visual_index == 0 {
+                        app.select_working_tree(cx);
+                        return;
+                    }
+                    let commit = &click_commits.commits[visual_index - wip_offset];
+                    let oid = commit.oid;
+                    let modifiers = event.modifiers();
+                    let in_ref_column = event.position().x >= viewport.left()
+                        && event.position().x
+                            < viewport.left()
+                                + px(click_column_widths[CommitGraphColumn::Ref.index()])
+                                + px(COLUMN_GAP);
+                    if event.click_count() == 2
+                        && in_ref_column
+                        && !modifiers.secondary(cx)
+                        && !modifiers.control
+                        && !modifiers.shift
+                        && let Some(target) =
+                            build_ref_slot_badges(&commit.refs, &click_ref_metadata)
+                                .into_iter()
+                                .next()
+                                .and_then(|badge| badge.checkout_target)
+                    {
+                        match target {
+                            GraphBranchCheckout::Local(branch) => {
+                                app.checkout_local_branch_ref(branch, cx);
+                            }
+                            GraphBranchCheckout::Remote(remote_branch) => {
+                                app.checkout_remote_branch_ref(remote_branch, cx);
+                            }
+                        }
+                        return;
+                    }
+                    // On macOS `secondary` is Command; also accept the
+                    // physical Control key for additive selection.
+                    if modifiers.secondary(cx) || modifiers.control {
+                        app.toggle_commit_selection(oid, cx);
+                    } else {
+                        app.select_commit(oid, cx);
+                    }
+                });
+            })
+            .on_mouse_move(
+                cx.listener(move |view, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                    let viewport = view.scroll_handle.bounds();
+                    let offset_y = f32::from((-view.scroll_handle.offset().y).max(px(0.0)));
+                    if view.hover.update_position(
+                        Some(event.position),
+                        &move_commits,
+                        wip_offset,
+                        viewport,
+                        offset_y,
+                        row_height,
+                        column_widths,
+                        hover_rem_size,
+                    ) {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
+                let viewport = view.scroll_handle.bounds();
+                let offset_y = f32::from((-view.scroll_handle.offset().y).max(px(0.0)));
+                if view.hover.update_position(
+                    (*hovered).then_some(window.mouse_position()),
+                    &hover_commits,
+                    wip_offset,
+                    viewport,
+                    offset_y,
+                    row_height,
+                    column_widths,
+                    hover_rem_size,
+                ) {
+                    cx.notify();
+                }
+            }))
+            .on_scroll(
+                cx.listener(move |view, event: &gpui_kit::ScrollEvent, window, cx| {
+                    if event.modifiers.control || event.modifiers.platform {
+                        return;
+                    }
+                    let viewport = view.scroll_handle.bounds();
+                    let delta = event.delta.pixel_delta(window.line_height());
+                    let can_scroll_x = graph_width > graph_viewport_width;
+                    let resolved = view.scroll_gesture.resolve(
+                        delta,
+                        event.delta.precise(),
+                        event.touch_phase,
+                        event.modifiers.shift,
+                        can_scroll_x,
+                    );
+                    if resolved.x != px(0.0) {
+                        let max_offset = (graph_width - graph_viewport_width).max(px(0.0));
+                        let current_x = view.horizontal_scroll.offset().x;
+                        let next_x = scrolled_graph_offset(current_x, resolved.x, max_offset);
+                        if next_x != current_x {
+                            view.horizontal_scroll.set_offset(point(next_x, px(0.0)));
+                            view.last_horizontal_offset = next_x;
+                            cx.notify();
+                        }
+                    } else if resolved.y != px(0.0) {
+                        let max_offset = (content_height - viewport.size.height).max(px(0.0));
+                        let current = view.scroll_handle.offset();
+                        let next_y = scrolled_graph_offset(current.y, resolved.y, max_offset);
+                        if next_y != current.y {
+                            view.scroll_handle.set_offset(point(current.x, next_y));
+                            view.last_scroll_offset = view.scroll_handle.offset();
+                            let offset_y = f32::from((-next_y).max(px(0.0)));
+                            scroll_app
+                                .update(cx, |app, _| {
+                                    app.commit_graph_offset_y = offset_y;
+                                })
+                                .ok();
+                            cx.notify();
+                        }
+                    } else {
+                        return;
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }),
+            )
+            .context_menu(move |menu, window, cx| {
+                let (viewport, offset_y) = context_view.update(cx, |view, cx| {
+                    if view.hover.position.is_some() {
+                        view.hover.position = None;
+                        cx.notify();
+                    }
+                    (
+                        view.scroll_handle.bounds(),
+                        f32::from((-view.scroll_handle.offset().y).max(px(0.0))),
+                    )
+                });
+                let visual_index = commit_at_position(
+                    window.mouse_position(),
+                    viewport,
+                    offset_y,
+                    row_height,
+                    context_commits.commits.len() + wip_offset,
+                );
+                let Some(context_app) = context_app.upgrade() else {
+                    return menu;
+                };
+                if wip_offset > 0 && visual_index == Some(0) {
+                    return working_tree_context_menu(menu, context_app, context_tab.clone(), cx);
+                }
+                let commit = visual_index.and_then(|index| {
+                    context_commits
+                        .commits
+                        .get(index.saturating_sub(wip_offset))
+                });
+                if let Some(commit) = commit
+                    && let Some(stash_reference) =
+                        stash_reference_for_commit(commit, context_tab.read(cx))
+                {
+                    let worktree = context_tab.read(cx).active_worktree.clone();
+                    return crate::ui::sidebar::build_stash_context_menu(
+                        menu,
+                        context_app.downgrade(),
+                        context_tab.clone(),
+                        worktree,
+                        stash_reference,
+                        window,
+                        cx,
+                    );
+                }
+                let commit_index = visual_index.and_then(|index| index.checked_sub(wip_offset));
+                let oid = commit.map(|commit| commit.oid);
+                let fallback_owner_oid = commit_index.and_then(|index| {
+                    context_text_cache.owner_oid_for_commit(index, &context_commits)
+                });
+                crate::ui::commit_menu::build(
+                    menu,
+                    context_app,
+                    context_tab.clone(),
+                    context_scope.clone(),
+                    oid,
+                    None,
+                    fallback_owner_oid,
+                    window,
+                    cx,
+                )
+            })
+            .child(
+                div()
+                    .id("commit-history-content")
+                    .debug_selector(|| "commit-history-content".into())
+                    .test_support()
+                    .w_full()
+                    .h(content_height)
+                    .when(wip_offset > 0, |content| {
+                        content.child(
+                            div()
+                                .id("commit-history-wip-row")
+                                .debug_selector(|| "commit-history-wip-row".into())
+                                .test_support()
+                                .w_full()
+                                .h(row_height),
+                        )
+                    }),
+            );
+
+        let (track_left, track_width) = horizontal_scrollbar_track(ref_width, graph_viewport_width);
+        let scrollbar_content_width = track_width + max_horizontal;
+        let horizontal_scrollbar = div()
+            .absolute()
+            .left(track_left)
+            .bottom_0()
+            .w(track_width)
+            .h(Scrollbar::width())
+            .id("commit-graph-horizontal-scroll")
+            .debug_selector(|| "commit-graph-horizontal-scroll".into())
+            .test_support()
+            .child(
+                Scrollbar::horizontal(&self.horizontal_scroll)
+                    .id("commit-graph-horizontal-scrollbar")
+                    .mode(ScrollbarMode::Always)
+                    .scroll_size(size(scrollbar_content_width, px(0.0)))
+                    .viewport_from_layout(),
+            );
+
+        div()
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .child(history_scroll)
+            .child(history_canvas)
+            .when_some(tooltip_trigger, |this, tooltip| this.child(tooltip))
+            .when_some(tooltip_overlay, |this, tooltip| this.child(tooltip))
+            .child(horizontal_scrollbar)
+            .vertical_scrollbar(&self.scroll_handle)
+            .into_any_element()
+    }
+}
+
+pub(super) fn horizontal_scrollbar_track(
+    ref_width: gpui_kit::Pixels,
+    graph_viewport_width: gpui_kit::Pixels,
+) -> (gpui_kit::Pixels, gpui_kit::Pixels) {
+    (ref_width, graph_viewport_width + px(COLUMN_GAP))
+}
