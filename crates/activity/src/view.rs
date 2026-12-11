@@ -245,17 +245,17 @@ impl ActivityView {
                         cx.notify();
                     }
                 }
-                TableEvent::ColumnWidthsChanged(widths) => {
-                    if widths.len() == REPORT_COLUMN_COUNT {
-                        let mut next = view.report_column_widths;
-                        for (i, w) in widths.iter().enumerate() {
-                            next[i] = f32::from(*w)
-                                .clamp(REPORT_COLUMN_MIN_WIDTHS[i], REPORT_COLUMN_MAX_WIDTHS[i]);
-                        }
-                        view.report_column_widths = next;
-                        view.prefs.report_column_widths = Some(next);
-                        view.persist_preferences(window, cx);
+                TableEvent::ColumnWidthsChanged(widths)
+                    if widths.len() == REPORT_COLUMN_COUNT =>
+                {
+                    let mut next = view.report_column_widths;
+                    for (i, w) in widths.iter().enumerate() {
+                        next[i] = f32::from(*w)
+                            .clamp(REPORT_COLUMN_MIN_WIDTHS[i], REPORT_COLUMN_MAX_WIDTHS[i]);
                     }
+                    view.report_column_widths = next;
+                    view.prefs.report_column_widths = Some(next);
+                    view.persist_preferences(window, cx);
                 }
                 _ => {}
             },

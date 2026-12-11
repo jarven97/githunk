@@ -1784,6 +1784,13 @@ impl GitHunk {
         let log_action = format!("{action:?}");
         let log_oid = githunk_git_core::oid_hex(&oid);
         let is_pull_action = matches!(&action, CommitHistoryAction::Pull);
+        let is_remote_history_op = matches!(
+            &action,
+            CommitHistoryAction::Pull
+                | CommitHistoryAction::PullBranch { .. }
+                | CommitHistoryAction::Push
+                | CommitHistoryAction::PushBranch { .. }
+        );
         let push_branch_target = match &action {
             CommitHistoryAction::Push => Some(None),
             CommitHistoryAction::PushBranch {
@@ -2091,7 +2098,11 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.refresh_tab(current, cx);
+                    if is_remote_history_op {
+                        app.refresh_tab_inner(current, cx, true, false, true);
+                    } else {
+                        app.refresh_tab(current, cx);
+                    }
                 } else if failed {
                     if let (Err(error), Some(branch_target)) = (&result, &push_branch_target)
                         && githunk_git_core::is_push_rejected_non_fast_forward(error)
@@ -2923,7 +2934,17 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.refresh_tab(current, cx);
+                    if matches!(
+                        toolbar_op,
+                        Some(
+                            state::ActiveToolbarOperation::Pull
+                                | state::ActiveToolbarOperation::Push
+                        )
+                    ) {
+                        app.refresh_tab_inner(current, cx, true, false, true);
+                    } else {
+                        app.refresh_tab(current, cx);
+                    }
                 } else if failed {
                     if let Err(error) = &result {
                         if log_detail == "push"
