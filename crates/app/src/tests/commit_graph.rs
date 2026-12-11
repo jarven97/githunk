@@ -336,7 +336,15 @@ fn commit_menu_offers_to_abort_a_rebase_that_stopped_on_a_conflict() {
         // The graph reloads around the stopped rebase, so the menu has to
         // offer the way out from the snapshot that is now on screen.
         right_click_graph_row(cx, 0);
-        click_label(cx, crate::t!("commit_menu.abort_rebase").as_ref());
+        let abort_label = crate::t!("commit_menu.abort_rebase").to_string();
+        let bounds = cx.update(|window, _| {
+            window
+                .within("popup-menu")
+                .find_by_label(&abort_label)
+                .bounds()
+        });
+        cx.simulate_mouse_move(bounds.center(), None, gpui_kit::Modifiers::default());
+        cx.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
         cx.run_until_parked();
 
         assert!(
