@@ -973,12 +973,22 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let abs = tab.read(cx).active_worktree.join(&path);
+        let worktree = tab.read(cx).active_worktree.clone();
+        let abs = match githunk_git_core::resolve_worktree_open_target(&worktree, &path) {
+            Ok(abs) => abs,
+            Err(error) => {
+                tab.update(cx, |tab, cx| {
+                    tab.error = Some(error.to_string());
+                    cx.notify();
+                });
+                return;
+            }
+        };
         let mut cmd = std::process::Command::new("open");
         if reveal_in_finder {
             cmd.arg("-R");
         }
-        if let Err(error) = cmd.arg(&abs).spawn() {
+        if let Err(error) = cmd.arg("--").arg(&abs).spawn() {
             tab.update(cx, |tab, cx| {
                 tab.error = Some(error.to_string());
                 cx.notify();

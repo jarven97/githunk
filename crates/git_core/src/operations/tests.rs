@@ -872,3 +872,67 @@ fn discard_stash_ignore_and_delete_worktree_file_operations() {
     delete_worktree_file(&context, Path::new("extra.txt")).unwrap();
     assert!(!repo.0.join("extra.txt").exists());
 }
+
+#[test]
+fn rejects_unsafe_paths_gitignore_injection_and_remote_helper_urls() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = context(&repo);
+
+    let outside_file = repo.0.with_file_name(format!(
+        "{}-outside.txt",
+        repo.0.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::write(&outside_file, "keep me").unwrap();
+    assert!(delete_worktree_file(&context, Path::new("../outside.txt")).is_err());
+    assert!(delete_worktree_file(&context, &outside_file).is_err());
+    assert!(delete_worktree_file(&context, Path::new(".git/config")).is_err());
+    assert!(discard_file_changes(&cli, &context, Path::new("../outside.txt"), true).is_err());
+    assert!(outside_file.exists());
+    assert!(repo.0.join(".git/config").exists());
+
+    assert!(ignore_pattern(&context, "*.log\n!*").is_err());
+    assert!(ignore_pattern(&context, "*.log\r!*").is_err());
+    assert!(ignore_pattern(&context, "*.log\0").is_err());
+
+    assert!(add_remote(&cli, &context, "evil", "ext::sh -c touch /tmp/pwned%", None).is_err());
+    assert!(add_remote(&cli, &context, "evil", "EXT::id", None).is_err());
+    assert!(add_remote(&cli, &context, "evil", "fd::1,2", None).is_err());
+    assert!(add_remote(&cli, &context, "evil", "https://example.com/repo.git\n", None).is_err());
+
+    assert!(reset_commit(&cli, &context, "--hard", ResetMode::Soft).is_err());
+    assert!(rename_branch(&cli, &context, "-D", "main").is_err());
+
+    let _ = std::fs::remove_file(&outside_file);
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_gitignore_symlink_and_repo_preview_symlink_escape() {
+    use std::os::unix::fs::symlink;
+
+    let repo = TestRepo::new(true);
+    let context = context(&repo);
+    let outside = repo.0.with_file_name(format!(
+        "{}-outside-secret.txt",
+        repo.0.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::write(&outside, "secret").unwrap();
+
+    symlink(&outside, repo.0.join(".gitignore")).unwrap();
+    assert!(ignore_pattern(&context, "*.tmp").is_err());
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
+
+    let outside_dir = repo.0.with_file_name(format!(
+        "{}-outside-dir",
+        repo.0.file_name().unwrap().to_string_lossy()
+    ));
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    std::fs::write(outside_dir.join("leak.txt"), "top secret").unwrap();
+    symlink(&outside_dir, repo.0.join("linked_dir")).unwrap();
+    assert!(crate::load_repo_file_preview(&context, Path::new("linked_dir/leak.txt")).is_err());
+    assert!(crate::load_repo_file_preview(&context, Path::new("../outside-secret.txt")).is_err());
+
+    let _ = std::fs::remove_file(&outside);
+    let _ = std::fs::remove_dir_all(&outside_dir);
+}
