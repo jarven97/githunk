@@ -105,9 +105,19 @@ pub struct RepoFilePreview {
 
 enum BlobSource {
     Missing,
-    Content { content: Vec<u8>, mode: u32 },
-    TooLarge { size: u64, identity: u64, mode: u32 },
-    Gitlink { id: Option<gix::ObjectId>, dirty: bool },
+    Content {
+        content: Vec<u8>,
+        mode: u32,
+    },
+    TooLarge {
+        size: u64,
+        identity: u64,
+        mode: u32,
+    },
+    Gitlink {
+        id: Option<gix::ObjectId>,
+        dirty: bool,
+    },
 }
 
 impl BlobSource {
@@ -264,10 +274,7 @@ pub fn load_commit_worktree_file_diff(
     diff_sources(path, &before, &after)
 }
 
-pub fn load_repo_file_preview(
-    context: &RepoContext,
-    path: &Path,
-) -> Result<FileDiff, DiffError> {
+pub fn load_repo_file_preview(context: &RepoContext, path: &Path) -> Result<FileDiff, DiffError> {
     let after = read_worktree(&context.work_dir, path)?;
     if let Some(size) = after.large_size() {
         return Ok(skipped_diff(path, size, &BlobSource::Missing, &after));
@@ -361,8 +368,12 @@ pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDif
     });
     let (markdown_before, markdown_preview) = if is_markdown_path(path) {
         (
-            std::str::from_utf8(before).ok().map(|s| Arc::new(s.to_owned())),
-            std::str::from_utf8(after).ok().map(|s| Arc::new(s.to_owned())),
+            std::str::from_utf8(before)
+                .ok()
+                .map(|s| Arc::new(s.to_owned())),
+            std::str::from_utf8(after)
+                .ok()
+                .map(|s| Arc::new(s.to_owned())),
         )
     } else {
         (None, None)

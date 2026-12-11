@@ -898,7 +898,16 @@ fn rejects_unsafe_paths_gitignore_injection_and_remote_helper_urls() {
     assert!(add_remote(&cli, &context, "evil", "ext::sh -c touch /tmp/pwned%", None).is_err());
     assert!(add_remote(&cli, &context, "evil", "EXT::id", None).is_err());
     assert!(add_remote(&cli, &context, "evil", "fd::1,2", None).is_err());
-    assert!(add_remote(&cli, &context, "evil", "https://example.com/repo.git\n", None).is_err());
+    assert!(
+        add_remote(
+            &cli,
+            &context,
+            "evil",
+            "https://example.com/repo.git\n",
+            None
+        )
+        .is_err()
+    );
 
     assert!(reset_commit(&cli, &context, "--hard", ResetMode::Soft).is_err());
     assert!(rename_branch(&cli, &context, "-D", "main").is_err());
@@ -1276,14 +1285,16 @@ fn fetch_all_syncs_new_and_pruned_remote_branches_without_pruning_local_tags() {
     );
 
     // Now delete `feature/stale` on remote and push a new `feature/fresh` branch.
-    cli.run(&clone, &["push", "-q", "--delete", "origin", "feature/stale"])
-        .unwrap();
+    cli.run(
+        &clone,
+        &["push", "-q", "--delete", "origin", "feature/stale"],
+    )
+    .unwrap();
     cli.run(&clone, &["switch", "-q", "-c", "feature/fresh"])
         .unwrap();
     std::fs::write(clone.join("fresh.txt"), "fresh\n").unwrap();
     cli.run(&clone, &["add", "fresh.txt"]).unwrap();
-    cli.run(&clone, &["commit", "-qm", "fresh commit"])
-        .unwrap();
+    cli.run(&clone, &["commit", "-qm", "fresh commit"]).unwrap();
     cli.run(&clone, &["push", "-q", "origin", "feature/fresh"])
         .unwrap();
 

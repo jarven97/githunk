@@ -851,3 +851,35 @@ conflict.aborting_merge: Aborting merge…
 conflict.merge_aborted: Merge aborted
 conflict.completing_merge: Completing merge…
 conflict.merge_completed: Merge completed
+welcome.clone: Clone repository
+welcome.init: Initialize repository
+repo_dialog.browse: Browse…
+repo_dialog.clone_title: Clone repository
+repo_dialog.clone_url_label: Repository URL
+repo_dialog.clone_url_placeholder: "https://github.com/org/repo.git"
+repo_dialog.clone_dir_label: Destination folder
+repo_dialog.clone_dir_placeholder: Choose a folder to clone into
+repo_dialog.clone_target_preview: "Will clone into %{path}"
+repo_dialog.clone_branch_label: Branch (optional)
+repo_dialog.clone_branch_placeholder: Default branch
+repo_dialog.clone_recursive: Initialize submodules (--recurse-submodules)
+repo_dialog.clone_submit: Clone
+repo_dialog.clone_url_required: Please enter a repository URL.
+repo_dialog.clone_url_invalid: Repository URL is invalid or uses an unsupported transport helper.
+repo_dialog.clone_dir_not_empty: "Destination %{path} already exists and is not empty."
+repo_dialog.cloning_status: "Cloning into %{target}…"
+repo_dialog.init_title: Initialize repository
+repo_dialog.init_dir_label: Directory
+repo_dialog.init_dir_placeholder: Choose or enter a folder path
+repo_dialog.init_branch_label: Initial branch (optional)
+repo_dialog.init_branch_placeholder: main
+repo_dialog.init_submit: Initialize
+repo_dialog.init_path_is_file: "%{path} is an existing file, not a directory."
+repo_dialog.initializing_status: "Initializing repository at %{target}…"
+repo_dialog.dir_required: Please choose or enter a directory path.
+repo_dialog.branch_invalid: Branch name cannot start with '-' or contain whitespace.
+log_panel.minimize: Minimize to header
+log_panel.restore: Expand panel
+terminal.close_running_title: Close panel and terminate running tasks?
+terminal.close_running_description: "There are %{count} running terminal task(s) (%{commands}). Closing the panel will terminate them. Minimize the panel instead to keep them running."
+terminal.close_running_confirm: Close & Terminate

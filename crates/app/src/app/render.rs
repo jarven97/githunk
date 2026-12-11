@@ -2644,10 +2644,11 @@ impl Render for GitHunk {
                                         div()
                                             .flex_shrink_0()
                                             .when(!selected, |close| {
-                                                close.opacity(0.).group_hover(
-                                                    hover_group,
-                                                    |close| close.opacity(1.),
-                                                )
+                                                close
+                                                    .opacity(0.)
+                                                    .group_hover(hover_group, |close| {
+                                                        close.opacity(1.)
+                                                    })
                                             })
                                             .child(
                                                 Button::new(("close-app-tab", key))
@@ -3382,14 +3383,22 @@ impl Render for GitHunk {
                     _ => {
                         let recent = self.tab_state.recent_repositories.paths();
                         let open_error = self.tab_state.open_error.clone();
+                        let open_busy = self.tab_state.open_busy.clone();
                         let app_handle = cx.weak_entity();
                         ui::render_welcome(
                             ui::WelcomeProps {
                                 recent,
                                 open_error: open_error.as_deref(),
+                                busy_message: open_busy.as_deref(),
                             },
                             cx.listener(|app, _: &ClickEvent, window, cx| {
                                 app.open_picker(window, cx)
+                            }),
+                            cx.listener(|app, _: &ClickEvent, window, cx| {
+                                app.open_clone_dialog(window, cx)
+                            }),
+                            cx.listener(|app, _: &ClickEvent, window, cx| {
+                                app.open_init_dialog(window, cx)
                             }),
                             cx.listener(|app, _: &ClickEvent, window, cx| {
                                 app.open_workspace_picker(window, cx)

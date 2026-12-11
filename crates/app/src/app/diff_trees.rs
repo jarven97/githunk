@@ -219,7 +219,9 @@ impl GitHunk {
                         .comparison_file_requests
                         .remove(&request_key);
                     if let Some(current) = app.repository_tab(id, cx) {
-                        current.update(cx, |tab, _| tab.finish_comparison_files_load(&worktree, target));
+                        current.update(cx, |tab, _| {
+                            tab.finish_comparison_files_load(&worktree, target)
+                        });
                     }
                 });
                 return;
@@ -339,7 +341,14 @@ impl GitHunk {
                 cx,
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
-                move || load_comparison_changes_diff(&context, target, &path_for_load, &changes_for_load),
+                move || {
+                    load_comparison_changes_diff(
+                        &context,
+                        target,
+                        &path_for_load,
+                        &changes_for_load,
+                    )
+                },
             )
             .await
             else {
@@ -480,7 +489,9 @@ impl GitHunk {
                 cx,
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
-                move || load_commit_changes_diff(&context, &oid, &target_for_load, &changes_for_load),
+                move || {
+                    load_commit_changes_diff(&context, &oid, &target_for_load, &changes_for_load)
+                },
             )
             .await
             else {
@@ -1604,8 +1615,9 @@ impl GitHunk {
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || {
-                    let preview = githunk_git_core::load_repo_file_content(&context, &path_for_load)
-                        .map_err(|err| err.to_string())?;
+                    let preview =
+                        githunk_git_core::load_repo_file_content(&context, &path_for_load)
+                            .map_err(|err| err.to_string())?;
                     let diff_files = match &preview.content {
                         githunk_git_core::RepoFilePreviewContent::Text { text, .. } => {
                             vec![apply_extra_language_override(DiffFile::unchanged(

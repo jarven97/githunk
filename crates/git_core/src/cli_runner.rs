@@ -192,10 +192,8 @@ impl AskpassGuard {
     fn create() -> io::Result<Self> {
         static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
         let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "githunk-askpass-{}-{seq}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("githunk-askpass-{}-{seq}", std::process::id()));
         std::fs::create_dir_all(&dir)?;
         #[cfg(unix)]
         {
@@ -525,7 +523,10 @@ impl GitCli {
                     let _ = io::copy(&mut &bytes[..], &mut pipe);
                 })
             });
-            let output: Result<Output, CliError> = if stream_live_output || may_require_auth || cancel.is_some() {
+            let output: Result<Output, CliError> = if stream_live_output
+                || may_require_auth
+                || cancel.is_some()
+            {
                 let liveness = LivenessClock::new();
                 let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
                 let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
@@ -575,7 +576,8 @@ impl GitCli {
                         program: format!("git {rendered_args}"),
                     }),
                     Ok(ChildWaitOutcome::Exited(status)) => {
-                        if let Some(prompts) = askpass.as_ref().and_then(AskpassGuard::observed_prompts)
+                        if let Some(prompts) =
+                            askpass.as_ref().and_then(AskpassGuard::observed_prompts)
                             && !status.success()
                         {
                             let existing = String::from_utf8_lossy(&stderr);
@@ -934,13 +936,13 @@ impl GitCli {
                 "maintenance.auto=false",
             ]);
         }
-        command.args(args).envs(
-            self.environment.0.iter().filter(|(name, _)| {
+        command
+            .args(args)
+            .envs(self.environment.0.iter().filter(|(name, _)| {
                 !is_repository_environment_variable(name)
                     && !is_shell_session_environment_variable(name)
                     && !(program == "git" && is_askpass_environment_variable(name))
-            }),
-        );
+            }));
         for name in REPOSITORY_ENVIRONMENT_VARIABLES {
             command.env_remove(name);
         }
@@ -1052,10 +1054,12 @@ pub fn capture_login_shell_environment(shell: &Path) -> Result<ShellEnvironment,
         program: shell.display().to_string(),
         source,
     })?;
-    let output = child.wait_with_output().map_err(|source| CliError::Output {
-        program: shell.display().to_string(),
-        source,
-    })?;
+    let output = child
+        .wait_with_output()
+        .map_err(|source| CliError::Output {
+            program: shell.display().to_string(),
+            source,
+        })?;
     if !output.status.success() {
         return Err(CliError::Failed {
             program: shell.display().to_string(),
@@ -1354,7 +1358,11 @@ mod tests {
         });
         // `git hash-object --stdin` blocks waiting for stdin until killed.
         let mut command = Command::new("sleep");
-        command.arg("10").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command
+            .arg("10")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let mut child = spawn_command(command).expect("spawn sleep");
         let liveness = LivenessClock::new();
         let outcome = wait_child_with_liveness_timeout(

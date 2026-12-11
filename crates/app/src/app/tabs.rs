@@ -1123,7 +1123,9 @@ impl GitHunk {
             previous.cancel();
         }
         let next = githunk_executor::CancellationToken::new();
-        self.tab_state.tab_cancel_tokens.insert(tab_id, next.clone());
+        self.tab_state
+            .tab_cancel_tokens
+            .insert(tab_id, next.clone());
         next
     }
 
@@ -1363,6 +1365,173 @@ impl GitHunk {
         let _ = window;
     }
 
+    pub(crate) fn open_clone_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app_weak = cx.weak_entity();
+        ui::open_clone_repository_dialog(
+            std::rc::Rc::new(move |url, destination, branch, recursive, cx| {
+                app_weak
+                    .update(cx, |app, cx| {
+                        app.clone_repository_into(url, destination, branch, recursive, cx);
+                    })
+                    .ok();
+            }),
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn open_init_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app_weak = cx.weak_entity();
+        ui::open_init_repository_dialog(
+            std::rc::Rc::new(move |path, branch, cx| {
+                app_weak
+                    .update(cx, |app, cx| {
+                        app.init_repository_at(path, branch, cx);
+                    })
+                    .ok();
+            }),
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn clone_repository_into(
+        &mut self,
+        url: String,
+        destination: PathBuf,
+        branch: Option<String>,
+        recursive: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_state.open_error = None;
+        self.tab_state.open_busy = Some(
+            t!(
+                "repo_dialog.cloning_status",
+                target = destination.display().to_string()
+            )
+            .to_string(),
+        );
+        app_log::info(
+            "repo",
+            "clone",
+            format!("{url} -> {}", destination.display()),
+        );
+        cx.notify();
+
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let dest_for_task = destination.clone();
+            let url_for_task = url.clone();
+            let branch_for_task = branch.clone();
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_git_core::clone_repository(
+                        &cli,
+                        &url_for_task,
+                        &dest_for_task,
+                        branch_for_task.as_deref(),
+                        recursive,
+                    )
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                app.tab_state.open_busy = None;
+                match result {
+                    Ok(()) => {
+                        app_log::info("repo", "clone-complete", destination.display().to_string());
+                        app.open_repository(destination, cx);
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        app_log::warn("repo", "clone-failed", format!("{url}: {message}"));
+                        app.tab_state.open_error = Some(message.clone());
+                        if let Some(tab) = app.active_tab() {
+                            tab.update(cx, |tab, cx| {
+                                tab.error = Some(message);
+                                cx.notify();
+                            });
+                        }
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn init_repository_at(
+        &mut self,
+        path: PathBuf,
+        initial_branch: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_state.open_error = None;
+        self.tab_state.open_busy = Some(
+            t!(
+                "repo_dialog.initializing_status",
+                target = path.display().to_string()
+            )
+            .to_string(),
+        );
+        app_log::info("repo", "init", path.display().to_string());
+        cx.notify();
+
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let path_for_task = path.clone();
+            let branch_for_task = initial_branch.clone();
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_git_core::init_repository(
+                        &cli,
+                        &path_for_task,
+                        branch_for_task.as_deref(),
+                    )
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                app.tab_state.open_busy = None;
+                match result {
+                    Ok(()) => {
+                        app_log::info("repo", "init-complete", path.display().to_string());
+                        app.open_repository(path, cx);
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        app_log::warn(
+                            "repo",
+                            "init-failed",
+                            format!("{}: {message}", path.display()),
+                        );
+                        app.tab_state.open_error = Some(message.clone());
+                        if let Some(tab) = app.active_tab() {
+                            tab.update(cx, |tab, cx| {
+                                tab.error = Some(message);
+                                cx.notify();
+                            });
+                        }
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn open_workspace_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let app = cx.entity();
         let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
@@ -1379,12 +1548,11 @@ impl GitHunk {
                 return;
             };
             let scan_dir = workspace_dir.clone();
-            let Some(repos) = run_git_task(
-                cx,
-                githunk_executor::GitExecutorPool::RepoLoad,
-                move || discover_workspace_repositories(&scan_dir),
-            )
-            .await
+            let Some(repos) =
+                run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
+                    discover_workspace_repositories(&scan_dir)
+                })
+                .await
             else {
                 return;
             };

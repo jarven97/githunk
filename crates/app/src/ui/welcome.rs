@@ -6,18 +6,22 @@ use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, SharedString, Window, div, rems};
 
 pub(crate) struct WelcomeProps<'a> {
     pub(crate) recent: Vec<PathBuf>,
     pub(crate) open_error: Option<&'a str>,
+    pub(crate) busy_message: Option<&'a str>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     props: WelcomeProps<'_>,
     on_open_picker: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_clone_repo: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_init_repo: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_open_workspace: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_open_activity: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_open_repo: impl Fn(PathBuf, &mut Window, &mut App) + Clone + 'static,
@@ -25,6 +29,7 @@ pub(crate) fn render(
 ) -> impl IntoElement {
     let colors = cx.theme().clone();
     let recent_count = props.recent.len().min(20);
+    let busy = props.busy_message.is_some();
 
     div()
         .id("welcome")
@@ -78,9 +83,10 @@ pub(crate) fn render(
                                 )
                                 .child(
                                     h_flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .justify_center()
-                                        .gap(rems(1.0))
+                                        .gap(rems(0.75))
                                         .mt(rems(1.0))
                                         .child(
                                             Button::new("welcome-open")
@@ -88,7 +94,26 @@ pub(crate) fn render(
                                                 .label(crate::t!("welcome.open").to_string())
                                                 .primary()
                                                 .large()
+                                                .disabled(busy)
                                                 .on_click(on_open_picker),
+                                        )
+                                        .child(
+                                            Button::new("welcome-clone")
+                                                .icon(Icon::new(IconName::Download))
+                                                .label(crate::t!("welcome.clone").to_string())
+                                                .outline()
+                                                .large()
+                                                .disabled(busy)
+                                                .on_click(on_clone_repo),
+                                        )
+                                        .child(
+                                            Button::new("welcome-init")
+                                                .icon(Icon::new(IconName::FolderPlus))
+                                                .label(crate::t!("welcome.init").to_string())
+                                                .outline()
+                                                .large()
+                                                .disabled(busy)
+                                                .on_click(on_init_repo),
                                         )
                                         .child(
                                             Button::new("welcome-open-workspace")
@@ -98,6 +123,7 @@ pub(crate) fn render(
                                                 )
                                                 .outline()
                                                 .large()
+                                                .disabled(busy)
                                                 .on_click(on_open_workspace),
                                         )
                                         .child(
@@ -106,9 +132,21 @@ pub(crate) fn render(
                                                 .label(crate::t!("welcome.activity").to_string())
                                                 .outline()
                                                 .large()
+                                                .disabled(busy)
                                                 .on_click(on_open_activity),
                                         ),
                                 )
+                                .when_some(props.busy_message, |this, message| {
+                                    this.child(
+                                        h_flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(rems(0.5))
+                                            .text_sm()
+                                            .text_color(colors.muted_foreground)
+                                            .child(message.to_owned()),
+                                    )
+                                })
                                 .child(
                                     h_flex()
                                         .items_center()

@@ -9,6 +9,7 @@ mod file_preview;
 mod image_viewer;
 mod log_panel;
 mod remote_dialog;
+mod repo_dialogs;
 mod settings;
 pub(crate) mod sidebar;
 mod sidebar_branches;
@@ -61,6 +62,7 @@ pub(crate) use image_viewer::{
 pub(crate) use log_panel::{
     AppLogFilter, LogPanelCallbacks, LogPanelProps, TerminalTabItem, render as render_log_panel,
 };
+pub(crate) use repo_dialogs::{open_clone_repository_dialog, open_init_repository_dialog};
 pub(crate) use settings::{
     AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks,
     SettingsProps, render as render_settings,
