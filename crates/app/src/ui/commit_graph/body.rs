@@ -11,6 +11,7 @@ pub(crate) type GraphOffsetYFn = Rc<dyn Fn(f32, &mut gpui_kit::App)>;
 pub(crate) struct CommitGraphBodyHost {
     pub(crate) is_resizing: GraphBoolQueryFn,
     pub(crate) on_select_working_tree: GraphActionFn,
+    pub(crate) on_toggle_working_tree_selection: GraphActionFn,
     pub(crate) on_checkout_local_branch: GraphBranchFn,
     pub(crate) on_checkout_remote_branch: GraphWindowBranchFn,
     pub(crate) on_toggle_commit_selection: GraphOidFn,
@@ -858,7 +859,12 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     return;
                 };
                 if wip_offset > 0 && visual_index == 0 {
-                    (click_host.on_select_working_tree)(cx);
+                    let modifiers = event.modifiers();
+                    if modifiers.secondary(cx) || modifiers.control {
+                        (click_host.on_toggle_working_tree_selection)(cx);
+                    } else {
+                        (click_host.on_select_working_tree)(cx);
+                    }
                     return;
                 }
                 let commit = &click_commits.commits[visual_index - wip_offset];

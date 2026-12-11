@@ -351,7 +351,11 @@ pub(crate) fn render(
                     tab.ref_slot_metadata(),
                     tab.changes().len(),
                     tab.merge_head(),
-                    tab.selected_commit().is_none() && tab.comparison_target().is_none(),
+                    (tab.selected_commit().is_none() && tab.comparison_target().is_none())
+                        || matches!(
+                            tab.comparison_target(),
+                            Some(crate::state::Comparison::Worktree { .. })
+                        ),
                 )
             };
             let body_view = props.body_view;
