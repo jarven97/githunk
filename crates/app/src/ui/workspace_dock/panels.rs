@@ -269,8 +269,18 @@ impl Element for SidebarResizeTracker {
     ) {
         let drag = self.drag.clone();
         let on_notify = self.on_notify.clone();
+        let on_commit_move = self.on_commit_sidebar_width.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if !phase.bubble() || !drag.borrow().active {
+                return;
+            }
+            if event.pressed_button != Some(gpui_kit::MouseButton::Left) {
+                let live = {
+                    let mut state = drag.borrow_mut();
+                    state.active = false;
+                    state.live_width.take()
+                };
+                on_commit_move(live, window, cx);
                 return;
             }
             let rem_size = window.rem_size();
@@ -287,7 +297,7 @@ impl Element for SidebarResizeTracker {
         let drag = self.drag.clone();
         let on_commit_sidebar_width = self.on_commit_sidebar_width.clone();
         window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
-            if !phase.bubble() || !drag.borrow().active {
+            if !phase.capture() || !drag.borrow().active {
                 return;
             }
             let live = {
