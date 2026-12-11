@@ -25,9 +25,8 @@ pub(crate) use diff_viewer::render_diff;
 pub(crate) use file_tree::render as render_file_tree;
 pub(crate) use file_tree::{
     FileTreeView, build_change_items, build_commit_items, change_expansion_ids,
-    commit_expansion_ids, commit_items_all_expanded, file_path_from_tree_id,
-    file_selection_from_item_id, path_from_file_tree_id, selected_file_id_for_section,
-    selected_item_id_for_section, selected_tree_item_id,
+    commit_expansion_ids, file_path_from_tree_id, file_selection_from_item_id,
+    selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
 };
 pub(crate) use log_panel::render as render_log_panel;
 pub(crate) use settings::render as render_settings;
