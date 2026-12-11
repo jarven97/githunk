@@ -854,7 +854,7 @@ impl GitHunk {
                 || tab
                     .snapshot
                     .as_ref()
-                    .is_some_and(|s| githunk_git_core::rebase_in_progress(&s.context));
+                    .is_some_and(|s| s.rebase_in_progress);
             (tab.id, tab.error.clone(), conflict_state)
         };
         let Some(error) = error else {

@@ -1951,7 +1951,7 @@ impl GitHunk {
         let rebase_in_progress = tab_ref
             .snapshot
             .as_ref()
-            .is_some_and(|s| githunk_git_core::rebase_in_progress(&s.context));
+            .is_some_and(|s| s.rebase_in_progress);
         let conflict_count = tab_ref.changes().iter().filter(|c| c.is_conflict()).count();
         if !rebase_in_progress || merge_in_progress {
             return None;

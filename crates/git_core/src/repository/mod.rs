@@ -44,6 +44,10 @@ pub struct RepoSnapshot {
     pub head: Option<[u8; 20]>,
     /// Commit OID from `.git/MERGE_HEAD` when a merge or pull is in progress.
     pub merge_head: Option<[u8; 20]>,
+    /// Whether a rebase is currently stopped mid-way (`.git/rebase-merge` or `.git/rebase-apply`).
+    pub rebase_in_progress: bool,
+    /// Whether a `git bisect` session is currently active (`.git/BISECT_START`).
+    pub bisect_in_progress: bool,
     pub branches: Vec<String>,
     pub remote_branches: Vec<String>,
     pub tags: Vec<String>,
@@ -114,6 +118,8 @@ pub fn load_snapshot_head_only(
     let remotes = remotes(&repo);
     let remote_url = crate::remote::remote_url_from_remotes(&remotes);
     let merge_head = read_merge_head(&context.git_dir);
+    let rebase_in_progress = crate::rewrite::rebase_in_progress(&context);
+    let bisect_in_progress = is_bisect_in_progress(&context.git_dir);
     let mut branches = Vec::new();
     let mut branch_tips = Vec::new();
     if branch != "HEAD" {
@@ -127,6 +133,8 @@ pub fn load_snapshot_head_only(
         branch,
         head,
         merge_head,
+        rebase_in_progress,
+        bisect_in_progress,
         branches,
         remote_branches: Vec::new(),
         tags: Vec::new(),
@@ -207,6 +215,8 @@ pub fn apply_remote_and_tag_refs(
 /// so concurrently loaded refs are never overwritten.
 pub fn merge_working_tree_into(target: &mut RepoSnapshot, working_tree: RepoSnapshot) {
     target.merge_head = working_tree.merge_head;
+    target.rebase_in_progress = working_tree.rebase_in_progress;
+    target.bisect_in_progress = working_tree.bisect_in_progress;
     target.changes = working_tree.changes;
     if target.remote_url.is_none() {
         target.remote_url = working_tree.remote_url;
@@ -304,6 +314,8 @@ pub fn load_working_tree_snapshot(
         current.uncommitted_changes = current_changes;
     }
     snapshot.merge_head = read_merge_head(&snapshot.context.git_dir);
+    snapshot.rebase_in_progress = crate::rewrite::rebase_in_progress(&snapshot.context);
+    snapshot.bisect_in_progress = is_bisect_in_progress(&snapshot.context.git_dir);
     snapshot.changes = changes;
     if snapshot.remote_url.is_none() {
         snapshot.remote_url = crate::remote::remote_url_from_remotes(&snapshot.remotes);
@@ -340,6 +352,8 @@ pub fn refresh_snapshot_scoped(
             current.uncommitted_changes = current_changes;
         }
         snapshot.merge_head = read_merge_head(&snapshot.context.git_dir);
+        snapshot.rebase_in_progress = crate::rewrite::rebase_in_progress(&snapshot.context);
+        snapshot.bisect_in_progress = is_bisect_in_progress(&snapshot.context.git_dir);
         snapshot.changes = changes;
         snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
         return Ok(snapshot);
@@ -451,6 +465,8 @@ pub fn refresh_snapshot_scoped(
         current.uncommitted_changes = current_changes;
     }
     snapshot.merge_head = read_merge_head(&snapshot.context.git_dir);
+    snapshot.rebase_in_progress = crate::rewrite::rebase_in_progress(&snapshot.context);
+    snapshot.bisect_in_progress = is_bisect_in_progress(&snapshot.context.git_dir);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
     Ok(snapshot)
 }
@@ -471,11 +487,15 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
     let remote_url = crate::remote::remote_url_from_remotes(&remotes);
     let refs_fingerprint = sidebar_refs.fingerprint;
     let merge_head = read_merge_head(&context.git_dir);
+    let rebase_in_progress = crate::rewrite::rebase_in_progress(&context);
+    let bisect_in_progress = is_bisect_in_progress(&context.git_dir);
     let mut snapshot = RepoSnapshot {
         context,
         branch,
         head,
         merge_head,
+        rebase_in_progress,
+        bisect_in_progress,
         branches: sidebar_refs.branches,
         remote_branches: sidebar_refs.remote_branches,
         tags: sidebar_refs.tags,
@@ -499,6 +519,10 @@ fn read_merge_head(git_dir: &std::path::Path) -> Option<[u8; 20]> {
     let content = std::fs::read_to_string(git_dir.join("MERGE_HEAD")).ok()?;
     let first_line = content.lines().find(|line| !line.trim().is_empty())?;
     parse_oid_hex(first_line.trim())
+}
+
+fn is_bisect_in_progress(git_dir: &std::path::Path) -> bool {
+    git_dir.join("BISECT_START").exists()
 }
 
 #[cfg(test)]

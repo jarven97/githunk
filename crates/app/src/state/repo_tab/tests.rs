@@ -12,6 +12,8 @@ fn snapshot(work_dir: &str, file: &str) -> RepoSnapshot {
         branch: "main".into(),
         head: None,
         merge_head: None,
+        rebase_in_progress: false,
+        bisect_in_progress: false,
         branches: vec!["main".into()],
         remote_branches: Vec::new(),
         tags: Vec::new(),

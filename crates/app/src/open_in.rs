@@ -18,8 +18,7 @@ pub(crate) fn display_label(app: &DetectedExternalApp) -> String {
 }
 
 pub(crate) fn render_app_icon(app: &DetectedExternalApp, size: Pixels) -> AnyElement {
-    let icon_path = app.cached_icon_path();
-    if icon_path.is_file() {
+    if let Some(icon_path) = app.cached_icon_path_if_ready() {
         return img(icon_path)
             .size(size)
             .rounded_xs()
