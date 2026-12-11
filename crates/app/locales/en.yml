@@ -763,23 +763,55 @@ review.no_base_branch: "No base branch found for review"
 review.branch_missing: "Branch %{branch} no longer exists"
 review.nothing_to_review: "No new commits since the last review"
 command_palette.title: Command Palette
-command_palette.tooltip: "Command Palette (Cmd/Ctrl+K)"
-command_palette.placeholder: "Type a command, branch, or repository…"
+command_palette.tooltip: "Command Palette (Cmd/Ctrl+Shift+P or Cmd/Ctrl+K)"
+command_palette.placeholder: "Search commands, tabs, branches, or repos… (> commands · @ branches · w: worktrees)"
 command_palette.empty: No matching commands
-command_palette.count: "%{count} commands"
-command_palette.hints: "↑↓ Navigate · ↵ Run · Esc Close"
+command_palette.count: "%{count} results"
+command_palette.hints: "> Commands · @ Branches · w: Worktrees · ↑↓ · ↵ · Esc"
+command_palette.mode.commands: Commands only
+command_palette.mode.branches: Switch branch
+command_palette.mode.worktrees: Switch worktree
+command_palette.group.recent: Recently Used
+command_palette.group.tabs: Open Tabs
 command_palette.group.git: Git
-command_palette.group.branches: Switch Branch
-command_palette.group.worktrees: Switch Worktree
-command_palette.group.navigation: Navigation
+command_palette.group.branches: Branches
+command_palette.group.worktrees: Worktrees
+command_palette.group.navigation: Open & Navigate
 command_palette.group.view: View & Panels
+command_palette.group.settings: Preferences
+command_palette.group.unavailable: Unavailable
+command_palette.category.tab: Tab
+command_palette.category.repo: Repo
+command_palette.category.git: Git
+command_palette.category.branch: Branch
+command_palette.category.worktree: Worktree
+command_palette.category.view: View
+command_palette.category.terminal: Terminal
+command_palette.category.settings: Settings
 command_palette.action.refresh: Refresh Repository
 command_palette.action.commit: Commit Staged Changes
 command_palette.action.stash: Stash Changes
 command_palette.action.pop_stash: Pop Latest Stash
 command_palette.action.switch_branch: "Switch to %{branch}"
-command_palette.action.search_sidebar: Search Sidebar
+command_palette.action.switch_tab: "Switch to %{name}"
+command_palette.action.close_current_tab: Close Current Tab
+command_palette.action.close_other_tabs: Close Other Tabs
+command_palette.action.close_tabs_right: Close Tabs to the Right
+command_palette.action.close_all_tabs: Close All Tabs
+command_palette.action.search_sidebar: Open Sidebar Search
+command_palette.action.open_diff_search: Open Find in Diff
+command_palette.action.close_diff_search: Close Find in Diff
 command_palette.action.diff_split: Switch to Split Diff
 command_palette.action.diff_unified: Switch to Unified Diff
-command_palette.action.show_graph: Show Commit Graph
+command_palette.action.show_graph: Close Diff & Show Commit Graph
+command_palette.action.open_sidebar: Open Sidebar
+command_palette.action.close_sidebar: Close Sidebar
+command_palette.action.open_inspector: Open Inspector
+command_palette.action.close_inspector: Close Inspector
+command_palette.action.open_log_panel: Open Log Panel
+command_palette.action.close_log_panel: Close Bottom Panel
+command_palette.action.open_terminal: Open Terminal
+command_palette.action.close_terminal: Close Current Terminal
+command_palette.action.open_settings_general: Open General Settings
+command_palette.action.open_settings_activity: Open Activity Settings
 command_palette.action.theme: "Theme: %{name}"

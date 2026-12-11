@@ -147,6 +147,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     dock: DockSettings::default(),
                     commit_graph_column_widths: None,
                     activity: ActivitySettings::default(),
+                    command_palette_mru: Vec::new(),
                 };
                 save(&path, &settings).expect("save settings");
                 assert_eq!(AppSettings::load(&path), settings);
@@ -237,6 +238,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         dock: DockSettings::default(),
         commit_graph_column_widths: None,
         activity: ActivitySettings::default(),
+        command_palette_mru: Vec::new(),
     };
 
     save(&path, &settings).expect("save settings");
@@ -404,6 +406,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         dock: DockSettings::default(),
         commit_graph_column_widths: None,
         activity: ActivitySettings::default(),
+        command_palette_mru: Vec::new(),
     };
     save(&path, &expected).expect("save custom commands");
     let loaded = AppSettings::load(&path);

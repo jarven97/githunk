@@ -762,24 +762,56 @@ review.bookmark.rebased_fallback: "分支历史已重写，已回退为基于 %{
 review.no_base_branch: 未找到可用的基准分支
 review.branch_missing: "分支 %{branch} 已不存在"
 review.nothing_to_review: 该分支自上次审阅后暂无新提交
-command_palette.title: 快捷操作面板
-command_palette.tooltip: "快捷操作面板（Cmd/Ctrl+K）"
-command_palette.placeholder: "输入命令、分支或仓库名…"
+command_palette.title: 命令面板
+command_palette.tooltip: "命令面板（Cmd/Ctrl+Shift+P 或 Cmd/Ctrl+K）"
+command_palette.placeholder: "搜索命令、标签页、分支或仓库…（> 命令 · @ 分支 · w: 工作树）"
 command_palette.empty: 没有匹配的命令
-command_palette.count: "%{count} 项命令"
-command_palette.hints: "↑↓ 选择 · ↵ 执行 · Esc 关闭"
-command_palette.group.git: Git 操作
-command_palette.group.branches: 切换分支
-command_palette.group.worktrees: 切换工作树
-command_palette.group.navigation: 导航与搜索
+command_palette.count: "%{count} 项结果"
+command_palette.hints: "> 命令 · @ 分支 · w: 工作树 · ↑↓ · ↵ · Esc"
+command_palette.mode.commands: 仅命令
+command_palette.mode.branches: 切换分支
+command_palette.mode.worktrees: 切换工作树
+command_palette.group.recent: 最近使用
+command_palette.group.tabs: 已打开标签页
+command_palette.group.git: Git
+command_palette.group.branches: 分支
+command_palette.group.worktrees: 工作树
+command_palette.group.navigation: 打开与导航
 command_palette.group.view: 视图与面板
+command_palette.group.settings: 偏好设置
+command_palette.group.unavailable: 当前不可用
+command_palette.category.tab: 标签页
+command_palette.category.repo: 仓库
+command_palette.category.git: Git
+command_palette.category.branch: 分支
+command_palette.category.worktree: 工作树
+command_palette.category.view: 视图
+command_palette.category.terminal: 终端
+command_palette.category.settings: 设置
 command_palette.action.refresh: 刷新仓库
 command_palette.action.commit: 提交已暂存改动
 command_palette.action.stash: Stash 当前改动
 command_palette.action.pop_stash: 恢复最新 Stash
-command_palette.action.switch_branch: "切换到分支 %{branch}"
-command_palette.action.search_sidebar: 搜索侧边栏
+command_palette.action.switch_branch: "切换到 %{branch}"
+command_palette.action.switch_tab: "切换到 %{name}"
+command_palette.action.close_current_tab: 关闭当前标签页
+command_palette.action.close_other_tabs: 关闭其他标签页
+command_palette.action.close_tabs_right: 关闭右侧标签页
+command_palette.action.close_all_tabs: 关闭全部标签页
+command_palette.action.search_sidebar: 打开侧边栏搜索
+command_palette.action.open_diff_search: 打开差异内搜索
+command_palette.action.close_diff_search: 关闭差异内搜索
 command_palette.action.diff_split: 切换为并排差异视图
 command_palette.action.diff_unified: 切换为统一差异视图
-command_palette.action.show_graph: 返回提交图谱
+command_palette.action.show_graph: 关闭差异并返回提交图谱
+command_palette.action.open_sidebar: 打开侧边栏
+command_palette.action.close_sidebar: 关闭侧边栏
+command_palette.action.open_inspector: 打开检查器
+command_palette.action.close_inspector: 关闭检查器
+command_palette.action.open_log_panel: 打开底部日志面板
+command_palette.action.close_log_panel: 关闭底部面板
+command_palette.action.open_terminal: 打开终端
+command_palette.action.close_terminal: 关闭当前终端
+command_palette.action.open_settings_general: 打开通用设置
+command_palette.action.open_settings_activity: 打开活跃度设置
 command_palette.action.theme: "主题：%{name}"

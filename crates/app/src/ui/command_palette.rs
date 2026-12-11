@@ -1,4 +1,6 @@
 use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -9,10 +11,17 @@ use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandSt
 use gpui_kit::component::diff::DiffMode;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IndexPath, Sizable};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Focusable, SharedString, Window, div, rems};
+use gpui_kit::{
+    App, Context, Entity, Focusable, FontWeight, HighlightStyle, SharedString, StyledText,
+    Subscription, Window, div, px, rems,
+};
 
 use crate::settings::{PullAction, ThemePreference};
 use crate::state::repo_tab::CenterView;
+use crate::{AppTabId, BottomPanelTab, SettingsSection};
+
+pub(crate) const COMMAND_PALETTE_MRU_LIMIT: usize = 12;
+const RECENTLY_USED_DISPLAY_LIMIT: usize = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum CommandPaletteAction {
@@ -28,22 +37,78 @@ pub(crate) enum CommandPaletteAction {
     PopStash,
     SwitchBranch(String),
     SwitchWorktree { tab_id: u64, path: PathBuf },
+    SwitchTab(AppTabId),
+    CloseCurrentTab,
+    CloseOtherTabs,
+    CloseTabsToRight,
+    CloseAllTabs,
     OpenRepository,
     OpenWorkspace,
     SearchCommits,
     SearchSidebar,
+    OpenDiffSearch,
+    CloseDiffSearch,
     OpenActivity,
     OpenSettings,
+    OpenSettingsSection(SettingsSection),
     OpenWelcome,
-    OpenInExternalApp,
-    ToggleSidebar,
-    ToggleInspector,
-    ToggleLogPanel,
+    OpenInExternalApp(String),
+    SetSidebarCollapsed(bool),
+    SetInspectorCollapsed(bool),
+    SetLogPanelOpen(bool),
+    OpenTerminal,
     NewTerminal,
+    CloseTerminal,
     ToggleDiffMode,
     ShowCommitGraph,
     OpenRecentRepository(PathBuf),
     SetTheme(ThemePreference),
+}
+
+impl CommandPaletteAction {
+    pub(crate) fn mru_key(&self) -> String {
+        match self {
+            Self::FetchAll => "git.fetch_all".into(),
+            Self::PullDefault => "git.pull_default".into(),
+            Self::PullRebase => "git.pull_rebase".into(),
+            Self::Push => "git.push".into(),
+            Self::Refresh => "git.refresh".into(),
+            Self::StageAll => "git.stage_all".into(),
+            Self::UnstageAll => "git.unstage_all".into(),
+            Self::Commit => "git.commit".into(),
+            Self::Stash => "git.stash".into(),
+            Self::PopStash => "git.pop_stash".into(),
+            Self::SwitchBranch(branch) => format!("branch:{branch}"),
+            Self::SwitchWorktree { path, .. } => format!("worktree:{}", path.display()),
+            Self::SwitchTab(tab_id) => format!("tab:{}", tab_id.key()),
+            Self::CloseCurrentTab => "tab.close_current".into(),
+            Self::CloseOtherTabs => "tab.close_others".into(),
+            Self::CloseTabsToRight => "tab.close_right".into(),
+            Self::CloseAllTabs => "tab.close_all".into(),
+            Self::OpenRepository => "repo.open".into(),
+            Self::OpenWorkspace => "repo.open_workspace".into(),
+            Self::SearchCommits => "view.search_commits".into(),
+            Self::SearchSidebar => "view.search_sidebar".into(),
+            Self::OpenDiffSearch => "view.open_diff_search".into(),
+            Self::CloseDiffSearch => "view.close_diff_search".into(),
+            Self::OpenActivity => "view.open_activity".into(),
+            Self::OpenSettings => "settings.open".into(),
+            Self::OpenSettingsSection(SettingsSection::General) => "settings.general".into(),
+            Self::OpenSettingsSection(SettingsSection::Activity) => "settings.activity".into(),
+            Self::OpenWelcome => "view.open_welcome".into(),
+            Self::OpenInExternalApp(app_id) => format!("repo.open_in:{app_id}"),
+            Self::SetSidebarCollapsed(_) => "view.sidebar".into(),
+            Self::SetInspectorCollapsed(_) => "view.inspector".into(),
+            Self::SetLogPanelOpen(_) => "view.log_panel".into(),
+            Self::OpenTerminal => "terminal.open".into(),
+            Self::NewTerminal => "terminal.new".into(),
+            Self::CloseTerminal => "terminal.close".into(),
+            Self::ToggleDiffMode => "view.toggle_diff_mode".into(),
+            Self::ShowCommitGraph => "view.show_graph".into(),
+            Self::OpenRecentRepository(path) => format!("recent_repo:{}", path.display()),
+            Self::SetTheme(theme) => format!("theme:{}", theme.as_str()),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -53,6 +118,21 @@ pub(crate) struct CommandPaletteWorktree {
     pub(crate) path: PathBuf,
     pub(crate) is_current: bool,
     pub(crate) is_main: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CommandPaletteOpenTab {
+    pub(crate) id: AppTabId,
+    pub(crate) label: String,
+    pub(crate) detail: Option<String>,
+    pub(crate) is_active: bool,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CommandPaletteExternalApp {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) is_default: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -68,137 +148,830 @@ pub(crate) struct CommandPaletteRepoSnapshot {
     pub(crate) can_commit: bool,
     pub(crate) sidebar_collapsed: bool,
     pub(crate) center_view: CenterView,
+    pub(crate) diff_search_open: bool,
     pub(crate) active_worktree: PathBuf,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct CommandPaletteSnapshot {
     pub(crate) repo: Option<CommandPaletteRepoSnapshot>,
+    pub(crate) open_tabs: Vec<CommandPaletteOpenTab>,
+    pub(crate) active_tab_index: Option<usize>,
     pub(crate) default_pull: PullAction,
-    pub(crate) external_app_label: String,
+    pub(crate) external_apps: Vec<CommandPaletteExternalApp>,
     pub(crate) inspector_collapsed: bool,
     pub(crate) log_panel_open: bool,
+    pub(crate) bottom_panel_tab: BottomPanelTab,
+    pub(crate) terminal_session_count: usize,
     pub(crate) diff_mode: DiffMode,
     pub(crate) recent_repositories: Vec<PathBuf>,
     pub(crate) current_theme: ThemePreference,
+    pub(crate) mru_keys: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PaletteQueryMode {
+    Unified,
+    CommandsOnly,
+    BranchesOnly,
+    WorktreesOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PaletteEntryKind {
+    Command,
+    Tab,
+    Branch,
+    Worktree,
+    RecentRepository,
+}
+
+#[derive(Clone, Debug)]
 struct PaletteEntry {
+    mru_key: String,
+    kind: PaletteEntryKind,
+    category: SharedString,
     label: SharedString,
+    detail: Option<SharedString>,
+    shortcut: Option<SharedString>,
     icon: AssetIconName,
     keywords: Vec<SharedString>,
     checked: bool,
     disabled: bool,
+    priority_bonus: i32,
     action: CommandPaletteAction,
 }
 
+#[derive(Clone, Debug)]
 struct PaletteGroup {
     label: SharedString,
     items: Vec<PaletteEntry>,
 }
 
+#[derive(Clone, Debug)]
+struct FilteredEntry {
+    entry: PaletteEntry,
+    label_highlights: Vec<Range<usize>>,
+}
+
+#[derive(Clone, Debug)]
+struct FilteredGroup {
+    label: Option<SharedString>,
+    items: Vec<FilteredEntry>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct FilteredCommandPalette {
+    mode: PaletteQueryMode,
+    groups: Vec<FilteredGroup>,
+}
+
+impl FilteredCommandPalette {
+    pub(crate) fn mode(&self) -> PaletteQueryMode {
+        self.mode
+    }
+
+    pub(crate) fn action_at(&self, index: IndexPath) -> Option<CommandPaletteAction> {
+        self.groups
+            .get(index.section)
+            .and_then(|group| group.items.get(index.row))
+            .filter(|item| !item.entry.disabled)
+            .map(|item| item.entry.action.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn all_actions(&self) -> Vec<(CommandPaletteAction, bool)> {
+        self.groups
+            .iter()
+            .flat_map(|group| {
+                group
+                    .items
+                    .iter()
+                    .map(|item| (item.entry.action.clone(), item.entry.disabled))
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn group_labels(&self) -> Vec<Option<String>> {
+        self.groups
+            .iter()
+            .map(|group| group.label.as_ref().map(|label| label.to_string()))
+            .collect()
+    }
+
+    fn apply_to_command(&self, mut command: Command) -> Command {
+        for (ix, group) in self.groups.iter().enumerate() {
+            if ix > 0 {
+                command = command.separator();
+            }
+            if let Some(heading) = &group.label {
+                let mut command_group = CommandGroup::new().label(heading.clone());
+                for item in &group.items {
+                    command_group = command_group.item(build_command_item(item));
+                }
+                command = command.group(command_group);
+            } else {
+                for item in &group.items {
+                    command = command.item(build_command_item(item));
+                }
+            }
+        }
+        command
+    }
+}
+
 pub(crate) struct CommandPaletteCatalog {
     groups: Vec<PaletteGroup>,
+    mru_ranks: HashMap<String, usize>,
 }
 
 impl CommandPaletteCatalog {
     pub(crate) fn build(snapshot: &CommandPaletteSnapshot) -> Self {
         let mut groups = Vec::new();
+        let mru_ranks = snapshot
+            .mru_keys
+            .iter()
+            .enumerate()
+            .map(|(ix, key)| (key.clone(), ix))
+            .collect();
 
+        let cat_git: SharedString = crate::t!("command_palette.category.git").to_string().into();
+        let cat_branch: SharedString = crate::t!("command_palette.category.branch")
+            .to_string()
+            .into();
+        let cat_worktree: SharedString = crate::t!("command_palette.category.worktree")
+            .to_string()
+            .into();
+        let cat_tab: SharedString = crate::t!("command_palette.category.tab").to_string().into();
+        let cat_repo: SharedString = crate::t!("command_palette.category.repo")
+            .to_string()
+            .into();
+        let cat_view: SharedString = crate::t!("command_palette.category.view")
+            .to_string()
+            .into();
+        let cat_terminal: SharedString = crate::t!("command_palette.category.terminal")
+            .to_string()
+            .into();
+        let cat_settings: SharedString = crate::t!("command_palette.category.settings")
+            .to_string()
+            .into();
+
+        // 1. Open & Navigation (Repo, Workspace, External Apps, Pages, Search)
+        let mut nav_items = vec![
+            entry(
+                PaletteEntryKind::Command,
+                cat_repo.clone(),
+                crate::t!("welcome.open").to_string(),
+                None,
+                Some(shortcut("⌘O", "Ctrl+O")),
+                AssetIconName::FolderOpen,
+                &["open", "repo", "repository", "folder", "打开", "仓库"],
+                false,
+                false,
+                CommandPaletteAction::OpenRepository,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_repo.clone(),
+                crate::t!("welcome.open_workspace").to_string(),
+                None,
+                None,
+                AssetIconName::FolderTree,
+                &["open", "workspace", "folder", "multi", "打开", "工作区"],
+                false,
+                false,
+                CommandPaletteAction::OpenWorkspace,
+            ),
+        ];
+
+        let has_repo = snapshot.repo.is_some();
+        for app in &snapshot.external_apps {
+            let mut kws = vec![
+                SharedString::from("open"),
+                SharedString::from("external"),
+                SharedString::from("editor"),
+                SharedString::from("app"),
+                SharedString::from("打开"),
+                SharedString::from("外部应用"),
+                SharedString::from(app.id.clone()),
+                SharedString::from(app.label.clone()),
+            ];
+            if app.id == "finder" {
+                kws.push(SharedString::from("reveal"));
+                kws.push(SharedString::from("访达"));
+            } else if app.id == "terminal" {
+                kws.push(SharedString::from("shell"));
+                kws.push(SharedString::from("终端"));
+            }
+            let action = CommandPaletteAction::OpenInExternalApp(app.id.clone());
+            nav_items.push(PaletteEntry {
+                mru_key: action.mru_key(),
+                kind: PaletteEntryKind::Command,
+                category: cat_repo.clone(),
+                label: crate::t!("open_in.tooltip", app = &app.label)
+                    .to_string()
+                    .into(),
+                detail: None,
+                shortcut: None,
+                icon: AssetIconName::FolderOpen,
+                keywords: kws,
+                checked: false,
+                disabled: !has_repo,
+                priority_bonus: if app.is_default { 8 } else { 0 },
+                action,
+            });
+        }
+
+        nav_items.extend([
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("graph.search_commits").to_string(),
+                None,
+                Some(shortcut("⌘F", "Ctrl+F")),
+                AssetIconName::Search,
+                &[
+                    "open", "search", "find", "commit", "graph", "打开", "搜索", "提交",
+                ],
+                false,
+                !has_repo,
+                CommandPaletteAction::SearchCommits,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.search_sidebar").to_string(),
+                None,
+                None,
+                AssetIconName::Search,
+                &[
+                    "open", "search", "filter", "sidebar", "branch", "tag", "打开", "侧边栏",
+                    "搜索",
+                ],
+                false,
+                !has_repo,
+                CommandPaletteAction::SearchSidebar,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("welcome.activity").to_string(),
+                None,
+                Some(shortcut("⌘⇧A", "Ctrl+Shift+A")),
+                AssetIconName::Activity,
+                &[
+                    "open", "activity", "stats", "review", "report", "打开", "活跃度", "统计",
+                    "报表",
+                ],
+                false,
+                false,
+                CommandPaletteAction::OpenActivity,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_settings.clone(),
+                crate::t!("settings.title").to_string(),
+                None,
+                None,
+                AssetIconName::Settings,
+                &[
+                    "open",
+                    "settings",
+                    "preferences",
+                    "config",
+                    "打开",
+                    "设置",
+                    "偏好",
+                ],
+                false,
+                false,
+                CommandPaletteAction::OpenSettings,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_settings.clone(),
+                crate::t!("command_palette.action.open_settings_general").to_string(),
+                None,
+                None,
+                AssetIconName::Settings,
+                &[
+                    "open", "settings", "general", "language", "theme", "打开", "通用设置",
+                ],
+                false,
+                false,
+                CommandPaletteAction::OpenSettingsSection(SettingsSection::General),
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_settings.clone(),
+                crate::t!("command_palette.action.open_settings_activity").to_string(),
+                None,
+                None,
+                AssetIconName::Activity,
+                &[
+                    "open",
+                    "settings",
+                    "activity",
+                    "alias",
+                    "打开",
+                    "活跃度设置",
+                ],
+                false,
+                false,
+                CommandPaletteAction::OpenSettingsSection(SettingsSection::Activity),
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("welcome.tab").to_string(),
+                None,
+                None,
+                AssetIconName::House,
+                &["open", "welcome", "home", "recent", "打开", "欢迎"],
+                false,
+                false,
+                CommandPaletteAction::OpenWelcome,
+            ),
+        ]);
+        groups.push(PaletteGroup {
+            label: crate::t!("command_palette.group.navigation")
+                .to_string()
+                .into(),
+            items: nav_items,
+        });
+
+        // 2. Tabs (Switch / Close Current / Close Others / Close Right / Close All)
+        let tab_count = snapshot.open_tabs.len();
+        let active_idx = snapshot.active_tab_index;
+        let has_other_tabs = tab_count > 1;
+        let has_right_tabs = active_idx.is_some_and(|idx| idx + 1 < tab_count);
+        let can_close_current = active_idx.is_some();
+
+        let mut tab_items = vec![
+            entry(
+                PaletteEntryKind::Command,
+                cat_tab.clone(),
+                crate::t!("command_palette.action.close_current_tab").to_string(),
+                None,
+                None,
+                AssetIconName::Close,
+                &["close", "tab", "current", "关闭", "当前", "标签页"],
+                false,
+                !can_close_current,
+                CommandPaletteAction::CloseCurrentTab,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_tab.clone(),
+                crate::t!("command_palette.action.close_other_tabs").to_string(),
+                None,
+                None,
+                AssetIconName::Close,
+                &["close", "other", "tabs", "关闭", "其他", "标签页"],
+                false,
+                !has_other_tabs,
+                CommandPaletteAction::CloseOtherTabs,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_tab.clone(),
+                crate::t!("command_palette.action.close_tabs_right").to_string(),
+                None,
+                None,
+                AssetIconName::Close,
+                &["close", "right", "tabs", "关闭", "右侧", "标签页"],
+                false,
+                !has_right_tabs,
+                CommandPaletteAction::CloseTabsToRight,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_tab.clone(),
+                crate::t!("command_palette.action.close_all_tabs").to_string(),
+                None,
+                None,
+                AssetIconName::Close,
+                &["close", "all", "tabs", "关闭", "全部", "标签页"],
+                false,
+                tab_count == 0,
+                CommandPaletteAction::CloseAllTabs,
+            ),
+        ];
+
+        for tab in &snapshot.open_tabs {
+            let mut kws = vec![
+                SharedString::from("open"),
+                SharedString::from("switch"),
+                SharedString::from("tab"),
+                SharedString::from("切换"),
+                SharedString::from("标签页"),
+                SharedString::from(tab.label.clone()),
+            ];
+            if let Some(detail) = &tab.detail {
+                kws.push(SharedString::from(detail.clone()));
+            }
+            let action = CommandPaletteAction::SwitchTab(tab.id);
+            tab_items.push(PaletteEntry {
+                mru_key: action.mru_key(),
+                kind: PaletteEntryKind::Tab,
+                category: cat_tab.clone(),
+                label: crate::t!("command_palette.action.switch_tab", name = &tab.label)
+                    .to_string()
+                    .into(),
+                detail: tab.detail.clone().map(Into::into),
+                shortcut: None,
+                icon: match tab.id {
+                    AppTabId::Repository(_) => AssetIconName::FolderGit2,
+                    AppTabId::Activity => AssetIconName::Activity,
+                    AppTabId::Settings => AssetIconName::Settings,
+                    AppTabId::Welcome => AssetIconName::House,
+                },
+                keywords: kws,
+                checked: tab.is_active,
+                disabled: tab.is_active,
+                priority_bonus: 0,
+                action,
+            });
+        }
+        groups.push(PaletteGroup {
+            label: crate::t!("command_palette.group.tabs").to_string().into(),
+            items: tab_items,
+        });
+
+        // 3. View, Panels & Terminal (State-aware Open/Close + Diff Controls)
+        let mut view_items = Vec::new();
+        let sidebar_collapsed = snapshot
+            .repo
+            .as_ref()
+            .is_some_and(|repo| repo.sidebar_collapsed);
+        view_items.push(if sidebar_collapsed {
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.open_sidebar").to_string(),
+                None,
+                None,
+                AssetIconName::PanelLeftOpen,
+                &[
+                    "open", "show", "expand", "toggle", "sidebar", "left", "panel", "打开", "展开",
+                    "侧边栏",
+                ],
+                false,
+                !has_repo,
+                CommandPaletteAction::SetSidebarCollapsed(false),
+            )
+        } else {
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.close_sidebar").to_string(),
+                None,
+                None,
+                AssetIconName::PanelLeftClose,
+                &[
+                    "close", "hide", "collapse", "toggle", "sidebar", "left", "panel", "关闭",
+                    "收起", "折叠", "侧边栏",
+                ],
+                false,
+                !has_repo,
+                CommandPaletteAction::SetSidebarCollapsed(true),
+            )
+        });
+
+        view_items.push(if snapshot.inspector_collapsed {
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.open_inspector").to_string(),
+                None,
+                None,
+                AssetIconName::PanelRightOpen,
+                &[
+                    "open",
+                    "show",
+                    "expand",
+                    "toggle",
+                    "inspector",
+                    "right",
+                    "panel",
+                    "打开",
+                    "展开",
+                    "检查器",
+                ],
+                false,
+                !has_repo,
+                CommandPaletteAction::SetInspectorCollapsed(false),
+            )
+        } else {
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.close_inspector").to_string(),
+                None,
+                None,
+                AssetIconName::PanelRightClose,
+                &[
+                    "close",
+                    "hide",
+                    "collapse",
+                    "toggle",
+                    "inspector",
+                    "right",
+                    "panel",
+                    "关闭",
+                    "收起",
+                    "折叠",
+                    "检查器",
+                ],
+                false,
+                !has_repo,
+                CommandPaletteAction::SetInspectorCollapsed(true),
+            )
+        });
+
+        view_items.push(if snapshot.log_panel_open {
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.close_log_panel").to_string(),
+                None,
+                None,
+                AssetIconName::PanelBottomClose,
+                &[
+                    "close", "hide", "toggle", "bottom", "log", "panel", "console", "关闭", "收起",
+                    "底部面板", "日志",
+                ],
+                false,
+                false,
+                CommandPaletteAction::SetLogPanelOpen(false),
+            )
+        } else {
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.open_log_panel").to_string(),
+                None,
+                None,
+                AssetIconName::PanelBottomOpen,
+                &[
+                    "open", "show", "toggle", "bottom", "log", "panel", "console", "打开",
+                    "底部面板", "日志",
+                ],
+                false,
+                false,
+                CommandPaletteAction::SetLogPanelOpen(true),
+            )
+        });
+
+        let terminal_open =
+            snapshot.log_panel_open && snapshot.bottom_panel_tab == BottomPanelTab::Terminal;
+        let can_close_terminal = snapshot.terminal_session_count > 1 || terminal_open;
+        view_items.extend([
+            entry(
+                PaletteEntryKind::Command,
+                cat_terminal.clone(),
+                crate::t!("command_palette.action.open_terminal").to_string(),
+                None,
+                None,
+                AssetIconName::Terminal,
+                &["open", "show", "terminal", "shell", "打开", "终端"],
+                false,
+                false,
+                CommandPaletteAction::OpenTerminal,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_terminal.clone(),
+                crate::t!("terminal.new").to_string(),
+                None,
+                None,
+                AssetIconName::Plus,
+                &["open", "new", "create", "terminal", "shell", "新建", "终端"],
+                false,
+                false,
+                CommandPaletteAction::NewTerminal,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_terminal.clone(),
+                crate::t!("command_palette.action.close_terminal").to_string(),
+                None,
+                None,
+                AssetIconName::Close,
+                &["close", "kill", "terminal", "shell", "关闭", "终端"],
+                false,
+                !can_close_terminal,
+                CommandPaletteAction::CloseTerminal,
+            ),
+        ]);
+
+        let next_mode_label = match snapshot.diff_mode {
+            DiffMode::Split => crate::t!("command_palette.action.diff_unified").to_string(),
+            _ => crate::t!("command_palette.action.diff_split").to_string(),
+        };
+        let in_diff_or_preview = snapshot
+            .repo
+            .as_ref()
+            .is_some_and(|repo| repo.center_view != CenterView::Graph);
+        let in_diff_view = snapshot
+            .repo
+            .as_ref()
+            .is_some_and(|repo| repo.center_view == CenterView::Diff);
+        let diff_search_open = snapshot
+            .repo
+            .as_ref()
+            .is_some_and(|repo| repo.diff_search_open);
+
+        view_items.extend([
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                next_mode_label,
+                None,
+                None,
+                AssetIconName::Eye,
+                &[
+                    "diff", "split", "unified", "mode", "toggle", "差异", "并排", "统一",
+                ],
+                false,
+                !has_repo,
+                CommandPaletteAction::ToggleDiffMode,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.show_graph").to_string(),
+                None,
+                Some("Esc".into()),
+                AssetIconName::GitBranch,
+                &[
+                    "close", "diff", "preview", "graph", "history", "关闭", "差异", "预览",
+                    "提交图", "历史",
+                ],
+                false,
+                !in_diff_or_preview,
+                CommandPaletteAction::ShowCommitGraph,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.open_diff_search").to_string(),
+                None,
+                None,
+                AssetIconName::Search,
+                &["open", "find", "search", "diff", "打开", "差异", "搜索"],
+                false,
+                !in_diff_view,
+                CommandPaletteAction::OpenDiffSearch,
+            ),
+            entry(
+                PaletteEntryKind::Command,
+                cat_view.clone(),
+                crate::t!("command_palette.action.close_diff_search").to_string(),
+                None,
+                None,
+                AssetIconName::Close,
+                &["close", "find", "search", "diff", "关闭", "差异", "搜索"],
+                false,
+                !diff_search_open,
+                CommandPaletteAction::CloseDiffSearch,
+            ),
+        ]);
+        groups.push(PaletteGroup {
+            label: crate::t!("command_palette.group.view").to_string().into(),
+            items: view_items,
+        });
+
+        // 4. Git Operations
         if let Some(repo) = &snapshot.repo {
             let busy = repo.busy;
             let has_changes = repo.unstaged_count + repo.staged_count > 0;
-            let mut git_items = vec![PaletteEntry {
-                label: crate::t!("toolbar.pull_fetch_all").to_string().into(),
-                icon: AssetIconName::CloudDownload,
-                keywords: keywords(&["fetch", "remote", "sync", "拉取", "获取"]),
-                checked: false,
-                disabled: busy,
-                action: CommandPaletteAction::FetchAll,
-            }];
+            let mut git_items = vec![entry(
+                PaletteEntryKind::Command,
+                cat_git.clone(),
+                crate::t!("toolbar.pull_fetch_all").to_string(),
+                None,
+                None,
+                AssetIconName::CloudDownload,
+                &["git", "fetch", "remote", "sync", "拉取", "获取"],
+                false,
+                busy,
+                CommandPaletteAction::FetchAll,
+            )];
             if snapshot.default_pull != PullAction::FetchAll {
-                git_items.push(PaletteEntry {
-                    label: snapshot.default_pull.menu_label().into(),
-                    icon: AssetIconName::ArrowDownToLine,
-                    keywords: keywords(&["pull", "remote", "sync", "拉取"]),
-                    checked: false,
-                    disabled: busy,
-                    action: CommandPaletteAction::PullDefault,
-                });
+                git_items.push(entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    snapshot.default_pull.menu_label(),
+                    None,
+                    None,
+                    AssetIconName::ArrowDownToLine,
+                    &["git", "pull", "remote", "sync", "拉取"],
+                    false,
+                    busy,
+                    CommandPaletteAction::PullDefault,
+                ));
             }
             if snapshot.default_pull != PullAction::Rebase {
-                git_items.push(PaletteEntry {
-                    label: crate::t!("toolbar.pull_rebase").to_string().into(),
-                    icon: AssetIconName::ArrowDownToLine,
-                    keywords: keywords(&["pull", "rebase", "变基", "拉取"]),
-                    checked: false,
-                    disabled: busy,
-                    action: CommandPaletteAction::PullRebase,
-                });
+                git_items.push(entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("toolbar.pull_rebase").to_string(),
+                    None,
+                    None,
+                    AssetIconName::ArrowDownToLine,
+                    &["git", "pull", "rebase", "变基", "拉取"],
+                    false,
+                    busy,
+                    CommandPaletteAction::PullRebase,
+                ));
             }
             git_items.extend([
-                PaletteEntry {
-                    label: crate::t!("toolbar.push").to_string().into(),
-                    icon: AssetIconName::ArrowUpFromLine,
-                    keywords: keywords(&["push", "remote", "推送"]),
-                    checked: false,
-                    disabled: busy,
-                    action: CommandPaletteAction::Push,
-                },
-                PaletteEntry {
-                    label: crate::t!("command_palette.action.refresh")
-                        .to_string()
-                        .into(),
-                    icon: AssetIconName::RefreshCw,
-                    keywords: keywords(&["refresh", "reload", "fetch", "刷新"]),
-                    checked: false,
-                    disabled: busy,
-                    action: CommandPaletteAction::Refresh,
-                },
-                PaletteEntry {
-                    label: crate::t!("files.stage_all").to_string().into(),
-                    icon: AssetIconName::Check,
-                    keywords: keywords(&["stage", "add", "all", "暂存", "全部暂存"]),
-                    checked: false,
-                    disabled: busy || repo.unstaged_count == 0,
-                    action: CommandPaletteAction::StageAll,
-                },
-                PaletteEntry {
-                    label: crate::t!("files.unstage_all").to_string().into(),
-                    icon: AssetIconName::CornerDownLeft,
-                    keywords: keywords(&["unstage", "reset", "all", "取消暂存"]),
-                    checked: false,
-                    disabled: busy || repo.staged_count == 0,
-                    action: CommandPaletteAction::UnstageAll,
-                },
-                PaletteEntry {
-                    label: crate::t!("command_palette.action.commit")
-                        .to_string()
-                        .into(),
-                    icon: AssetIconName::Check,
-                    keywords: keywords(&["commit", "提交"]),
-                    checked: false,
-                    disabled: busy || !repo.can_commit,
-                    action: CommandPaletteAction::Commit,
-                },
-                PaletteEntry {
-                    label: crate::t!("command_palette.action.stash").to_string().into(),
-                    icon: AssetIconName::Archive,
-                    keywords: keywords(&["stash", "save", "储藏", "暂存"]),
-                    checked: false,
-                    disabled: busy || !has_changes,
-                    action: CommandPaletteAction::Stash,
-                },
-                PaletteEntry {
-                    label: crate::t!("command_palette.action.pop_stash")
-                        .to_string()
-                        .into(),
-                    icon: AssetIconName::ArchiveRestore,
-                    keywords: keywords(&["stash", "pop", "apply", "恢复"]),
-                    checked: false,
-                    disabled: busy || repo.stash_count == 0,
-                    action: CommandPaletteAction::PopStash,
-                },
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("toolbar.push").to_string(),
+                    None,
+                    None,
+                    AssetIconName::ArrowUpFromLine,
+                    &["git", "push", "remote", "推送"],
+                    false,
+                    busy,
+                    CommandPaletteAction::Push,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("command_palette.action.refresh").to_string(),
+                    None,
+                    Some(shortcut("⌘R", "Ctrl+R")),
+                    AssetIconName::RefreshCw,
+                    &["git", "refresh", "reload", "fetch", "刷新"],
+                    false,
+                    busy,
+                    CommandPaletteAction::Refresh,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("files.stage_all").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Check,
+                    &["git", "stage", "add", "all", "暂存", "全部暂存"],
+                    false,
+                    busy || repo.unstaged_count == 0,
+                    CommandPaletteAction::StageAll,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("files.unstage_all").to_string(),
+                    None,
+                    None,
+                    AssetIconName::CornerDownLeft,
+                    &["git", "unstage", "reset", "all", "取消暂存"],
+                    false,
+                    busy || repo.staged_count == 0,
+                    CommandPaletteAction::UnstageAll,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("command_palette.action.commit").to_string(),
+                    None,
+                    Some(shortcut("⌘↵", "Ctrl+Enter")),
+                    AssetIconName::Check,
+                    &["git", "commit", "提交"],
+                    false,
+                    busy || !repo.can_commit,
+                    CommandPaletteAction::Commit,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("command_palette.action.stash").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Archive,
+                    &["git", "stash", "save", "储藏", "暂存"],
+                    false,
+                    busy || !has_changes,
+                    CommandPaletteAction::Stash,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_git.clone(),
+                    crate::t!("command_palette.action.pop_stash").to_string(),
+                    None,
+                    None,
+                    AssetIconName::ArchiveRestore,
+                    &["git", "stash", "pop", "apply", "恢复"],
+                    false,
+                    busy || repo.stash_count == 0,
+                    CommandPaletteAction::PopStash,
+                ),
             ]);
             groups.push(PaletteGroup {
                 label: crate::t!("command_palette.group.git").to_string().into(),
@@ -211,25 +984,33 @@ impl CommandPaletteCatalog {
                     .iter()
                     .map(|branch| {
                         let is_current = branch == &repo.current_branch;
+                        let action = CommandPaletteAction::SwitchBranch(branch.clone());
                         PaletteEntry {
+                            mru_key: action.mru_key(),
+                            kind: PaletteEntryKind::Branch,
+                            category: cat_branch.clone(),
                             label: crate::t!(
                                 "command_palette.action.switch_branch",
                                 branch = branch
                             )
                             .to_string()
                             .into(),
+                            detail: None,
+                            shortcut: None,
                             icon: AssetIconName::GitBranch,
                             keywords: keywords(&[
                                 "branch",
                                 "checkout",
                                 "switch",
+                                "open",
                                 "分支",
                                 "切换",
                                 branch.as_str(),
                             ]),
                             checked: is_current,
                             disabled: busy || is_current,
-                            action: CommandPaletteAction::SwitchBranch(branch.clone()),
+                            priority_bonus: 0,
+                            action,
                         }
                     })
                     .collect();
@@ -246,23 +1027,33 @@ impl CommandPaletteCatalog {
                     .worktrees
                     .iter()
                     .map(|wt| {
-                        let label = match wt.branch.as_deref() {
-                            Some(branch) if !branch.is_empty() => {
-                                format!("{} ({branch})", wt.label)
-                            }
-                            _ => wt.label.clone(),
-                        };
+                        let detail = wt
+                            .branch
+                            .as_deref()
+                            .filter(|b| !b.is_empty())
+                            .map(|b| SharedString::from(b.to_string()));
                         let mut kws = vec![
                             SharedString::from("worktree"),
                             SharedString::from("switch"),
+                            SharedString::from("open"),
                             SharedString::from("工作树"),
                             SharedString::from(wt.label.clone()),
+                            SharedString::from(wt.path.display().to_string()),
                         ];
                         if let Some(branch) = &wt.branch {
                             kws.push(SharedString::from(branch.clone()));
                         }
+                        let action = CommandPaletteAction::SwitchWorktree {
+                            tab_id: repo.tab_id,
+                            path: wt.path.clone(),
+                        };
                         PaletteEntry {
-                            label: label.into(),
+                            mru_key: action.mru_key(),
+                            kind: PaletteEntryKind::Worktree,
+                            category: cat_worktree.clone(),
+                            label: wt.label.clone().into(),
+                            detail,
+                            shortcut: None,
                             icon: if wt.is_main {
                                 AssetIconName::House
                             } else {
@@ -271,10 +1062,8 @@ impl CommandPaletteCatalog {
                             keywords: kws,
                             checked: wt.is_current,
                             disabled: wt.is_current,
-                            action: CommandPaletteAction::SwitchWorktree {
-                                tab_id: repo.tab_id,
-                                path: wt.path.clone(),
-                            },
+                            priority_bonus: 0,
+                            action,
                         }
                     })
                     .collect();
@@ -287,207 +1076,41 @@ impl CommandPaletteCatalog {
             }
         }
 
-        let mut nav_items = vec![
-            PaletteEntry {
-                label: crate::t!("welcome.open").to_string().into(),
-                icon: AssetIconName::FolderOpen,
-                keywords: keywords(&["open", "repo", "repository", "打开", "仓库"]),
-                checked: false,
-                disabled: false,
-                action: CommandPaletteAction::OpenRepository,
-            },
-            PaletteEntry {
-                label: crate::t!("welcome.open_workspace").to_string().into(),
-                icon: AssetIconName::FolderTree,
-                keywords: keywords(&["open", "workspace", "folder", "工作区"]),
-                checked: false,
-                disabled: false,
-                action: CommandPaletteAction::OpenWorkspace,
-            },
-        ];
-        if snapshot.repo.is_some() {
-            nav_items.extend([
-                PaletteEntry {
-                    label: crate::t!("graph.search_commits").to_string().into(),
-                    icon: AssetIconName::Search,
-                    keywords: keywords(&["search", "find", "commit", "graph", "搜索", "提交"]),
-                    checked: false,
-                    disabled: false,
-                    action: CommandPaletteAction::SearchCommits,
-                },
-                PaletteEntry {
-                    label: crate::t!("command_palette.action.search_sidebar")
-                        .to_string()
-                        .into(),
-                    icon: AssetIconName::Search,
-                    keywords: keywords(&[
-                        "search", "filter", "sidebar", "branch", "tag", "侧栏", "搜索",
-                    ]),
-                    checked: false,
-                    disabled: false,
-                    action: CommandPaletteAction::SearchSidebar,
-                },
-                PaletteEntry {
-                    label: crate::t!("open_in.tooltip", app = &snapshot.external_app_label)
-                        .to_string()
-                        .into(),
-                    icon: AssetIconName::FolderOpen,
-                    keywords: keywords(&[
-                        "open",
-                        "external",
-                        "editor",
-                        "finder",
-                        "terminal",
-                        "打开",
-                        snapshot.external_app_label.as_str(),
-                    ]),
-                    checked: false,
-                    disabled: false,
-                    action: CommandPaletteAction::OpenInExternalApp,
-                },
-            ]);
-        }
-        nav_items.extend([
-            PaletteEntry {
-                label: crate::t!("welcome.activity").to_string().into(),
-                icon: AssetIconName::Activity,
-                keywords: keywords(&["activity", "stats", "review", "report", "活跃度", "统计"]),
-                checked: false,
-                disabled: false,
-                action: CommandPaletteAction::OpenActivity,
-            },
-            PaletteEntry {
-                label: crate::t!("settings.title").to_string().into(),
-                icon: AssetIconName::Settings,
-                keywords: keywords(&["settings", "preferences", "config", "设置", "偏好"]),
-                checked: false,
-                disabled: false,
-                action: CommandPaletteAction::OpenSettings,
-            },
-            PaletteEntry {
-                label: crate::t!("welcome.tab").to_string().into(),
-                icon: AssetIconName::House,
-                keywords: keywords(&["welcome", "home", "recent", "欢迎"]),
-                checked: false,
-                disabled: false,
-                action: CommandPaletteAction::OpenWelcome,
-            },
-        ]);
-        groups.push(PaletteGroup {
-            label: crate::t!("command_palette.group.navigation")
-                .to_string()
-                .into(),
-            items: nav_items,
-        });
-
-        let mut view_items = Vec::new();
-        if let Some(repo) = &snapshot.repo {
-            view_items.push(PaletteEntry {
-                label: if repo.sidebar_collapsed {
-                    crate::t!("sidebar.expand").to_string().into()
-                } else {
-                    crate::t!("sidebar.collapse").to_string().into()
-                },
-                icon: if repo.sidebar_collapsed {
-                    AssetIconName::PanelLeftOpen
-                } else {
-                    AssetIconName::PanelLeftClose
-                },
-                keywords: keywords(&["sidebar", "left", "panel", "toggle", "侧边栏"]),
-                checked: false,
-                disabled: false,
-                action: CommandPaletteAction::ToggleSidebar,
-            });
-            view_items.push(PaletteEntry {
-                label: if snapshot.inspector_collapsed {
-                    crate::t!("inspector.expand").to_string().into()
-                } else {
-                    crate::t!("inspector.collapse").to_string().into()
-                },
-                icon: if snapshot.inspector_collapsed {
-                    AssetIconName::PanelRightOpen
-                } else {
-                    AssetIconName::PanelRightClose
-                },
-                keywords: keywords(&["inspector", "right", "panel", "toggle", "检查器"]),
-                checked: false,
-                disabled: false,
-                action: CommandPaletteAction::ToggleInspector,
-            });
-            let next_mode_label = match snapshot.diff_mode {
-                DiffMode::Split => crate::t!("command_palette.action.diff_unified").to_string(),
-                _ => crate::t!("command_palette.action.diff_split").to_string(),
-            };
-            view_items.push(PaletteEntry {
-                label: next_mode_label.into(),
-                icon: AssetIconName::Eye,
-                keywords: keywords(&["diff", "split", "unified", "mode", "差异", "并排", "统一"]),
-                checked: false,
-                disabled: false,
-                action: CommandPaletteAction::ToggleDiffMode,
-            });
-            if repo.center_view != CenterView::Graph {
-                view_items.push(PaletteEntry {
-                    label: crate::t!("command_palette.action.show_graph")
-                        .to_string()
-                        .into(),
-                    icon: AssetIconName::GitBranch,
-                    keywords: keywords(&["graph", "history", "close diff", "提交图", "历史"]),
-                    checked: false,
-                    disabled: false,
-                    action: CommandPaletteAction::ShowCommitGraph,
-                });
-            }
-        }
-        view_items.push(PaletteEntry {
-            label: if snapshot.log_panel_open {
-                crate::t!("log_panel.close").to_string().into()
-            } else {
-                crate::t!("log_panel.tooltip").to_string().into()
-            },
-            icon: AssetIconName::Terminal,
-            keywords: keywords(&["terminal", "log", "panel", "console", "终端", "日志"]),
-            checked: false,
-            disabled: false,
-            action: CommandPaletteAction::ToggleLogPanel,
-        });
-        view_items.push(PaletteEntry {
-            label: crate::t!("terminal.new").to_string().into(),
-            icon: AssetIconName::Plus,
-            keywords: keywords(&["terminal", "shell", "new", "新建终端"]),
-            checked: false,
-            disabled: false,
-            action: CommandPaletteAction::NewTerminal,
-        });
-        groups.push(PaletteGroup {
-            label: crate::t!("command_palette.group.view").to_string().into(),
-            items: view_items,
-        });
-
+        // 5. Recent Repositories
         let active_worktree = snapshot.repo.as_ref().map(|repo| &repo.active_worktree);
         let recent_items: Vec<PaletteEntry> = snapshot
             .recent_repositories
             .iter()
-            .take(8)
+            .take(10)
             .map(|path| {
                 let name = path
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| path.display().to_string());
                 let is_active = active_worktree.is_some_and(|active| active == path);
+                let action = CommandPaletteAction::OpenRecentRepository(path.clone());
                 PaletteEntry {
+                    mru_key: action.mru_key(),
+                    kind: PaletteEntryKind::RecentRepository,
+                    category: cat_repo.clone(),
                     label: name.clone().into(),
+                    detail: Some(shorten_path_for_display(path).into()),
+                    shortcut: None,
                     icon: AssetIconName::FolderGit2,
                     keywords: vec![
+                        SharedString::from("open"),
                         SharedString::from("recent"),
                         SharedString::from("repo"),
+                        SharedString::from("repository"),
+                        SharedString::from("打开"),
                         SharedString::from("最近仓库"),
                         SharedString::from(name),
                         SharedString::from(path.display().to_string()),
                     ],
                     checked: is_active,
                     disabled: false,
-                    action: CommandPaletteAction::OpenRecentRepository(path.clone()),
+                    priority_bonus: 0,
+                    action,
                 }
             })
             .collect();
@@ -498,33 +1121,38 @@ impl CommandPaletteCatalog {
             });
         }
 
+        // 6. Themes / Appearance
         let theme_items = [
             (
                 ThemePreference::System,
                 crate::t!("settings.theme.system").to_string(),
-                &["theme", "system", "auto", "外观", "主题", "跟随系统"][..],
+                &["theme", "system", "auto", "appearance", "外观", "主题", "跟随系统"][..],
             ),
             (
                 ThemePreference::Light,
                 crate::t!("settings.theme.light").to_string(),
-                &["theme", "light", "外观", "主题", "浅色"][..],
+                &["theme", "light", "appearance", "外观", "主题", "浅色"][..],
             ),
             (
                 ThemePreference::Dark,
                 crate::t!("settings.theme.dark").to_string(),
-                &["theme", "dark", "外观", "主题", "深色"][..],
+                &["theme", "dark", "appearance", "外观", "主题", "深色"][..],
             ),
         ]
         .into_iter()
-        .map(|(pref, label, kws)| PaletteEntry {
-            label: crate::t!("command_palette.action.theme", name = label)
-                .to_string()
-                .into(),
-            icon: AssetIconName::Eye,
-            keywords: keywords(kws),
-            checked: snapshot.current_theme == pref,
-            disabled: false,
-            action: CommandPaletteAction::SetTheme(pref),
+        .map(|(pref, label, kws)| {
+            entry(
+                PaletteEntryKind::Command,
+                cat_settings.clone(),
+                crate::t!("command_palette.action.theme", name = label).to_string(),
+                None,
+                None,
+                AssetIconName::Eye,
+                kws,
+                snapshot.current_theme == pref,
+                false,
+                CommandPaletteAction::SetTheme(pref),
+            )
         })
         .collect();
         groups.push(PaletteGroup {
@@ -532,35 +1160,495 @@ impl CommandPaletteCatalog {
             items: theme_items,
         });
 
-        Self { groups }
+        Self { groups, mru_ranks }
     }
 
-    pub(crate) fn action_at(&self, index: IndexPath) -> Option<CommandPaletteAction> {
-        self.groups
-            .get(index.section)
-            .and_then(|group| group.items.get(index.row))
-            .map(|entry| entry.action.clone())
-    }
+    pub(crate) fn filter(&self, raw_query: &str) -> FilteredCommandPalette {
+        let (mode, term) = parse_query(raw_query);
+        let tokens: Vec<String> = term
+            .split_whitespace()
+            .map(|token| token.to_lowercase())
+            .filter(|token| !token.is_empty())
+            .collect();
 
-    fn apply_to_command(&self, mut command: Command) -> Command {
-        for (ix, group) in self.groups.iter().enumerate() {
-            if ix > 0 {
-                command = command.separator();
-            }
-            let mut command_group = CommandGroup::new().label(group.label.clone());
-            for entry in &group.items {
-                let item = CommandItem::new()
-                    .label(entry.label.clone())
-                    .icon(Icon::new(entry.icon))
-                    .keywords(entry.keywords.clone())
-                    .checked(entry.checked)
-                    .disabled(entry.disabled);
-                command_group = command_group.item(item);
-            }
-            command = command.group(command_group);
+        if tokens.is_empty() {
+            return self.build_unfiltered(mode);
         }
-        command
+
+        let mut enabled_matches: Vec<(i32, usize, FilteredEntry)> = Vec::new();
+        let mut disabled_matches: Vec<(i32, usize, FilteredEntry)> = Vec::new();
+        let mut order = 0usize;
+
+        for group in &self.groups {
+            for entry in &group.items {
+                if !mode_allows(mode, entry.kind) {
+                    continue;
+                }
+                order += 1;
+                if let Some((mut score, highlights)) = score_entry(entry, &tokens) {
+                    if let Some(&rank) = self.mru_ranks.get(&entry.mru_key) {
+                        score += (COMMAND_PALETTE_MRU_LIMIT.saturating_sub(rank) as i32) * 3;
+                    }
+                    score += entry.priority_bonus;
+                    let item = FilteredEntry {
+                        entry: entry.clone(),
+                        label_highlights: highlights,
+                    };
+                    if entry.disabled {
+                        disabled_matches.push((score, order, item));
+                    } else {
+                        enabled_matches.push((score, order, item));
+                    }
+                }
+            }
+        }
+
+        enabled_matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        disabled_matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+        let mut groups = Vec::new();
+        if !enabled_matches.is_empty() {
+            groups.push(FilteredGroup {
+                label: None,
+                items: enabled_matches
+                    .into_iter()
+                    .map(|(_, _, item)| item)
+                    .collect(),
+            });
+        }
+        if !disabled_matches.is_empty() {
+            groups.push(FilteredGroup {
+                label: Some(
+                    crate::t!("command_palette.group.unavailable")
+                        .to_string()
+                        .into(),
+                ),
+                items: disabled_matches
+                    .into_iter()
+                    .map(|(_, _, item)| item)
+                    .collect(),
+            });
+        }
+
+        FilteredCommandPalette { mode, groups }
     }
+
+    fn build_unfiltered(&self, mode: PaletteQueryMode) -> FilteredCommandPalette {
+        let mut groups = Vec::new();
+        let mut recent_keys_used = HashSet::new();
+
+        if matches!(mode, PaletteQueryMode::Unified | PaletteQueryMode::CommandsOnly)
+            && !self.mru_ranks.is_empty()
+        {
+            let mut recent_candidates: Vec<(usize, PaletteEntry)> = Vec::new();
+            for group in &self.groups {
+                for entry in &group.items {
+                    if entry.disabled || !mode_allows(mode, entry.kind) {
+                        continue;
+                    }
+                    if let Some(&rank) = self.mru_ranks.get(&entry.mru_key) {
+                        recent_candidates.push((rank, entry.clone()));
+                    }
+                }
+            }
+            recent_candidates.sort_by_key(|(rank, _)| *rank);
+            let recent_items: Vec<FilteredEntry> = recent_candidates
+                .into_iter()
+                .filter(|(_, entry)| recent_keys_used.insert(entry.mru_key.clone()))
+                .take(RECENTLY_USED_DISPLAY_LIMIT)
+                .map(|(_, entry)| FilteredEntry {
+                    entry,
+                    label_highlights: Vec::new(),
+                })
+                .collect();
+            if !recent_items.is_empty() {
+                groups.push(FilteredGroup {
+                    label: Some(
+                        crate::t!("command_palette.group.recent")
+                            .to_string()
+                            .into(),
+                    ),
+                    items: recent_items,
+                });
+            }
+        }
+
+        let mut disabled_items = Vec::new();
+        for group in &self.groups {
+            let mut enabled_items = Vec::new();
+            for entry in &group.items {
+                if !mode_allows(mode, entry.kind) {
+                    continue;
+                }
+                if entry.disabled {
+                    disabled_items.push(FilteredEntry {
+                        entry: entry.clone(),
+                        label_highlights: Vec::new(),
+                    });
+                } else if !recent_keys_used.contains(&entry.mru_key) {
+                    enabled_items.push(FilteredEntry {
+                        entry: entry.clone(),
+                        label_highlights: Vec::new(),
+                    });
+                }
+            }
+            if !enabled_items.is_empty() {
+                groups.push(FilteredGroup {
+                    label: Some(group.label.clone()),
+                    items: enabled_items,
+                });
+            }
+        }
+
+        if !disabled_items.is_empty() {
+            groups.push(FilteredGroup {
+                label: Some(
+                    crate::t!("command_palette.group.unavailable")
+                        .to_string()
+                        .into(),
+                ),
+                items: disabled_items,
+            });
+        }
+
+        FilteredCommandPalette { mode, groups }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn entry(
+    kind: PaletteEntryKind,
+    category: SharedString,
+    label: String,
+    detail: Option<String>,
+    shortcut: Option<SharedString>,
+    icon: AssetIconName,
+    kws: &[&str],
+    checked: bool,
+    disabled: bool,
+    action: CommandPaletteAction,
+) -> PaletteEntry {
+    PaletteEntry {
+        mru_key: action.mru_key(),
+        kind,
+        category,
+        label: label.into(),
+        detail: detail.map(Into::into),
+        shortcut,
+        icon,
+        keywords: keywords(kws),
+        checked,
+        disabled,
+        priority_bonus: 0,
+        action,
+    }
+}
+
+fn shortcut(mac: &'static str, other: &'static str) -> SharedString {
+    #[cfg(target_os = "macos")]
+    let _ = other;
+    #[cfg(target_os = "macos")]
+    return SharedString::from(mac);
+    #[cfg(not(target_os = "macos"))]
+    let _ = mac;
+    #[cfg(not(target_os = "macos"))]
+    return SharedString::from(other);
+}
+
+fn shorten_path_for_display(path: &std::path::Path) -> String {
+    let full = path.display().to_string();
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home).display().to_string();
+        if let Some(stripped) = full.strip_prefix(&home) {
+            return format!("~{stripped}");
+        }
+    }
+    full
+}
+
+fn parse_query(raw: &str) -> (PaletteQueryMode, &str) {
+    let trimmed = raw.trim_start();
+    if let Some(rest) = trimmed.strip_prefix('>') {
+        (PaletteQueryMode::CommandsOnly, rest.trim())
+    } else if let Some(rest) = trimmed.strip_prefix('@') {
+        (PaletteQueryMode::BranchesOnly, rest.trim())
+    } else if let Some(rest) = trimmed
+        .strip_prefix("w:")
+        .or_else(|| trimmed.strip_prefix("W:"))
+    {
+        (PaletteQueryMode::WorktreesOnly, rest.trim())
+    } else {
+        (PaletteQueryMode::Unified, trimmed.trim())
+    }
+}
+
+fn mode_allows(mode: PaletteQueryMode, kind: PaletteEntryKind) -> bool {
+    match mode {
+        PaletteQueryMode::Unified => true,
+        PaletteQueryMode::CommandsOnly => kind == PaletteEntryKind::Command,
+        PaletteQueryMode::BranchesOnly => kind == PaletteEntryKind::Branch,
+        PaletteQueryMode::WorktreesOnly => kind == PaletteEntryKind::Worktree,
+    }
+}
+
+fn score_entry(entry: &PaletteEntry, tokens: &[String]) -> Option<(i32, Vec<Range<usize>>)> {
+    let label_str = entry.label.as_ref();
+    let label_lower = label_str.to_lowercase();
+    let category_lower = entry.category.to_lowercase();
+    let full_lower = format!("{category_lower}: {label_lower}");
+    let detail_lower = entry.detail.as_ref().map(|d| d.to_lowercase());
+    let keyword_lowers: Vec<String> = entry.keywords.iter().map(|k| k.to_lowercase()).collect();
+
+    let mut total_score = 0i32;
+    let mut highlights = Vec::new();
+
+    for token in tokens {
+        let mut best_token_score = 0i32;
+        let mut token_highlights: Vec<Range<usize>> = Vec::new();
+
+        if label_lower == *token {
+            best_token_score = 220;
+            token_highlights = vec![0..label_str.len()];
+        } else if let Some(range) = find_case_insensitive_substring(label_str, token) {
+            let is_prefix = range.start == 0;
+            let is_word_boundary = is_prefix
+                || label_str[..range.start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(is_word_separator);
+            best_token_score = if is_prefix {
+                160
+            } else if is_word_boundary {
+                125
+            } else {
+                95
+            };
+            token_highlights = vec![range];
+        } else if let Some((fuzzy_score, ranges)) = fuzzy_match_with_ranges(label_str, token) {
+            best_token_score = fuzzy_score;
+            token_highlights = ranges;
+        }
+
+        if category_lower == *token {
+            best_token_score = best_token_score.max(92);
+        } else if category_lower.starts_with(token.as_str()) {
+            best_token_score = best_token_score.max(78);
+        } else if full_lower.contains(token.as_str()) {
+            best_token_score = best_token_score.max(88);
+        }
+
+        for kw in &keyword_lowers {
+            let kw_score = if kw == token {
+                85
+            } else if kw.starts_with(token.as_str()) {
+                70
+            } else if kw.contains(token.as_str()) {
+                55
+            } else if let Some((fuzzy_score, _)) = fuzzy_match_with_ranges(kw, token) {
+                (fuzzy_score - 15).max(15)
+            } else {
+                0
+            };
+            best_token_score = best_token_score.max(kw_score);
+        }
+
+        if let Some(detail) = &detail_lower {
+            if detail.contains(token.as_str()) {
+                best_token_score = best_token_score.max(48);
+            } else if let Some((fuzzy_score, _)) = fuzzy_match_with_ranges(detail, token) {
+                best_token_score = best_token_score.max((fuzzy_score - 20).max(12));
+            }
+        }
+
+        if best_token_score == 0 {
+            return None;
+        }
+        total_score += best_token_score;
+        highlights.extend(token_highlights);
+    }
+
+    Some((total_score, merge_ranges(highlights)))
+}
+
+fn is_word_separator(ch: char) -> bool {
+    ch.is_whitespace() || matches!(ch, '/' | '-' | '_' | ':' | '.' | '(' | ')' | '：')
+}
+
+fn find_case_insensitive_substring(haystack: &str, needle_lower: &str) -> Option<Range<usize>> {
+    let needle_chars: Vec<char> = needle_lower.chars().collect();
+    if needle_chars.is_empty() {
+        return None;
+    }
+    let hay_chars: Vec<(usize, char)> = haystack
+        .char_indices()
+        .map(|(idx, ch)| (idx, ch.to_lowercase().next().unwrap_or(ch)))
+        .collect();
+    if needle_chars.len() > hay_chars.len() {
+        return None;
+    }
+    for start in 0..=(hay_chars.len() - needle_chars.len()) {
+        if hay_chars[start..start + needle_chars.len()]
+            .iter()
+            .zip(&needle_chars)
+            .all(|((_, h), n)| h == n)
+        {
+            let byte_start = hay_chars[start].0;
+            let last_idx = start + needle_chars.len() - 1;
+            let byte_end = hay_chars[last_idx].0
+                + haystack[hay_chars[last_idx].0..]
+                    .chars()
+                    .next()
+                    .map_or(0, char::len_utf8);
+            return Some(byte_start..byte_end);
+        }
+    }
+    None
+}
+
+fn fuzzy_match_with_ranges(haystack: &str, needle_lower: &str) -> Option<(i32, Vec<Range<usize>>)> {
+    let needle_chars: Vec<char> = needle_lower.chars().collect();
+    if needle_chars.len() < 2 {
+        return None;
+    }
+    let mut ranges = Vec::with_capacity(needle_chars.len());
+    let mut needle_ix = 0usize;
+    let mut prev_match_char_ix: Option<usize> = None;
+    let mut prev_was_sep = true;
+    let mut score = 20i32;
+
+    for (char_ix, (byte_idx, ch)) in haystack.char_indices().enumerate() {
+        let lower = ch.to_lowercase().next().unwrap_or(ch);
+        if lower == needle_chars[needle_ix] {
+            if prev_was_sep {
+                score += 12;
+            }
+            if prev_match_char_ix.is_some_and(|prev| prev + 1 == char_ix) {
+                score += 10;
+            }
+            ranges.push(byte_idx..(byte_idx + ch.len_utf8()));
+            prev_match_char_ix = Some(char_ix);
+            needle_ix += 1;
+            if needle_ix == needle_chars.len() {
+                return Some((score.min(75), merge_ranges(ranges)));
+            }
+        }
+        prev_was_sep = is_word_separator(ch);
+    }
+
+    None
+}
+
+fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
+    if ranges.len() <= 1 {
+        return ranges;
+    }
+    ranges.sort_by_key(|r| (r.start, r.end));
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(last) = merged.last_mut()
+            && range.start <= last.end
+        {
+            last.end = last.end.max(range.end);
+            continue;
+        }
+        merged.push(range);
+    }
+    merged
+}
+
+fn build_command_item(filtered: &FilteredEntry) -> CommandItem {
+    let entry = filtered.entry.clone();
+    let highlights = filtered.label_highlights.clone();
+    let a11y_label: SharedString = format!("{}: {}", entry.category, entry.label).into();
+
+    CommandItem::new()
+        .label(a11y_label)
+        .disabled(entry.disabled)
+        .checked(entry.checked)
+        .child(move |_, cx| {
+            let colors = cx.theme().colors;
+            let muted = colors.muted_foreground;
+            let label_text: SharedString = entry.label.clone();
+            let styled_label = if highlights.is_empty() {
+                StyledText::new(label_text)
+            } else {
+                let style = HighlightStyle {
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    color: Some(colors.foreground),
+                    ..HighlightStyle::default()
+                };
+                StyledText::new(label_text).with_highlights(
+                    highlights
+                        .iter()
+                        .cloned()
+                        .map(|range| (range, style))
+                        .collect::<Vec<_>>(),
+                )
+            };
+
+            div()
+                .flex()
+                .items_center()
+                .w_full()
+                .min_w_0()
+                .gap_2()
+                .child(Icon::new(entry.icon).size_4().flex_shrink_0().text_color(muted))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(format!("{}:", entry.category)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .when(entry.disabled, |this| this.text_color(muted))
+                                .child(styled_label),
+                        )
+                        .when_some(entry.detail.clone(), |this, detail| {
+                            this.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(detail),
+                            )
+                        }),
+                )
+                .when_some(entry.shortcut.clone(), |this, shortcut| {
+                    this.child(
+                        div()
+                            .flex_shrink_0()
+                            .px_1p5()
+                            .py(px(1.0))
+                            .rounded_xs()
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.secondary)
+                            .text_xs()
+                            .text_color(muted)
+                            .child(shortcut),
+                    )
+                })
+                .when(entry.checked && entry.shortcut.is_none(), |this| {
+                    this.child(
+                        Icon::new(AssetIconName::Check)
+                            .xsmall()
+                            .flex_shrink_0()
+                            .text_color(muted),
+                    )
+                })
+        })
 }
 
 fn keywords(values: &[&str]) -> Vec<SharedString> {
@@ -574,32 +1662,79 @@ pub(crate) type CommandPaletteExecuteCallback =
     Rc<dyn Fn(CommandPaletteAction, &mut Window, &mut App)>;
 pub(crate) type CommandPaletteCloseCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
-pub(crate) fn open_command_palette(
-    snapshot: CommandPaletteSnapshot,
+struct CommandPaletteView {
+    state: Entity<CommandState>,
+    catalog: CommandPaletteCatalog,
+    last_query: SharedString,
+    filtered: FilteredCommandPalette,
     on_execute: CommandPaletteExecuteCallback,
-    on_close: CommandPaletteCloseCallback,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<CommandState> {
-    let state = cx.new(|cx| CommandState::new(window, cx));
-    let catalog = Rc::new(CommandPaletteCatalog::build(&snapshot));
-    let initial_focus = Rc::new(Cell::new(true));
-    let state_for_dialog = state.clone();
+    _state_observer: Subscription,
+}
 
-    window.open_dialog(cx, move |dialog, window, cx| {
-        if initial_focus.replace(false) {
-            state_for_dialog.focus_handle(cx).focus(window, cx);
+impl CommandPaletteView {
+    fn new(
+        snapshot: CommandPaletteSnapshot,
+        on_execute: CommandPaletteExecuteCallback,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        let catalog = CommandPaletteCatalog::build(&snapshot);
+        let filtered = catalog.filter("");
+        let _state_observer = cx.observe(&state, |this, state, cx| {
+            let query = state.read(cx).query(cx);
+            if query != this.last_query {
+                this.last_query = query.clone();
+                this.filtered = this.catalog.filter(query.as_ref());
+                cx.notify();
+            }
+        });
+        Self {
+            state,
+            catalog,
+            last_query: SharedString::default(),
+            filtered,
+            on_execute,
+            _state_observer,
         }
-        let catalog_for_confirm = catalog.clone();
-        let on_execute = on_execute.clone();
-        let on_close = on_close.clone();
+    }
 
-        let command = catalog.apply_to_command(
-            Command::new(&state_for_dialog)
+    fn sync_query(&mut self, query: &str, cx: &mut Context<Self>) {
+        if self.last_query.as_ref() != query {
+            self.last_query = query.to_string().into();
+            self.filtered = self.catalog.filter(query);
+            cx.notify();
+        }
+    }
+}
+
+impl Render for CommandPaletteView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view_weak = cx.weak_entity();
+        let view_for_confirm = view_weak.clone();
+        let on_execute = self.on_execute.clone();
+        let mode = self.filtered.mode();
+        let mode_badge: Option<SharedString> = match mode {
+            PaletteQueryMode::Unified => None,
+            PaletteQueryMode::CommandsOnly => {
+                Some(crate::t!("command_palette.mode.commands").to_string().into())
+            }
+            PaletteQueryMode::BranchesOnly => {
+                Some(crate::t!("command_palette.mode.branches").to_string().into())
+            }
+            PaletteQueryMode::WorktreesOnly => Some(
+                crate::t!("command_palette.mode.worktrees")
+                    .to_string()
+                    .into(),
+            ),
+        };
+
+        let command = self.filtered.apply_to_command(
+            Command::new(&self.state)
                 .large()
                 .bordered(false)
-                .highlight_matches(true)
-                .max_h(rems(24.0))
+                .filterable(false)
+                .max_h(rems(26.0))
                 .placeholder(crate::t!("command_palette.placeholder").to_string())
                 .empty(|_, _, cx| {
                     div()
@@ -610,45 +1745,95 @@ pub(crate) fn open_command_palette(
                         .text_color(cx.theme().muted_foreground)
                         .child(crate::t!("command_palette.empty").to_string())
                 })
-                .footer(|state, _, cx| {
+                .footer(move |state, _, cx| {
                     let count = state.matched_count();
                     let colors = cx.theme().colors;
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
+                        .gap_2()
                         .px_3()
                         .py_1p5()
                         .border_t_1()
                         .border_color(colors.border)
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(crate::t!("command_palette.count", count = count).to_string())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when_some(mode_badge.clone(), |this, badge| {
+                                    this.child(
+                                        div()
+                                            .px_1p5()
+                                            .py(px(1.0))
+                                            .rounded_xs()
+                                            .bg(colors.secondary)
+                                            .text_color(colors.foreground)
+                                            .child(badge),
+                                    )
+                                })
+                                .child(
+                                    crate::t!("command_palette.count", count = count).to_string(),
+                                ),
+                        )
                         .child(crate::t!("command_palette.hints").to_string())
                 })
+                .on_query(move |query, _, cx| {
+                    let query = query.to_string();
+                    view_weak
+                        .update(cx, |view, cx| view.sync_query(&query, cx))
+                        .ok();
+                })
                 .on_confirm(move |index, window, cx| {
-                    if let Some(action) = catalog_for_confirm.action_at(index) {
+                    let action = view_for_confirm
+                        .read_with(cx, |view, _| view.filtered.action_at(index))
+                        .ok()
+                        .flatten();
+                    if let Some(action) = action {
                         window.close_dialog(cx);
                         on_execute(action, window, cx);
                     }
                 }),
         );
 
+        div()
+            .id("command-palette-dialog")
+            .debug_selector(|| "command-palette-dialog".into())
+            .test_support()
+            .w_full()
+            .child(command)
+    }
+}
+
+pub(crate) fn open_command_palette(
+    snapshot: CommandPaletteSnapshot,
+    on_execute: CommandPaletteExecuteCallback,
+    on_close: CommandPaletteCloseCallback,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<CommandState> {
+    let view = cx.new(|cx| CommandPaletteView::new(snapshot, on_execute, window, cx));
+    let state = view.read(cx).state.clone();
+    let state_for_focus = state.clone();
+    let initial_focus = Rc::new(Cell::new(true));
+
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if initial_focus.replace(false) {
+            state_for_focus.focus_handle(cx).focus(window, cx);
+        }
+        let on_close = on_close.clone();
+
         dialog
             .p_0()
             .close_button(false)
-            .w(rems(36.0).to_pixels(window.rem_size()))
+            .w(rems(40.0).to_pixels(window.rem_size()))
             .overlay_closable(true)
             .keyboard(true)
             .on_close(move |_, window, cx| on_close(window, cx))
-            .child(
-                div()
-                    .id("command-palette-dialog")
-                    .debug_selector(|| "command-palette-dialog".into())
-                    .test_support()
-                    .w_full()
-                    .child(command),
-            )
+            .child(view.clone())
     });
 
     state

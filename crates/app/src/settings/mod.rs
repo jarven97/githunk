@@ -759,6 +759,8 @@ pub(crate) struct AppSettings {
     pub(crate) commit_graph_column_widths: Option<[f32; 6]>,
     #[serde(default)]
     pub(crate) activity: ActivitySettings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) command_palette_mru: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -791,6 +793,8 @@ struct AppSettingsWire {
     commit_graph_column_widths: Option<[f32; 6]>,
     #[serde(default)]
     activity: ActivitySettings,
+    #[serde(default)]
+    command_palette_mru: Vec<String>,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -824,6 +828,12 @@ impl<'de> Deserialize<'de> for AppSettings {
             dock: wire.dock.sanitized(),
             commit_graph_column_widths: sanitize_column_widths(wire.commit_graph_column_widths),
             activity: wire.activity.sanitized(),
+            command_palette_mru: wire
+                .command_palette_mru
+                .into_iter()
+                .filter(|key| !key.trim().is_empty())
+                .take(12)
+                .collect(),
         })
     }
 }
@@ -845,6 +855,7 @@ impl Default for AppSettings {
             dock: DockSettings::default(),
             commit_graph_column_widths: None,
             activity: ActivitySettings::default(),
+            command_palette_mru: Vec::new(),
         }
     }
 }
