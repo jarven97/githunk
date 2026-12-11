@@ -39,5 +39,6 @@ pub(crate) use settings::{
 };
 pub(crate) use welcome::{WelcomeProps, render as render_welcome};
 pub(crate) use workspace_dock::{
-    LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock, WorkspaceDockCallbacks, WorkspaceDockRenderProps,
+    DockLayoutSnapshot, INSPECTOR_DEFAULT_WIDTH, LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock,
+    WorkspaceDockCallbacks, WorkspaceDockInitialLayout, WorkspaceDockRenderProps,
 };

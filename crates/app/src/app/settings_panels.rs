@@ -224,6 +224,59 @@ impl GitHunk {
             .collect()
     }
 
+    pub(crate) fn apply_dock_layout_snapshot(
+        &mut self,
+        snapshot: ui::DockLayoutSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let dock = &mut self.settings_form.settings.dock;
+        let mut changed = false;
+        if let Some(width) = snapshot.right_width {
+            let width = f32::from(width);
+            if width.is_finite()
+                && width > 0.0
+                && dock
+                    .right_width
+                    .is_none_or(|prev| (prev - width).abs() >= 0.5)
+            {
+                dock.right_width = Some(width);
+                changed = true;
+            }
+        }
+        if dock.right_collapsed != snapshot.right_collapsed {
+            dock.right_collapsed = snapshot.right_collapsed;
+            changed = true;
+        }
+        if self.inspector_collapsed != snapshot.right_collapsed {
+            self.inspector_collapsed = snapshot.right_collapsed;
+            changed = true;
+        }
+        if let Some(height) = snapshot.bottom_height {
+            let height = f32::from(height);
+            if height.is_finite()
+                && height > 0.0
+                && dock
+                    .bottom_height
+                    .is_none_or(|prev| (prev - height).abs() >= 0.5)
+            {
+                dock.bottom_height = Some(height);
+                changed = true;
+            }
+        }
+        if dock.bottom_open != snapshot.bottom_open {
+            dock.bottom_open = snapshot.bottom_open;
+            changed = true;
+        }
+        if self.bottom_panel.log_panel_open != snapshot.bottom_open {
+            self.bottom_panel.log_panel_open = snapshot.bottom_open;
+            changed = true;
+        }
+        if changed {
+            self.save_settings();
+            cx.notify();
+        }
+    }
+
     pub(crate) fn set_sidebar_collapsed(
         &mut self,
         collapsed: bool,
@@ -238,6 +291,25 @@ impl GitHunk {
                 tab.set_sidebar_collapsed(collapsed);
                 cx.notify();
             });
+        }
+        let expanded_width = f32::from(self.sidebar_expanded_width);
+        let dock = &mut self.settings_form.settings.dock;
+        let mut save = false;
+        if dock.left_collapsed != collapsed {
+            dock.left_collapsed = collapsed;
+            save = true;
+        }
+        if expanded_width.is_finite()
+            && expanded_width > 0.0
+            && dock
+                .left_width
+                .is_none_or(|prev| (prev - expanded_width).abs() >= 0.5)
+        {
+            dock.left_width = Some(expanded_width);
+            save = true;
+        }
+        if save {
+            self.save_settings();
         }
         self.workspace_dock
             .set_sidebar_width(collapsed, self.sidebar_expanded_width, window, cx);
@@ -279,6 +351,19 @@ impl GitHunk {
         if self.bottom_panel.log_panel_open != open {
             self.bottom_panel.log_panel_open = open;
         }
+        let dock = &mut self.settings_form.settings.dock;
+        let mut save = false;
+        if dock.bottom_open != open {
+            dock.bottom_open = open;
+            save = true;
+        }
+        if dock.bottom_tab != self.bottom_panel.bottom_panel_tab {
+            dock.bottom_tab = self.bottom_panel.bottom_panel_tab;
+            save = true;
+        }
+        if save {
+            self.save_settings();
+        }
         self.workspace_dock.set_bottom_open(open, window, cx);
         if open && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal {
             let terminal = self.active_terminal_view(cx);
@@ -296,6 +381,10 @@ impl GitHunk {
         if self.bottom_panel.bottom_panel_tab != tab {
             self.bottom_panel.bottom_panel_tab = tab;
             app_log::info("ui", "switch-bottom-panel-tab", format!("{tab:?}"));
+        }
+        if self.settings_form.settings.dock.bottom_tab != tab {
+            self.settings_form.settings.dock.bottom_tab = tab;
+            self.save_settings();
         }
         if tab == BottomPanelTab::Terminal {
             let terminal = self.active_terminal_view(cx);
@@ -356,6 +445,10 @@ impl GitHunk {
     ) {
         if self.inspector_collapsed != collapsed {
             self.inspector_collapsed = collapsed;
+        }
+        if self.settings_form.settings.dock.right_collapsed != collapsed {
+            self.settings_form.settings.dock.right_collapsed = collapsed;
+            self.save_settings();
         }
         self.workspace_dock
             .set_inspector_collapsed(collapsed, window, cx);

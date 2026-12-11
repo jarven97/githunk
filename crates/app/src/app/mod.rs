@@ -605,11 +605,30 @@ impl GitHunk {
             }
         });
         let sidebar_view = cx.new(|_| ui::sidebar::SidebarView::new());
-        let sidebar_expanded_width = rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size());
+        let rem_size = window.rem_size();
+        let dock_settings = settings_form.settings.dock.clone();
+        let sidebar_expanded_width = dock_settings
+            .left_width
+            .map(px)
+            .unwrap_or_else(|| rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(rem_size));
+        let initial_right_width = dock_settings
+            .right_width
+            .map(px)
+            .unwrap_or_else(|| rems(ui::INSPECTOR_DEFAULT_WIDTH).to_pixels(rem_size));
+        let initial_bottom_height = dock_settings
+            .bottom_height
+            .map(px)
+            .unwrap_or_else(|| rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(rem_size));
         let app_weak = cx.weak_entity();
         let workspace_dock = ui::WorkspaceDock::new(
             sidebar_view.clone(),
-            sidebar_expanded_width,
+            ui::WorkspaceDockInitialLayout {
+                left_width: sidebar_expanded_width,
+                right_width: initial_right_width,
+                right_collapsed: dock_settings.right_collapsed,
+                bottom_height: initial_bottom_height,
+                bottom_open: dock_settings.bottom_open,
+            },
             ui::WorkspaceDockCallbacks {
                 render_center: std::rc::Rc::new({
                     let app = app_weak.clone();
@@ -632,13 +651,31 @@ impl GitHunk {
                             .unwrap_or_else(|_| div().into_any_element())
                     }
                 }),
-                on_bottom_toggled: std::rc::Rc::new(move |is_open, _, cx| {
-                    app_weak
-                        .update(cx, |app, cx| {
+                on_bottom_toggled: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |is_open, _, cx| {
+                        app.update(cx, |app, cx| {
+                            let mut changed = false;
                             if app.bottom_panel.log_panel_open != is_open {
                                 app.bottom_panel.log_panel_open = is_open;
+                                changed = true;
+                            }
+                            if app.settings_form.settings.dock.bottom_open != is_open {
+                                app.settings_form.settings.dock.bottom_open = is_open;
+                                app.save_settings();
+                                changed = true;
+                            }
+                            if changed {
                                 cx.notify();
                             }
+                        })
+                        .ok();
+                    }
+                }),
+                on_layout_changed: std::rc::Rc::new(move |snapshot, cx| {
+                    app_weak
+                        .update(cx, |app, cx| {
+                            app.apply_dock_layout_snapshot(snapshot, cx);
                         })
                         .ok();
                 }),
@@ -646,13 +683,18 @@ impl GitHunk {
             window,
             cx,
         );
+        let bottom_panel = BottomPanelState {
+            log_panel_open: dock_settings.bottom_open,
+            bottom_panel_tab: dock_settings.bottom_tab,
+            ..BottomPanelState::default()
+        };
         Self {
             tab_state: TabState::new(),
             graph_ui,
             file_tree_diff,
             search_inputs,
             watcher: WatcherState::default(),
-            bottom_panel: BottomPanelState::default(),
+            bottom_panel,
             settings_form,
             cli: GitCli::default(),
             sidebar_view,
@@ -660,7 +702,7 @@ impl GitHunk {
             sidebar_expanded_width,
             focus_handle,
             _appearance_subscription,
-            inspector_collapsed: false,
+            inspector_collapsed: dock_settings.right_collapsed,
         }
     }
 }

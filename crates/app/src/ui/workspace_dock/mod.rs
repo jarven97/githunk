@@ -11,9 +11,10 @@ use gpui_kit::{
     base::{ElementExt as _, HandleEdge, PANEL_MIN_SIZE, ResizeHandleContext},
     component::{
         dock::{
-            BasePanel, BasePanelView, DockArea, DockAreaRenderer, DockContext, DockLayout,
-            DockPlacement, DockSkin, DockToggleEvent, DropIndicator, NodeId, Panel, PanelControl,
-            PanelEvent, PanelState, PanelStyle, TabGroupContext, TabGroupRenderer, panel_handle,
+            BasePanel, BasePanelView, DockArea, DockAreaRenderer, DockContext, DockEvent,
+            DockLayout, DockPlacement, DockSkin, DockToggleEvent, DropIndicator, NodeId, Panel,
+            PanelControl, PanelEvent, PanelState, PanelStyle, TabGroupContext, TabGroupRenderer,
+            panel_handle,
         },
         resizable::resize_handle,
     },
@@ -28,11 +29,27 @@ pub(crate) const INSPECTOR_DEFAULT_WIDTH: f32 = 19.;
 pub(crate) const INSPECTOR_MIN_WIDTH: f32 = 17.;
 pub(crate) const INSPECTOR_MAX_WIDTH: f32 = 28.;
 pub(crate) const LOG_PANEL_DEFAULT_HEIGHT: f32 = 13.;
-pub(crate) const LOG_PANEL_MIN_HEIGHT: f32 = 6.;
-pub(crate) const LOG_PANEL_MAX_HEIGHT: f32 = 28.;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkspaceDockInitialLayout {
+    pub(crate) left_width: Pixels,
+    pub(crate) right_width: Pixels,
+    pub(crate) right_collapsed: bool,
+    pub(crate) bottom_height: Pixels,
+    pub(crate) bottom_open: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DockLayoutSnapshot {
+    pub(crate) right_width: Option<Pixels>,
+    pub(crate) right_collapsed: bool,
+    pub(crate) bottom_height: Option<Pixels>,
+    pub(crate) bottom_open: bool,
+}
 
 pub(crate) type DockPanelRenderFn = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 pub(crate) type DockBottomToggleCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub(crate) type DockLayoutChangedCallback = Rc<dyn Fn(DockLayoutSnapshot, &mut App)>;
 pub(crate) type DockNotifyCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type DockSidebarWidthCallback = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)>;
 
@@ -41,6 +58,7 @@ pub(crate) struct WorkspaceDockCallbacks {
     pub(crate) render_inspector: DockPanelRenderFn,
     pub(crate) render_log_panel: DockPanelRenderFn,
     pub(crate) on_bottom_toggled: DockBottomToggleCallback,
+    pub(crate) on_layout_changed: DockLayoutChangedCallback,
 }
 
 pub(crate) struct WorkspaceDockRenderProps {
@@ -63,8 +81,6 @@ fn clamp_dock_sizes(area: &Entity<DockArea>, window: &mut Window, cx: &mut App) 
     let left_max = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
     let right_min = rems(INSPECTOR_MIN_WIDTH).to_pixels(rem_size);
     let right_max = rems(INSPECTOR_MAX_WIDTH).to_pixels(rem_size);
-    let bottom_min = rems(LOG_PANEL_MIN_HEIGHT).to_pixels(rem_size);
-    let bottom_max = rems(LOG_PANEL_MAX_HEIGHT).to_pixels(rem_size);
 
     area.update(cx, |area, cx| {
         if let Some(size) = area.dock_size(DockPlacement::Left) {
@@ -79,13 +95,16 @@ fn clamp_dock_sizes(area: &Entity<DockArea>, window: &mut Window, cx: &mut App) 
                 area.set_dock_size(DockPlacement::Right, clamped, window, cx);
             }
         }
-        if let Some(size) = area.dock_size(DockPlacement::Bottom) {
-            let clamped = size.clamp(bottom_min, bottom_max);
-            if (size - clamped).abs() >= px(0.5) {
-                area.set_dock_size(DockPlacement::Bottom, clamped, window, cx);
-            }
-        }
     });
+}
+
+fn read_layout_snapshot(area: &DockArea) -> DockLayoutSnapshot {
+    DockLayoutSnapshot {
+        right_width: area.dock_size(DockPlacement::Right),
+        right_collapsed: !area.is_dock_open(DockPlacement::Right),
+        bottom_height: area.dock_size(DockPlacement::Bottom),
+        bottom_open: area.is_dock_open(DockPlacement::Bottom),
+    }
 }
 
 #[derive(Clone)]
@@ -98,7 +117,7 @@ pub(crate) struct WorkspaceDock {
 impl WorkspaceDock {
     pub(crate) fn new<H: 'static>(
         sidebar_view: Entity<ui::sidebar::SidebarView>,
-        initial_sidebar_width: Pixels,
+        initial: WorkspaceDockInitialLayout,
         callbacks: WorkspaceDockCallbacks,
         window: &mut Window,
         cx: &mut Context<H>,
@@ -132,12 +151,17 @@ impl WorkspaceDock {
         let log_panel = cx.new(|cx| WorkspaceLogPanel::new(&host, callbacks.render_log_panel, cx));
 
         let rem_size = window.rem_size();
-        let clamped_left = initial_sidebar_width.clamp(
+        let clamped_left = initial.left_width.clamp(
             rems(crate::app::SIDEBAR_MIN_EXPANDED_WIDTH)
                 .to_pixels(rem_size)
                 .max(PANEL_MIN_SIZE),
             rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
         );
+        let clamped_right = initial.right_width.clamp(
+            rems(INSPECTOR_MIN_WIDTH).to_pixels(rem_size),
+            rems(INSPECTOR_MAX_WIDTH).to_pixels(rem_size),
+        );
+        let bottom_height = initial.bottom_height.max(PANEL_MIN_SIZE);
         area.update(cx, |area, cx| {
             area.set_locked(true, window, cx);
             area.set_center(
@@ -160,13 +184,11 @@ impl WorkspaceDock {
                 window,
                 cx,
             );
-            area.set_dock_size(
-                DockPlacement::Right,
-                rems(INSPECTOR_DEFAULT_WIDTH).to_pixels(rem_size),
-                window,
-                cx,
-            );
+            area.set_dock_size(DockPlacement::Right, clamped_right, window, cx);
             area.set_dock_collapsible(DockPlacement::Right, true, window, cx);
+            if area.is_dock_open(DockPlacement::Right) == initial.right_collapsed {
+                area.toggle_dock(DockPlacement::Right, window, cx);
+            }
 
             area.set_dock(
                 DockPlacement::Bottom,
@@ -174,14 +196,9 @@ impl WorkspaceDock {
                 window,
                 cx,
             );
-            area.set_dock_size(
-                DockPlacement::Bottom,
-                rems(LOG_PANEL_DEFAULT_HEIGHT).to_pixels(rem_size),
-                window,
-                cx,
-            );
+            area.set_dock_size(DockPlacement::Bottom, bottom_height, window, cx);
             area.set_dock_collapsible(DockPlacement::Bottom, true, window, cx);
-            if area.is_dock_open(DockPlacement::Bottom) {
+            if area.is_dock_open(DockPlacement::Bottom) != initial.bottom_open {
                 area.toggle_dock(DockPlacement::Bottom, window, cx);
             }
         });
@@ -196,6 +213,17 @@ impl WorkspaceDock {
                 }
             },
         );
+        let on_layout_changed = callbacks.on_layout_changed;
+        let layout_sub =
+            cx.subscribe_in(&area, window, move |_, area, event: &DockEvent, _, cx| {
+                if matches!(event, DockEvent::LayoutChanged) {
+                    let snapshot = read_layout_snapshot(area.read(cx));
+                    let on_layout_changed = on_layout_changed.clone();
+                    cx.defer(move |cx| {
+                        on_layout_changed(snapshot, cx);
+                    });
+                }
+            });
         let clamp_sub = cx.observe_in(&area, window, |_, area, window, cx| {
             clamp_dock_sizes(&area, window, cx);
         });
@@ -203,8 +231,26 @@ impl WorkspaceDock {
         Self {
             area,
             drag,
-            _subscriptions: Rc::new(vec![toggle_sub, clamp_sub]),
+            _subscriptions: Rc::new(vec![toggle_sub, layout_sub, clamp_sub]),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dock_size(&self, placement: DockPlacement, cx: &App) -> Option<Pixels> {
+        self.area.read(cx).dock_size(placement)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_bottom_height_for_test(
+        &self,
+        height: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.area.update(cx, |area, cx| {
+            area.set_dock_size(DockPlacement::Bottom, height, window, cx);
+            cx.emit(DockEvent::LayoutChanged);
+        });
     }
 
     pub(crate) fn set_bottom_open(&self, open: bool, window: &mut Window, cx: &mut App) {
