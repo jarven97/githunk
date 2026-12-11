@@ -174,7 +174,7 @@ pub(crate) fn render_diff(
                     }),
             )
             .children(overview_strip)
-            .child(horizontal_selection_auto_scroll(mode == DiffMode::Split))
+            .child(selection_auto_scroll(mode == DiffMode::Split))
             .children(search_overlays)
             .into_any_element()
     } else if selected_path.is_some()
@@ -1354,18 +1354,20 @@ fn render_markdown_preview(
 }
 
 #[derive(Default)]
-struct HorizontalAutoScrollState {
+struct SelectionAutoScrollState {
     dragging: bool,
     pane_x: (Pixels, Pixels),
     viewport_center: Point<Pixels>,
     last_pointer: Point<Pixels>,
+    scroll_delta: Point<Pixels>,
     dispatching_synthetic: bool,
     auto_scroll: gpui_kit::base::AutoScroll,
 }
 
-impl HorizontalAutoScrollState {
+impl SelectionAutoScrollState {
     fn stop(&mut self) {
         self.dragging = false;
+        self.scroll_delta = Point::default();
         self.auto_scroll.stop();
     }
 }
@@ -1404,23 +1406,56 @@ pub(crate) fn compute_horizontal_auto_scroll_delta(
     }
 }
 
-struct HorizontalSelectionAutoScroll {
+/// Computes the vertical auto-scroll delta (in pixels per frame) when the
+/// user drags a text selection near or past the top/bottom edges of a viewport.
+///
+/// Positive delta means scrolling down (revealing lines further down);
+/// negative delta means scrolling up (revealing lines further up).
+pub(crate) fn compute_vertical_auto_scroll_delta(
+    y: Pixels,
+    viewport_top: Pixels,
+    viewport_bottom: Pixels,
+) -> Option<Pixels> {
+    const MIN_SPEED: f32 = 10.0;
+    const MAX_SPEED: f32 = 56.0;
+    const INNER_ZONE: f32 = 24.0;
+    const OUTER_RAMP: f32 = 80.0;
+
+    if viewport_bottom - viewport_top <= px(INNER_ZONE * 2.0 + 4.0) {
+        return None;
+    }
+
+    let bottom_trigger = viewport_bottom - px(INNER_ZONE);
+    let top_trigger = viewport_top + px(INNER_ZONE);
+
+    if y > bottom_trigger {
+        let t = ((y - bottom_trigger) / px(INNER_ZONE + OUTER_RAMP)).min(1.0);
+        Some(px(MIN_SPEED + t * (MAX_SPEED - MIN_SPEED)))
+    } else if y < top_trigger {
+        let t = ((top_trigger - y) / px(INNER_ZONE + OUTER_RAMP)).min(1.0);
+        Some(px(-(MIN_SPEED + t * (MAX_SPEED - MIN_SPEED))))
+    } else {
+        None
+    }
+}
+
+struct SelectionAutoScroll {
     split_mode: bool,
 }
 
-/// Overlay element that enables horizontal auto-scrolling while dragging a text
-/// selection toward or beyond the left/right edges of a `Diff` viewport
-/// (covering both Diff view in Unified/Split modes and File Preview).
-pub(crate) fn horizontal_selection_auto_scroll(split_mode: bool) -> impl IntoElement {
-    HorizontalSelectionAutoScroll { split_mode }
+/// Overlay element that enables both horizontal and vertical auto-scrolling
+/// while dragging a text selection toward or beyond any edge of a `Diff`
+/// viewport (covering both Diff view in Unified/Split modes and File Preview).
+pub(crate) fn selection_auto_scroll(split_mode: bool) -> impl IntoElement {
+    SelectionAutoScroll { split_mode }
 }
 
-impl Element for HorizontalSelectionAutoScroll {
+impl Element for SelectionAutoScroll {
     type RequestLayoutState = ();
-    type PrepaintState = (Bounds<Pixels>, Entity<HorizontalAutoScrollState>);
+    type PrepaintState = (Bounds<Pixels>, Entity<SelectionAutoScrollState>);
 
     fn id(&self) -> Option<ElementId> {
-        Some(ElementId::Name("diff-horizontal-auto-scroll".into()))
+        Some(ElementId::Name("diff-selection-auto-scroll".into()))
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -1452,9 +1487,9 @@ impl Element for HorizontalSelectionAutoScroll {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let state = window.use_keyed_state(
-            ElementId::Name("diff-horizontal-auto-scroll-state".into()),
+            ElementId::Name("diff-selection-auto-scroll-state".into()),
             cx,
-            |_, _| HorizontalAutoScrollState::default(),
+            |_, _| SelectionAutoScrollState::default(),
         );
         (bounds, state)
     }
@@ -1494,6 +1529,7 @@ impl Element for HorizontalSelectionAutoScroll {
                         s.pane_x = pane_x;
                         s.viewport_center = bounds.center();
                         s.last_pointer = event.position;
+                        s.scroll_delta = Point::default();
                         s.auto_scroll.stop();
                     });
                 } else if state.read(cx).dragging {
@@ -1525,27 +1561,53 @@ impl Element for HorizontalSelectionAutoScroll {
                     return;
                 }
 
-                let delta =
-                    compute_horizontal_auto_scroll_delta(event.position.x, pane_x.0, pane_x.1);
+                let dx = compute_horizontal_auto_scroll_delta(
+                    event.position.x,
+                    pane_x.0,
+                    pane_x.1,
+                )
+                .unwrap_or(px(0.));
+                let dy = compute_vertical_auto_scroll_delta(
+                    event.position.y,
+                    bounds.top(),
+                    bounds.bottom(),
+                )
+                .unwrap_or(px(0.));
+                let active = (dx != px(0.) || dy != px(0.)).then_some(px(1.));
                 let window_handle = window.window_handle();
                 state.update(cx, |s, cx| {
                     s.last_pointer = event.position;
                     s.viewport_center = bounds.center();
-                    s.auto_scroll.set(delta, cx, move |delta, state, cx| {
+                    s.scroll_delta = point(dx, dy);
+                    s.auto_scroll.set(active, cx, move |_, state, cx| {
                         let scroll_pos = state.viewport_center;
                         let pointer_pos = state.last_pointer;
+                        let delta = state.scroll_delta;
                         let weak = cx.weak_entity();
                         cx.defer(move |cx| {
                             _ = window_handle.update(cx, |_, window, cx| {
-                                window.dispatch_event(
-                                    ScrollEvent {
-                                        position: scroll_pos,
-                                        delta: ScrollDelta::Pixels(point(-delta, px(0.))),
-                                        ..Default::default()
-                                    }
-                                    .to_platform_input(),
-                                    cx,
-                                );
+                                if delta.x != px(0.) {
+                                    window.dispatch_event(
+                                        ScrollEvent {
+                                            position: scroll_pos,
+                                            delta: ScrollDelta::Pixels(point(-delta.x, px(0.))),
+                                            ..Default::default()
+                                        }
+                                        .to_platform_input(),
+                                        cx,
+                                    );
+                                }
+                                if delta.y != px(0.) {
+                                    window.dispatch_event(
+                                        ScrollEvent {
+                                            position: scroll_pos,
+                                            delta: ScrollDelta::Pixels(point(px(0.), -delta.y)),
+                                            ..Default::default()
+                                        }
+                                        .to_platform_input(),
+                                        cx,
+                                    );
+                                }
                                 if let Some(entity) = weak.upgrade() {
                                     entity.update(cx, |s, _| s.dispatching_synthetic = true);
                                     window.dispatch_event(
@@ -1620,6 +1682,44 @@ mod tests {
             .expect("should locate first change");
         assert_eq!(pos.path(), "src/demo.rs");
         assert_eq!(pos.line(), 20);
+    }
+
+    #[test]
+    fn vertical_auto_scroll_delta_has_dead_zone_and_ramps_at_edges() {
+        let top = super::px(50.0);
+        let bottom = super::px(450.0);
+
+        // Inside dead zone: no scrolling.
+        assert_eq!(
+            super::compute_vertical_auto_scroll_delta(super::px(250.0), top, bottom),
+            None
+        );
+
+        // Near / past bottom edge: positive delta (scroll down) that increases with distance.
+        let near_bottom = super::compute_vertical_auto_scroll_delta(super::px(440.0), top, bottom)
+            .expect("near bottom edge triggers scroll down");
+        let far_bottom = super::compute_vertical_auto_scroll_delta(super::px(520.0), top, bottom)
+            .expect("past bottom edge triggers faster scroll down");
+        assert!(near_bottom > super::px(0.0));
+        assert!(far_bottom > near_bottom);
+
+        // Near / past top edge: negative delta (scroll up) that increases in magnitude with distance.
+        let near_top = super::compute_vertical_auto_scroll_delta(super::px(60.0), top, bottom)
+            .expect("near top edge triggers scroll up");
+        let far_top = super::compute_vertical_auto_scroll_delta(super::px(-20.0), top, bottom)
+            .expect("past top edge triggers faster scroll up");
+        assert!(near_top < super::px(0.0));
+        assert!(far_top < near_top);
+
+        // Too short viewport: disabled safely.
+        assert_eq!(
+            super::compute_vertical_auto_scroll_delta(
+                super::px(60.0),
+                super::px(50.0),
+                super::px(90.0),
+            ),
+            None
+        );
     }
 
     #[test]
