@@ -310,6 +310,7 @@ fn run_settings_persist_and_apply(cx: &mut gpui_kit::TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
     cx.update(|window, cx| window.click("settings-theme-light", cx));
+    cx.update(|window, cx| window.click("settings-font-size-compact", cx));
     cx.update(|window, cx| window.click("settings-language-en", cx));
     cx.run_until_parked();
     with_app(cx, |cx| {
@@ -319,12 +320,21 @@ fn run_settings_persist_and_apply(cx: &mut gpui_kit::TestAppContext) {
             crate::settings::ThemePreference::Light
         );
         assert_eq!(
+            app.settings_form.settings.font_size,
+            crate::settings::FontSizePreference::Compact
+        );
+        assert_eq!(
             app.settings_form.settings.language,
             crate::settings::LanguagePreference::English
+        );
+        assert_eq!(
+            gpui_kit::component::Theme::global(cx).font_size,
+            gpui_kit::px(13.0)
         );
     });
     let saved = crate::settings::AppSettings::load(&path);
     assert_eq!(saved.theme, crate::settings::ThemePreference::Light);
+    assert_eq!(saved.font_size, crate::settings::FontSizePreference::Compact);
     assert_eq!(saved.language, crate::settings::LanguagePreference::English);
     fs::remove_file(path).expect("remove settings fixture");
 }

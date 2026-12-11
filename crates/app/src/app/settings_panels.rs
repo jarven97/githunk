@@ -61,6 +61,13 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn set_font_size(&mut self, font_size: FontSizePreference, cx: &mut Context<Self>) {
+        self.settings_form.settings.font_size = font_size;
+        apply_font_size(font_size, cx);
+        self.save_settings();
+        cx.notify();
+    }
+
     pub(crate) fn set_language(
         &mut self,
         language: LanguagePreference,

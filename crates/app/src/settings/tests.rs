@@ -120,6 +120,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     version: 1,
                     theme,
                     language,
+                    font_size: FontSizePreference::Default,
                     branch_grouping_separator: BranchGroupingRules::migrated(
                         if language == LanguagePreference::English {
                             "::"
@@ -210,6 +211,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         version: 1,
         theme: ThemePreference::Dark,
         language: LanguagePreference::SimplifiedChinese,
+        font_size: FontSizePreference::Default,
         branch_grouping_separator: BranchGroupingRules::migrated("::"),
         custom_commands: Vec::new(),
         diff_mode: DiffMode::Unified,
@@ -358,6 +360,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         version: SETTINGS_VERSION,
         theme: ThemePreference::Light,
         language: LanguagePreference::English,
+        font_size: FontSizePreference::Default,
         branch_grouping_separator: BranchGroupingRules::default(),
         custom_commands: vec![
             CustomCommand {
