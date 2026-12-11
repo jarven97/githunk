@@ -111,7 +111,7 @@ pub fn spawn_watcher(paths: Vec<PathBuf>) -> (Box<dyn Watcher + Send>, mpsc::Rec
         push_unique(&mut work_roots, canonical.clone());
         push_unique(&mut work_roots, path.clone());
         push_unique(&mut watch_paths, path.clone());
-        if let Ok(repo) = gix::open(path) {
+        if let Ok(repo) = crate::open_repo_cached(path) {
             for directory in [
                 repo.git_dir().to_path_buf(),
                 repo.common_dir().to_path_buf(),

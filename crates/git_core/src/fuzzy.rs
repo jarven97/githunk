@@ -1,5 +1,54 @@
 use std::ops::Range;
 
+/// Pre-parsed fuzzy query that avoids re-trimming and re-splitting whitespace
+/// tokens on every candidate string when scanning 100k+ commits or refs.
+pub struct ParsedFuzzyQuery {
+    ascii_tokens: Vec<Vec<u8>>,
+    unicode_tokens: Vec<Vec<char>>,
+    is_ascii: bool,
+}
+
+impl ParsedFuzzyQuery {
+    pub fn new(query: &str) -> Option<Self> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        let is_ascii = query.is_ascii();
+        let ascii_tokens = if is_ascii {
+            query
+                .split_ascii_whitespace()
+                .map(|t| t.as_bytes().to_vec())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let unicode_tokens = query
+            .split_whitespace()
+            .map(|t| t.chars().flat_map(char::to_lowercase).collect())
+            .collect();
+        Some(Self {
+            ascii_tokens,
+            unicode_tokens,
+            is_ascii,
+        })
+    }
+
+    #[inline]
+    pub fn matches(&self, text: &str) -> bool {
+        if self.is_ascii && text.is_ascii() {
+            let bytes = text.as_bytes();
+            return self
+                .ascii_tokens
+                .iter()
+                .all(|token| ascii_subsequence_matches(bytes, token));
+        }
+        self.unicode_tokens
+            .iter()
+            .all(|token| unicode_subsequence_matches_chars(text, token))
+    }
+}
+
 /// Returns whether every whitespace-separated token in `query` matches `text`
 /// case-insensitively as a subsequence (which includes contiguous substrings).
 pub fn fuzzy_matches(text: &str, query: &str) -> bool {
@@ -108,6 +157,10 @@ fn ascii_subsequence_matches(text: &[u8], token: &[u8]) -> bool {
 
 fn unicode_subsequence_matches(text: &str, token: &str) -> bool {
     let query_chars: Vec<char> = token.chars().flat_map(char::to_lowercase).collect();
+    unicode_subsequence_matches_chars(text, &query_chars)
+}
+
+fn unicode_subsequence_matches_chars(text: &str, query_chars: &[char]) -> bool {
     if query_chars.is_empty() {
         return true;
     }

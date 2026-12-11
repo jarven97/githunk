@@ -201,19 +201,33 @@ pub fn load_history_first_page_fast(
     load_history_limited(context, cli, Some(head), Some(limit), visibility, local_only)
 }
 
+fn resolve_head_oid_fast(
+    context: &RepoContext,
+    cli: &GitCli,
+) -> Result<Option<[u8; 20]>, CliError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+        return Ok(repo
+            .head_id()
+            .ok()
+            .and_then(|id| id.detach().as_slice().try_into().ok()));
+    }
+    let output =
+        cli.output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    Ok(parse_oid(String::from_utf8_lossy(&output.stdout).trim()))
+}
+
 fn load_history_single_ref(
     context: &RepoContext,
     cli: &GitCli,
     limit: Option<usize>,
     reference: &str,
 ) -> Result<CommitHistory, HistoryError> {
-    let output =
-        cli.output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?;
-    if !output.status.success() {
+    let Some(head) = resolve_head_oid_fast(context, cli)? else {
         return Ok(CommitHistory::default());
-    }
-    let head_text = String::from_utf8_lossy(&output.stdout);
-    let head = parse_oid(head_text.trim()).ok_or(HistoryError::InvalidRecord)?;
+    };
     let limit_arg = limit.map(|limit| limit.to_string());
     let mut args = vec![
         "log",
@@ -434,7 +448,20 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
     }
 
     let free_query = free_tokens.join(" ");
+    let parsed_free = crate::fuzzy::ParsedFuzzyQuery::new(&free_query);
+    let parsed_authors: Vec<crate::fuzzy::ParsedFuzzyQuery> = author_terms
+        .iter()
+        .filter_map(|term| crate::fuzzy::ParsedFuzzyQuery::new(term))
+        .collect();
+    let parsed_refs: Vec<crate::fuzzy::ParsedFuzzyQuery> = ref_terms
+        .iter()
+        .filter_map(|term| crate::fuzzy::ParsedFuzzyQuery::new(term))
+        .collect();
     let hex_query = free_query.to_ascii_lowercase();
+    let hex_bytes = (!hex_query.is_empty()
+        && hex_query.len() <= 40
+        && hex_query.bytes().all(|b| b.is_ascii_hexdigit()))
+    .then_some(hex_query.as_bytes());
 
     history
         .commits
@@ -465,33 +492,25 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
                     return None;
                 }
             }
-            for term in &author_terms {
-                if !crate::fuzzy::fuzzy_matches(&commit.author_name, term)
-                    && !crate::fuzzy::fuzzy_matches(&commit.author_email, term)
-                {
+            for term in &parsed_authors {
+                if !term.matches(&commit.author_name) && !term.matches(&commit.author_email) {
                     return None;
                 }
             }
-            for term in &ref_terms {
-                if !commit
-                    .refs
-                    .iter()
-                    .any(|reference| crate::fuzzy::fuzzy_matches(reference, term))
-                {
+            for term in &parsed_refs {
+                if !commit.refs.iter().any(|reference| term.matches(reference)) {
                     return None;
                 }
             }
-            if free_query.is_empty() {
+            let Some(free) = &parsed_free else {
                 return Some(index);
-            }
-            let matches_text = crate::fuzzy::fuzzy_matches(&commit.subject, &free_query)
-                || crate::fuzzy::fuzzy_matches(&commit.author_name, &free_query)
-                || crate::fuzzy::fuzzy_matches(&commit.author_email, &free_query)
-                || commit
-                    .refs
-                    .iter()
-                    .any(|reference| crate::fuzzy::fuzzy_matches(reference, &free_query));
-            (matches_text || oid_contains(&commit.oid, hex_query.as_bytes())).then_some(index)
+            };
+            let matches_text = free.matches(&commit.subject)
+                || free.matches(&commit.author_name)
+                || free.matches(&commit.author_email)
+                || commit.refs.iter().any(|reference| free.matches(reference));
+            let matches_oid = hex_bytes.is_some_and(|hex| oid_contains(&commit.oid, hex));
+            (matches_text || matches_oid).then_some(index)
         })
         .collect()
 }
@@ -675,12 +694,7 @@ pub fn load_commit_pair_files(
 }
 
 pub fn head_oid(context: &RepoContext, cli: &GitCli) -> Result<Option<[u8; 20]>, CliError> {
-    let output =
-        cli.output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    Ok(parse_oid(String::from_utf8_lossy(&output.stdout).trim()))
+    resolve_head_oid_fast(context, cli)
 }
 
 #[cfg(test)]

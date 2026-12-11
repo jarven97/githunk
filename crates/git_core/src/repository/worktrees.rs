@@ -29,7 +29,7 @@ pub(super) fn worktrees_with_options(
     scan_other_worktrees: bool,
     previous_counts: Option<&HashMap<PathBuf, usize>>,
 ) -> Result<Vec<WorktreeInfo>, SnapshotError> {
-    let repo = gix::open(work_dir)?;
+    let repo = crate::open_repo_cached(work_dir)?;
     let current = std::fs::canonicalize(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
     let mut worktrees = Vec::new();
     for worktree in repo.worktrees_including_main()? {
