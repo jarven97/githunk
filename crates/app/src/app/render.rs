@@ -4296,10 +4296,11 @@ impl Render for GitHunk {
                                 }
                             })
                             .collect();
-                        let cache_summary = githunk_activity::cache::line_stats_cache_summary(
-                            &self.activity_cache_dir,
-                        );
-                        let log_storage_summary = githunk_git_core::oplog::storage_summary();
+                        if !self.settings_form.storage_summary_loaded {
+                            self.refresh_settings_storage_summaries(cx);
+                        }
+                        let cache_summary = self.settings_form.activity_cache_summary;
+                        let log_storage_summary = self.settings_form.log_storage_summary;
                         let has_log_directory = githunk_git_core::oplog::log_directory().is_some();
                         ui::render_settings(
                             ui::SettingsProps {

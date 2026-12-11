@@ -932,6 +932,10 @@ pub(crate) struct SettingsFormState {
     pub(crate) settings_path: Option<PathBuf>,
     pub(crate) custom_command_inputs: Vec<CustomCommandInput>,
     pub(crate) custom_command_subscriptions: Vec<(String, Subscription)>,
+    pub(crate) activity_cache_summary: githunk_activity::cache::DiskCacheSummary,
+    pub(crate) log_storage_summary: githunk_logger::LogStorageSummary,
+    pub(crate) storage_summary_generation: u64,
+    pub(crate) storage_summary_loaded: bool,
 }
 
 impl SettingsFormState {
@@ -948,6 +952,10 @@ impl SettingsFormState {
             settings_path: (!cfg!(test)).then(settings::default_path),
             custom_command_inputs: Vec::new(),
             custom_command_subscriptions: Vec::new(),
+            activity_cache_summary: githunk_activity::cache::DiskCacheSummary::default(),
+            log_storage_summary: githunk_logger::LogStorageSummary::default(),
+            storage_summary_generation: 0,
+            storage_summary_loaded: false,
         }
     }
 }
