@@ -680,13 +680,69 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };
+        let tab_ref = tab.read(cx);
+        let changes = tab_ref.changes().to_vec();
+        let reviewed_count = tab_ref.reviewed_count();
+        let reviewed_paths: HashSet<PathBuf> = changes
+            .iter()
+            .filter(|c| tab_ref.is_viewed(&c.path))
+            .map(|c| c.path.clone())
+            .collect();
+        let total = changes.len();
+        let busy = tab_ref.busy.is_some();
+        let working_tree_loading = tab_ref.is_working_tree_loading();
         let app_weak = cx.weak_entity();
         ui::render_file_tree(
             ui::FileTreeProps {
-                tab,
+                changes: &changes,
+                reviewed_paths: &reviewed_paths,
+                reviewed_count,
+                busy,
+                working_tree_loading,
                 tree: self.file_tree_diff.file_tree.clone(),
                 view: self.file_tree_diff.file_tree_view,
                 expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
+                labels: ui::FileTreeLabels {
+                    changed_count: t!("files.changed_count", count = total).to_string(),
+                    reviewed: t!("files.reviewed", reviewed = reviewed_count, total = total)
+                        .to_string(),
+                    refresh: t!("common.refresh").to_string(),
+                    list_view: t!("files.list_view").to_string(),
+                    tree_view: t!("files.tree_view").to_string(),
+                    expand_all: t!("files.expand_all").to_string(),
+                    collapse_all: t!("files.collapse_all").to_string(),
+                    discard_all: t!("files.discard_all").to_string(),
+                    unstaged: t!("files.unstaged").to_string(),
+                    staged: t!("files.staged").to_string(),
+                    stage_all: t!("files.stage_all").to_string(),
+                    unstage_all: t!("files.unstage_all").to_string(),
+                    open_file: t!("files.open_file").to_string(),
+                    stage: t!("diff.stage").to_string(),
+                    unstage: t!("diff.unstage").to_string(),
+                    discard_changes: t!("files.discard_changes").to_string(),
+                    ignore: t!("files.ignore").to_string(),
+                    ignore_file: std::rc::Rc::new(|name| {
+                        t!("files.ignore_file", name = name).to_string()
+                    }),
+                    ignore_ext: std::rc::Rc::new(|ext| {
+                        t!("files.ignore_ext", ext = ext).to_string()
+                    }),
+                    ignore_dir: std::rc::Rc::new(|dir| {
+                        t!("files.ignore_dir", dir = dir).to_string()
+                    }),
+                    stash_file: t!("files.stash_file").to_string(),
+                    open_default: t!("files.open_default").to_string(),
+                    show_in_finder: t!("files.show_in_finder").to_string(),
+                    copy_path: t!("files.copy_path").to_string(),
+                    create_patch: t!("files.create_patch").to_string(),
+                    delete_file: t!("files.delete_file").to_string(),
+                    stage_file: std::rc::Rc::new(|path| {
+                        t!("files.stage_file", path = path).to_string()
+                    }),
+                    unstage_file: std::rc::Rc::new(|path| {
+                        t!("files.unstage_file", path = path).to_string()
+                    }),
+                },
             },
             ui::FileTreeCallbacks {
                 on_refresh: std::rc::Rc::new({

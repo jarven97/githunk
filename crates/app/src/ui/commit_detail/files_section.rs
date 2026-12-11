@@ -133,7 +133,7 @@ pub(super) fn file_tree_section(
                         let label = item.label.clone();
                         let is_folder = entry.is_folder();
                         let path = (!is_folder)
-                            .then(|| crate::ui::file_tree::path_from_file_tree_id(&id))
+                            .then(|| githunk_file_tree::path_from_file_tree_id(&id))
                             .flatten();
                         let preview_path = path.clone();
                         let on_file_click = on_file_click.clone();
@@ -166,6 +166,12 @@ pub(super) fn file_tree_section(
                             .size_4()
                             .text_color(icon_color)
                             .into_any_element()
+                        } else if let Some(path) = &path {
+                            let spec = githunk_file_tree::file_icon_for_path(path);
+                            Icon::new(spec.icon)
+                                .size_4()
+                                .text_color(spec.accent.color(colors))
+                                .into_any_element()
                         } else {
                             Icon::new(IconName::File)
                                 .size_4()

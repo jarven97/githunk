@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+githunk-file-tree = { path = "../file_tree" }
 githunk-git-core = { path = "../git_core" }
 githunk-logger = { path = "../logger" }
 githunk-review-model = { path = "../review_model" }

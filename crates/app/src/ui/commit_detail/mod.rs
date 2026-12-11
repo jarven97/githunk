@@ -16,7 +16,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div};
 
 use crate::state::{Comparison, RepoTab};
-use crate::ui::file_tree::FileTreeView;
+use githunk_file_tree::FileTreeView;
 
 pub(crate) type CommitPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub(crate) type CommitActionCallback = Rc<dyn Fn(&mut App)>;
@@ -133,7 +133,7 @@ fn render_single_commit(
     let loading = tab_state.commit_files_loading(oid);
     let colors = cx.theme().colors;
     let all_expanded =
-        crate::ui::file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
+        githunk_file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
 
     div()
         .size_full()

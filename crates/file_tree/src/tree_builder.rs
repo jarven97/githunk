@@ -1,14 +1,24 @@
-use super::*;
+//! Tree data builders and item ID helpers shared across changed-files,
+//! commit-files, and repository-explorer file trees.
+
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use githunk_git_core::FileChange;
+use gpui_kit::SharedString;
+use gpui_kit::component::tree::TreeItem;
+
+use crate::file_order::{compare_file_names, compare_paths};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum FileTreeView {
+pub enum FileTreeView {
     #[default]
     Tree,
     List,
 }
 
 impl FileTreeView {
-    pub(crate) fn toggled(self) -> Self {
+    pub fn toggled(self) -> Self {
         match self {
             Self::Tree => Self::List,
             Self::List => Self::Tree,
@@ -17,59 +27,51 @@ impl FileTreeView {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ChangeSection {
+pub enum ChangeSection {
     Unstaged,
     Staged,
 }
 
 impl ChangeSection {
-    pub(super) const ALL: [Self; 2] = [Self::Unstaged, Self::Staged];
+    pub const ALL: [Self; 2] = [Self::Unstaged, Self::Staged];
 
-    pub(super) fn id(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Self::Unstaged => "unstaged",
             Self::Staged => "staged",
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Unstaged => "Unstaged Files",
             Self::Staged => "Staged Files",
         }
     }
 
-    pub(super) fn group_id(self) -> SharedString {
+    pub fn group_id(self) -> SharedString {
         format!("group:{}", self.id()).into()
     }
 
-    pub(super) fn contains(self, change: &FileChange) -> bool {
+    pub fn contains(self, change: &FileChange) -> bool {
         match self {
             Self::Unstaged => change.unstaged.is_some(),
             Self::Staged => change.staged.is_some(),
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn count(self, changes: &[FileChange]) -> usize {
-        changes
-            .iter()
-            .filter(|change| self.contains(change))
-            .count()
-    }
 }
 
 #[derive(Default)]
-pub(super) struct TreeNode {
-    pub(super) children: BTreeMap<String, TreeNode>,
-    pub(super) file: Option<PathBuf>,
+struct TreeNode {
+    children: BTreeMap<String, TreeNode>,
+    file: Option<PathBuf>,
 }
 
-pub(crate) fn selected_file_id_for_section(path: &Path, staged: bool) -> SharedString {
+pub fn selected_file_id_for_section(path: &Path, staged: bool) -> SharedString {
     selected_item_id_for_section(path, staged, false)
 }
 
-pub(crate) fn selected_item_id_for_section(
+pub fn selected_item_id_for_section(
     path: &Path,
     staged: bool,
     is_folder: bool,
@@ -83,16 +85,16 @@ pub(crate) fn selected_item_id_for_section(
     format!("{kind}:{}:{}", section.id(), path.display()).into()
 }
 
-pub(crate) fn selected_tree_item_id(path: &Path, is_folder: bool) -> SharedString {
+pub fn selected_tree_item_id(path: &Path, is_folder: bool) -> SharedString {
     let kind = if is_folder { "dir" } else { "file" };
     format!("{kind}:{}", path.display()).into()
 }
 
-pub(crate) fn file_action_id(id: &str) -> SharedString {
+pub fn file_action_id(id: &str) -> SharedString {
     format!("{id}:stage").into()
 }
 
-pub(crate) fn selection_from_item_id(id: &str) -> Option<(PathBuf, bool)> {
+pub fn selection_from_item_id(id: &str) -> Option<(PathBuf, bool)> {
     for section in ChangeSection::ALL {
         for kind in ["file", "dir"] {
             let prefix = format!("{kind}:{}:", section.id());
@@ -106,31 +108,31 @@ pub(crate) fn selection_from_item_id(id: &str) -> Option<(PathBuf, bool)> {
     None
 }
 
-pub(crate) fn file_selection_from_item_id(id: &str) -> Option<(PathBuf, bool)> {
+pub fn file_selection_from_item_id(id: &str) -> Option<(PathBuf, bool)> {
     if !id.starts_with("file:") {
         return None;
     }
     selection_from_item_id(id)
 }
 
-pub(crate) fn path_from_item_id(id: &str) -> Option<PathBuf> {
+pub fn path_from_item_id(id: &str) -> Option<PathBuf> {
     selection_from_item_id(id).map(|(path, _)| path)
 }
 
-pub(crate) fn path_from_file_tree_id(id: &str) -> Option<PathBuf> {
+pub fn path_from_file_tree_id(id: &str) -> Option<PathBuf> {
     id.strip_prefix("file:")
         .or_else(|| id.strip_prefix("dir:"))
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
 }
 
-pub(crate) fn file_path_from_tree_id(id: &str) -> Option<PathBuf> {
+pub fn file_path_from_tree_id(id: &str) -> Option<PathBuf> {
     id.strip_prefix("file:")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
 }
 
-pub(crate) fn change_expansion_ids(changes: &[FileChange]) -> HashSet<SharedString> {
+pub fn change_expansion_ids(changes: &[FileChange]) -> HashSet<SharedString> {
     let mut ids = ChangeSection::ALL
         .into_iter()
         .map(ChangeSection::group_id)
@@ -147,7 +149,7 @@ pub(crate) fn change_expansion_ids(changes: &[FileChange]) -> HashSet<SharedStri
     ids
 }
 
-pub(super) fn all_file_items_expanded(
+pub fn all_file_items_expanded(
     changes: &[FileChange],
     expanded: &HashSet<SharedString>,
 ) -> bool {
@@ -156,20 +158,17 @@ pub(super) fn all_file_items_expanded(
         .all(|id| expanded.contains(id))
 }
 
-pub(crate) fn build_items(
-    changes: &[FileChange],
-    expanded: &HashSet<SharedString>,
-) -> Vec<TreeItem> {
-    build_tree_items(changes, expanded, "")
-}
-
-pub(crate) fn build_commit_items(
+pub fn build_commit_items(
     files: &[FileChange],
     expanded: &HashSet<SharedString>,
     view: FileTreeView,
 ) -> Vec<TreeItem> {
     match view {
-        FileTreeView::Tree => build_items(files, expanded),
+        FileTreeView::Tree => build_tree_items_for_paths(
+            files.iter().map(|f| f.path.as_path()),
+            expanded,
+            "",
+        ),
         FileTreeView::List => {
             let mut files = files.iter().collect::<Vec<_>>();
             files.sort_by(|left, right| compare_paths(&left.path, &right.path));
@@ -186,7 +185,7 @@ pub(crate) fn build_commit_items(
     }
 }
 
-pub(crate) fn commit_expansion_ids(files: &[FileChange]) -> HashSet<SharedString> {
+pub fn commit_expansion_ids(files: &[FileChange]) -> HashSet<SharedString> {
     files
         .iter()
         .flat_map(|file| file.path.ancestors().skip(1))
@@ -195,7 +194,7 @@ pub(crate) fn commit_expansion_ids(files: &[FileChange]) -> HashSet<SharedString
         .collect()
 }
 
-pub(crate) fn commit_items_all_expanded(
+pub fn commit_items_all_expanded(
     files: &[FileChange],
     expanded: &HashSet<SharedString>,
 ) -> bool {
@@ -204,7 +203,56 @@ pub(crate) fn commit_items_all_expanded(
         .all(|id| expanded.contains(id))
 }
 
-pub(crate) fn build_change_items(
+pub fn build_repo_file_items(
+    paths: &[PathBuf],
+    expanded: &HashSet<SharedString>,
+    view: FileTreeView,
+    search_query: &str,
+) -> Vec<TreeItem> {
+    let query = search_query.trim().to_ascii_lowercase();
+    let filtered = paths
+        .iter()
+        .filter(|path| {
+            query.is_empty()
+                || path
+                    .to_string_lossy()
+                    .to_ascii_lowercase()
+                    .contains(&query)
+        })
+        .map(PathBuf::as_path);
+
+    match view {
+        FileTreeView::Tree => build_tree_items_for_paths(filtered, expanded, ""),
+        FileTreeView::List => {
+            let mut list = filtered.collect::<Vec<_>>();
+            list.sort_by(|left, right| compare_paths(left, right));
+            list.into_iter()
+                .map(|path| {
+                    TreeItem::new(
+                        format!("file:{}", path.display()),
+                        path.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect()
+        }
+    }
+}
+
+pub fn repo_file_expansion_ids(paths: &[PathBuf]) -> HashSet<SharedString> {
+    paths
+        .iter()
+        .flat_map(|path| path.ancestors().skip(1))
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(|parent| SharedString::from(format!("dir:{}", parent.display())))
+        .collect()
+}
+
+pub fn repo_items_all_expanded(paths: &[PathBuf], expanded: &HashSet<SharedString>) -> bool {
+    let ids = repo_file_expansion_ids(paths);
+    !ids.is_empty() && ids.iter().all(|id| expanded.contains(id))
+}
+
+pub fn build_change_items(
     changes: &[FileChange],
     expanded: &HashSet<SharedString>,
     view: FileTreeView,
@@ -221,8 +269,8 @@ pub(crate) fn build_change_items(
             let group_id = section.group_id();
             let mut children = Vec::new();
             match view {
-                FileTreeView::Tree => children.extend(build_tree_items(
-                    &section_changes,
+                FileTreeView::Tree => children.extend(build_tree_items_for_paths(
+                    section_changes.iter().map(|c| c.path.as_path()),
                     expanded,
                     &format!("{}:", section.id()),
                 )),
@@ -240,23 +288,22 @@ pub(crate) fn build_change_items(
         .collect()
 }
 
-pub(super) fn build_tree_items(
-    changes: &[FileChange],
+fn build_tree_items_for_paths<'a>(
+    paths: impl IntoIterator<Item = &'a Path>,
     expanded: &HashSet<SharedString>,
     namespace: &str,
 ) -> Vec<TreeItem> {
     let mut root = TreeNode::default();
-    for change in changes {
+    for path in paths {
         let mut node = &mut root;
-        let components: Vec<_> = change
-            .path
+        let components: Vec<_> = path
             .components()
             .map(|component| component.as_os_str().to_string_lossy().into_owned())
             .collect();
         for (index, component) in components.iter().enumerate() {
             node = node.children.entry(component.clone()).or_default();
             if index + 1 == components.len() {
-                node.file = Some(change.path.clone());
+                node.file = Some(path.to_path_buf());
             }
         }
     }
@@ -266,7 +313,7 @@ pub(super) fn build_tree_items(
         .collect()
 }
 
-pub(super) fn sorted_children(children: BTreeMap<String, TreeNode>) -> Vec<(String, TreeNode)> {
+fn sorted_children(children: BTreeMap<String, TreeNode>) -> Vec<(String, TreeNode)> {
     let mut children: Vec<_> = children.into_iter().collect();
     children.sort_by(|(left_name, left), (right_name, right)| {
         right
@@ -278,7 +325,7 @@ pub(super) fn sorted_children(children: BTreeMap<String, TreeNode>) -> Vec<(Stri
     children
 }
 
-pub(super) fn build_item(
+fn build_item(
     name: String,
     node: TreeNode,
     parent: &Path,
@@ -314,13 +361,13 @@ pub(super) fn build_item(
     item
 }
 
-pub(super) fn section_from_group_id(id: &str) -> Option<ChangeSection> {
+pub(crate) fn section_from_group_id(id: &str) -> Option<ChangeSection> {
     ChangeSection::ALL
         .into_iter()
         .find(|section| id == format!("group:{}", section.id()))
 }
 
-pub(super) fn section_from_path_id(id: &str) -> Option<ChangeSection> {
+pub(crate) fn section_from_path_id(id: &str) -> Option<ChangeSection> {
     ChangeSection::ALL.into_iter().find(|section| {
         ["file", "dir"]
             .iter()
@@ -329,30 +376,23 @@ pub(super) fn section_from_path_id(id: &str) -> Option<ChangeSection> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum ChangeStatus {
+pub(crate) enum ChangeStatus {
     Staged,
     Unstaged,
 }
 
 impl ChangeStatus {
-    pub(super) fn for_section(section: ChangeSection) -> Self {
+    pub(crate) fn for_section(section: ChangeSection) -> Self {
         match section {
             ChangeSection::Staged => Self::Staged,
             ChangeSection::Unstaged => Self::Unstaged,
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Staged => "S",
             Self::Unstaged => "U",
         }
-    }
-}
-
-pub(super) fn status_color(status: ChangeStatus, colors: ThemeColor) -> gpui_kit::Hsla {
-    match status {
-        ChangeStatus::Staged => colors.success,
-        ChangeStatus::Unstaged => colors.info,
     }
 }
