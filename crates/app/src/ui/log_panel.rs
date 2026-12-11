@@ -69,7 +69,7 @@ fn empty_state_view(colors: ThemeColor, message: String) -> AnyElement {
         .into_any_element()
 }
 
-pub fn render(
+pub(crate) fn render(
     app: &mut GitHunk,
     _window: &mut Window,
     cx: &mut Context<GitHunk>,

@@ -77,8 +77,8 @@ impl LanguagePreference {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct BranchGroupingRule {
-    pub id: String,
-    pub pattern: String,
+    pub(crate) id: String,
+    pub(crate) pattern: String,
 }
 
 impl BranchGroupingRule {
@@ -224,22 +224,22 @@ where
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "settings_version")]
-    pub version: u8,
+    pub(crate) version: u8,
     #[serde(default, deserialize_with = "deserialize_theme")]
-    pub theme: ThemePreference,
+    pub(crate) theme: ThemePreference,
     #[serde(default, deserialize_with = "deserialize_language")]
-    pub language: LanguagePreference,
+    pub(crate) language: LanguagePreference,
     #[serde(
         rename = "branch_grouping_rules",
         serialize_with = "serialize_branch_grouping_rules"
     )]
-    pub branch_grouping_separator: BranchGroupingRules,
+    pub(crate) branch_grouping_separator: BranchGroupingRules,
     #[serde(default)]
-    pub custom_commands: Vec<CustomCommand>,
+    pub(crate) custom_commands: Vec<CustomCommand>,
     /// How the diff viewer lays out its two sides. Saved so the choice outlives
     /// the window and the file the reader happened to toggle it on.
     #[serde(default, serialize_with = "serialize_diff_mode")]
-    pub diff_mode: DiffMode,
+    pub(crate) diff_mode: DiffMode,
 }
 
 #[derive(Deserialize)]

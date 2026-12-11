@@ -413,7 +413,7 @@ impl BranchGroupingRuleInput {
     }
 }
 
-pub struct GitHunk {
+pub(crate) struct GitHunk {
     tabs: Vec<AppTab>,
     active_tab: Option<usize>,
     next_tab_id: u64,

@@ -169,7 +169,10 @@ fn all_file_items_expanded(changes: &[FileChange], expanded: &HashSet<SharedStri
         .all(|id| expanded.contains(id))
 }
 
-pub fn build_items(changes: &[FileChange], expanded: &HashSet<SharedString>) -> Vec<TreeItem> {
+pub(crate) fn build_items(
+    changes: &[FileChange],
+    expanded: &HashSet<SharedString>,
+) -> Vec<TreeItem> {
     build_tree_items(changes, expanded, "")
 }
 
@@ -324,7 +327,7 @@ fn build_item(
     item
 }
 
-pub fn render(
+pub(crate) fn render(
     app: &mut GitHunk,
     cx: &mut Context<GitHunk>,
     _window: &mut Window,
@@ -335,7 +338,7 @@ pub fn render(
     let total = tab.read(cx).changes().len();
     let reviewed = tab.read(cx).reviewed_count();
     let busy = tab.read(cx).busy.is_some();
-    let working_tree_loading = tab.read(cx).working_tree_loading;
+    let working_tree_loading = tab.read(cx).is_working_tree_loading();
     let view = app.file_tree_view;
     let mut viewed = HashSet::with_capacity(reviewed.min(total));
     let mut folder_counts: HashMap<SharedString, usize> = HashMap::new();

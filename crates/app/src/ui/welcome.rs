@@ -10,7 +10,7 @@ use gpui_kit::{ClickEvent, SharedString, div, rems};
 
 use crate::GitHunk;
 
-pub fn render(
+pub(crate) fn render(
     app: &GitHunk,
     cx: &mut gpui_kit::Context<GitHunk>,
     _window: &mut gpui_kit::Window,

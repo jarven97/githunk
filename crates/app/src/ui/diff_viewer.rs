@@ -8,7 +8,10 @@ use gpui_kit::{AnyElement, ClickEvent, div};
 use crate::ActiveDiff;
 use crate::GitHunk;
 
-pub fn render_diff(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> impl IntoElement {
+pub(crate) fn render_diff(
+    app: &mut GitHunk,
+    cx: &mut gpui_kit::Context<GitHunk>,
+) -> impl IntoElement {
     let Some(tab) = app.active_tab() else {
         return div();
     };

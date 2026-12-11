@@ -10,13 +10,13 @@ use crate::state::repo_tab::{SidebarFolderId, SidebarGroup};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct BranchRow {
-    pub identity: String,
-    pub label: String,
-    pub accessibility_label: String,
-    pub depth: usize,
-    pub folder: Option<SidebarFolderId>,
-    pub active: bool,
-    pub remote_host: Option<String>,
+    pub(crate) identity: String,
+    pub(crate) label: String,
+    pub(crate) accessibility_label: String,
+    pub(crate) depth: usize,
+    pub(crate) folder: Option<SidebarFolderId>,
+    pub(crate) active: bool,
+    pub(crate) remote_host: Option<String>,
 }
 
 #[derive(Default)]
