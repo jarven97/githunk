@@ -242,35 +242,6 @@ pub(super) fn clamped_graph_node_placement(
     }
 }
 
-pub(super) fn paint_graph_edge_fade_strip(
-    window: &mut gpui_kit::Window,
-    graph_viewport: Bounds<gpui_kit::Pixels>,
-    edge: GraphNodeEdge,
-    strip_width: gpui_kit::Pixels,
-    background: Hsla,
-) {
-    let strip_width = strip_width.min(graph_viewport.size.width);
-    if strip_width <= px(0.0) {
-        return;
-    }
-    let (origin_x, angle) = match edge {
-        GraphNodeEdge::Left => (graph_viewport.left(), 90.0),
-        GraphNodeEdge::Right => (graph_viewport.right() - strip_width, 270.0),
-    };
-    let strip = Bounds::new(
-        point(origin_x, graph_viewport.top()),
-        size(strip_width, graph_viewport.size.height),
-    );
-    window.paint_quad(fill(
-        strip,
-        linear_gradient(
-            angle,
-            linear_color_stop(background.opacity(0.92), 0.0),
-            linear_color_stop(background.opacity(0.0), 1.0),
-        ),
-    ));
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct EdgeRailRun {
     pub(super) x: gpui_kit::Pixels,

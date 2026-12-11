@@ -290,6 +290,78 @@ pub(super) fn paint_history(
         search_query,
     );
 
+    // Paint idle vertical column dividers behind the HEAD branch connector
+    // line and commit graph so horizontal connectors are never sliced by a
+    // column border.
+    for divider_x in [
+        bounds.origin.x + ref_width,
+        details_left - px(COLUMN_GAP),
+        date_left - px(COLUMN_GAP),
+        author_left - px(COLUMN_GAP),
+        oid_left - px(COLUMN_GAP),
+    ] {
+        window.paint_quad(fill(
+            Bounds::new(
+                point(divider_x, bounds.origin.y),
+                size(px(1.0), bounds.size.height),
+            ),
+            colors.border,
+        ));
+    }
+
+    // Paint the HEAD branch connector line above the Ref|Graph divider but
+    // below the commit graph lanes and nodes so it never covers commit dots.
+    for (offset, row) in layout.rows[first_row..last_row].iter().enumerate() {
+        let index = first_row + offset;
+        let visuals = visuals(index);
+        if !visuals.is_head {
+            continue;
+        }
+        let row_bounds = history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
+        let row_lane_color =
+            lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
+        let text = text_cache.get_or_fit_synced(
+            commits,
+            ref_metadata,
+            index,
+            column_widths,
+            rem_size,
+            row_lane_color,
+            colors,
+            visuals.is_selected,
+            visuals.is_search_match,
+            visuals.opacity,
+            author_filter_active,
+            visuals.opacity < 1.0,
+            search_query.as_ref(),
+            window,
+        );
+        if let Some(slot) = &text.refs {
+            let slot_width = slot.total_inner_width + px(TAG_HORIZONTAL_PADDING * 2.0);
+            let head_placement = clamped_graph_node_placement(
+                lane_x(row.lane),
+                graph_viewport,
+                graph_metrics.node_radius,
+                lane_step,
+            );
+            let conn_left = refs_left + slot_width;
+            let conn_right =
+                (head_placement.x - graph_metrics.halo_radius).min(graph_viewport.right());
+            if conn_right > conn_left {
+                let (_, center_y, _) =
+                    graph_row_geometry(row_bounds, graph_metrics, scale_factor);
+                paint_horizontal_line(
+                    window,
+                    conn_left,
+                    conn_right,
+                    center_y,
+                    row_lane_color.opacity(0.65),
+                    px(1.5),
+                );
+            }
+        }
+    }
+
     // Paint the entire commit graph (merged vertical lane runs, viewport-clipped
     // bends and horizontal bridges, WIP connector, and nodes) under a single column content mask.
     window.with_content_mask(
@@ -571,6 +643,7 @@ pub(super) fn paint_history(
                 }
             };
 
+            let mut interior_wip: Option<ClampedNodePlacement> = None;
             let mut clamped_wip: Option<ClampedNodePlacement> = None;
             if let Some(wip) = paint_wip_row {
                 let raw_x = lane_x(wip.lane);
@@ -583,10 +656,11 @@ pub(super) fn paint_history(
                 if placement.edge.is_some() {
                     clamped_wip = Some(placement);
                 } else {
-                    paint_wip_node(placement.x, 1.0, false, window);
+                    interior_wip = Some(placement);
                 }
             }
 
+            let mut interior_nodes: Vec<(usize, ClampedNodePlacement)> = Vec::new();
             let mut clamped_nodes: Vec<(usize, ClampedNodePlacement)> = Vec::new();
             for index in first_row..last_row {
                 let row = &layout.rows[index];
@@ -599,41 +673,9 @@ pub(super) fn paint_history(
                 );
                 if placement.edge.is_some() {
                     clamped_nodes.push((index, placement));
-                    continue;
-                }
-                let row_bounds =
-                    history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
-                let (_, center_y, _) = graph_row_geometry(row_bounds, graph_metrics, scale_factor);
-                let visuals = visuals(index);
-                let node_fill =
-                    lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
-                let author_initial = if row.is_stash {
-                    None
                 } else {
-                    Some(text_cache.get_or_shape_author_initial(
-                        &commits.commits[index].author_name,
-                        node_fill,
-                        colors,
-                        window,
-                    ))
-                };
-                paint_graph_node(
-                    placement.x,
-                    center_y,
-                    graph_viewport,
-                    row,
-                    visuals.highlight,
-                    visuals.is_head,
-                    visuals.opacity,
-                    false,
-                    colors,
-                    visuals.background,
-                    &lane_palette,
-                    graph_metrics,
-                    author_initial,
-                    window,
-                    cx,
-                );
+                    interior_nodes.push((index, placement));
+                }
             }
 
             let any_lane_can_clamp = layout.lane_count > 0
@@ -659,41 +701,6 @@ pub(super) fn paint_history(
             } else {
                 (Vec::new(), Vec::new())
             };
-            let has_left_clamped = !left_rail_runs.is_empty()
-                || wip_rail_placement
-                    .is_some_and(|(_, placement)| placement.edge == Some(GraphNodeEdge::Left))
-                || clamped_wip.is_some_and(|placement| placement.edge == Some(GraphNodeEdge::Left))
-                || clamped_nodes
-                    .iter()
-                    .any(|(_, placement)| placement.edge == Some(GraphNodeEdge::Left));
-            let has_right_clamped = !right_rail_runs.is_empty()
-                || wip_rail_placement
-                    .is_some_and(|(_, placement)| placement.edge == Some(GraphNodeEdge::Right))
-                || clamped_wip
-                    .is_some_and(|placement| placement.edge == Some(GraphNodeEdge::Right))
-                || clamped_nodes
-                    .iter()
-                    .any(|(_, placement)| placement.edge == Some(GraphNodeEdge::Right));
-            let fade_strip_width =
-                (graph_metrics.node_radius + px(GRAPH_NODE_EDGE_GAP)) * 2.0 + px(4.0);
-            if has_left_clamped {
-                paint_graph_edge_fade_strip(
-                    window,
-                    graph_viewport,
-                    GraphNodeEdge::Left,
-                    fade_strip_width,
-                    colors.background,
-                );
-            }
-            if has_right_clamped {
-                paint_graph_edge_fade_strip(
-                    window,
-                    graph_viewport,
-                    GraphNodeEdge::Right,
-                    fade_strip_width,
-                    colors.background,
-                );
-            }
             for run in left_rail_runs.into_iter().chain(right_rail_runs) {
                 if run.dashed {
                     paint_dashed_vertical_line(
@@ -729,6 +736,47 @@ pub(super) fn paint_history(
                     wip_offset,
                     graph_metrics,
                     scale_factor,
+                );
+            }
+            // Paint all commit nodes (interior and edge-clamped) after every
+            // lane, curve, and horizontal bridge so lines never overlap dots.
+            if let Some(placement) = interior_wip {
+                paint_wip_node(placement.x, 1.0, false, window);
+            }
+            for (index, placement) in interior_nodes {
+                let row = &layout.rows[index];
+                let row_bounds =
+                    history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
+                let (_, center_y, _) = graph_row_geometry(row_bounds, graph_metrics, scale_factor);
+                let visuals = visuals(index);
+                let node_fill =
+                    lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
+                let author_initial = if row.is_stash {
+                    None
+                } else {
+                    Some(text_cache.get_or_shape_author_initial(
+                        &commits.commits[index].author_name,
+                        node_fill,
+                        colors,
+                        window,
+                    ))
+                };
+                paint_graph_node(
+                    placement.x,
+                    center_y,
+                    graph_viewport,
+                    row,
+                    visuals.highlight,
+                    visuals.is_head,
+                    visuals.opacity,
+                    false,
+                    colors,
+                    visuals.background,
+                    &lane_palette,
+                    graph_metrics,
+                    author_initial,
+                    window,
+                    cx,
                 );
             }
             if let Some(placement) = clamped_wip {
@@ -831,29 +879,6 @@ pub(super) fn paint_history(
                 window,
                 cx,
             );
-            if visuals.is_head {
-                let head_placement = clamped_graph_node_placement(
-                    lane_x(row.lane),
-                    graph_viewport,
-                    graph_metrics.node_radius,
-                    lane_step,
-                );
-                let conn_left = refs_left + slot_width;
-                let conn_right =
-                    (head_placement.x - graph_metrics.halo_radius).min(graph_viewport.right());
-                if conn_right > conn_left {
-                    let (_, center_y, _) =
-                        graph_row_geometry(row_bounds, graph_metrics, scale_factor);
-                    paint_horizontal_line(
-                        window,
-                        conn_left,
-                        conn_right,
-                        center_y,
-                        row_lane_color.opacity(0.65),
-                        px(1.5),
-                    );
-                }
-            }
         } else if visuals.is_hovered
             && let Some(tip_index) = text_cache.branch_owners.get(index).copied().flatten()
             && let Some(ghost_slot) = text_cache.get_or_fit_ghost_ref(
