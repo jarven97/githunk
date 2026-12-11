@@ -306,6 +306,9 @@ pub(crate) type BlameCloseDetailCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type BlameAnnotatePreviousCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
 pub(crate) type FileHistorySelectionCallback = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
 
+pub(crate) type FileHistoryRevisionCallback =
+    Rc<dyn Fn([u8; 20], PathBuf, &mut Window, &mut App)>;
+
 #[derive(Clone)]
 pub(crate) struct FileHistoryViewLayer {
     pub(crate) open: bool,
@@ -314,6 +317,7 @@ pub(crate) struct FileHistoryViewLayer {
     pub(crate) current_path: Option<PathBuf>,
     pub(crate) line_range: Option<(usize, usize)>,
     pub(crate) entries: Option<Arc<Vec<githunk_git_core::FileHistoryEntry>>>,
+    pub(crate) selected_oid: Option<[u8; 20]>,
     pub(crate) expanded_oid: Option<[u8; 20]>,
     pub(crate) on_toggle: DiffClickCallback,
     pub(crate) on_open_selection: FileHistorySelectionCallback,
@@ -321,6 +325,9 @@ pub(crate) struct FileHistoryViewLayer {
     pub(crate) on_close: BlameCloseDetailCallback,
     pub(crate) on_open_commit: BlameOpenCommitCallback,
     pub(crate) on_toggle_patch: BlameOpenCommitCallback,
+    pub(crate) on_select_revision: FileHistoryRevisionCallback,
+    pub(crate) on_compare_with_worktree: FileHistoryRevisionCallback,
+    pub(crate) on_restore_version: FileHistoryRevisionCallback,
 }
 
 #[derive(Clone)]
@@ -1835,9 +1842,13 @@ pub(crate) fn render_file_history_panel(
                 .into_any_element()
         } else {
             let current_path = history.current_path.as_deref();
+            let selected_oid = history.selected_oid;
             let expanded_oid = history.expanded_oid;
             let on_open_commit = history.on_open_commit.clone();
             let on_toggle_patch = history.on_toggle_patch.clone();
+            let on_select_revision = history.on_select_revision.clone();
+            let on_compare_with_worktree = history.on_compare_with_worktree.clone();
+            let on_restore_version = history.on_restore_version.clone();
             div()
                 .flex_1()
                 .min_h_0()
@@ -1846,11 +1857,19 @@ pub(crate) fn render_file_history_panel(
                 .flex_col()
                 .children(entries.iter().enumerate().map(|(ix, entry)| {
                     let oid = entry.oid;
+                    let entry_path = entry.path.clone();
                     let on_open = on_open_commit.clone();
                     let on_patch = on_toggle_patch.clone();
+                    let on_select = on_select_revision.clone();
+                    let select_path = entry_path.clone();
+                    let on_compare = on_compare_with_worktree.clone();
+                    let compare_path = entry_path.clone();
+                    let on_restore = on_restore_version.clone();
+                    let restore_path = entry_path.clone();
                     let date = format_blame_date(entry.author_time);
                     let renamed = current_path.is_some_and(|p| p != entry.path.as_path());
                     let patch_text = entry.patch.clone();
+                    let is_selected = selected_oid == Some(oid);
                     let is_expanded = expanded_oid == Some(oid);
                     div()
                         .id(("file-history-row", ix))
@@ -1858,7 +1877,14 @@ pub(crate) fn render_file_history_panel(
                         .py_2()
                         .border_b_1()
                         .border_color(colors.border.opacity(0.6))
-                        .hover(|row| row.bg(colors.sidebar.opacity(0.55)))
+                        .cursor_pointer()
+                        .when(is_selected, |row| row.bg(colors.list_active.opacity(0.65)))
+                        .when(!is_selected, |row| {
+                            row.hover(|row| row.bg(colors.sidebar.opacity(0.55)))
+                        })
+                        .on_click(move |_, window, cx| {
+                            on_select(oid, select_path.clone(), window, cx);
+                        })
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -1874,6 +1900,7 @@ pub(crate) fn render_file_history_panel(
                                         .compact()
                                         .tooltip(crate::t!("blame.open_commit").to_string())
                                         .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
                                             on_open(oid, window, cx);
                                         }),
                                 )
@@ -1917,6 +1944,33 @@ pub(crate) fn render_file_history_panel(
                                     ),
                             )
                         })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new(("file-history-compare-wt", ix))
+                                        .label(crate::t!("history.compare_worktree").to_string())
+                                        .ghost()
+                                        .compact()
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            on_compare(oid, compare_path.clone(), window, cx);
+                                        }),
+                                )
+                                .child(
+                                    Button::new(("file-history-restore", ix))
+                                        .label(crate::t!("history.restore_version").to_string())
+                                        .ghost()
+                                        .compact()
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            on_restore(oid, restore_path.clone(), window, cx);
+                                        }),
+                                ),
+                        )
                         .when_some(patch_text, |row, patch| {
                             row.child(
                                 div()
@@ -1932,6 +1986,7 @@ pub(crate) fn render_file_history_panel(
                                             .ghost()
                                             .compact()
                                             .on_click(move |_, window, cx| {
+                                                cx.stop_propagation();
                                                 on_patch(oid, window, cx);
                                             }),
                                     ),

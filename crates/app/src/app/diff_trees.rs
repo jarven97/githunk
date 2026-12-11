@@ -1928,6 +1928,17 @@ impl GitHunk {
                 }
             }
         }
+        let selected_oid = self.active_tab().and_then(|tab| {
+            let tab_ref = tab.read(cx);
+            match tab_ref.active_diff_target() {
+                Some(ActiveDiff::Commit { oid, .. }) => Some(oid),
+                Some(ActiveDiff::Comparison {
+                    comparison: Comparison::Worktree { oid },
+                    ..
+                }) => Some(oid),
+                _ => None,
+            }
+        });
         let app_weak = cx.weak_entity();
         ui::FileHistoryViewLayer {
             open,
@@ -1936,6 +1947,7 @@ impl GitHunk {
             current_path,
             line_range: self.file_tree_diff.file_history_range,
             entries,
+            selected_oid,
             expanded_oid: self.file_tree_diff.file_history_expanded_oid,
             on_toggle: std::rc::Rc::new({
                 let app = app_weak.clone();
@@ -1970,12 +1982,177 @@ impl GitHunk {
                         .ok();
                 }
             }),
-            on_toggle_patch: std::rc::Rc::new(move |oid, _, cx| {
+            on_toggle_patch: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |oid, _, cx| {
+                    app.update(cx, |app, cx| app.toggle_file_history_patch(oid, cx))
+                        .ok();
+                }
+            }),
+            on_select_revision: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |oid, path, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.open_file_history_revision(oid, path, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_compare_with_worktree: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |oid, path, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.compare_file_history_with_worktree(oid, path, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_restore_version: std::rc::Rc::new(move |oid, path, _, cx| {
                 app_weak
-                    .update(cx, |app, cx| app.toggle_file_history_patch(oid, cx))
+                    .update(cx, |app, cx| {
+                        app.restore_file_history_version(oid, path, cx)
+                    })
                     .ok();
             }),
         }
+    }
+
+    /// IDEA/Fork-style File History click: selects `oid` + `path` in the left
+    /// Diff pane while keeping the File History drawer open.
+    pub(crate) fn open_file_history_revision(
+        &mut self,
+        oid: [u8; 20],
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.reset_blame_view();
+        tab.update(cx, |tab, cx| {
+            tab.select_commit_single(oid);
+            tab.select_commit_path(path.clone());
+            tab.error = None;
+            cx.notify();
+        });
+        let has_files = tab.read(cx).commit_files(oid).is_some();
+        if has_files {
+            self.load_commit_diff(tab, cx);
+        } else {
+            self.load_commit_files(tab, oid, cx);
+        }
+        self.sync_commit_file_tree(cx);
+        cx.notify();
+    }
+
+    /// Compares a historical revision of `path` directly against the current
+    /// working tree in the left Diff pane.
+    pub(crate) fn compare_file_history_with_worktree(
+        &mut self,
+        oid: [u8; 20],
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.reset_blame_view();
+        tab.update(cx, |tab, cx| {
+            tab.select_commit_single(oid);
+            tab.compare_commit_with_worktree(oid);
+            tab.select_comparison_path(path.clone());
+            tab.error = None;
+            cx.notify();
+        });
+        let target = Comparison::Worktree { oid };
+        self.sync_commit_file_tree(cx);
+        self.load_comparison_files(tab.clone(), target, cx);
+        self.load_comparison_diff(tab, cx);
+        cx.notify();
+    }
+
+    /// Restores `path` in the working tree to its contents at `oid` via
+    /// `git checkout <oid> -- <path>`.
+    pub(crate) fn restore_file_history_version(
+        &mut self,
+        oid: [u8; 20],
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            let context = tab.snapshot.as_ref()?.context.clone();
+            Some((tab.id, context, tab.active_worktree.clone()))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("history.restoring").to_string());
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let oid_hex = githunk_git_core::oid_hex(&oid);
+        let short_oid: String = oid_hex.chars().take(7).collect();
+        let path_str = path.to_string_lossy().into_owned();
+        let notice = t!("history.restored_notice", path = &path_str, rev = &short_oid).to_string();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        cli.run(&context.work_dir, &["checkout", &oid_hex, "--", &path_str])
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut succeeded = false;
+                let accepted = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                        || !tab.finish_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            tab.notice = Some(notice);
+                            succeeded = true;
+                        }
+                        Err(err) => {
+                            tab.error = Some(err.to_string());
+                        }
+                    }
+                    cx.notify();
+                    true
+                });
+                if accepted {
+                    app.suppress_watcher_after_internal_op();
+                    if succeeded {
+                        app.refresh_tab(current, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn active_diff_state(

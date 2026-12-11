@@ -1074,6 +1074,10 @@ history.loading: Loading file history…
 history.empty: No commit history found for this file.
 history.failed: "Failed to load file history: %{error}"
 history.show_patch: Patch
+history.compare_worktree: Compare with Working Tree
+history.restore_version: Restore Version
+history.restoring: Restoring file version…
+history.restored_notice: "Restored %{path} to %{rev}"
 history.hide_patch: Hide Patch
 history.renamed_from: "at %{path}"
 rebase.menu_action: "Interactive Rebase from Here…"
