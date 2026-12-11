@@ -1,0 +1,456 @@
+use std::any::Any;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::thread;
+
+use futures::channel::oneshot;
+use parking_lot::Mutex;
+
+type Task = Box<dyn FnOnce() + Send + 'static>;
+
+/// Dedicated execution pools for isolating Git/gix work from GPUI's background
+/// executor and from each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GitExecutorPool {
+    /// User-initiated mutations and commands (Pull, Push, Commit, Stage, Checkout, Rebase).
+    Interactive,
+    /// Repository open, full snapshot refresh, and history loading.
+    RepoLoad,
+    /// File diffs, commit file lists, previews, and metadata scans.
+    DiffAndMetadata,
+}
+
+impl GitExecutorPool {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Interactive => "githunk-git-interactive",
+            Self::RepoLoad => "githunk-git-repo-load",
+            Self::DiffAndMetadata => "githunk-git-diff",
+        }
+    }
+}
+
+/// One replaceable queue slot for coalescing rapid superseded requests (such as
+/// clicking through commits or files quickly).
+///
+/// If a request is already queued in the executor and has not yet started,
+/// submitting a newer task replaces the pending closure in place without
+/// consuming another worker slot. Already-running work is unaffected and should
+/// cooperate with cancellation tokens.
+#[derive(Clone, Default)]
+pub struct LatestTaskSlot(Arc<Mutex<Option<Task>>>);
+
+impl LatestTaskSlot {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GitExecutorMetrics {
+    pub worker_task_panics: u64,
+    pub superseded_tasks: u64,
+    pub completed_tasks: u64,
+}
+
+struct PoolCounters {
+    panics: AtomicU64,
+    superseded: AtomicU64,
+    completed: AtomicU64,
+}
+
+impl PoolCounters {
+    const fn new() -> Self {
+        Self {
+            panics: AtomicU64::new(0),
+            superseded: AtomicU64::new(0),
+            completed: AtomicU64::new(0),
+        }
+    }
+
+    fn snapshot(&self) -> GitExecutorMetrics {
+        GitExecutorMetrics {
+            worker_task_panics: self.panics.load(Ordering::Relaxed),
+            superseded_tasks: self.superseded.load(Ordering::Relaxed),
+            completed_tasks: self.completed.load(Ordering::Relaxed),
+        }
+    }
+}
+
+struct WorkerPool {
+    tx: Mutex<mpsc::Sender<Task>>,
+    name: &'static str,
+    counters: Arc<PoolCounters>,
+    _threads: Vec<thread::JoinHandle<()>>,
+}
+
+impl WorkerPool {
+    fn new(name: &'static str, threads: usize, counters: Arc<PoolCounters>) -> Self {
+        let (tx, rx) = mpsc::channel::<Task>();
+        let rx = Arc::new(Mutex::new(rx));
+        let mut handles = Vec::with_capacity(threads);
+        for ix in 0..threads {
+            let rx = Arc::clone(&rx);
+            let counters = Arc::clone(&counters);
+            handles.push(
+                thread::Builder::new()
+                    .name(format!("{name}-{ix}"))
+                    .spawn(move || worker_loop(rx, counters))
+                    .expect("spawn git executor worker thread"),
+            );
+        }
+        Self {
+            tx: Mutex::new(tx),
+            name,
+            counters,
+            _threads: handles,
+        }
+    }
+
+    fn try_spawn(&self, task: Task) -> bool {
+        let sent = self.tx.lock().send(task).is_ok();
+        if !sent {
+            githunk_logger::app_log::warn(
+                "executor",
+                "enqueue-failed",
+                format!("pool={} channel disconnected", self.name),
+            );
+        }
+        sent
+    }
+
+    fn spawn_latest(&self, slot: &LatestTaskSlot, task: Task) -> bool {
+        let already_queued = slot.0.lock().replace(task).is_some();
+        if already_queued {
+            self.counters.superseded.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        let queued = slot.clone();
+        let sent = self.try_spawn(Box::new(move || {
+            // Take the latest task before running and drop the lock immediately
+            // so a newer request arriving during execution can re-enqueue cleanly.
+            let task = queued.0.lock().take();
+            if let Some(task) = task {
+                task();
+            }
+        }));
+        if !sent {
+            let _ = slot.0.lock().take();
+        }
+        false
+    }
+
+    #[cfg(test)]
+    fn join(mut self) {
+        let (disconnected, _) = mpsc::channel();
+        drop(std::mem::replace(&mut *self.tx.lock(), disconnected));
+        for handle in self._threads.drain(..) {
+            handle.join().expect("git executor worker thread panicked");
+        }
+    }
+}
+
+fn worker_loop(rx: Arc<Mutex<mpsc::Receiver<Task>>>, counters: Arc<PoolCounters>) {
+    loop {
+        let task = {
+            let rx = rx.lock();
+            rx.recv()
+        };
+        match task {
+            Ok(task) => {
+                if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(task)) {
+                    record_worker_panic(payload.as_ref(), &counters);
+                } else {
+                    counters.completed.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+fn panic_payload_message(payload: &(dyn Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "non-string panic payload".to_owned()
+    }
+}
+
+fn record_worker_panic(payload: &(dyn Any + Send), counters: &PoolCounters) {
+    let total = counters.panics.fetch_add(1, Ordering::Relaxed) + 1;
+    let current = thread::current();
+    let name = current.name().unwrap_or("<unnamed>");
+    let message = panic_payload_message(payload);
+    githunk_logger::app_log::warn(
+        "executor",
+        "worker-panic",
+        format!("thread={name} total_panics={total} panic={message}"),
+    );
+}
+
+pub fn interactive_worker_threads() -> usize {
+    thread::available_parallelism()
+        .map(|n| if n.get() >= 4 { 2 } else { 1 })
+        .unwrap_or(1)
+}
+
+pub fn repo_load_worker_threads() -> usize {
+    thread::available_parallelism()
+        .map(|n| n.get().saturating_sub(1).clamp(1, 2))
+        .unwrap_or(1)
+}
+
+pub fn diff_worker_threads() -> usize {
+    thread::available_parallelism()
+        .map(|n| (n.get() / 2).clamp(2, 4))
+        .unwrap_or(2)
+}
+
+/// Process-wide isolated thread pools for Git CLI and `gix` work.
+///
+/// Initialize via [`init_git_executor`] on the `main()` thread before GPUI
+/// dispatches work onto macOS GCD queues so all worker threads inherit an
+/// unmasked signal mask (`SIGCHLD` unblocked).
+pub struct GitExecutor {
+    interactive: WorkerPool,
+    repo_load: WorkerPool,
+    diff_and_metadata: WorkerPool,
+    counters: Arc<PoolCounters>,
+}
+
+static GLOBAL_EXECUTOR: OnceLock<GitExecutor> = OnceLock::new();
+
+/// Explicitly initializes the global [`GitExecutor`] on the calling thread.
+///
+/// Must be called from `main()` so every worker thread inherits a clean
+/// unmasked signal mask on macOS. Calling it multiple times is a safe no-op.
+pub fn init_git_executor() -> &'static GitExecutor {
+    GLOBAL_EXECUTOR.get_or_init(GitExecutor::new_default)
+}
+
+impl GitExecutor {
+    pub fn global() -> &'static Self {
+        init_git_executor()
+    }
+
+    fn new_default() -> Self {
+        let interactive_n = interactive_worker_threads();
+        let repo_load_n = repo_load_worker_threads();
+        let diff_n = diff_worker_threads();
+        githunk_logger::app_log::info(
+            "executor",
+            "init",
+            format!("interactive={interactive_n} repo_load={repo_load_n} diff={diff_n}"),
+        );
+        Self::with_thread_counts(interactive_n, repo_load_n, diff_n)
+    }
+
+    pub fn with_thread_counts(interactive: usize, repo_load: usize, diff_and_metadata: usize) -> Self {
+        let counters = Arc::new(PoolCounters::new());
+        Self {
+            interactive: WorkerPool::new(
+                GitExecutorPool::Interactive.name(),
+                interactive,
+                Arc::clone(&counters),
+            ),
+            repo_load: WorkerPool::new(
+                GitExecutorPool::RepoLoad.name(),
+                repo_load,
+                Arc::clone(&counters),
+            ),
+            diff_and_metadata: WorkerPool::new(
+                GitExecutorPool::DiffAndMetadata.name(),
+                diff_and_metadata,
+                Arc::clone(&counters),
+            ),
+            counters,
+        }
+    }
+
+    fn pool(&self, pool: GitExecutorPool) -> &WorkerPool {
+        match pool {
+            GitExecutorPool::Interactive => &self.interactive,
+            GitExecutorPool::RepoLoad => &self.repo_load,
+            GitExecutorPool::DiffAndMetadata => &self.diff_and_metadata,
+        }
+    }
+
+    pub fn metrics(&self) -> GitExecutorMetrics {
+        self.counters.snapshot()
+    }
+
+    pub fn spawn(&self, pool: GitExecutorPool, task: impl FnOnce() + Send + 'static) -> bool {
+        self.pool(pool).try_spawn(Box::new(task))
+    }
+
+    pub fn spawn_oneshot<T: Send + 'static>(
+        &self,
+        pool: GitExecutorPool,
+        task: impl FnOnce() -> T + Send + 'static,
+    ) -> oneshot::Receiver<T> {
+        let (tx, rx) = oneshot::channel();
+        let queued = self.spawn(pool, move || {
+            if tx.is_canceled() {
+                return;
+            }
+            let result = task();
+            let _ = tx.send(result);
+        });
+        if !queued {
+            // Returning a receiver whose sender was dropped immediately surfaces
+            // `oneshot::Canceled` to the caller without hanging.
+        }
+        rx
+    }
+
+    /// Enqueues `task` into `slot`, replacing any queued-but-unstarted task in
+    /// the same slot. Returns `true` if a queued task was superseded.
+    pub fn spawn_latest(
+        &self,
+        pool: GitExecutorPool,
+        slot: &LatestTaskSlot,
+        task: impl FnOnce() + Send + 'static,
+    ) -> bool {
+        self.pool(pool).spawn_latest(slot, Box::new(task))
+    }
+
+    /// Like [`Self::spawn_latest`], bridging the result back through a
+    /// `futures::channel::oneshot::Receiver`. Any superseded request's receiver
+    /// resolves to `Err(oneshot::Canceled)`.
+    pub fn spawn_latest_oneshot<T: Send + 'static>(
+        &self,
+        pool: GitExecutorPool,
+        slot: &LatestTaskSlot,
+        task: impl FnOnce() -> T + Send + 'static,
+    ) -> oneshot::Receiver<T> {
+        let (tx, rx) = oneshot::channel();
+        self.spawn_latest(pool, slot, move || {
+            if tx.is_canceled() {
+                return;
+            }
+            let result = task();
+            let _ = tx.send(result);
+        });
+        rx
+    }
+
+    #[cfg(test)]
+    fn join(self) {
+        self.interactive.join();
+        self.repo_load.join();
+        self.diff_and_metadata.join();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+
+    #[test]
+    fn latest_slot_coalesces_rapid_submissions_without_blocking_other_slots() {
+        let executor = GitExecutor::with_thread_counts(1, 1, 1);
+        let (release_tx, release_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        executor.spawn(GitExecutorPool::DiffAndMetadata, move || {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let slot = LatestTaskSlot::new();
+        let executed = Arc::new(AtomicUsize::new(0));
+        let (done_tx, done_rx) = mpsc::channel();
+        for value in 0..50usize {
+            let tx = done_tx.clone();
+            let executed = Arc::clone(&executed);
+            executor.spawn_latest(GitExecutorPool::DiffAndMetadata, &slot, move || {
+                executed.fetch_add(1, Ordering::Relaxed);
+                let _ = tx.send(value);
+            });
+        }
+
+        let other_slot = LatestTaskSlot::new();
+        let other_tx = done_tx.clone();
+        executor.spawn_latest(GitExecutorPool::DiffAndMetadata, &other_slot, move || {
+            let _ = other_tx.send(999);
+        });
+
+        let _ = release_tx.send(());
+        let first = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let second = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(first, 49);
+        assert_eq!(second, 999);
+        assert_eq!(executed.load(Ordering::Relaxed), 1);
+        assert!(executor.metrics().superseded_tasks >= 49);
+        executor.join();
+    }
+
+    #[test]
+    fn latest_slot_oneshot_cancels_superseded_receivers_and_returns_latest() {
+        let executor = GitExecutor::with_thread_counts(1, 1, 1);
+        let (release_tx, release_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        executor.spawn(GitExecutorPool::DiffAndMetadata, move || {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let slot = LatestTaskSlot::new();
+        let rx_old = executor.spawn_latest_oneshot(GitExecutorPool::DiffAndMetadata, &slot, || 1);
+        let rx_new = executor.spawn_latest_oneshot(GitExecutorPool::DiffAndMetadata, &slot, || 2);
+        let _ = release_tx.send(());
+
+        assert!(futures::executor::block_on(rx_old).is_err());
+        assert_eq!(futures::executor::block_on(rx_new), Ok(2));
+        executor.join();
+    }
+
+    #[test]
+    fn worker_recovers_from_panic_and_keeps_serving_subsequent_tasks() {
+        let executor = GitExecutor::with_thread_counts(1, 1, 1);
+        executor.spawn(GitExecutorPool::Interactive, || {
+            panic!("deliberate executor worker panic test");
+        });
+        let rx = executor.spawn_oneshot(GitExecutorPool::Interactive, || 42usize);
+        assert_eq!(futures::executor::block_on(rx), Ok(42));
+        assert_eq!(executor.metrics().worker_task_panics, 1);
+        assert!(executor.metrics().completed_tasks >= 1);
+        executor.join();
+    }
+
+    #[test]
+    fn interactive_pool_is_isolated_from_blocked_repo_load_pool() {
+        let executor = GitExecutor::with_thread_counts(1, 1, 1);
+        let (release_tx, release_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        executor.spawn(GitExecutorPool::RepoLoad, move || {
+            let _ = started_tx.send(());
+            let _ = release_rx.recv();
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let rx = executor.spawn_oneshot(GitExecutorPool::Interactive, || "interactive-ok");
+        assert_eq!(futures::executor::block_on(rx), Ok("interactive-ok"));
+        let _ = release_tx.send(());
+        executor.join();
+    }
+
+    #[test]
+    fn global_executor_worker_can_run_git_subprocess() {
+        let executor = init_git_executor();
+        let rx = executor.spawn_oneshot(GitExecutorPool::Interactive, || {
+            let cli = crate::GitCli::default();
+            cli.output(std::path::Path::new("."), &["--version"], None)
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        });
+        let version = futures::executor::block_on(rx).unwrap().unwrap();
+        assert!(version.contains("git version"));
+    }
+}

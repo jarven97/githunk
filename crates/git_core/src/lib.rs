@@ -5,6 +5,7 @@ pub mod commit_store;
 pub mod context;
 pub mod diff_tree;
 pub mod error;
+pub mod executor;
 pub mod fuzzy;
 pub mod operations;
 pub mod path_safety;
@@ -57,6 +58,10 @@ pub use commit_store::{
 };
 pub use context::{ContextError, RepoContext};
 pub use error::ActivityError;
+pub use executor::{
+    GitExecutor, GitExecutorMetrics, GitExecutorPool, LatestTaskSlot, diff_worker_threads,
+    init_git_executor, interactive_worker_threads, repo_load_worker_threads,
+};
 pub use fuzzy::{fuzzy_match_ranges, fuzzy_matches, oid_prefix_match_range};
 pub use operations::{
     PullMode, ResetMode, abort_merge, add_remote, add_submodule, add_worktree, apply_patch,
