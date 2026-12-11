@@ -24,12 +24,12 @@ struct UpdateWindows(Option<AnyWindowHandle>);
 
 impl Global for UpdateWindows {}
 
-pub struct UpdateView {
+pub(crate) struct UpdateView {
     _subscriptions: Vec<Subscription>,
 }
 
 impl UpdateView {
-    pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
         Self {
             _subscriptions: Vec::new(),
         }
@@ -427,7 +427,7 @@ impl Render for UpdateView {
 }
 
 /// Open the update window using the first application window as its display.
-pub fn open_first(cx: &mut App) {
+pub(crate) fn open_first(cx: &mut App) {
     let Some(handle) = cx.windows().first().copied() else {
         log::warn!("Cannot open updates before the application window exists");
         return;
@@ -437,7 +437,7 @@ pub fn open_first(cx: &mut App) {
 
 /// Open or activate the single update window. The supplied window identifies
 /// the calling display; the update panel is a separate native window.
-pub fn open(window: &mut Window, cx: &mut App) {
+pub(crate) fn open(window: &mut Window, cx: &mut App) {
     if cx.try_global::<UpdateWindows>().is_none() {
         cx.set_global(UpdateWindows::default());
     }

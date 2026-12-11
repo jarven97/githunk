@@ -14,10 +14,10 @@ const PLACEHOLDER_NAMES: [&str; 6] = [
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct CustomCommand {
-    pub id: String,
-    pub name: String,
-    pub program: String,
-    pub args: String,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) program: String,
+    pub(crate) args: String,
 }
 
 impl CustomCommand {

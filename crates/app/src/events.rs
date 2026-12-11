@@ -13,20 +13,20 @@ use gpui_kit::{App, Global};
 use tray_icon::menu::MenuEvent;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AppAction {
+pub(crate) enum AppAction {
     OpenRepository,
     Refresh,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AppEvent {
+pub(crate) enum AppEvent {
     TrayMenu(String),
     CheckUpdates,
     Action(AppAction),
 }
 
 impl AppEvent {
-    pub fn from_tray_menu_id(id: &str) -> Option<Self> {
+    pub(crate) fn from_tray_menu_id(id: &str) -> Option<Self> {
         match id {
             "open-repository" => Some(Self::Action(AppAction::OpenRepository)),
             "refresh" => Some(Self::Action(AppAction::Refresh)),
@@ -38,10 +38,10 @@ impl AppEvent {
 }
 
 #[derive(Clone)]
-pub struct Events(UnboundedSender<AppEvent>);
+pub(crate) struct Events(UnboundedSender<AppEvent>);
 
 impl Events {
-    pub fn send(&self, event: AppEvent) {
+    pub(crate) fn send(&self, event: AppEvent) {
         if let Err(error) = self.0.unbounded_send(event) {
             log::error!("Event bus is closed: {error}");
         }
@@ -68,14 +68,14 @@ pub(crate) fn set_tray_menu_handler(
 /// Install a handler for Open Repository and Refresh during application setup.
 /// The handler runs on the GPUI main thread and should dispatch the app's
 /// existing actions, e.g. `cx.dispatch_action(&OpenRepository)`.
-pub fn set_action_handler(
+pub(crate) fn set_action_handler(
     cx: &mut App,
     handler: impl Fn(&AppAction, &mut App) + Send + Sync + 'static,
 ) {
     cx.set_global(ActionHandler(Arc::new(handler)));
 }
 
-pub fn perform_action(action: &AppAction, cx: &mut App) {
+pub(crate) fn perform_action(action: &AppAction, cx: &mut App) {
     let handler = cx
         .try_global::<ActionHandler>()
         .map(|handler| handler.0.clone());
@@ -87,7 +87,7 @@ pub fn perform_action(action: &AppAction, cx: &mut App) {
 }
 
 /// Install native callbacks. Must run before `tray::init` or any tray creation.
-pub fn install() -> (Events, UnboundedReceiver<AppEvent>) {
+pub(crate) fn install() -> (Events, UnboundedReceiver<AppEvent>) {
     let (sender, receiver) = mpsc::unbounded();
     let events = Events(sender);
     let menus = events.clone();
@@ -100,7 +100,7 @@ pub fn install() -> (Events, UnboundedReceiver<AppEvent>) {
 }
 
 /// Drain the queue forever on the GPUI main thread.
-pub fn listen(mut receiver: UnboundedReceiver<AppEvent>, cx: &mut App) {
+pub(crate) fn listen(mut receiver: UnboundedReceiver<AppEvent>, cx: &mut App) {
     cx.spawn(async move |cx| {
         while let Some(event) = receiver.next().await {
             cx.update(|cx| dispatch(event, cx));
@@ -109,7 +109,7 @@ pub fn listen(mut receiver: UnboundedReceiver<AppEvent>, cx: &mut App) {
     .detach();
 }
 
-pub fn dispatch(event: AppEvent, cx: &mut App) {
+pub(crate) fn dispatch(event: AppEvent, cx: &mut App) {
     match event {
         AppEvent::TrayMenu(id) => {
             if let Some(handler) = cx

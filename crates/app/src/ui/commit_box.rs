@@ -8,7 +8,7 @@ use gpui_kit::{ClickEvent, div, relative, rems};
 
 use crate::GitHunk;
 
-pub fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> impl IntoElement {
+pub(crate) fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> impl IntoElement {
     let Some(tab) = app.active_tab() else {
         return div();
     };

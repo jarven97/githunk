@@ -120,7 +120,7 @@ fn branch_grouping_rule_row(
         })
 }
 
-pub fn render(
+pub(crate) fn render(
     app: &GitHunk,
     cx: &mut gpui_kit::Context<GitHunk>,
     window: &mut gpui_kit::Window,

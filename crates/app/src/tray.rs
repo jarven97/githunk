@@ -57,7 +57,7 @@ impl Global for TrayService {}
 
 /// Create the resident icon on the GPUI main thread. `events::install()` must
 /// already have registered the native menu callback before this is called.
-pub fn init(cx: &mut App) {
+pub(crate) fn init(cx: &mut App) {
     cx.defer(|cx| match attach() {
         Ok(icon) => {
             cx.set_global(TrayService { _icon: Some(icon) });

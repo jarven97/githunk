@@ -3066,7 +3066,7 @@ fn build_sidebar_context_menu(
     menu
 }
 
-pub fn render_collapsed(
+pub(crate) fn render_collapsed(
     sidebar_view: &Entity<SidebarView>,
     app: &mut GitHunk,
     window: &mut Window,

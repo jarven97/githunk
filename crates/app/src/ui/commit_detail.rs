@@ -15,7 +15,7 @@ use gpui_kit::{AnyElement, Entity, div};
 use crate::GitHunk;
 use crate::state::Comparison;
 
-pub fn render(
+pub(crate) fn render(
     app: &mut GitHunk,
     cx: &mut gpui_kit::Context<GitHunk>,
     window: &mut gpui_kit::Window,

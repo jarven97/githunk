@@ -1692,7 +1692,7 @@ fn horizontal_scrollbar_track(
     (ref_width, graph_viewport_width + px(COLUMN_GAP))
 }
 
-pub fn render(
+pub(crate) fn render(
     app: &mut GitHunk,
     cx: &mut gpui_kit::Context<GitHunk>,
     window: &mut gpui_kit::Window,

@@ -19,7 +19,7 @@ type DropCallback = Rc<RefCell<Box<dyn FnMut(&[PathBuf], &mut App)>>>;
 /// A full-window drop target that owns the application content it wraps.
 ///
 /// Construct it with [`install`] and mount it as the `Root`'s only child.
-pub struct DropTarget {
+pub(crate) struct DropTarget {
     content: AnyView,
     on_drop: DropCallback,
 }
@@ -33,7 +33,7 @@ pub struct DropTarget {
 ///
 /// Keep the returned entity alive as the window's root content. Install it before
 /// rendering the window, rather than from a later `update` or a render pass.
-pub fn install<V: Render>(
+pub(crate) fn install<V: Render>(
     content: Entity<V>,
     _window: &mut Window,
     cx: &mut App,
