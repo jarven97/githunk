@@ -48,9 +48,10 @@ use githunk_git_core::{
     load_commit_patch, load_file_diff, load_history_at_head_with_visibility,
     load_history_page_at_head, load_history_page_with_visibility, load_history_with_visibility,
     load_snapshot_fast, load_snapshot_with_parents, load_staged_file_diff,
-    load_working_tree_snapshot, pull, pull_with_mode, push, remove_remote, remove_worktree,
-    rename_branch, reset_commit, revert_commit, rewrite, set_upstream, spawn_watcher, stage_file,
-    stash_apply, stash_drop, stash_pop, stash_push, unstage_file, update_submodule,
+    load_working_tree_snapshot, merge_branch, pull, pull_branch, pull_with_mode, push, push_branch,
+    remove_remote, remove_worktree, rename_branch, reset_commit, revert_commit, rewrite,
+    set_upstream, spawn_watcher, stage_file, stash_apply, stash_drop, stash_pop, stash_push,
+    unstage_file, update_submodule,
 };
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};

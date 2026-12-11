@@ -418,7 +418,12 @@ commit_menu.cherry_pick: Cherry pick commit
 commit_menu.reset: Reset to this commit
 commit_menu.reset_named: "Reset %{name} to this commit"
 commit_menu.pull: Pull (fast-forward if possible)
+commit_menu.pull_named: "Pull (fast-forward) %{name}"
 commit_menu.push: Push
+commit_menu.push_named: "Push %{name}"
+commit_menu.merge_into: "Merge %{source} into %{target}"
+commit_menu.merging: Merging branch…
+commit_menu.merged: "Merged %{name}"
 commit_menu.set_upstream: Set Upstream
 commit_menu.checkout_named: "Checkout %{name}"
 commit_menu.checkout_detached: Checkout this commit

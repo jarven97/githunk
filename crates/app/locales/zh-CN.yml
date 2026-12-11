@@ -418,7 +418,12 @@ commit_menu.cherry_pick: Cherry pick 此提交
 commit_menu.reset: 重置到此提交
 commit_menu.reset_named: "把 %{name} 重置到这个提交"
 commit_menu.pull: 拉取（尽可能快进）
+commit_menu.pull_named: "拉取（快进）%{name}"
 commit_menu.push: 推送
+commit_menu.push_named: "推送 %{name}"
+commit_menu.merge_into: "合并 %{source} 到 %{target}"
+commit_menu.merging: 正在合并分支…
+commit_menu.merged: "已合并 %{name}"
 commit_menu.set_upstream: 设置上游分支
 commit_menu.checkout_named: "检出 %{name}"
 commit_menu.checkout_detached: 检出此提交（分离 HEAD）

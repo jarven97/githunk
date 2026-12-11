@@ -306,11 +306,7 @@ pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
 
 /// Runs a remote fetch or pull according to `mode`, matching GitKraken's
 /// Pull dropdown options.
-pub fn pull_with_mode(
-    cli: &GitCli,
-    context: &RepoContext,
-    mode: PullMode,
-) -> Result<(), CliError> {
+pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Result<(), CliError> {
     let args: &[&str] = match mode {
         PullMode::FetchAll => &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
         PullMode::FastForwardIfPossible => &["pull", "--ff", "--progress"],
@@ -329,6 +325,74 @@ pub fn pull(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
 
 pub fn push(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     cli.run(&context.work_dir, &["push", "--progress"])
+}
+
+/// Fast-forwards a non-HEAD local branch directly from its remote tracking
+/// branch without checking it out (`git fetch <remote> <remote_branch>:<local_branch>`).
+pub fn pull_branch(
+    cli: &GitCli,
+    context: &RepoContext,
+    remote: &str,
+    remote_branch: &str,
+    local_branch: &str,
+) -> Result<(), CliError> {
+    validate_remote_name(cli, context, remote)?;
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", remote_branch],
+    )?;
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", local_branch],
+    )?;
+    let refspec = format!("{remote_branch}:{local_branch}");
+    cli.run(
+        &context.work_dir,
+        &["fetch", "--progress", "--", remote, &refspec],
+    )
+}
+
+/// Pushes a specific local branch (including non-HEAD branches) to a remote
+/// (`git push <remote> <local_branch>:<remote_branch>`).
+pub fn push_branch(
+    cli: &GitCli,
+    context: &RepoContext,
+    remote: &str,
+    local_branch: &str,
+    remote_branch: &str,
+) -> Result<(), CliError> {
+    validate_remote_name(cli, context, remote)?;
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", local_branch],
+    )?;
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", remote_branch],
+    )?;
+    let refspec = format!("{local_branch}:{remote_branch}");
+    cli.run(
+        &context.work_dir,
+        &["push", "--progress", "--", remote, &refspec],
+    )
+}
+
+/// Merges `branch` (local or remote ref) into the currently checked out branch.
+pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result<(), CliError> {
+    if branch.trim().is_empty() || branch.starts_with('-') {
+        return Err(invalid_remote_input("invalid branch reference"));
+    }
+    cli.run(&context.work_dir, &["merge", "--", branch])
+}
+
+/// Aborts an in-progress merge and restores the pre-merge state.
+pub fn abort_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["merge", "--abort"])
+}
+
+/// Completes an in-progress merge after all conflicts have been resolved and staged.
+pub fn continue_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["commit", "--no-edit"])
 }
 
 pub fn set_upstream(
@@ -435,11 +499,7 @@ pub fn remove_worktree(cli: &GitCli, context: &RepoContext, path: &Path) -> Resu
     )
 }
 
-pub fn update_submodule(
-    cli: &GitCli,
-    context: &RepoContext,
-    path: &Path,
-) -> Result<(), CliError> {
+pub fn update_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
     cli.run(
         &context.work_dir,
         &[
@@ -494,19 +554,11 @@ pub fn stash_pop(
     }
 }
 
-pub fn stash_apply(
-    cli: &GitCli,
-    context: &RepoContext,
-    reference: &str,
-) -> Result<(), CliError> {
+pub fn stash_apply(cli: &GitCli, context: &RepoContext, reference: &str) -> Result<(), CliError> {
     cli.run(&context.work_dir, &["stash", "apply", "--", reference])
 }
 
-pub fn stash_drop(
-    cli: &GitCli,
-    context: &RepoContext,
-    reference: &str,
-) -> Result<(), CliError> {
+pub fn stash_drop(cli: &GitCli, context: &RepoContext, reference: &str) -> Result<(), CliError> {
     cli.run(&context.work_dir, &["stash", "drop", "--", reference])
 }
 
