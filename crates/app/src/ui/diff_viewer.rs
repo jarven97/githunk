@@ -133,6 +133,7 @@ pub(crate) fn render_diff(
     } else if showing_markdown_preview {
         render_markdown_preview(markdown_before.as_ref(), markdown_preview.as_ref(), colors)
     } else if has_diff {
+        let show_file_headers = diff_state.read(cx).files().len() > 1;
         div()
             .relative()
             .flex_1()
@@ -141,6 +142,7 @@ pub(crate) fn render_diff(
             .child(
                 Diff::new(&diff_state)
                     .size_full()
+                    .header_visible(show_file_headers)
                     .span_highlights(span_highlights)
                     .decorations(decorations),
             )
