@@ -687,6 +687,7 @@ impl GitHunk {
         );
     }
 
+    #[allow(dead_code)]
     pub(crate) fn continue_merge(&mut self, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
