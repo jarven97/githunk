@@ -605,6 +605,10 @@ pub(crate) struct ActivitySettings {
     pub(crate) large_commit_threshold: u64,
     #[serde(default)]
     pub(crate) author_alias_groups: Vec<AuthorAliasGroup>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sidebar_width: Option<u32>,
+    #[serde(default)]
+    pub(crate) sidebar_collapsed: bool,
 }
 
 impl Default for ActivitySettings {
@@ -617,6 +621,8 @@ impl Default for ActivitySettings {
             use_mailmap: true,
             large_commit_threshold: default_large_commit_threshold(),
             author_alias_groups: Vec::new(),
+            sidebar_width: None,
+            sidebar_collapsed: false,
         }
     }
 }
@@ -624,6 +630,7 @@ impl Default for ActivitySettings {
 impl ActivitySettings {
     fn sanitized(mut self) -> Self {
         self.large_commit_threshold = self.large_commit_threshold.max(1);
+        self.sidebar_width = self.sidebar_width.filter(|&w| w > 0);
         for group in &mut self.author_alias_groups {
             let mut normalized = Vec::with_capacity(group.emails.len());
             for email in &group.emails {
@@ -666,6 +673,8 @@ impl ActivitySettings {
                     emails: group.emails.clone(),
                 })
                 .collect(),
+            sidebar_width: self.sidebar_width,
+            sidebar_collapsed: self.sidebar_collapsed,
         }
     }
 
@@ -688,6 +697,8 @@ impl ActivitySettings {
         };
         self.use_mailmap = prefs.use_mailmap;
         self.large_commit_threshold = prefs.large_commit_threshold.max(1);
+        self.sidebar_width = prefs.sidebar_width.filter(|&w| w > 0);
+        self.sidebar_collapsed = prefs.sidebar_collapsed;
     }
 }
 

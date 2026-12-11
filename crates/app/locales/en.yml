@@ -355,6 +355,7 @@ welcome.tab: Welcome
 navigation.switch_worktree: Switch worktree
 navigation.switch_branch: Switch branch
 navigation.search_branch: Search branches
+navigation.search_repository: Search repositories
 titlebar.close_tab: "Close %{name}"
 toolbar.fetch: Fetch
 toolbar.pull: Pull

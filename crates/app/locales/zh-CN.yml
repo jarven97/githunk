@@ -355,6 +355,7 @@ welcome.tab: 欢迎
 navigation.switch_worktree: 切换工作树
 navigation.switch_branch: 切换分支
 navigation.search_branch: 搜索分支
+navigation.search_repository: 搜索仓库
 titlebar.close_tab: "关闭%{name}"
 toolbar.fetch: 获取
 toolbar.pull: 拉取
@@ -551,7 +552,7 @@ log_panel.tab_terminal: 终端
 log_panel.tab_repo: 仓库日志
 log_panel.tab_app: APP 日志
 log_panel.filter_all: 全部
-log_panel.filter_errors: 仅失败
+log_panel.filter_errors: 错误
 log_panel.filter_warnings: 警告
 log_panel.app_empty_warnings: 暂无警告日志。
 log_panel.app_empty_errors: 暂无错误日志。

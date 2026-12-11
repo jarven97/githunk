@@ -259,6 +259,62 @@ pub(crate) fn branch_switcher_items(branches: &[String]) -> Vec<BranchSwitcherIt
         .collect()
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct RepoSwitcherItem {
+    pub(crate) path: PathBuf,
+    pub(crate) name: String,
+    pub(crate) detail: String,
+}
+
+impl SearchableListItem for RepoSwitcherItem {
+    type Value = PathBuf;
+
+    fn title(&self) -> SharedString {
+        self.name.clone().into()
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return true;
+        }
+        self.name.to_lowercase().contains(&query) || self.detail.to_lowercase().contains(&query)
+    }
+
+    fn render(&self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        div()
+            .id(SharedString::from(format!(
+                "repo-switcher-option:{}",
+                self.path.display()
+            )))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.name.clone()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(self.detail.clone()),
+            )
+    }
+
+    fn value(&self) -> &PathBuf {
+        &self.path
+    }
+}
+
+pub(crate) type RepoSwitcherComboboxState = ComboboxState<SearchableVec<RepoSwitcherItem>>;
+
 pub(crate) fn repository_tab_label(
     repository: &RepoTab,
     duplicate_names: &HashSet<String>,
