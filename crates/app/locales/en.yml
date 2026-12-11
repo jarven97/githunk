@@ -19,12 +19,6 @@ settings.language.description: Choose the language used by GitHunk.
 settings.language.auto: Auto
 settings.language.zh_cn: 简体中文
 settings.language.en: English
-settings.font_size: Font size
-settings.font_size.description: Choose the global text scale across GitHunk.
-settings.font_size.compact: Compact (13px)
-settings.font_size.default: Default (14px)
-settings.font_size.medium: Medium (15px)
-settings.font_size.large: Large (16px)
 settings.branch_grouping.label: Branch grouping rules
 settings.branch_grouping.description: Rules apply in order to local branch paths and to paths within each remote. Use regular expressions; empty or invalid rules are ignored.
 settings.branch_grouping.placeholder: "/"
