@@ -130,8 +130,10 @@ pub(super) fn render_comparison_panes(
         commits_title,
         props.commits_collapsed,
         callbacks.on_toggle_commits_collapsed.clone(),
+        callbacks.on_close.clone(),
         colors,
     );
+    let max_cards_height = if pair.is_some() { 336.0 } else { 248.0 };
 
     vec![
         AccordionPane {
@@ -139,7 +141,8 @@ pub(super) fn render_comparison_panes(
             header: commits_header,
             body: Some(cards),
             expanded: !props.commits_collapsed,
-            min_height: 150.0,
+            min_height: 140.0,
+            max_height: Some(max_cards_height),
         },
         AccordionPane {
             id: "cd-files",
@@ -147,6 +150,7 @@ pub(super) fn render_comparison_panes(
             body: Some(files_body),
             expanded: !props.files_collapsed,
             min_height: 130.0,
+            max_height: None,
         },
     ]
 }

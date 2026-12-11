@@ -1311,24 +1311,6 @@ impl GitHunk {
                         .ok();
                     }
                 }),
-                on_stash_action: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |reference, action, window, cx| {
-                        app.update(cx, |app, cx| {
-                            if let Some(tab) = app.active_tab() {
-                                let worktree = tab.read(cx).active_worktree.clone();
-                                app.run_sidebar_git_action(
-                                    tab,
-                                    ui::sidebar::SidebarGitAction::Stash { reference, action },
-                                    worktree,
-                                    window,
-                                    cx,
-                                );
-                            }
-                        })
-                        .ok();
-                    }
-                }),
                 on_close: std::rc::Rc::new(move |cx| {
                     app_weak
                         .update(cx, |app, cx| app.select_working_tree(cx))
@@ -1906,6 +1888,7 @@ impl GitHunk {
                 body: Some(unstaged_body),
                 expanded: unstaged_expanded,
                 min_height: 80.0,
+                max_height: None,
             },
             ui::AccordionPane {
                 id: "wt-staged",
@@ -1913,6 +1896,7 @@ impl GitHunk {
                 body: Some(staged_body),
                 expanded: staged_expanded,
                 min_height: 80.0,
+                max_height: None,
             },
             ui::AccordionPane {
                 id: "wt-commit",
@@ -1920,6 +1904,7 @@ impl GitHunk {
                 body: Some(commit_body),
                 expanded: commit_expanded,
                 min_height: 220.0,
+                max_height: None,
             },
         ];
 

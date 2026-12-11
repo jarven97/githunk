@@ -81,7 +81,8 @@ pub(crate) use image_viewer::{
     ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,
 };
 pub(crate) use pane_stack::{
-    AccordionPane, AccordionPaneStackState, render_accordion_pane_stack,
+    AccordionPane, AccordionPaneStackState, collapsible_section_header,
+    render_accordion_pane_stack,
 };
 pub(crate) use log_panel::{
     AppLogCache, AppLogFilter, LogPanelCallbacks, LogPanelProps, ReflogRecoveryAction,
