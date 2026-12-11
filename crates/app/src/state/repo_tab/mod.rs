@@ -257,7 +257,6 @@ impl RepoTab {
 }
 
 impl WorktreeReview {
-
     fn clear_comparison(&mut self) {
         self.comparison_pair = None;
         self.comparison_worktree_oid = None;
@@ -506,6 +505,12 @@ impl RepoTab {
         self.snapshot
             .as_ref()
             .map_or(&[], |snapshot| &snapshot.changes)
+    }
+
+    pub(crate) fn merge_head(&self) -> Option<[u8; 20]> {
+        self.snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.merge_head)
     }
 
     pub(crate) fn selected_path(&self) -> Option<&Path> {

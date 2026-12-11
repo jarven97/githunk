@@ -561,6 +561,7 @@ commit_menu.format_patch_copied: format-patch 已复制到剪贴板
 commit_menu.patch_copied: 相对父提交的补丁已复制到剪贴板
 graph.loading_repository: 正在加载仓库…
 graph.wip_label: // WIP
+graph.merge_wip_label: // 合并中
 log_panel.button: 日志
 log_panel.tooltip: 切换终端与日志面板
 log_panel.title: 执行日志

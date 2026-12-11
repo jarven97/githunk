@@ -3513,11 +3513,24 @@ fn wip_row_tracks_head_lane_only_when_working_tree_has_changes() {
         false,
         false,
     );
-    assert_eq!(wip_row_for(&history, &layout, 0), None);
-    let wip = wip_row_for(&history, &layout, 3).expect("wip row");
+    assert_eq!(wip_row_for(&history, &layout, 0, None), None);
+    let wip = wip_row_for(&history, &layout, 3, None).expect("wip row");
     assert_eq!(wip.head_commit_index, 1);
     assert_eq!(wip.lane, layout.rows[1].lane);
     assert_eq!(wip.change_count, 3);
+    assert_eq!(wip.merge_parent, None);
+
+    let merge_wip =
+        wip_row_for(&history, &layout, 2, Some(history.commits[0].oid)).expect("merge wip row");
+    assert_eq!(merge_wip.head_commit_index, 1);
+    assert_eq!(
+        merge_wip.merge_parent,
+        Some(MergeParentState {
+            commit_index: 0,
+            lane: layout.rows[0].lane,
+            color: usize::from(layout.rows[0].color),
+        })
+    );
 }
 
 #[gpui_kit::test]
