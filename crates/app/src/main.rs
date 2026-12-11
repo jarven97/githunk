@@ -11,6 +11,7 @@ mod drag_drop;
 mod events;
 mod i18n;
 mod recent_repositories;
+mod resource_limits;
 mod open_in;
 mod settings;
 mod shell_environment;
@@ -80,6 +81,10 @@ fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Siz
 }
 
 fn main() {
+    // Raise the soft file-descriptor limit before worker pools or child Git
+    // processes start so multi-repository sessions do not exhaust macOS's
+    // default 256-FD soft limit.
+    let fd_headroom = resource_limits::ensure_file_descriptor_headroom();
     // Initialize the subprocess spawner and isolated Git worker pools on the
     // main thread (unmasked signal mask) before GPUI dispatches background work
     // onto macOS GCD queues, which block `SIGCHLD` and would otherwise hang
@@ -101,6 +106,23 @@ fn main() {
                 let _ = githunk_git_core::oplog::enable(directory.join("logs"));
             }
             app_log::install_logger();
+            match &fd_headroom {
+                Ok(report) => {
+                    if report.previous_soft != report.current_soft {
+                        app_log::info(
+                            "app",
+                            "rlimit-nofile",
+                            format!(
+                                "soft={:?} -> {:?} (hard={:?})",
+                                report.previous_soft, report.current_soft, report.hard
+                            ),
+                        );
+                    }
+                }
+                Err(error) => {
+                    app_log::warn("app", "rlimit-nofile", format!("failed to raise: {error}"));
+                }
+            }
             #[cfg(target_os = "macos")]
             register_system_fonts(cx);
             apply_theme(startup_settings.theme, None, cx);

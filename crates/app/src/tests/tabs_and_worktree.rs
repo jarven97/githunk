@@ -1386,3 +1386,100 @@ fn tab_context_menu_batch_close_and_side_aware_reorder() {
         run_tab_context_menu_batch_close_and_side_aware_reorder,
     );
 }
+
+fn run_mru_inactive_repository_parking_and_transparent_wakeup(cx: &mut gpui_kit::TestAppContext) {
+    let repo1 = test_repo();
+    let repo2 = test_repo();
+    let repo3 = test_repo();
+    let repo4 = test_repo();
+    let (app, cx) = mount_empty(cx);
+    // Use a tight warm budget of 1 inactive repo so 3+ open repos exercise MRU eviction.
+    app.update(cx, |app, cx| {
+        app.tab_state.warm_inactive_repo_budget = 1;
+        app.open_repository(repo1.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    app.update(cx, |app, cx| {
+        app.open_repository(repo2.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    // Both repo1 (inactive, within budget=1) and repo2 (active) stay warm.
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(app.repository_tab(1, cx).unwrap().read(cx).snapshot.is_some());
+        assert!(app.repository_tab(2, cx).unwrap().read(cx).snapshot.is_some());
+    });
+
+    // Opening repo3 makes repo1 the oldest inactive tab -> repo1 gets parked, repo2 stays warm.
+    app.update(cx, |app, cx| {
+        app.open_repository(repo3.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        let tab1 = app.repository_tab(1, cx).unwrap().read(cx);
+        let tab2 = app.repository_tab(2, cx).unwrap().read(cx);
+        let tab3 = app.repository_tab(3, cx).unwrap().read(cx);
+        assert!(tab1.is_parked(), "oldest inactive tab 1 should be parked");
+        assert!(
+            app.tab_state.restored_tabs.contains(&1),
+            "parked tab 1 should be tracked for transparent lazy reload"
+        );
+        assert!(tab2.snapshot.is_some(), "MRU inactive tab 2 should stay warm");
+        assert!(tab3.snapshot.is_some(), "active tab 3 should stay warm");
+    });
+
+    // Guard check: an inactive tab with an unsaved commit draft must NOT be parked.
+    app.update(cx, |app, cx| {
+        let tab2 = app.repository_tab(2, cx).unwrap();
+        tab2.update(cx, |tab, _| tab.set_commit_message("WIP draft".into()));
+        app.open_repository(repo4.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        let tab2 = app.repository_tab(2, cx).unwrap().read(cx);
+        assert!(
+            tab2.snapshot.is_some(),
+            "inactive tab with unsaved commit message draft must not be parked"
+        );
+        assert!(tab2.has_unsaved_commit_draft());
+    });
+
+    // Transparent wake-up: switching back to parked tab 1 reloads its snapshot automatically.
+    app.update(cx, |app, cx| {
+        let index = app
+            .app_tab_index(AppTabId::Repository(1))
+            .expect("parked tab 1 index");
+        app.activate_app_tab(index, cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        let tab1 = app.repository_tab(1, cx).unwrap().read(cx);
+        assert!(
+            tab1.snapshot.is_some(),
+            "re-activating parked tab 1 should transparently reload its snapshot"
+        );
+        assert!(!tab1.is_parked());
+        assert!(!app.tab_state.restored_tabs.contains(&1));
+    });
+}
+
+#[test]
+fn mru_inactive_repository_parking_and_transparent_wakeup() {
+    with_test_context(
+        "mru_inactive_repository_parking_and_transparent_wakeup",
+        run_mru_inactive_repository_parking_and_transparent_wakeup,
+    );
+}

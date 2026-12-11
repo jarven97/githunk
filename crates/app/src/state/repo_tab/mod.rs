@@ -50,6 +50,7 @@ pub(crate) struct RepoTab {
     collapsed_sidebar_groups: HashSet<SidebarGroup>,
     collapsed_sidebar_folders: HashSet<SidebarFolderId>,
     reviews: HashMap<PathBuf, WorktreeReview>,
+    pub(crate) last_active_seq: u64,
 }
 
 type CommitAuthorOids = Arc<HashMap<String, Arc<HashSet<[u8; 20]>>>>;
@@ -413,7 +414,57 @@ impl RepoTab {
                 .collect(),
             collapsed_sidebar_folders: HashSet::new(),
             reviews: HashMap::new(),
+            last_active_seq: 0,
         }
+    }
+
+    /// True when the tab has been parked (its snapshot and review caches were
+    /// released while inactive) and is not currently reloading.
+    pub(crate) fn is_parked(&self) -> bool {
+        self.snapshot.is_none() && !self.loading
+    }
+
+    /// True if any worktree in this tab has an unsaved commit message draft.
+    pub(crate) fn has_unsaved_commit_draft(&self) -> bool {
+        self.reviews
+            .values()
+            .any(|review| !review.commit_message.trim().is_empty())
+    }
+
+    /// Safety guard before parking an inactive tab: only park idle tabs with a
+    /// loaded snapshot, no in-flight Git operation or load, and no unsaved
+    /// commit message draft.
+    pub(crate) fn can_park(&self) -> bool {
+        self.snapshot.is_some()
+            && self.busy.is_none()
+            && !self.loading
+            && !self.refreshing
+            && !self.working_tree_loading
+            && !self.has_unsaved_commit_draft()
+    }
+
+    /// Releases heavy in-memory repository state (snapshot, snapshot cache,
+    /// history/graph/diff review caches) while preserving lightweight identity
+    /// and layout metadata so the tab can be transparently reloaded on focus.
+    pub(crate) fn park(&mut self) {
+        self.snapshot = None;
+        self.snapshot_cache.clear();
+        self.reviews.clear();
+        self.loading = false;
+        self.refreshing = false;
+        self.working_tree_loading = false;
+        self.error = None;
+        self.notice = None;
+        self.generation += 1;
+        self.operation_generation += 1;
+        self.diff_generation += 1;
+        self.sidebar_revision += 1;
+    }
+
+    /// Marks a parked tab as reloading when the user switches back to it.
+    pub(crate) fn begin_unpark(&mut self) {
+        self.loading = true;
+        self.error = None;
     }
 
     pub(crate) fn is_sidebar_collapsed(&self) -> bool {

@@ -80,6 +80,11 @@ pub(crate) use git_ops::custom_command_result_is_stale;
 pub(crate) use githunk_git_core::{stage_all_changes, unstage_all_changes};
 pub(crate) use types::*;
 
+/// Default number of inactive repository tabs kept warm in memory alongside
+/// the active tab. Older idle repositories are parked to bound memory and
+/// file-descriptor usage and transparently reloaded when re-activated.
+pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 3;
+
 pub(crate) struct TabState {
     pub(crate) tabs: Vec<AppTab>,
     pub(crate) active_tab: Option<usize>,
@@ -92,8 +97,9 @@ pub(crate) struct TabState {
     pub(crate) recent_repositories: RecentRepositories,
     pub(crate) recent_repositories_path: Option<PathBuf>,
     pub(crate) shell_environment_path: Option<PathBuf>,
-    /// Tabs brought back from the previous session whose repository has not
-    /// been read yet. Their snapshot is loaded the first time they are shown.
+    /// Tabs brought back from the previous session (or parked while inactive)
+    /// whose repository has not been read yet. Their snapshot is loaded the
+    /// next time they are shown.
     pub(crate) restored_tabs: HashSet<u64>,
     pub(crate) session_restored: bool,
     pub(crate) pending_repositories: HashSet<PathBuf>,
@@ -101,6 +107,11 @@ pub(crate) struct TabState {
     /// tab. They wait here until the tab's first history page is on screen, so
     /// the graph paints before the status walk starts competing for the disk.
     pub(crate) deferred_working_tree: HashMap<u64, RepoSnapshot>,
+    /// Monotonic sequence stamped on repository tabs when activated so MRU
+    /// parking evicts the least-recently-used inactive repositories first.
+    pub(crate) tab_activation_seq: u64,
+    /// Maximum number of inactive repositories kept warm in memory.
+    pub(crate) warm_inactive_repo_budget: usize,
 }
 
 impl TabState {
@@ -125,6 +136,8 @@ impl TabState {
             session_restored: false,
             pending_repositories: HashSet::new(),
             deferred_working_tree: HashMap::new(),
+            tab_activation_seq: 0,
+            warm_inactive_repo_budget: WARM_INACTIVE_REPO_BUDGET,
         }
     }
 }
