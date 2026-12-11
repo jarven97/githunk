@@ -67,7 +67,8 @@ use githunk_review_model::layout_graph_with_head_and_colors;
 
 use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CommitActive,
-    DiffSelectNextMatch, FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch,
+    DiffSelectNextMatch, FocusBranchSearch, FocusCommitSearch, NextCommitSearchMatch,
+    NextDiffSearchMatch,
     OpenActivity, OpenCommandPalette, OpenRepository, PreviousCommitSearchMatch,
     PreviousDiffSearchMatch, Refresh, app_log, custom_commands, i18n, open_in, recent_repositories,
     settings, shell_environment, state, tray, ui,
@@ -1210,6 +1211,8 @@ impl GitHunk {
         #[cfg(target_os = "macos")]
         cx.bind_keys([
             KeyBinding::new("cmd-f", FocusCommitSearch, Some("GitHunk")),
+            KeyBinding::new("ctrl-shift-f", FocusBranchSearch, Some("GitHunk")),
+            KeyBinding::new("cmd-shift-f", FocusBranchSearch, Some("GitHunk")),
             KeyBinding::new("cmd-d", DiffSelectNextMatch, Some("GitHunk")),
             KeyBinding::new("cmd-shift-a", OpenActivity, Some("GitHunk")),
             KeyBinding::new("cmd-k", OpenCommandPalette, None),
@@ -1219,6 +1222,7 @@ impl GitHunk {
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([
             KeyBinding::new("ctrl-f", FocusCommitSearch, Some("GitHunk")),
+            KeyBinding::new("ctrl-shift-f", FocusBranchSearch, Some("GitHunk")),
             KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
             KeyBinding::new("ctrl-shift-a", OpenActivity, Some("GitHunk")),
             KeyBinding::new("ctrl-k", OpenCommandPalette, None),

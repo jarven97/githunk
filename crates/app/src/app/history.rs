@@ -1061,6 +1061,36 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn focus_branch_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let was_collapsed = tab.read(cx).is_sidebar_collapsed();
+        if self.active_sidebar_panel != settings::SidebarPanel::Local || was_collapsed {
+            self.active_sidebar_panel = settings::SidebarPanel::Local;
+            self.settings_form.settings.dock.sidebar_panel = settings::SidebarPanel::Local;
+            self.settings_form.settings.dock.left_collapsed = false;
+            self.save_settings();
+            tab.update(cx, |tab, cx| {
+                tab.set_sidebar_collapsed(false);
+                cx.notify();
+            });
+            let width = self.sidebar_expanded_width;
+            self.workspace_dock
+                .set_sidebar_width(false, width, window, cx);
+        }
+        self.sync_sidebar_search_input(window, cx);
+        let input = self.search_inputs.sidebar_search_input.clone();
+        cx.notify();
+        cx.defer_in(window, move |_, window, cx| {
+            let has_text = !input.read(cx).value().is_empty();
+            input.update(cx, |input, cx| input.focus(window, cx));
+            if has_text {
+                window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
+            }
+        });
+    }
+
     pub(crate) fn focus_commit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_tab().is_none() {
             return;

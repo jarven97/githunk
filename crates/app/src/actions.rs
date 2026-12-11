@@ -10,6 +10,7 @@ gpui_kit::actions!(
         Refresh,
         CommitActive,
         FocusCommitSearch,
+        FocusBranchSearch,
         NextCommitSearchMatch,
         PreviousCommitSearchMatch,
         ClearCommitSearch,
