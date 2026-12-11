@@ -317,6 +317,7 @@ impl GitHunk {
         });
         tab.update(cx, |tab, cx| {
             tab.loading = tab.snapshot.is_none();
+            tab.refreshing = true;
             if !keep_messages {
                 tab.error = None;
             }
@@ -331,10 +332,12 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
+            const MIN_REFRESH_SPIN: Duration = Duration::from_millis(350);
             let result = cx
                 .background_executor()
                 .spawn(async move { load_snapshot_with_parents(&path, parent_stack, &cli) })
                 .await;
+            let remaining_spin = MIN_REFRESH_SPIN.checked_sub(started.elapsed());
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -346,6 +349,9 @@ impl GitHunk {
                         return;
                     }
                     applied = true;
+                    if remaining_spin.is_none() {
+                        tab.refreshing = false;
+                    }
                     match result {
                         Ok(snapshot) => {
                             app_log::timed(
@@ -386,6 +392,20 @@ impl GitHunk {
                 }
                 cx.notify();
             });
+            if let Some(delay) = remaining_spin {
+                cx.background_executor().timer(delay).await;
+                app.update(cx, |app, cx| {
+                    if let Some(current) = app.repository_tab(id, cx) {
+                        current.update(cx, |tab, cx| {
+                            if tab.generation == generation && tab.refreshing {
+                                tab.refreshing = false;
+                                cx.notify();
+                            }
+                        });
+                        cx.notify();
+                    }
+                });
+            }
         })
         .detach();
     }

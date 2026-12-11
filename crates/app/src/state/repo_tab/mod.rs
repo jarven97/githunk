@@ -32,6 +32,9 @@ pub(crate) struct RepoTab {
     pub(crate) snapshot: Option<RepoSnapshot>,
     snapshot_cache: LruCache<PathBuf, RepoSnapshot>,
     pub(crate) loading: bool,
+    /// True while a background repository refresh is in flight (plus a brief
+    /// visual spin floor so fast refreshes still give clear feedback).
+    pub(crate) refreshing: bool,
     /// True between the refs-only snapshot and the working-tree scan. The
     /// sidebar shows placeholder rows for the change list while it is set, so
     /// the graph can be used before status has finished walking the checkout.
@@ -395,6 +398,7 @@ impl RepoTab {
             snapshot: None,
             snapshot_cache: LruCache::new(NonZeroUsize::new(8).unwrap_or(NonZeroUsize::MIN)),
             loading: true,
+            refreshing: false,
             working_tree_loading: false,
             busy: None,
             error: None,
@@ -562,6 +566,7 @@ impl RepoTab {
         self.parent_stack = parent_stack;
         self.snapshot = self.snapshot_cache.pop(&self.active_worktree);
         self.loading = self.snapshot.is_none();
+        self.refreshing = false;
         self.busy = None;
         self.error = None;
         self.notice = None;
