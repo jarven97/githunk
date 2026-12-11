@@ -206,6 +206,13 @@ impl CommitGraphUiState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PartialPatchKind {
+    Stage,
+    Unstage,
+    Discard,
+}
+
 pub(crate) type BlameCacheKey = (u64, PathBuf, PathBuf, Option<String>);
 
 #[derive(Clone)]
@@ -228,6 +235,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) diff_markdown_preview: bool,
     pub(crate) diff_full_context: bool,
     pub(crate) diff_char_inline: bool,
+    pub(crate) active_hunk_index: usize,
     pub(crate) diff_blame_enabled: bool,
     pub(crate) blame_cache: LruCache<BlameCacheKey, BlameCacheEntry>,
     pub(crate) blame_expanded_line: Option<gpui_kit::component::diff::DiffLinePosition>,
@@ -385,6 +393,7 @@ impl FileTreeDiffState {
             diff_markdown_preview: settings.diff_markdown_preview,
             diff_full_context: settings.diff_full_context,
             diff_char_inline: settings.diff_char_inline,
+            active_hunk_index: 0,
             diff_blame_enabled: false,
             blame_cache: bounded_cache(BLAME_CACHE_CAPACITY),
             blame_expanded_line: None,

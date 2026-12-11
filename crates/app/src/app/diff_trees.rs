@@ -1061,6 +1061,120 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn set_active_hunk_index(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.file_tree_diff.active_hunk_index != index {
+            self.file_tree_diff.active_hunk_index = index;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn apply_partial_patch(
+        &mut self,
+        patch: String,
+        kind: PartialPatchKind,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let busy_label = match kind {
+            PartialPatchKind::Stage => t!("diff.stage_hunk_busy").to_string(),
+            PartialPatchKind::Unstage => t!("diff.unstage_hunk_busy").to_string(),
+            PartialPatchKind::Discard => t!("diff.discard_hunk_busy").to_string(),
+        };
+        let op_name = match kind {
+            PartialPatchKind::Stage => "stage-patch",
+            PartialPatchKind::Unstage => "unstage-patch",
+            PartialPatchKind::Discard => "discard-patch",
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(busy_label);
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        let patch_bytes = patch.into_bytes();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        match kind {
+                            PartialPatchKind::Stage => {
+                                githunk_git_core::stage_patch(&cli, &context, &patch_bytes)
+                            }
+                            PartialPatchKind::Unstage => {
+                                githunk_git_core::unstage_patch(&cli, &context, &patch_bytes)
+                            }
+                            PartialPatchKind::Discard => {
+                                githunk_git_core::discard_patch(&cli, &context, &patch_bytes)
+                            }
+                        }
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", op_name, "partial patch".to_string(), started);
+                            tab.finish_operation(operation_generation)
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op_name,
+                                error.to_string(),
+                                started,
+                            );
+                            if !tab.finish_operation(operation_generation) {
+                                return false;
+                            }
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn toggle_diff_blame(&mut self, cx: &mut Context<Self>) {
         self.file_tree_diff.diff_blame_enabled = !self.file_tree_diff.diff_blame_enabled;
         if self.file_tree_diff.diff_blame_enabled {

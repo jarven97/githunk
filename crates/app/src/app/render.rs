@@ -816,6 +816,7 @@ impl GitHunk {
                             .and_then(|d| d.markdown_before.clone()),
                         patch: active_diff.as_ref().map(|d| d.patch.clone()),
                         overview_patch: active_patch.map(str::to_owned),
+                        active_hunk_index: self.file_tree_diff.active_hunk_index,
                         markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
                         split_ratio: self.file_tree_diff.diff_split_ratio,
                         full_context: self.file_tree_diff.diff_full_context,
@@ -907,6 +908,40 @@ impl GitHunk {
                             let app = app_weak.clone();
                             move |_, _, cx| {
                                 app.update(cx, |app, cx| app.stage_selected(cx)).ok();
+                            }
+                        }),
+                        on_select_hunk: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |index, _, cx| {
+                                app.update(cx, |app, cx| app.set_active_hunk_index(index, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_stage_patch: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |patch, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.apply_partial_patch(patch, PartialPatchKind::Stage, cx)
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_unstage_patch: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |patch, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.apply_partial_patch(patch, PartialPatchKind::Unstage, cx)
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_discard_patch: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |patch, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.apply_partial_patch(patch, PartialPatchKind::Discard, cx)
+                                })
+                                .ok();
                             }
                         }),
                         on_save_resolved: std::rc::Rc::new({

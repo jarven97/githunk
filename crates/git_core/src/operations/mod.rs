@@ -599,6 +599,43 @@ pub fn apply_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<
         .map(|_| ())
 }
 
+/// Stages a partial (hunk or line selection) unified patch into the Git index.
+pub fn stage_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<(), CliError> {
+    cli.output(
+        &context.work_dir,
+        &["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-"],
+        Some(patch),
+    )
+    .map(|_| ())
+}
+
+/// Unstages a partial (hunk or line selection) unified patch from the Git index.
+pub fn unstage_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<(), CliError> {
+    cli.output(
+        &context.work_dir,
+        &[
+            "apply",
+            "--cached",
+            "--reverse",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ],
+        Some(patch),
+    )
+    .map(|_| ())
+}
+
+/// Discards a partial (hunk or line selection) unified patch from the working tree.
+pub fn discard_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<(), CliError> {
+    cli.output(
+        &context.work_dir,
+        &["apply", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"],
+        Some(patch),
+    )
+    .map(|_| ())
+}
+
 fn invalid_remote_input(message: &str) -> CliError {
     CliError::Output {
         program: "git remote".to_owned(),
