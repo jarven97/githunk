@@ -201,6 +201,21 @@ pub(crate) fn render_bottom_spacer(
         .into_any_element()
 }
 
+/// Computes the horizontal span `[left, right]` to mask `DiffAnnotation`'s
+/// 1px top/bottom borders without painting over `Diff`'s right-edge vertical
+/// scrollbar track and thumb.
+pub(crate) fn bottom_spacer_border_mask_x_range(
+    spacer_left: Pixels,
+    spacer_right: Pixels,
+    clip_left: Pixels,
+    clip_right: Pixels,
+    scrollbar_width: Pixels,
+) -> Option<(Pixels, Pixels)> {
+    let left = spacer_left.max(clip_left);
+    let right = spacer_right.min(clip_right - scrollbar_width);
+    (right > left).then_some((left, right))
+}
+
 /// Covers the 1px top and bottom borders painted by `gpui-component`'s
 /// `DiffAnnotation` wrapper after its children, extends the split-view center
 /// divider to the bottom edge during macOS rubber-band overscroll (or on short
@@ -218,9 +233,14 @@ pub(crate) fn render_bottom_spacer_border_mask(
         let Some(spacer) = bounds_slot.get() else {
             return;
         };
-        let left = spacer.left().max(clip_bounds.left());
-        let right = spacer.right().min(clip_bounds.right());
-        if right > left {
+        let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
+        if let Some((left, right)) = bottom_spacer_border_mask_x_range(
+            spacer.left(),
+            spacer.right(),
+            clip_bounds.left(),
+            clip_bounds.right(),
+            scrollbar_width,
+        ) {
             let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
                 let top = y_start.max(clip_bounds.top());
                 let bottom = y_end.min(clip_bounds.bottom());
@@ -5008,5 +5028,34 @@ mod tests {
         assert_eq!(super::compute_bottom_spacer_rows(px(615.0), px(20.0)), 29);
         assert_eq!(super::compute_bottom_spacer_rows(px(20.0), px(20.0)), 0);
         assert_eq!(super::compute_bottom_spacer_rows(px(10.0), px(20.0)), 0);
+    }
+
+    #[test]
+    fn bottom_spacer_border_mask_x_range_excludes_vertical_scrollbar_track() {
+        use gpui_kit::px;
+        let sb = gpui_kit::component::scroll::Scrollbar::width();
+
+        // Full-width (Unified / File Preview) and Split right-pane spacers stop
+        // before the vertical scrollbar track so the thumb is never bisected.
+        assert_eq!(
+            super::bottom_spacer_border_mask_x_range(px(0.0), px(900.0), px(0.0), px(900.0), sb),
+            Some((px(0.0), px(900.0) - sb))
+        );
+        assert_eq!(
+            super::bottom_spacer_border_mask_x_range(px(450.0), px(900.0), px(0.0), px(900.0), sb),
+            Some((px(450.0), px(900.0) - sb))
+        );
+
+        // Split left-pane spacer is already left of the scrollbar and stays intact.
+        assert_eq!(
+            super::bottom_spacer_border_mask_x_range(px(0.0), px(449.0), px(0.0), px(900.0), sb),
+            Some((px(0.0), px(449.0)))
+        );
+
+        // Very narrow viewport produces no mask quad.
+        assert_eq!(
+            super::bottom_spacer_border_mask_x_range(px(0.0), sb, px(0.0), sb, sb),
+            None
+        );
     }
 }
