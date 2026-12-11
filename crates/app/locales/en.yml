@@ -240,6 +240,11 @@ remote_dialog.name_invalid: "Remote name cannot contain spaces or start with '-'
 remote_dialog.name_exists: "Remote %{name} already exists."
 remote_dialog.fetch_url_required: Enter a fetch URL.
 remote_dialog.url_invalid: "URL cannot start with '-'."
+remote_checkout.diverged_title: "Local branch '%{local}' already exists"
+remote_checkout.diverged_description: "'%{local}' is at %{local_oid}, while '%{remote}' is at %{remote_oid}. Reset the local branch to the remote commit, or switch to the existing local branch?"
+remote_checkout.reset_local: Reset Local to Here
+remote_checkout.switch_local: "Switch to '%{local}'"
+remote_checkout.reset_complete: "Reset '%{local}' to remote branch"
 submodule_dialog.add_title: Add submodule
 submodule_dialog.url_label: Repository URL
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"

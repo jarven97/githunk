@@ -240,6 +240,11 @@ remote_dialog.name_invalid: "远程名称不能包含空格或以 '-' 开头。"
 remote_dialog.name_exists: "远程仓库 %{name} 已存在。"
 remote_dialog.fetch_url_required: 请输入拉取地址。
 remote_dialog.url_invalid: "地址不能以 '-' 开头。"
+remote_checkout.diverged_title: "本地分支“%{local}”已存在"
+remote_checkout.diverged_description: "本地分支“%{local}”当前位于 %{local_oid}，而远程分支“%{remote}”位于 %{remote_oid}。是否将本地分支重置到远程分支位置，或直接切换到现有本地分支？"
+remote_checkout.reset_local: 将本地重置到此处
+remote_checkout.switch_local: "切换到“%{local}”"
+remote_checkout.reset_complete: "已将“%{local}”重置到远程分支"
 submodule_dialog.add_title: 添加子模块
 submodule_dialog.url_label: 仓库地址（URL）
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"

@@ -254,9 +254,9 @@ impl GitHunk {
                     }),
                     on_checkout_remote_branch: std::rc::Rc::new({
                         let app = app_weak.clone();
-                        move |remote_branch, cx| {
+                        move |remote_branch, window, cx| {
                             app.update(cx, |app, cx| {
-                                app.checkout_remote_branch_ref(remote_branch, cx);
+                                app.checkout_remote_branch_ref(remote_branch, window, cx);
                             })
                             .ok();
                         }
