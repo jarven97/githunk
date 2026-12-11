@@ -2834,7 +2834,7 @@ impl Render for GitHunk {
             .map(|(index, tab)| {
                 let name = tab.repository.as_ref().map_or_else(
                     || match tab.id {
-                        AppTabId::Welcome => t!("welcome.tab").to_string(),
+                        AppTabId::Hub => t!("hub.tab").to_string(),
                         AppTabId::Settings => t!("settings.title").to_string(),
                         AppTabId::Activity => t!("activity.tab").to_string(),
                         AppTabId::Repository(_) => unreachable!(),
@@ -2865,14 +2865,14 @@ impl Render for GitHunk {
         let tab_bar_scroll = self.tab_state.tab_bar_scroll.clone();
         let tab_bar_app = cx.weak_entity();
         let is_dark = cx.theme().is_dark();
-        let hub_selected = active == Some(AppTabId::Welcome);
+        let hub_selected = active == Some(AppTabId::Hub);
         let workspaces_snapshot = self.tab_state.workspaces.workspaces().to_vec();
         let should_group_tabs = self.tab_state.workspaces.should_group()
             && self.settings_form.settings.tab_bar_display_mode
                 == TabBarDisplayMode::WorkspaceGroups;
         let scrollable_tabs: Vec<(usize, AppTabId, String, Option<PathBuf>)> = tab_names
             .into_iter()
-            .filter(|(_, id, _, _)| !matches!(id, AppTabId::Welcome | AppTabId::Activity))
+            .filter(|(_, id, _, _)| !matches!(id, AppTabId::Hub | AppTabId::Activity))
             .collect();
         let last_app_tab_id = scrollable_tabs.last().map(|(_, id, _, _)| *id);
         let pinned_hub_tab = div()
@@ -2893,9 +2893,9 @@ impl Render for GitHunk {
                     .when(!hub_selected, |btn| {
                         btn.text_color(colors.muted_foreground)
                     })
-                    .tooltip(t!("welcome.tab").to_string())
-                    .accessibility_label(t!("welcome.tab").to_string())
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_welcome(cx))),
+                    .tooltip(t!("hub.tab").to_string())
+                    .accessibility_label(t!("hub.tab").to_string())
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_hub(cx))),
             )
             .child(div().h_3p5().w_px().ml_1().flex_shrink_0().bg(colors.border));
         let tab_bar = div()
@@ -3169,7 +3169,7 @@ impl Render for GitHunk {
                                         .workspace_for_repo(p)
                                         .map(|ws| ws.id.clone())
                                 });
-                                let only_welcome_tab = total_tabs == 1 && id == AppTabId::Welcome;
+                                let only_hub_tab = total_tabs == 1 && id == AppTabId::Hub;
                                 let tab_el = div()
                                     .id((container_kind, key))
                                     .group(hover_group.clone())
@@ -3274,7 +3274,7 @@ impl Render for GitHunk {
                                         let app_left = menu_app.clone();
                                         let app_all = menu_app.clone();
                                         let mut menu = menu;
-                                        if !only_welcome_tab {
+                                        if !only_hub_tab {
                                             menu = menu.item(
                                                 PopupMenuItem::new(t!("tabs.close").to_string())
                                                     .on_click(move |_, _, cx| {
@@ -3330,7 +3330,7 @@ impl Render for GitHunk {
                                                         .ok();
                                                 }),
                                             );
-                                        if !only_welcome_tab {
+                                        if !only_hub_tab {
                                             menu = menu.item(
                                                 PopupMenuItem::new(
                                                     t!("tabs.close_all").to_string(),
@@ -3481,13 +3481,13 @@ impl Render for GitHunk {
                                                 },
                                             )),
                                     )
-                                    .when(!only_welcome_tab, |tab| {
+                                    .when(!only_hub_tab, |tab| {
                                         tab.child(
                                             div()
                                                 .flex_shrink_0()
-                                                .when(id == AppTabId::Welcome, |close| {
+                                                .when(id == AppTabId::Hub, |close| {
                                                     close.debug_selector(|| {
-                                                        "close-welcome-tab".into()
+                                                        "close-hub-tab".into()
                                                     })
                                                 })
                                                 .when(!selected, |close| {
@@ -4395,12 +4395,33 @@ impl Render for GitHunk {
                         let grouped = self.tab_state.workspaces.group_repositories(&recent);
                         let open_error = self.tab_state.open_error.clone();
                         let open_busy = self.tab_state.open_busy.clone();
-                        let active_section = self.tab_state.hub_section;
-                        let activity_content = (active_section == HubSection::Activity).then(|| {
+                        if self.tab_state.hub_section == HubSection::Activity {
                             self.ensure_activity_view(window, cx).into_any_element()
-                        });
+                        } else {
                         let app_handle = cx.weak_entity();
-                        let app_select_section = app_handle.clone();
+                        let app_nav_activity = app_handle.clone();
+                        let activity_labels = Self::activity_labels();
+                        let navigation_rail = githunk_activity::render_navigation_rail(
+                            true,
+                            githunk_activity::ActivityDimension::AllRepositories,
+                            false,
+                            &activity_labels,
+                            std::rc::Rc::new(|_, _| {}),
+                            std::rc::Rc::new(move |dim, window, cx| {
+                                app_nav_activity
+                                    .update(cx, |app, cx| {
+                                        app.tab_state.hub_section = HubSection::Activity;
+                                        let view = app.ensure_activity_view(window, cx);
+                                        view.update(cx, |view, cx| {
+                                            view.select_dimension(dim, window, cx);
+                                            view.refresh(false, cx);
+                                        });
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            }),
+                            cx,
+                        );
                         let app_open_picker = app_handle.clone();
                         let app_clone_repo = app_handle.clone();
                         let app_init_repo = app_handle.clone();
@@ -4411,10 +4432,9 @@ impl Render for GitHunk {
                         let app_open_ws_all = app_handle.clone();
                         let app_edit_ws = app_handle.clone();
                         let app_delete_ws = app_handle.clone();
-                        ui::render_welcome(
-                            ui::WelcomeProps {
-                                active_section,
-                                activity_content,
+                        ui::render_hub(
+                            ui::HubProps {
+                                navigation_rail,
                                 recent,
                                 workspaces: workspaces_list,
                                 should_group,
@@ -4422,19 +4442,7 @@ impl Render for GitHunk {
                                 open_error: open_error.as_deref(),
                                 busy_message: open_busy.as_deref(),
                             },
-                            ui::WelcomeCallbacks {
-                                on_select_section: std::rc::Rc::new(move |section, window, cx| {
-                                    app_select_section
-                                        .update(cx, |app, cx| {
-                                            app.tab_state.hub_section = section;
-                                            if section == HubSection::Activity {
-                                                let view = app.ensure_activity_view(window, cx);
-                                                view.update(cx, |view, cx| view.refresh(false, cx));
-                                            }
-                                            cx.notify();
-                                        })
-                                        .ok();
-                                }),
+                            ui::HubCallbacks {
                                 on_open_picker: std::rc::Rc::new(move |_, window, cx| {
                                     app_open_picker
                                         .update(cx, |app, cx| app.open_picker(window, cx))
@@ -4498,6 +4506,7 @@ impl Render for GitHunk {
                             },
                             cx,
                         )
+                        }
                     }
                 };
                 div()

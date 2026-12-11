@@ -53,7 +53,7 @@ pub(crate) enum CommandPaletteAction {
     OpenActivity,
     OpenSettings,
     OpenSettingsSection(SettingsSection),
-    OpenWelcome,
+    OpenHub,
     OpenInExternalApp(String),
     SetSidebarCollapsed(bool),
     SetInspectorCollapsed(bool),
@@ -99,7 +99,7 @@ impl CommandPaletteAction {
             Self::OpenSettings => "settings.open".into(),
             Self::OpenSettingsSection(SettingsSection::General) => "settings.general".into(),
             Self::OpenSettingsSection(SettingsSection::Activity) => "settings.activity".into(),
-            Self::OpenWelcome => "view.open_welcome".into(),
+            Self::OpenHub => "view.open_hub".into(),
             Self::OpenInExternalApp(app_id) => format!("repo.open_in:{app_id}"),
             Self::SetSidebarCollapsed(_) => "view.sidebar".into(),
             Self::SetInspectorCollapsed(_) => "view.inspector".into(),
@@ -327,7 +327,7 @@ impl CommandPaletteCatalog {
             entry(
                 PaletteEntryKind::Command,
                 cat_repo.clone(),
-                crate::t!("welcome.open").to_string(),
+                crate::t!("hub.open").to_string(),
                 None,
                 Some(shortcut("⌘O", "Ctrl+O")),
                 AssetIconName::FolderOpen,
@@ -339,7 +339,7 @@ impl CommandPaletteCatalog {
             entry(
                 PaletteEntryKind::Command,
                 cat_repo.clone(),
-                crate::t!("welcome.clone").to_string(),
+                crate::t!("hub.clone").to_string(),
                 None,
                 None,
                 AssetIconName::Download,
@@ -351,7 +351,7 @@ impl CommandPaletteCatalog {
             entry(
                 PaletteEntryKind::Command,
                 cat_repo.clone(),
-                crate::t!("welcome.init").to_string(),
+                crate::t!("hub.init").to_string(),
                 None,
                 None,
                 AssetIconName::FolderPlus,
@@ -373,7 +373,7 @@ impl CommandPaletteCatalog {
             entry(
                 PaletteEntryKind::Command,
                 cat_repo.clone(),
-                crate::t!("welcome.open_workspace").to_string(),
+                crate::t!("hub.open_workspace").to_string(),
                 None,
                 None,
                 AssetIconName::FolderTree,
@@ -462,7 +462,7 @@ impl CommandPaletteCatalog {
             entry(
                 PaletteEntryKind::Command,
                 cat_view.clone(),
-                crate::t!("welcome.activity").to_string(),
+                crate::t!("hub.activity").to_string(),
                 None,
                 Some(shortcut("⌘⇧A", "Ctrl+Shift+A")),
                 AssetIconName::Activity,
@@ -543,14 +543,14 @@ impl CommandPaletteCatalog {
             entry(
                 PaletteEntryKind::Command,
                 cat_view.clone(),
-                crate::t!("welcome.tab").to_string(),
+                crate::t!("hub.tab").to_string(),
                 None,
                 None,
                 AssetIconName::House,
-                &["open", "welcome", "home", "recent", "打开", "欢迎"],
+                &["open", "hub", "home", "recent", "打开", "欢迎"],
                 false,
                 false,
-                CommandPaletteAction::OpenWelcome,
+                CommandPaletteAction::OpenHub,
             ),
         ]);
         groups.push(PaletteGroup {
@@ -644,7 +644,7 @@ impl CommandPaletteCatalog {
                     AppTabId::Repository(_) => AssetIconName::FolderGit2,
                     AppTabId::Activity => AssetIconName::Activity,
                     AppTabId::Settings => AssetIconName::Settings,
-                    AppTabId::Welcome => AssetIconName::House,
+                    AppTabId::Hub => AssetIconName::House,
                 },
                 keywords: kws,
                 checked: tab.is_active,
@@ -1238,7 +1238,7 @@ impl CommandPaletteCatalog {
                 .collect();
             if !recent_items.is_empty() {
                 groups.push(PaletteGroup {
-                    label: crate::t!("welcome.recent").to_string().into(),
+                    label: crate::t!("hub.recent").to_string().into(),
                     items: recent_items,
                 });
             }

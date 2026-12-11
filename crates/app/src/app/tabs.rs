@@ -234,7 +234,7 @@ impl GitHunk {
         for index in (0..self.tab_state.tabs.len()).rev() {
             self.close_tab(index, cx);
         }
-        self.show_initial_welcome(cx);
+        self.show_initial_hub(cx);
     }
 
     pub(crate) fn update_tab(
@@ -340,10 +340,10 @@ impl GitHunk {
         app_log::info("repo", "open-repository-lazy", path.display().to_string());
     }
 
-    pub(crate) fn dismiss_restore_welcome(&mut self) {
-        if let Some(index) = self.app_tab_index(AppTabId::Welcome) {
+    pub(crate) fn dismiss_restore_hub(&mut self) {
+        if let Some(index) = self.app_tab_index(AppTabId::Hub) {
             self.tab_state.tabs.remove(index);
-            self.tab_state.tool_return_tabs.remove(&AppTabId::Welcome);
+            self.tab_state.tool_return_tabs.remove(&AppTabId::Hub);
             if self
                 .tab_state
                 .active_tab
@@ -367,13 +367,13 @@ impl GitHunk {
         self.tab_state.session_restored = true;
         let session_tabs = self.tab_state.recent_repositories.session_tabs();
         if session_tabs.is_empty() {
-            self.show_initial_welcome(cx);
+            self.show_initial_hub(cx);
             return;
         }
         let active_session = self.tab_state.recent_repositories.active_session_tab();
         let should_activate = self.tab_state.tabs.is_empty()
             || (self.tab_state.tabs.len() == 1
-                && self.active_app_tab().map(|tab| tab.id) == Some(AppTabId::Welcome));
+                && self.active_app_tab().map(|tab| tab.id) == Some(AppTabId::Hub));
         self.tab_state.last_active_repository = match &active_session {
             Some(recent_repositories::PersistedSessionTab::Repository { path }) => {
                 Some(path.clone())
@@ -381,7 +381,7 @@ impl GitHunk {
             _ => None,
         };
         if should_activate {
-            self.dismiss_restore_welcome();
+            self.dismiss_restore_hub();
         }
 
         let mut active_index = None;
@@ -414,11 +414,11 @@ impl GitHunk {
                     self.tab_state.restored_tabs.insert(id);
                     self.tab_state.tabs.len() - 1
                 }
-                recent_repositories::PersistedSessionTab::Welcome => {
-                    if self.app_tab_index(AppTabId::Welcome).is_some() {
+                recent_repositories::PersistedSessionTab::Hub => {
+                    if self.app_tab_index(AppTabId::Hub).is_some() {
                         continue;
                     }
-                    self.tab_state.tabs.push(AppTab::welcome());
+                    self.tab_state.tabs.push(AppTab::hub());
                     self.tab_state.tabs.len() - 1
                 }
                 recent_repositories::PersistedSessionTab::Settings => {
@@ -468,7 +468,7 @@ impl GitHunk {
             // Selecting the restored tab is what reads its repository.
             self.activate_app_tab(index, cx);
         } else if self.tab_state.tabs.is_empty() {
-            self.show_initial_welcome(cx);
+            self.show_initial_hub(cx);
         } else {
             self.sync_recent_repositories(cx);
             cx.notify();
@@ -496,7 +496,7 @@ impl GitHunk {
         cx: &Context<Self>,
     ) -> Option<recent_repositories::PersistedSessionTab> {
         match tab.id {
-            AppTabId::Welcome => Some(recent_repositories::PersistedSessionTab::Welcome),
+            AppTabId::Hub => Some(recent_repositories::PersistedSessionTab::Hub),
             AppTabId::Settings => Some(recent_repositories::PersistedSessionTab::Settings),
             AppTabId::Activity => Some(recent_repositories::PersistedSessionTab::Activity),
             AppTabId::Repository(_) => {
@@ -583,18 +583,18 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn show_initial_welcome(&mut self, cx: &mut Context<Self>) {
-        if let Some(index) = self.app_tab_index(AppTabId::Welcome) {
+    pub(crate) fn show_initial_hub(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.app_tab_index(AppTabId::Hub) {
             self.activate_app_tab(index, cx);
         } else {
-            self.tab_state.tabs.push(AppTab::welcome());
+            self.tab_state.tabs.push(AppTab::hub());
             self.activate_app_tab(self.tab_state.tabs.len() - 1, cx);
         }
     }
 
-    pub(crate) fn open_welcome(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_hub(&mut self, cx: &mut Context<Self>) {
         self.tab_state.open_error = None;
-        self.open_tool_tab(AppTabId::Welcome, cx);
+        self.open_tool_tab(AppTabId::Hub, cx);
     }
 
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
@@ -613,7 +613,7 @@ impl GitHunk {
             self.set_tool_return_tab(id, active);
         }
         self.tab_state.tabs.push(match id {
-            AppTabId::Welcome => AppTab::welcome(),
+            AppTabId::Hub => AppTab::hub(),
             AppTabId::Settings => AppTab::settings(),
             AppTabId::Activity => AppTab::activity(),
             AppTabId::Repository(_) => return,
@@ -635,6 +635,7 @@ impl GitHunk {
             tab_title: t!("activity.tab").to_string().into(),
             sidebar_collapse: t!("sidebar.collapse").to_string().into(),
             sidebar_expand: t!("sidebar.expand").to_string().into(),
+            nav_hub: t!("hub.tab").to_string().into(),
             nav_all_repos: t!("activity.nav.all_repos").to_string().into(),
             nav_repository: t!("activity.nav.repository").to_string().into(),
             nav_author: t!("activity.nav.author").to_string().into(),
@@ -829,6 +830,16 @@ impl GitHunk {
                         .unwrap_or_default()
                 }
             }),
+            on_open_hub: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        app.tab_state.hub_section = HubSection::Workspaces;
+                        app.open_hub(cx);
+                    })
+                    .ok();
+                }
+            }),
             on_open_repo: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |work_dir, _, cx| {
@@ -983,7 +994,7 @@ impl GitHunk {
     ) {
         let view = self.ensure_activity_view(window, cx);
         self.tab_state.hub_section = HubSection::Activity;
-        self.open_tool_tab(AppTabId::Welcome, cx);
+        self.open_tool_tab(AppTabId::Hub, cx);
         view.update(cx, |view, cx| {
             if let Some(target) = target {
                 view.open_target(target, cx);
@@ -1095,7 +1106,7 @@ impl GitHunk {
                     app_log::info("app", "switch-tab", path);
                 }
             }
-            AppTabId::Welcome => app_log::info("app", "switch-tab", "welcome"),
+            AppTabId::Hub => app_log::info("app", "switch-tab", "hub"),
             AppTabId::Settings => app_log::info("app", "switch-tab", "settings"),
             AppTabId::Activity => app_log::info("app", "switch-tab", "activity"),
         }
@@ -1374,11 +1385,11 @@ impl GitHunk {
             .retain(|_, return_tab| self.tab_state.tabs.iter().any(|tab| tab.id == *return_tab));
         if was_active {
             if closed.repository.is_some() && self.repository_tabs().next().is_none() {
-                self.show_initial_welcome(cx);
+                self.show_initial_hub(cx);
             } else if let Some(return_tab) = return_tab.and_then(|id| self.app_tab_index(id)) {
                 self.activate_app_tab(return_tab, cx);
             } else if self.tab_state.tabs.is_empty() {
-                self.show_initial_welcome(cx);
+                self.show_initial_hub(cx);
             } else {
                 let next = index.min(self.tab_state.tabs.len() - 1);
                 self.activate_app_tab(next, cx);
@@ -1636,7 +1647,7 @@ impl GitHunk {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(t!("welcome.open_workspace").to_string().into()),
+            prompt: Some(t!("hub.open_workspace").to_string().into()),
         });
         cx.spawn(async move |_, cx| {
             let Ok(Ok(Some(mut paths))) = paths.await else {
@@ -1657,12 +1668,12 @@ impl GitHunk {
             app.update(cx, |app, cx| {
                 if repos.is_empty() {
                     let message = t!(
-                        "welcome.workspace_empty",
+                        "hub.workspace_empty",
                         path = workspace_dir.display().to_string()
                     )
                     .to_string();
                     app.tab_state.open_error = Some(message.clone());
-                    if let Some(welcome_index) = app.app_tab_index(AppTabId::Welcome) {
+                    if let Some(welcome_index) = app.app_tab_index(AppTabId::Hub) {
                         app.activate_app_tab(welcome_index, cx);
                     } else if let Some(active_tab) = app.active_tab() {
                         active_tab.update(cx, |tab, cx| {
@@ -2088,7 +2099,7 @@ impl GitHunk {
         if self.has_recent_repositories() {
             self.restore_repositories(cx);
         } else {
-            self.show_initial_welcome(cx);
+            self.show_initial_hub(cx);
         }
     }
 }

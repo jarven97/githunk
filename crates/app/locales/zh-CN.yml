@@ -1,13 +1,13 @@
 _version: 1
-welcome.title: GitHunk 工作台
-welcome.subtitle: 按工作区管理你的 Git 仓库，快速切换与审阅改动。
-welcome.open: 打开仓库
-welcome.open_workspace: 打开工作区
-welcome.workspace_empty: "在 %{path} 中未找到有效的 Git 仓库"
-welcome.drop_hint: 也可以将仓库文件夹拖入此窗口
-welcome.recent: 最近仓库
-welcome.empty_recent: 最近打开的仓库会显示在这里。
-welcome.open_error: 无法打开 %{error}
+hub.title: GitHunk 工作台
+hub.subtitle: 按工作区管理你的 Git 仓库，快速切换与审阅改动。
+hub.open: 打开仓库
+hub.open_workspace: 打开工作区
+hub.workspace_empty: "在 %{path} 中未找到有效的 Git 仓库"
+hub.drop_hint: 也可以将仓库文件夹拖入此窗口
+hub.recent: 最近仓库
+hub.empty_recent: 最近打开的仓库会显示在这里。
+hub.open_error: 无法打开 %{error}
 common.choose_directory: 选择目录…
 settings.title: 设置
 settings.general: 通用
@@ -401,7 +401,7 @@ tray.quit: 退出
 menu.file: 文件
 common.open_repository: 打开 Git 仓库
 common.refresh: 刷新
-welcome.tab: 工作台
+hub.tab: 工作台
 workspace.new: 新建工作区
 workspace.edit: 编辑工作区
 workspace.delete: 删除工作区
@@ -733,7 +733,7 @@ dock.history: 提交历史
 dock.inspector: 检查器
 inspector.collapse: 收起检查器
 inspector.expand: 展开检查器
-welcome.activity: 活跃度与 Review 统计
+hub.activity: 活跃度与 Review 统计
 commit_menu.view_author_activity: 查看作者活跃度
 settings.activity.title: 活跃度统计
 settings.activity.defaults_title: 默认统计口径
@@ -1001,8 +1001,8 @@ conflict.manual_edited: 已手动编辑
 conflict.sync_from_choices: 恢复为勾选结果
 conflict.rebase_banner_conflicts: "正在变基 · %{count} 个冲突文件"
 conflict.rebase_banner_ready: "冲突已全部解决，可以继续变基"
-welcome.clone: 克隆仓库
-welcome.init: 初始化仓库
+hub.clone: 克隆仓库
+hub.init: 初始化仓库
 repo_dialog.browse: 浏览…
 repo_dialog.clone_title: 克隆仓库
 repo_dialog.clone_url_label: 仓库地址（URL）

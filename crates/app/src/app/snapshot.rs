@@ -454,16 +454,16 @@ impl GitHunk {
         if report_error {
             let full_error = format!("{}: {error}", path.display());
             self.tab_state.open_error = Some(full_error.clone());
-            if let Some(welcome_index) = self.app_tab_index(AppTabId::Welcome) {
+            if let Some(welcome_index) = self.app_tab_index(AppTabId::Hub) {
                 self.activate_app_tab(welcome_index, cx);
             } else if let Some(active_tab) = self.active_tab() {
-                let message = t!("welcome.open_error", error = full_error).to_string();
+                let message = t!("hub.open_error", error = full_error).to_string();
                 active_tab.update(cx, |tab, cx| {
                     tab.error = Some(message);
                     cx.notify();
                 });
             } else {
-                self.show_initial_welcome(cx);
+                self.show_initial_hub(cx);
             }
         }
         if self.repository_tabs().next().is_none()
@@ -472,7 +472,7 @@ impl GitHunk {
                 Some(AppTabId::Settings | AppTabId::Activity)
             )
         {
-            self.show_initial_welcome(cx);
+            self.show_initial_hub(cx);
         }
         cx.notify();
     }

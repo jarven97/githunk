@@ -119,7 +119,7 @@ pub(crate) type FileTreeRevision = (u64, u64, PathBuf, u64, ui::FileTreeView);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum AppTabId {
     Repository(u64),
-    Welcome,
+    Hub,
     Settings,
     Activity,
 }
@@ -314,7 +314,7 @@ impl AppTabId {
     pub(crate) const fn key(self) -> u64 {
         match self {
             Self::Repository(id) => id,
-            Self::Welcome => u64::MAX,
+            Self::Hub => u64::MAX,
             Self::Settings => u64::MAX - 1,
             Self::Activity => u64::MAX - 2,
         }
@@ -443,9 +443,9 @@ pub(crate) fn repository_tab_label(
 }
 
 impl AppTab {
-    pub(crate) fn welcome() -> Self {
+    pub(crate) fn hub() -> Self {
         Self {
-            id: AppTabId::Welcome,
+            id: AppTabId::Hub,
             repository: None,
         }
     }

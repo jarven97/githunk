@@ -74,6 +74,7 @@ pub type SidebarNotifyFn = Rc<dyn Fn(&mut App)>;
 pub type CommitSidebarWidthFn = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)>;
 
 pub struct SidebarCallbacks {
+    pub on_open_hub: crate::types::WindowActionFn,
     pub on_select_dimension: SelectDimensionFn,
     pub on_notify: SidebarNotifyFn,
     pub on_commit_sidebar_width: CommitSidebarWidthFn,
@@ -120,10 +121,12 @@ pub fn render_sidebar(
         props.sidebar_expanded_width.clamp(threshold, max_width)
     };
 
-    let activity_bar = render_activity_bar(
+    let activity_bar = render_navigation_rail(
+        false,
         props.dimension,
         sidebar_rail,
         props.labels,
+        callbacks.on_open_hub.clone(),
         callbacks.on_select_dimension.clone(),
         cx,
     );
@@ -258,10 +261,12 @@ pub fn render_sidebar(
         .into_any_element()
 }
 
-fn render_activity_bar(
+pub fn render_navigation_rail(
+    hub_active: bool,
     active_dimension: ActivityDimension,
     collapsed: bool,
     labels: &ActivityLabels,
+    on_open_hub: crate::types::WindowActionFn,
     on_select: SelectDimensionFn,
     cx: &App,
 ) -> AnyElement {
@@ -304,10 +309,41 @@ fn render_activity_bar(
         .flex_col()
         .items_center()
         .py_1()
-        .gap_1();
+        .gap_1()
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h_9()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(hub_active, |slot| {
+                    slot.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_1p5()
+                            .bottom_1p5()
+                            .w(px(2.0))
+                            .bg(colors.primary),
+                    )
+                })
+                .child(
+                    Button::new("activity-nav-hub")
+                        .icon(Icon::new(AssetIconName::LayoutDashboard).size_4())
+                        .ghost()
+                        .small()
+                        .tooltip(labels.nav_hub.clone())
+                        .accessibility_label(labels.nav_hub.clone())
+                        .when(hub_active, |btn| btn.text_color(colors.primary))
+                        .when(!hub_active, |btn| btn.text_color(colors.muted_foreground))
+                        .on_click(move |_, window, cx| on_open_hub(window, cx)),
+                ),
+        );
 
     for (id, dim, icon, tooltip) in items {
-        let is_active = !collapsed && active_dimension == dim;
+        let is_active = !hub_active && !collapsed && active_dimension == dim;
         let on_select = on_select.clone();
         bar = bar.child(
             div()

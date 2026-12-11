@@ -365,6 +365,34 @@ impl ActivityView {
         }
     }
 
+    pub fn select_dimension(
+        &mut self,
+        dim: ActivityDimension,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_collapsed = false;
+        self.prefs.sidebar_collapsed = false;
+        self.persist_preferences(window, cx);
+        self.dimension = dim;
+        self.selected_date = None;
+        let placeholder = match dim {
+            ActivityDimension::Author => self.labels.search_authors.to_string(),
+            _ => self.labels.search_repos.to_string(),
+        };
+        self.sidebar_search_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+        });
+        if dim == ActivityDimension::MonthlyReport {
+            let bounds = self.time_range.resolve_bounds(Local::now().date_naive());
+            if self.monthly_reviews_loaded_for != Some(bounds) {
+                self.load_monthly_reviews_async(cx);
+            }
+        }
+        self.recompute_aggregation(cx);
+        cx.notify();
+    }
+
     pub fn open_target(&mut self, target: ActivityLaunchTarget, cx: &mut Context<Self>) {
         match target {
             ActivityLaunchTarget::AllRepositories => {
@@ -2832,6 +2860,7 @@ impl Render for ActivityView {
                 labels: &self.labels,
             },
             SidebarCallbacks {
+                on_open_hub: Rc::clone(&self.host.on_open_hub),
                 on_select_dimension: Rc::new(move |dim, window, cx| {
                     view_dim
                         .update(cx, |v, cx| {

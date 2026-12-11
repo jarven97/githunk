@@ -235,7 +235,7 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     assert_eq!(cx.debug_bounds("log-panel"), None);
     assert_eq!(cx.debug_bounds("status-bar-log-toggle"), None);
 
-    app.update(cx, |app, cx| app.open_welcome(cx));
+    app.update(cx, |app, cx| app.open_hub(cx));
     draw_frames(cx);
     assert_eq!(cx.debug_bounds("log-panel"), None);
     assert_eq!(cx.debug_bounds("status-bar-log-toggle"), None);

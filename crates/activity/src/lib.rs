@@ -15,6 +15,7 @@ pub use model::{
     AuthorIdentityResolver, MonthlyReport, MonthlyReportSummary, parse_alias_emails,
     validate_alias_groups,
 };
+pub use sidebar::render_navigation_rail;
 pub use types::{
     ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences,
     ActivityRepoSnapshotInput, DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT,
