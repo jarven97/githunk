@@ -15,13 +15,13 @@ mod sidebar_branches;
 mod welcome;
 mod workspace_dock;
 
-#[cfg(test)]
-pub(crate) use command_palette::{CommandPaletteCatalog, PaletteQueryMode};
 pub(crate) use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
     CommandPaletteOpenTab, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
     CommandPaletteWorktree, open_command_palette,
 };
+#[cfg(test)]
+pub(crate) use command_palette::{CommandPaletteCatalog, PaletteQueryMode};
 pub(crate) use commit_box::{
     CommitBoxProps, join_commit_message, render as render_commit_box, split_commit_message,
 };
@@ -35,8 +35,8 @@ pub(crate) use commit_graph::{
     CommitGraphCallbacks, CommitGraphProps,
     DEFAULT_COLUMN_WIDTHS as DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS, author_filter_control,
     author_filter_scope_is_active, available_table_width_for, commit_row_offset_for_tab,
-    render as render_commit_graph, reset_column_widths_for, resize_column_widths_for,
-    reveal_commit_lane,
+    format_date as format_commit_date, render as render_commit_graph, reset_column_widths_for,
+    resize_column_widths_for, reveal_commit_lane,
 };
 pub(crate) use commit_menu::CommitMenuHost;
 pub(crate) use diff_search::{

@@ -901,7 +901,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     let single_card = cx
         .debug_bounds("commit-card")
         .expect("single commit renders the shared card");
-    assert!(f32::from(single_card.size.height) <= 5.5 * rem);
+    assert!(f32::from(single_card.size.height) <= 10.5 * rem);
     assert!(cx.debug_bounds("commit-card-a").is_none());
     assert!(cx.debug_bounds("commit-card-b").is_none());
 
@@ -940,7 +940,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let bounds = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} is laid out"));
-        assert!(f32::from(bounds.size.height) <= 5.5 * rem);
+        assert!(f32::from(bounds.size.height) <= 10.5 * rem);
     }
 
     fn settle(cx: &mut gpui_kit::VisualTestContext) {

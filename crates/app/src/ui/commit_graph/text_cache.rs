@@ -463,7 +463,7 @@ pub(super) fn short_oid_text<'a>(oid: &[u8; 20], buffer: &'a mut [u8; 7]) -> &'a
     std::str::from_utf8(buffer).expect("short oid contains only ASCII hexadecimal digits")
 }
 
-pub(super) fn format_date(value: &str) -> String {
+pub(crate) fn format_date(value: &str) -> String {
     let Some(prefix) = value.get(..10) else {
         return value.to_owned();
     };
