@@ -18,6 +18,9 @@ env:
   CARGO_INCREMENTAL: "0"
   RUST_MIN_STACK: "16777216"
   GITHUNK_UPDATE_REPO: jarven97/githunk
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: core.autocrlf
+  GIT_CONFIG_VALUE_0: "false"
 
 jobs:
   test:
@@ -28,7 +31,7 @@ jobs:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install pinned Rust toolchain
         shell: bash
         run: |
@@ -50,7 +53,7 @@ jobs:
     name: Validate release scripts
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Validate shell syntax
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
