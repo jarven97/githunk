@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -85,7 +85,6 @@ pub(crate) struct DiffViewerProps {
 pub(crate) type BlameOpenCommitCallback = Rc<dyn Fn([u8; 20], &mut Window, &mut App)>;
 pub(crate) type BlameToggleLineCallback = Rc<dyn Fn(DiffLinePosition, &mut Window, &mut App)>;
 pub(crate) type BlameCloseDetailCallback = Rc<dyn Fn(&mut Window, &mut App)>;
-pub(crate) type BlameHoverOidCallback = Rc<dyn Fn(Option<[u8; 20]>, &mut Window, &mut App)>;
 pub(crate) type BlameAnnotatePreviousCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
 
 #[derive(Clone)]
@@ -95,7 +94,6 @@ pub(crate) struct BlameViewLayer {
     pub(crate) error: Option<String>,
     pub(crate) file_blame: Option<Arc<githunk_git_core::FileBlame>>,
     pub(crate) expanded_line: Option<DiffLinePosition>,
-    pub(crate) hovered_oid: Option<[u8; 20]>,
     pub(crate) rev_override: Option<(PathBuf, String)>,
     pub(crate) can_go_back: bool,
     pub(crate) scroll_handle: gpui_kit::UniformListScrollHandle,
@@ -103,7 +101,6 @@ pub(crate) struct BlameViewLayer {
     pub(crate) on_toggle_line: BlameToggleLineCallback,
     pub(crate) on_close_detail: BlameCloseDetailCallback,
     pub(crate) on_open_commit: BlameOpenCommitCallback,
-    pub(crate) on_hover_oid: BlameHoverOidCallback,
     pub(crate) on_annotate_previous: BlameAnnotatePreviousCallback,
     pub(crate) on_blame_back: BlameCloseDetailCallback,
     pub(crate) on_blame_reset: BlameCloseDetailCallback,
@@ -957,9 +954,6 @@ pub(crate) fn render_diff(
 }
 
 fn active_blame_highlight_oid(blame: &BlameViewLayer) -> Option<[u8; 20]> {
-    if let Some(oid) = blame.hovered_oid {
-        return Some(oid);
-    }
     let pos = blame.expanded_line.as_ref()?;
     let source = blame.file_blame.as_deref()?;
     source.line(pos.line())?.oid
@@ -1132,10 +1126,153 @@ pub(crate) fn render_idea_blame_container(
         .into_any_element()
 }
 
+struct PreparedBlameRow {
+    prev_same: bool,
+    recency: f32,
+    date: SharedString,
+    author: SharedString,
+    short_oid: SharedString,
+    line_label: SharedString,
+    content: SharedString,
+    tooltip: SharedString,
+    byte_range: std::ops::Range<usize>,
+}
+
+struct CachedBlameRender {
+    ptr: usize,
+    len: usize,
+    path: String,
+    rows: Arc<Vec<PreparedBlameRow>>,
+    highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+}
+
+thread_local! {
+    static BLAME_RENDER_CACHE: RefCell<Option<CachedBlameRender>> = const { RefCell::new(None) };
+}
+
+fn detect_blame_language(path: &Path) -> Option<String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
+    if ext == "vue" {
+        return Some("vue".to_owned());
+    }
+    let lang = gpui_kit::component::highlighter::Language::from_str(&ext);
+    let name = lang.name();
+    if name == "plain" || name == "text" || name == "unknown" {
+        None
+    } else {
+        Some(name.to_owned())
+    }
+}
+
+fn cached_blame_render(
+    path: &Path,
+    file_blame: &Arc<githunk_git_core::FileBlame>,
+) -> (
+    Arc<Vec<PreparedBlameRow>>,
+    Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+) {
+    let ptr = Arc::as_ptr(file_blame) as usize;
+    let len = file_blame.lines.len();
+    let path_str = path.display().to_string();
+
+    BLAME_RENDER_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.as_ref()
+            && entry.ptr == ptr
+            && entry.len == len
+            && entry.path == path_str
+        {
+            return (Arc::clone(&entry.rows), entry.highlighter.clone());
+        }
+
+        let uncommitted_label = crate::t!("blame.uncommitted").to_string();
+        let total_bytes: usize = file_blame.lines.iter().map(|l| l.content.len() + 1).sum();
+        let mut full_text = String::with_capacity(total_bytes);
+        let mut rows = Vec::with_capacity(len);
+        let time_span = (file_blame.max_time - file_blame.min_time) as f32;
+
+        for (ix, entry) in file_blame.lines.iter().enumerate() {
+            let prev_same = ix > 0
+                && file_blame.lines[ix - 1].oid == entry.oid
+                && file_blame.lines[ix - 1].short_oid == entry.short_oid;
+            let recency = if file_blame.max_time > file_blame.min_time && entry.oid.is_some() {
+                ((entry.author_time - file_blame.min_time) as f32 / time_span).clamp(0.0, 1.0)
+            } else {
+                0.7
+            };
+            let date_str = if entry.oid.is_some() {
+                format_blame_date(entry.author_time)
+            } else {
+                "—".to_owned()
+            };
+            let tooltip_str = if entry.oid.is_some() {
+                format!(
+                    "{} · {} ({}) · {}",
+                    entry.short_oid, entry.author, date_str, entry.summary
+                )
+            } else {
+                uncommitted_label.clone()
+            };
+            let author_str = if entry.oid.is_some() {
+                entry.author.clone()
+            } else {
+                uncommitted_label.clone()
+            };
+            let short_oid_str = if entry.oid.is_some() {
+                entry.short_oid.clone()
+            } else {
+                String::new()
+            };
+
+            let start = full_text.len();
+            full_text.push_str(&entry.content);
+            let end = full_text.len();
+            full_text.push('\n');
+
+            rows.push(PreparedBlameRow {
+                prev_same,
+                recency,
+                date: SharedString::from(date_str),
+                author: SharedString::from(author_str),
+                short_oid: SharedString::from(short_oid_str),
+                line_label: SharedString::from(entry.line.to_string()),
+                content: SharedString::from(entry.content.clone()),
+                tooltip: SharedString::from(tooltip_str),
+                byte_range: start..end,
+            });
+        }
+
+        // Skip tree-sitter parsing on huge files (> 1 MB) to keep opening instant.
+        let highlighter = if full_text.len() <= 1024 * 1024 {
+            detect_blame_language(path).map(|lang| {
+                let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
+                let rope = gpui_kit::component::Rope::from_str(&full_text);
+                hl.update(None, &rope, None);
+                Arc::new(hl)
+            })
+        } else {
+            None
+        };
+
+        let rows = Arc::new(rows);
+        *cache = Some(CachedBlameRender {
+            ptr,
+            len,
+            path: path_str,
+            rows: Arc::clone(&rows),
+            highlighter: highlighter.clone(),
+        });
+        (rows, highlighter)
+    })
+}
+
 /// Renders IntelliJ IDEA-style full-file Blame view with a dedicated left
 /// Blame gutter column (Date + Author + Short SHA with consecutive same-commit
-/// coalescing, commit-age heatmap, same-commit hover highlight, revision
-/// time-travel breadcrumb, vertical scrollbar, and search overlays).
+/// coalescing, commit-age heatmap, revision time-travel breadcrumb, Tree-sitter
+/// syntax highlighting, vertical scrollbar, and search overlays).
 pub(crate) fn render_idea_blame_view(
     path: &Path,
     file_blame: &Arc<githunk_git_core::FileBlame>,
@@ -1145,19 +1282,22 @@ pub(crate) fn render_idea_blame_view(
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
-    let path_str = path.display().to_string();
+    let path_str = SharedString::from(path.display().to_string());
     let line_count = file_blame.lines.len();
     let highlight_oid = active_blame_highlight_oid(blame);
     let selected_line = blame
         .expanded_line
         .as_ref()
         .and_then(|pos| file_blame.line(pos.line()).cloned());
-    let matched_lines: Arc<HashSet<usize>> = Arc::new(
-        span_highlights
-            .iter()
-            .map(|h| h.position().line())
-            .collect(),
-    );
+    type BlameLineSpans = Vec<(std::ops::Range<usize>, Option<gpui_kit::Hsla>)>;
+    let mut spans_by_line: HashMap<usize, BlameLineSpans> = HashMap::new();
+    for h in span_highlights {
+        spans_by_line
+            .entry(h.position().line())
+            .or_default()
+            .push((h.span().clone(), h.background()));
+    }
+    let matched_spans = Arc::new(spans_by_line);
     let rev_bar = blame.rev_override.as_ref().map(|(rev_path, rev)| {
         let short_rev = if rev.len() > 7 { &rev[..7] } else { rev.as_str() };
         let on_back = blame.on_blame_back.clone();
@@ -1213,9 +1353,9 @@ pub(crate) fn render_idea_blame_view(
         .as_ref()
         .map(|line| render_blame_annotation(line, blame, colors));
 
+    let (prepared_rows, syntax_highlighter) = cached_blame_render(path, file_blame);
     let lines_arc = Arc::clone(file_blame);
     let on_toggle_line = blame.on_toggle_line.clone();
-    let on_hover_oid = blame.on_hover_oid.clone();
     let expanded_line_no = blame.expanded_line.as_ref().map(|p| p.line());
     let scroll_handle = blame.scroll_handle.clone();
     let blame_gutter_width = cx.theme().mono_font_size * 19.5;
@@ -1267,23 +1407,13 @@ pub(crate) fn render_idea_blame_view(
                         let line_digits = line_count.max(1).ilog10() as usize + 1;
                         let line_number_width = font_size * 0.7 * line_digits as f32 + rem;
                         let date_width = font_size * 6.4;
+                        let hl_theme = theme.highlight_theme.as_ref();
                         range
                             .map(|ix| {
                                 let entry = &lines_arc.lines[ix];
-                                let prev_same = ix > 0
-                                    && lines_arc.lines[ix - 1].oid == entry.oid
-                                    && lines_arc.lines[ix - 1].short_oid == entry.short_oid;
-                                let recency = if lines_arc.max_time > lines_arc.min_time
-                                    && entry.oid.is_some()
-                                {
-                                    ((entry.author_time - lines_arc.min_time) as f32
-                                        / (lines_arc.max_time - lines_arc.min_time) as f32)
-                                        .clamp(0.0, 1.0)
-                                } else {
-                                    0.7
-                                };
+                                let row = &prepared_rows[ix];
                                 let is_selected = expanded_line_no == Some(entry.line);
-                                let is_search_match = matched_lines.contains(&entry.line);
+                                let line_search_spans = matched_spans.get(&entry.line);
                                 let same_commit = entry.oid.is_some()
                                     && highlight_oid.is_some()
                                     && entry.oid == highlight_oid;
@@ -1296,7 +1426,7 @@ pub(crate) fn render_idea_blame_view(
                                 } else if same_commit || is_selected {
                                     colors.primary.opacity(0.24)
                                 } else {
-                                    colors.primary.opacity(0.04 + 0.14 * recency)
+                                    colors.primary.opacity(0.04 + 0.14 * row.recency)
                                 };
                                 let bar_color = if entry.oid.is_none() {
                                     colors.warning
@@ -1304,26 +1434,17 @@ pub(crate) fn render_idea_blame_view(
                                     colors.primary.opacity(if same_commit || is_selected {
                                         1.0
                                     } else {
-                                        0.25 + 0.65 * recency
+                                        0.25 + 0.65 * row.recency
                                     })
                                 };
-                                let code_bg = if is_search_match {
-                                    colors.warning.opacity(0.20)
-                                } else if is_selected {
+                                let code_bg = if is_selected {
                                     colors.primary.opacity(0.14)
                                 } else if same_commit {
                                     colors.primary.opacity(0.08)
+                                } else if line_search_spans.is_some() {
+                                    colors.warning.opacity(0.08)
                                 } else {
                                     colors.background
-                                };
-                                let date = format_blame_date(entry.author_time);
-                                let tooltip = if entry.oid.is_some() {
-                                    format!(
-                                        "{} · {} ({}) · {}",
-                                        entry.short_oid, entry.author, date, entry.summary
-                                    )
-                                } else {
-                                    crate::t!("blame.uncommitted").to_string()
                                 };
                                 let pos = DiffLinePosition::new(
                                     path_str.clone(),
@@ -1331,8 +1452,54 @@ pub(crate) fn render_idea_blame_view(
                                     entry.line,
                                 );
                                 let on_toggle = on_toggle_line.clone();
-                                let on_hover = on_hover_oid.clone();
-                                let entry_oid = entry.oid;
+                                let tooltip = row.tooltip.clone();
+
+                                // Compute Tree-sitter syntax highlights + search span highlights
+                                // only for the currently visible rows.
+                                let content_len = row.content.len();
+                                let mut highlights = if content_len > 0
+                                    && let Some(hl) = syntax_highlighter.as_ref()
+                                {
+                                    hl.styles(&row.byte_range, hl_theme)
+                                        .into_iter()
+                                        .filter(|(r, _)| {
+                                            r.start < r.end
+                                                && r.end <= content_len
+                                                && row.content.is_char_boundary(r.start)
+                                                && row.content.is_char_boundary(r.end)
+                                        })
+                                        .collect::<Vec<_>>()
+                                } else {
+                                    Vec::new()
+                                };
+                                if let Some(spans) = line_search_spans {
+                                    for (span, bg) in spans {
+                                        let start = span.start.min(content_len);
+                                        let end = span.end.min(content_len);
+                                        if start < end
+                                            && row.content.is_char_boundary(start)
+                                            && row.content.is_char_boundary(end)
+                                        {
+                                            highlights.push((
+                                                start..end,
+                                                gpui_kit::HighlightStyle {
+                                                    background_color: Some(bg.unwrap_or_else(
+                                                        || colors.warning.opacity(0.45),
+                                                    )),
+                                                    ..Default::default()
+                                                },
+                                            ));
+                                        }
+                                    }
+                                }
+                                let code_el: AnyElement = if highlights.is_empty() {
+                                    row.content.clone().into_any_element()
+                                } else {
+                                    gpui_kit::StyledText::new(row.content.clone())
+                                        .with_highlights(highlights)
+                                        .into_any_element()
+                                };
+
                                 div()
                                     .id(("idea-blame-row", ix))
                                     .h(row_height)
@@ -1354,9 +1521,10 @@ pub(crate) fn render_idea_blame_view(
                                             .gap_1p5()
                                             .pr_2()
                                             .bg(gutter_bg)
+                                            .hover(|g| g.bg(colors.primary.opacity(0.18)))
                                             .border_r_1()
                                             .border_color(colors.border)
-                                            .when(!prev_same && ix > 0, |g| {
+                                            .when(!row.prev_same && ix > 0, |g| {
                                                 g.border_t_1()
                                                     .border_color(colors.border.opacity(0.5))
                                             })
@@ -1366,13 +1534,6 @@ pub(crate) fn render_idea_blame_view(
                                                     tooltip.clone(),
                                                 )
                                                 .build(window, cx)
-                                            })
-                                            .on_hover(move |hovered, window, cx| {
-                                                on_hover(
-                                                    if *hovered { entry_oid } else { None },
-                                                    window,
-                                                    cx,
-                                                );
                                             })
                                             .on_click(move |_, window, cx| {
                                                 on_toggle(pos.clone(), window, cx);
@@ -1384,17 +1545,13 @@ pub(crate) fn render_idea_blame_view(
                                                     .flex_shrink_0()
                                                     .bg(bar_color),
                                             )
-                                            .when(!prev_same, |g| {
+                                            .when(!row.prev_same, |g| {
                                                 g.child(
                                                     div()
                                                         .w(date_width)
                                                         .flex_shrink_0()
                                                         .text_color(colors.muted_foreground)
-                                                        .child(if entry.oid.is_some() {
-                                                            date
-                                                        } else {
-                                                            "—".to_owned()
-                                                        }),
+                                                        .child(row.date.clone()),
                                                 )
                                                 .child(
                                                     div()
@@ -1406,22 +1563,13 @@ pub(crate) fn render_idea_blame_view(
                                                         } else {
                                                             colors.warning
                                                         })
-                                                        .child(if entry.oid.is_some() {
-                                                            entry.author.clone()
-                                                        } else {
-                                                            crate::t!("blame.uncommitted")
-                                                                .to_string()
-                                                        }),
+                                                        .child(row.author.clone()),
                                                 )
                                                 .child(
                                                     div()
                                                         .flex_shrink_0()
                                                         .text_color(colors.muted_foreground)
-                                                        .child(if entry.oid.is_some() {
-                                                            entry.short_oid.clone()
-                                                        } else {
-                                                            String::new()
-                                                        }),
+                                                        .child(row.short_oid.clone()),
                                                 )
                                             }),
                                     )
@@ -1432,16 +1580,17 @@ pub(crate) fn render_idea_blame_view(
                                             .pr_2()
                                             .text_right()
                                             .text_color(colors.muted_foreground)
-                                            .child(entry.line.to_string()),
+                                            .child(row.line_label.clone()),
                                     )
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
                                             .px_2()
+                                            .overflow_hidden()
                                             .whitespace_nowrap()
                                             .text_color(colors.foreground)
-                                            .child(entry.content.clone()),
+                                            .child(code_el),
                                     )
                                     .into_any_element()
                             })
@@ -3354,7 +3503,6 @@ mod tests {
                     error: None,
                     file_blame: Some(super::Arc::clone(&self.file_blame)),
                     expanded_line: self.expanded_line.clone(),
-                    hovered_oid: None,
                     rev_override: None,
                     can_go_back: false,
                     scroll_handle: self.scroll_handle.clone(),
@@ -3406,7 +3554,6 @@ mod tests {
                             })
                             .ok();
                     }),
-                    on_hover_oid: super::Rc::new(|_, _, _| {}),
                     on_annotate_previous: super::Rc::new(|_, _, _, _| {}),
                     on_blame_back: super::Rc::new(|_, _| {}),
                     on_blame_reset: super::Rc::new(|_, _| {}),

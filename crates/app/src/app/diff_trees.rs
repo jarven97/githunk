@@ -1067,7 +1067,6 @@ impl GitHunk {
             self.ensure_active_blame_loaded(cx);
         } else {
             self.file_tree_diff.blame_expanded_line = None;
-            self.file_tree_diff.blame_hovered_oid = None;
             self.file_tree_diff.blame_rev_override = None;
             self.file_tree_diff.blame_rev_stack.clear();
         }
@@ -1096,13 +1095,6 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn set_blame_hovered_oid(&mut self, oid: Option<[u8; 20]>, cx: &mut Context<Self>) {
-        if self.file_tree_diff.blame_hovered_oid != oid {
-            self.file_tree_diff.blame_hovered_oid = oid;
-            cx.notify();
-        }
-    }
-
     pub(crate) fn annotate_previous_blame(
         &mut self,
         prev_path: PathBuf,
@@ -1122,7 +1114,6 @@ impl GitHunk {
         }
         self.file_tree_diff.diff_blame_enabled = true;
         self.file_tree_diff.blame_expanded_line = None;
-        self.file_tree_diff.blame_hovered_oid = None;
         self.file_tree_diff.blame_rev_override = Some((prev_path, prev_rev));
         self.ensure_active_blame_loaded(cx);
         cx.notify();
@@ -1134,7 +1125,6 @@ impl GitHunk {
             return;
         };
         self.file_tree_diff.blame_expanded_line = None;
-        self.file_tree_diff.blame_hovered_oid = None;
         self.file_tree_diff.blame_rev_override = rev.map(|r| (path, r));
         self.ensure_active_blame_loaded(cx);
         cx.notify();
@@ -1142,7 +1132,6 @@ impl GitHunk {
 
     pub(crate) fn blame_reset_revision(&mut self, cx: &mut Context<Self>) {
         self.file_tree_diff.blame_expanded_line = None;
-        self.file_tree_diff.blame_hovered_oid = None;
         self.file_tree_diff.blame_rev_override = None;
         self.file_tree_diff.blame_rev_stack.clear();
         self.ensure_active_blame_loaded(cx);
@@ -1263,7 +1252,6 @@ impl GitHunk {
             error,
             file_blame,
             expanded_line: self.file_tree_diff.blame_expanded_line.clone(),
-            hovered_oid: self.file_tree_diff.blame_hovered_oid,
             rev_override: self.file_tree_diff.blame_rev_override.clone(),
             can_go_back: !self.file_tree_diff.blame_rev_stack.is_empty(),
             scroll_handle: self.file_tree_diff.blame_scroll.clone(),
@@ -1290,13 +1278,6 @@ impl GitHunk {
                 let app = app_weak.clone();
                 move |oid, _, cx| {
                     app.update(cx, |app, cx| app.open_blame_commit(oid, cx))
-                        .ok();
-                }
-            }),
-            on_hover_oid: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |oid, _, cx| {
-                    app.update(cx, |app, cx| app.set_blame_hovered_oid(oid, cx))
                         .ok();
                 }
             }),
