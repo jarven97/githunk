@@ -153,6 +153,9 @@ pub fn reset_commit(
     oid: &str,
     mode: ResetMode,
 ) -> Result<(), CliError> {
+    if oid.trim().is_empty() || oid.starts_with('-') {
+        return Err(invalid_remote_input("invalid commit reference"));
+    }
     let mode = match mode {
         ResetMode::Soft => "--soft",
         ResetMode::Mixed => "--mixed",
@@ -209,11 +212,15 @@ pub fn set_upstream(
     tracking: &str,
     branch: &str,
 ) -> Result<(), CliError> {
+    if tracking.trim().is_empty() || tracking.starts_with('-') || branch.starts_with('-') {
+        return Err(invalid_remote_input("invalid branch or upstream reference"));
+    }
     cli.run(
         &context.work_dir,
         &[
             "branch",
             format!("--set-upstream-to={tracking}").as_str(),
+            "--",
             branch,
         ],
     )
@@ -225,8 +232,11 @@ pub fn rename_branch(
     from: &str,
     to: &str,
 ) -> Result<(), CliError> {
+    if from.starts_with('-') {
+        return Err(invalid_remote_input("invalid source branch name"));
+    }
     cli.run(&context.work_dir, &["check-ref-format", "--branch", to])?;
-    cli.run(&context.work_dir, &["branch", "-m", from, to])
+    cli.run(&context.work_dir, &["branch", "-m", "--", from, to])
 }
 
 /// Deletes the branch on the remote. Separators are refused by
@@ -237,8 +247,12 @@ pub fn delete_remote_branch(
     remote: &str,
     branch: &str,
 ) -> Result<(), CliError> {
+    validate_remote_name(cli, context, remote)?;
     cli.run(&context.work_dir, &["check-ref-format", "--branch", branch])?;
-    cli.run(&context.work_dir, &["push", remote, "--delete", branch])
+    cli.run(
+        &context.work_dir,
+        &["push", "--delete", "--", remote, branch],
+    )
 }
 
 /// Adds a linked worktree at `path`. Without a branch name the new worktree is
@@ -250,6 +264,9 @@ pub fn add_worktree(
     branch: Option<&str>,
     start: &str,
 ) -> Result<(), CliError> {
+    if start.trim().is_empty() || start.starts_with('-') {
+        return Err(invalid_remote_input("invalid start commit reference"));
+    }
     let path = path.as_os_str();
     match branch {
         Some(branch) => {
@@ -261,6 +278,7 @@ pub fn add_worktree(
                     OsStr::new("add"),
                     OsStr::new("-b"),
                     OsStr::new(branch),
+                    OsStr::new("--"),
                     path,
                     OsStr::new(start),
                 ],
@@ -272,6 +290,7 @@ pub fn add_worktree(
                 OsStr::new("worktree"),
                 OsStr::new("add"),
                 OsStr::new("--detach"),
+                OsStr::new("--"),
                 path,
                 OsStr::new(start),
             ],
@@ -312,12 +331,28 @@ fn validate_remote_name(cli: &GitCli, context: &RepoContext, name: &str) -> Resu
 }
 
 fn validate_remote_url(url: &str) -> Result<(), CliError> {
+    if url.chars().any(|c| c == '\0' || c == '\n' || c == '\r') {
+        return Err(invalid_remote_input(
+            "remote URL cannot contain control characters",
+        ));
+    }
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return Err(invalid_remote_input("remote URL cannot be empty"));
     }
     if trimmed.starts_with('-') {
         return Err(invalid_remote_input("remote URL cannot start with '-'"));
+    }
+    if trimmed.chars().any(|c| c == '\0' || c == '\n' || c == '\r') {
+        return Err(invalid_remote_input(
+            "remote URL cannot contain control characters",
+        ));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("ext::") || lower.starts_with("fd::") {
+        return Err(invalid_remote_input(
+            "unsupported remote transport helper in URL",
+        ));
     }
     Ok(())
 }
@@ -341,13 +376,13 @@ pub fn add_remote(
     if let Some(push_url) = push_url {
         validate_remote_url(push_url)?;
     }
-    cli.run(&context.work_dir, &["remote", "add", name, fetch_url])?;
+    cli.run(&context.work_dir, &["remote", "add", "--", name, fetch_url])?;
     if let Some(push_url) = push_url
         && push_url != fetch_url
     {
         cli.run(
             &context.work_dir,
-            &["remote", "set-url", "--push", name, push_url],
+            &["remote", "set-url", "--push", "--", name, push_url],
         )?;
     }
     Ok(())
@@ -372,25 +407,25 @@ pub fn edit_remote(
     if current_name != new_name {
         cli.run(
             &context.work_dir,
-            &["remote", "rename", current_name, new_name],
+            &["remote", "rename", "--", current_name, new_name],
         )?;
     }
     cli.run(
         &context.work_dir,
-        &["remote", "set-url", new_name, fetch_url],
+        &["remote", "set-url", "--", new_name, fetch_url],
     )?;
     if let Some(push_url) = push_url
         && push_url != fetch_url
     {
         cli.run(
             &context.work_dir,
-            &["remote", "set-url", "--push", new_name, push_url],
+            &["remote", "set-url", "--push", "--", new_name, push_url],
         )?;
     } else {
         let key = format!("remote.{new_name}.pushurl");
         let unset = cli.output_unchecked(
             &context.work_dir,
-            &["config", "--unset-all", key.as_str()],
+            &["config", "--unset-all", "--", key.as_str()],
             None,
         )?;
         // `git config --unset-all` exits with 5 when the key does not exist.
@@ -407,7 +442,7 @@ pub fn edit_remote(
 
 pub fn remove_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<(), CliError> {
     validate_remote_name(cli, context, name)?;
-    cli.run(&context.work_dir, &["remote", "remove", name])
+    cli.run(&context.work_dir, &["remote", "remove", "--", name])
 }
 
 pub fn discard_file_changes(
@@ -416,6 +451,10 @@ pub fn discard_file_changes(
     path: &Path,
     is_untracked: bool,
 ) -> Result<(), CliError> {
+    crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
+        program: format!("discard {}", path.display()),
+        source: err,
+    })?;
     if is_untracked {
         return delete_worktree_file(context, path);
     }
@@ -499,11 +538,31 @@ pub fn ignore_patterns_for_path(path: &Path) -> (String, Option<String>, Option<
 }
 
 pub fn ignore_pattern(context: &RepoContext, pattern: &str) -> Result<(), CliError> {
+    if pattern.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
+        return Err(CliError::Output {
+            program: "write .gitignore".to_string(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "ignore pattern cannot contain newline or NUL characters",
+            ),
+        });
+    }
     let pattern = pattern.trim();
     if pattern.is_empty() {
         return Ok(());
     }
     let gitignore_path = context.work_dir.join(".gitignore");
+    if let Ok(meta) = std::fs::symlink_metadata(&gitignore_path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(CliError::Output {
+            program: "write .gitignore".to_string(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to write through .gitignore symlink",
+            ),
+        });
+    }
     let existing = match std::fs::read_to_string(&gitignore_path) {
         Ok(content) => content,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -530,7 +589,12 @@ pub fn ignore_pattern(context: &RepoContext, pattern: &str) -> Result<(), CliErr
 }
 
 pub fn delete_worktree_file(context: &RepoContext, path: &Path) -> Result<(), CliError> {
-    let target = context.work_dir.join(path);
+    let target = crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| {
+        CliError::Output {
+            program: format!("remove {}", path.display()),
+            source: err,
+        }
+    })?;
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) => {
             let res = if metadata.is_dir() {

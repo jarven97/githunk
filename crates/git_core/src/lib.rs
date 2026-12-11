@@ -6,12 +6,15 @@ pub mod diff_tree;
 pub mod error;
 pub mod fuzzy;
 pub mod operations;
+pub mod path_safety;
 pub use githunk_logger::oplog;
 pub mod remote;
 pub mod repository;
 pub mod rewrite;
 pub mod status;
 pub mod watcher;
+
+pub use path_safety::{resolve_worktree_open_target, resolve_worktree_path};
 
 pub use diff_tree::{
     DiffError, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide, SubmoduleDiff, diff_contents,

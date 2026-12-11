@@ -539,7 +539,7 @@ fn hash_source(hasher: &mut impl Hasher, source: &BlobSource) {
 }
 
 fn read_worktree(root: &Path, path: &Path) -> Result<BlobSource, DiffError> {
-    let file_path = root.join(path);
+    let file_path = crate::resolve_worktree_path(root, path)?;
     let metadata = match std::fs::symlink_metadata(&file_path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
