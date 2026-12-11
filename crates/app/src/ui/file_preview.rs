@@ -130,6 +130,7 @@ pub(crate) fn render_file_preview(
                         &props.decorations,
                         props.search_overlays,
                         colors,
+                        cx,
                     )
                 } else {
                     let on_text_hover = callbacks.on_text_hover.clone();
@@ -157,9 +158,12 @@ pub(crate) fn render_file_preview(
                     div()
                         .debug_selector(|| "file-preview-text".into())
                         .relative()
+                        .flex()
+                        .flex_col()
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
+                        .h_full()
                         .overflow_hidden()
                         .bg(colors.background)
                         .child(
