@@ -352,8 +352,17 @@ pub fn cancel_command(id: u64) -> bool {
     }
     #[cfg(not(unix))]
     {
-        let _ = std::process::Command::new("taskkill")
+        let mut cmd = std::process::Command::new("taskkill");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let _ = cmd
             .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .status();
         true
     }
