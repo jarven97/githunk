@@ -28,7 +28,9 @@ use gpui_kit::{
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
 
 pub(crate) const DIFF_BOTTOM_SPACER_ID: &str = "diff-bottom-spacer";
+pub(crate) const BLAME_DETAIL_ANNOTATION_ID: &str = "blame-detail-card";
 pub(crate) const DIFF_BOTTOM_SCROLL_SPACE: f32 = 320.0;
+const MAX_BLAME_GUTTER_MARKERS: usize = 4000;
 
 pub(crate) fn bottom_spacer_annotation(files: &[DiffFile]) -> Option<DiffAnnotation> {
     let last_file = files.last()?;
@@ -79,6 +81,34 @@ pub(crate) struct DiffViewerProps {
     pub(crate) search_overlays: Vec<AnyElement>,
     pub(crate) image_view: ImageViewState,
     pub(crate) review: Option<ReviewDiffLayer>,
+    pub(crate) blame: Option<BlameViewLayer>,
+}
+
+pub(crate) type BlameOpenCommitCallback = Rc<dyn Fn([u8; 20], &mut Window, &mut App)>;
+pub(crate) type BlameToggleLineCallback = Rc<dyn Fn(DiffLinePosition, &mut Window, &mut App)>;
+pub(crate) type BlameCloseDetailCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct BlameViewLayer {
+    pub(crate) enabled: bool,
+    pub(crate) loading: bool,
+    pub(crate) error: Option<String>,
+    pub(crate) original: Option<Arc<githunk_git_core::FileBlame>>,
+    pub(crate) modified: Option<Arc<githunk_git_core::FileBlame>>,
+    pub(crate) expanded_line: Option<DiffLinePosition>,
+    pub(crate) on_toggle: DiffClickCallback,
+    pub(crate) on_toggle_line: BlameToggleLineCallback,
+    pub(crate) on_close_detail: BlameCloseDetailCallback,
+    pub(crate) on_open_commit: BlameOpenCommitCallback,
+}
+
+#[derive(Clone)]
+pub(crate) struct BlameGutterMarkerMeta {
+    pub(crate) position: DiffLinePosition,
+    pub(crate) uncommitted: bool,
+    pub(crate) recency: f32,
+    pub(crate) active: bool,
+    pub(crate) tooltip: String,
 }
 
 /// A saved review comment projected onto a diff line.
@@ -172,6 +202,7 @@ pub(crate) fn render_diff(
         search_overlays,
         image_view,
         review,
+        blame,
     } = props;
     let mode = diff_state.read(cx).mode();
     let colors = cx.theme().colors;
@@ -365,40 +396,119 @@ pub(crate) fn render_diff(
             .header_visible(show_file_headers)
             .span_highlights(span_highlights)
             .decorations(decorations);
-        let spacer = bottom_spacer_annotation(diff_state.read(cx).files());
+        let files_snapshot = diff_state.read(cx).files().to_vec();
+        let spacer = bottom_spacer_annotation(&files_snapshot);
         let spacer_id = ElementId::Name(DIFF_BOTTOM_SPACER_ID.into());
+        let blame_detail_id = ElementId::Name(BLAME_DETAIL_ANNOTATION_ID.into());
+
+        let mut annotations = Vec::new();
+        let mut annotation_meta: HashMap<ElementId, ReviewAnnotationData> = HashMap::new();
+        let mut review_delete: Option<DeleteAnnotationCallback> = None;
+        let mut review_markers_by_pos: HashMap<
+            DiffLinePosition,
+            (DiffGutterMarker, ReviewSeverity),
+        > = HashMap::new();
+
         if let Some(layer) = review {
-            let (mut annotations, markers, annotation_meta, marker_meta) =
+            let (rev_anns, rev_markers, rev_ann_meta, rev_marker_meta) =
                 build_review_annotations(layer.annotations);
-            if let Some(spacer) = spacer {
-                annotations.push(spacer);
+            annotations.extend(rev_anns);
+            annotation_meta = rev_ann_meta;
+            review_delete = Some(layer.on_delete.clone());
+            for marker in rev_markers {
+                let severity = rev_marker_meta
+                    .get(marker.id())
+                    .copied()
+                    .unwrap_or(ReviewSeverity::Suggestion);
+                review_markers_by_pos.insert(marker.position().clone(), (marker, severity));
             }
-            let on_delete = layer.on_delete.clone();
             let on_add = layer.on_add.clone();
-            diff_element = diff_element
-                .annotations(annotations)
-                .render_annotation(move |annotation, _, cx| {
+            diff_element = diff_element.on_add_annotation(move |range, window, cx| {
+                on_add(range, window, cx);
+            });
+        }
+
+        let blame_detail = blame
+            .as_ref()
+            .and_then(|b| blame_detail_annotation(&files_snapshot, b));
+        let blame_detail_line = blame_detail.as_ref().map(|(_, line)| line.clone());
+        if let Some((ann, _)) = blame_detail {
+            annotations.push(ann);
+        }
+        if let Some(spacer) = spacer {
+            annotations.push(spacer);
+        }
+
+        if !annotations.is_empty() {
+            let blame_for_ann = blame.clone();
+            diff_element = diff_element.annotations(annotations).render_annotation(
+                move |annotation, _, cx| {
                     if annotation.id() == &spacer_id {
                         return render_bottom_spacer();
                     }
-                    let data = annotation_meta.get(annotation.id());
-                    render_review_annotation(annotation, data, &on_delete, cx)
-                })
-                .gutter_markers(markers)
-                .render_gutter_marker(move |marker, _, cx| {
-                    let severity = marker_meta
-                        .get(marker.id())
-                        .copied()
-                        .unwrap_or(ReviewSeverity::Suggestion);
-                    render_review_gutter_marker(marker, severity, cx)
-                })
-                .on_add_annotation(move |range, window, cx| {
-                    on_add(range, window, cx);
-                });
-        } else if let Some(spacer) = spacer {
+                    if annotation.id() == &blame_detail_id
+                        && let (Some(line), Some(layer)) =
+                            (blame_detail_line.as_ref(), blame_for_ann.as_ref())
+                    {
+                        return render_blame_annotation(line, layer, cx.theme().colors);
+                    }
+                    if let Some(on_delete) = review_delete.as_ref() {
+                        let data = annotation_meta.get(annotation.id());
+                        return render_review_annotation(annotation, data, on_delete, cx);
+                    }
+                    div().into_any_element()
+                },
+            );
+        }
+
+        let (blame_markers, blame_marker_meta) = blame
+            .as_ref()
+            .map(|b| build_blame_gutter_markers(&files_snapshot, b))
+            .unwrap_or_default();
+        let mut combined_markers =
+            Vec::with_capacity(review_markers_by_pos.len() + blame_markers.len());
+        let mut combined_meta: HashMap<
+            ElementId,
+            (Option<ReviewSeverity>, Option<BlameGutterMarkerMeta>),
+        > = HashMap::new();
+
+        for marker in blame_markers {
+            let pos = marker.position().clone();
+            let rev_sev = review_markers_by_pos.remove(&pos).map(|(_, sev)| sev);
+            let b_meta = blame_marker_meta.get(marker.id()).cloned();
+            combined_meta.insert(marker.id().clone(), (rev_sev, b_meta));
+            combined_markers.push(marker);
+        }
+        for (_, (marker, sev)) in review_markers_by_pos {
+            combined_meta.insert(marker.id().clone(), (Some(sev), None));
+            combined_markers.push(marker);
+        }
+        if !combined_markers.is_empty() {
+            let on_toggle_line = blame.as_ref().map(|b| b.on_toggle_line.clone());
             diff_element = diff_element
-                .annotations([spacer])
-                .render_annotation(move |_, _, _| render_bottom_spacer());
+                .gutter_markers(combined_markers)
+                .render_gutter_marker(move |marker, _, cx| {
+                    let Some((rev_sev, b_meta)) = combined_meta.get(marker.id()) else {
+                        return div().into_any_element();
+                    };
+                    match (rev_sev, b_meta) {
+                        (Some(sev), Some(meta)) => render_combined_review_blame_marker(
+                            marker.id().clone(),
+                            *sev,
+                            meta,
+                            on_toggle_line.as_ref(),
+                            cx,
+                        ),
+                        (None, Some(meta)) => render_blame_gutter_marker(
+                            marker.id().clone(),
+                            meta,
+                            on_toggle_line.as_ref(),
+                            cx,
+                        ),
+                        (Some(sev), None) => render_review_gutter_marker(marker, *sev, cx),
+                        (None, None) => div().into_any_element(),
+                    }
+                });
         }
         div()
             .relative()
@@ -582,7 +692,29 @@ pub(crate) fn render_diff(
                             )
                         })
                         .when(showing_text_diff, |toolbar| {
+                            let blame_toggle =
+                                blame.as_ref().map(|b| (b.enabled, b.on_toggle.clone()));
                             toolbar
+                                .when_some(
+                                    blame_toggle,
+                                    |toolbar, (blame_enabled, on_toggle_blame)| {
+                                        toolbar.child(
+                                            Button::new("diff-toggle-blame")
+                                                .label(crate::t!("blame.toggle").to_string())
+                                                .when(blame_enabled, |b| b.secondary())
+                                                .when(!blame_enabled, |b| b.ghost())
+                                                .toggled(blame_enabled)
+                                                .tooltip(crate::t!("blame.tooltip").to_string())
+                                                .accessibility_label(
+                                                    crate::t!("blame.tooltip").to_string(),
+                                                )
+                                                .debug_selector(|| "diff-toggle-blame".into())
+                                                .on_click(move |event, window, cx| {
+                                                    on_toggle_blame(event, window, cx);
+                                                }),
+                                        )
+                                    },
+                                )
                                 .child(
                                     Button::new("diff-toggle-search")
                                         .icon(Icon::new(AssetIconName::Search))
@@ -820,7 +952,334 @@ pub(crate) fn render_diff(
                 ),
         )
         .children(conflict_bar)
+        .children(
+            showing_text_diff
+                .then(|| {
+                    blame
+                        .as_ref()
+                        .and_then(|b| render_blame_status_banner(b, colors))
+                })
+                .flatten(),
+        )
         .child(content)
+}
+
+pub(crate) fn render_blame_status_banner(
+    blame: &BlameViewLayer,
+    colors: ThemeColor,
+) -> Option<AnyElement> {
+    if !blame.enabled {
+        return None;
+    }
+    let message = if blame.loading && blame.original.is_none() && blame.modified.is_none() {
+        crate::t!("blame.loading").to_string()
+    } else if blame.original.is_none() && blame.modified.is_none() && blame.error.is_some() {
+        crate::t!("blame.unavailable").to_string()
+    } else {
+        return None;
+    };
+    Some(
+        div()
+            .debug_selector(|| "blame-status-banner".into())
+            .flex_shrink_0()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(colors.border)
+            .bg(colors.sidebar.opacity(0.6))
+            .text_xs()
+            .text_color(colors.muted_foreground)
+            .child(message)
+            .into_any_element(),
+    )
+}
+
+pub(crate) fn blame_detail_annotation(
+    files: &[DiffFile],
+    blame: &BlameViewLayer,
+) -> Option<(DiffAnnotation, githunk_git_core::BlameLine)> {
+    if !blame.enabled {
+        return None;
+    }
+    let pos = blame.expanded_line.as_ref()?;
+    if !files.iter().any(|f| f.path() == pos.path()) {
+        return None;
+    }
+    let source = match pos.side() {
+        DiffSide::Original => blame.original.as_deref().or(blame.modified.as_deref()),
+        DiffSide::Modified => blame.modified.as_deref().or(blame.original.as_deref()),
+    }?;
+    let line = source.line(pos.line())?.clone();
+    Some((
+        DiffAnnotation::line(BLAME_DETAIL_ANNOTATION_ID, pos.clone()),
+        line,
+    ))
+}
+
+pub(crate) fn render_blame_annotation(
+    line: &githunk_git_core::BlameLine,
+    blame: &BlameViewLayer,
+    colors: ThemeColor,
+) -> AnyElement {
+    let on_open_commit = blame.on_open_commit.clone();
+    let on_close = blame.on_close_detail.clone();
+    let date = format_blame_date(line.author_time);
+    let full_oid = line.oid.map(|oid| githunk_git_core::oid_hex(&oid));
+    div()
+        .debug_selector(|| "blame-detail-card".into())
+        .mx_2()
+        .my_0p5()
+        .px_2p5()
+        .py_1p5()
+        .rounded_md()
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.sidebar)
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
+                .text_color(colors.muted_foreground)
+                .child(format!("L{}", line.line)),
+        )
+        .child(if let Some(oid) = line.oid {
+            let short = line.short_oid.clone();
+            Button::new("blame-open-commit")
+                .debug_selector(|| "blame-open-commit".into())
+                .label(short)
+                .secondary()
+                .compact()
+                .tooltip(crate::t!("blame.open_commit").to_string())
+                .on_click(move |_, window, cx| on_open_commit(oid, window, cx))
+                .into_any_element()
+        } else {
+            Tag::new()
+                .text_color(colors.warning)
+                .child(crate::t!("blame.uncommitted").to_string())
+                .into_any_element()
+        })
+        .when_some(full_oid, |row, hex| {
+            row.child(
+                Button::new("blame-copy-sha")
+                    .icon(Icon::new(AssetIconName::Copy))
+                    .ghost()
+                    .compact()
+                    .tooltip(crate::t!("commit_menu.copy_sha").to_string())
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(hex.clone()));
+                    }),
+            )
+        })
+        .child(
+            div()
+                .flex_shrink_0()
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(colors.foreground)
+                .child(line.author.clone()),
+        )
+        .when(!date.is_empty(), |row| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(date),
+            )
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(colors.foreground)
+                .child(if line.oid.is_some() {
+                    line.summary.clone()
+                } else {
+                    crate::t!("blame.uncommitted").to_string()
+                }),
+        )
+        .child(
+            Button::new("blame-close-detail")
+                .icon(Icon::new(AssetIconName::X))
+                .ghost()
+                .compact()
+                .on_click(move |_, window, cx| on_close(window, cx)),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn build_blame_gutter_markers(
+    files: &[DiffFile],
+    blame: &BlameViewLayer,
+) -> (
+    Vec<DiffGutterMarker>,
+    HashMap<ElementId, BlameGutterMarkerMeta>,
+) {
+    if !blame.enabled || (blame.original.is_none() && blame.modified.is_none()) {
+        return (Vec::new(), HashMap::new());
+    }
+    let mut markers = Vec::new();
+    let mut meta = HashMap::new();
+    for file in files {
+        for (pos, _) in file.source_lines() {
+            if markers.len() >= MAX_BLAME_GUTTER_MARKERS {
+                break;
+            }
+            let source = match pos.side() {
+                DiffSide::Original => blame.original.as_deref(),
+                DiffSide::Modified => blame.modified.as_deref(),
+            };
+            let Some(source) = source else {
+                continue;
+            };
+            let Some(entry) = source.line(pos.line()) else {
+                continue;
+            };
+            let recency = if source.max_time > source.min_time && entry.oid.is_some() {
+                ((entry.author_time - source.min_time) as f32
+                    / (source.max_time - source.min_time) as f32)
+                    .clamp(0.0, 1.0)
+            } else {
+                0.7
+            };
+            let tooltip = if entry.oid.is_some() {
+                let date = format_blame_date(entry.author_time);
+                format!(
+                    "{} · {} ({}) · {}",
+                    entry.short_oid, entry.author, date, entry.summary
+                )
+            } else {
+                crate::t!("blame.uncommitted").to_string()
+            };
+            let active = blame.expanded_line.as_ref() == Some(&pos);
+            let marker_id = ElementId::Name(
+                format!(
+                    "blame-marker:{}:{:?}:{}",
+                    pos.path(),
+                    pos.side(),
+                    pos.line()
+                )
+                .into(),
+            );
+            markers.push(
+                DiffGutterMarker::new(marker_id.clone(), pos.clone()).with_label(tooltip.clone()),
+            );
+            meta.insert(
+                marker_id,
+                BlameGutterMarkerMeta {
+                    position: pos,
+                    uncommitted: entry.oid.is_none(),
+                    recency,
+                    active,
+                    tooltip,
+                },
+            );
+        }
+    }
+    (markers, meta)
+}
+
+pub(crate) fn render_blame_gutter_marker(
+    id: ElementId,
+    meta: &BlameGutterMarkerMeta,
+    on_toggle_line: Option<&BlameToggleLineCallback>,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let bar_color = if meta.uncommitted {
+        colors.warning.opacity(if meta.active { 1.0 } else { 0.85 })
+    } else {
+        colors.primary.opacity(if meta.active {
+            1.0
+        } else {
+            0.25 + 0.65 * meta.recency
+        })
+    };
+    let tooltip = meta.tooltip.clone();
+    let pos = meta.position.clone();
+    let on_toggle = on_toggle_line.cloned();
+    div()
+        .id(id)
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+        })
+        .when_some(on_toggle, |el, cb| {
+            el.on_click(move |_, window, cx| cb(pos.clone(), window, cx))
+        })
+        .child(
+            div()
+                .w(px(if meta.active { 4.0 } else { 3.0 }))
+                .h_full()
+                .rounded_xs()
+                .bg(bar_color),
+        )
+        .into_any_element()
+}
+
+fn render_combined_review_blame_marker(
+    id: ElementId,
+    severity: ReviewSeverity,
+    meta: &BlameGutterMarkerMeta,
+    on_toggle_line: Option<&BlameToggleLineCallback>,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let bar_color = if meta.uncommitted {
+        colors.warning.opacity(0.85)
+    } else {
+        colors.primary.opacity(0.25 + 0.65 * meta.recency)
+    };
+    let review_color = review_severity_color(severity, colors);
+    let tooltip = meta.tooltip.clone();
+    let pos = meta.position.clone();
+    let on_toggle = on_toggle_line.cloned();
+    div()
+        .id(id)
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_0p5()
+        .cursor_pointer()
+        .tooltip(move |window, cx| {
+            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+        })
+        .when_some(on_toggle, |el, cb| {
+            el.on_click(move |_, window, cx| cb(pos.clone(), window, cx))
+        })
+        .child(div().w(px(2.0)).h_full().rounded_xs().bg(bar_color))
+        .child(div().size(px(7.0)).rounded_full().bg(review_color))
+        .into_any_element()
+}
+
+fn format_blame_date(unix_secs: i64) -> String {
+    if unix_secs <= 0 {
+        return String::new();
+    }
+    let days = unix_secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(m <= 2);
+    format!("{year:04}-{m:02}-{d:02}")
 }
 
 fn build_review_annotations(data: Vec<ReviewAnnotationData>) -> ReviewAnnotationParts {
@@ -2523,6 +2982,7 @@ mod tests {
                             search_overlays: Vec::new(),
                             image_view: super::ImageViewState::default(),
                             review: None,
+                            blame: None,
                         },
                         super::DiffViewerCallbacks {
                             on_set_mode: super::Rc::new(|_, _, _, _| {}),
@@ -2621,5 +3081,207 @@ mod tests {
             (ratio_after_reset - 0.5).abs() < 0.001,
             "expected double-click to reset ratio to 0.5, got {ratio_after_reset}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn blame_gutter_markers_expand_annotation_and_coexist_with_review(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::prelude::*;
+        use gpui_kit::{Context, Entity, Render, Window, div, px};
+
+        struct Harness {
+            diff_state: Entity<DiffState>,
+            blame_enabled: bool,
+            expanded_line: Option<super::DiffLinePosition>,
+            opened_commit: Option<[u8; 20]>,
+            file_blame: super::Arc<githunk_git_core::FileBlame>,
+        }
+
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let entity = cx.weak_entity();
+                let blame = super::BlameViewLayer {
+                    enabled: self.blame_enabled,
+                    loading: false,
+                    error: None,
+                    original: None,
+                    modified: Some(super::Arc::clone(&self.file_blame)),
+                    expanded_line: self.expanded_line.clone(),
+                    on_toggle: super::Rc::new({
+                        let entity = entity.clone();
+                        move |_, _, cx| {
+                            entity
+                                .update(cx, |this, cx| {
+                                    this.blame_enabled = !this.blame_enabled;
+                                    if !this.blame_enabled {
+                                        this.expanded_line = None;
+                                    }
+                                    cx.notify();
+                                })
+                                .ok();
+                        }
+                    }),
+                    on_toggle_line: super::Rc::new({
+                        let entity = entity.clone();
+                        move |pos, _, cx| {
+                            entity
+                                .update(cx, |this, cx| {
+                                    if this.expanded_line.as_ref() == Some(&pos) {
+                                        this.expanded_line = None;
+                                    } else {
+                                        this.expanded_line = Some(pos);
+                                    }
+                                    cx.notify();
+                                })
+                                .ok();
+                        }
+                    }),
+                    on_close_detail: super::Rc::new({
+                        let entity = entity.clone();
+                        move |_, cx| {
+                            entity
+                                .update(cx, |this, cx| {
+                                    this.expanded_line = None;
+                                    cx.notify();
+                                })
+                                .ok();
+                        }
+                    }),
+                    on_open_commit: super::Rc::new(move |oid, _, cx| {
+                        entity
+                            .update(cx, |this, cx| {
+                                this.opened_commit = Some(oid);
+                                cx.notify();
+                            })
+                            .ok();
+                    }),
+                };
+                let review = super::ReviewDiffLayer {
+                    annotations: vec![super::ReviewAnnotationData {
+                        id: "c1".into(),
+                        path: "a.rs".into(),
+                        side: super::DiffSide::Modified,
+                        line: 1,
+                        severity: super::ReviewSeverity::Major,
+                        category: super::ReviewCategory::Bug,
+                        body: "Check edge case".into(),
+                    }],
+                    on_add: super::Rc::new(|_, _, _| {}),
+                    on_delete: super::Rc::new(|_, _, _| {}),
+                };
+                div()
+                    .w(px(800.0))
+                    .h(px(400.0))
+                    .flex()
+                    .child(super::render_diff(
+                        super::DiffViewerProps {
+                            selected_path: Some(std::path::PathBuf::from("a.rs")),
+                            has_diff: true,
+                            error: None,
+                            is_worktree: false,
+                            has_change: false,
+                            change_is_staged: false,
+                            change_is_conflict: false,
+                            added: 1,
+                            removed: 1,
+                            diff_state: self.diff_state.clone(),
+                            busy: false,
+                            viewed: false,
+                            submodule: None,
+                            submodule_exists: false,
+                            image: None,
+                            markdown_preview: None,
+                            markdown_before: None,
+                            patch: None,
+                            overview_patch: None,
+                            split_ratio: 0.5,
+                            markdown_preview_active: false,
+                            full_context: false,
+                            char_inline: false,
+                            search_open: false,
+                            span_highlights: Vec::new(),
+                            decorations: Vec::new(),
+                            search_overlays: Vec::new(),
+                            image_view: super::ImageViewState::default(),
+                            review: Some(review),
+                            blame: Some(blame),
+                        },
+                        super::DiffViewerCallbacks {
+                            on_set_mode: super::Rc::new(|_, _, _, _| {}),
+                            on_set_split_ratio: super::Rc::new(|_, _, _, _| {}),
+                            on_toggle_markdown_preview: super::Rc::new(|_, _, _| {}),
+                            on_toggle_full_context: super::Rc::new(|_, _, _| {}),
+                            on_toggle_inline_unit: super::Rc::new(|_, _, _| {}),
+                            on_toggle_search: super::Rc::new(|_, _, _| {}),
+                            on_text_hover: super::Rc::new(|_, _, _| {}),
+                            on_line_click: super::Rc::new(|_, _, _| {}),
+                            on_copy_patch: super::Rc::new(|_, _, _| {}),
+                            on_enter_submodule: super::Rc::new(|_, _, _| {}),
+                            on_toggle_viewed: super::Rc::new(|_, _, _| {}),
+                            on_stage_selected: super::Rc::new(|_, _, _| {}),
+                            on_save_resolved: super::Rc::new(|_, _, _, _| {}),
+                            on_close: super::Rc::new(|_, _, _| {}),
+                            image_view: super::ImageViewCallbacks {
+                                on_zoom_in: super::Rc::new(|_, _| {}),
+                                on_zoom_out: super::Rc::new(|_, _| {}),
+                                on_reset: super::Rc::new(|_, _| {}),
+                                on_wheel_zoom: super::Rc::new(|_, _, _| {}),
+                                on_pinch_zoom: super::Rc::new(|_, _, _| {}),
+                                on_drag_start: super::Rc::new(|_, _, _, _| {}),
+                                on_drag_move: super::Rc::new(|_, _, _, _| {}),
+                                on_drag_end: super::Rc::new(|_, _| {}),
+                            },
+                        },
+                        cx,
+                    ))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let diff =
+            githunk_git_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
+        let files = DiffFile::parse(&diff.patch).unwrap();
+        let diff_state = cx.new(|cx| DiffState::new(files, cx));
+        let oid = [0xAB; 20];
+        let file_blame = super::Arc::new(githunk_git_core::FileBlame {
+            lines: vec![githunk_git_core::BlameLine {
+                line: 1,
+                oid: Some(oid),
+                short_oid: "abababa".into(),
+                author: "Alice".into(),
+                author_mail: "alice@example.com".into(),
+                author_time: 1_700_000_000,
+                summary: "Update a.rs".into(),
+            }],
+            min_time: 1_700_000_000,
+            max_time: 1_700_000_000,
+        });
+        let expanded = super::DiffLinePosition::new("a.rs", super::DiffSide::Modified, 1);
+        let (view, vcx) = cx.add_window_view(|_, _| Harness {
+            diff_state,
+            blame_enabled: true,
+            expanded_line: Some(expanded),
+            opened_commit: None,
+            file_blame,
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        assert!(
+            vcx.debug_bounds("diff-toggle-blame").is_some(),
+            "blame toggle button should be rendered"
+        );
+        assert!(
+            vcx.debug_bounds("blame-detail-card").is_some(),
+            "blame detail DiffAnnotation card should render alongside review annotation"
+        );
+        let open_commit = vcx
+            .debug_bounds("blame-open-commit")
+            .expect("blame-open-commit button must be visible");
+        vcx.simulate_click(open_commit.center(), gpui_kit::Modifiers::default());
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let opened = vcx.read_entity(&view, |h, _| h.opened_commit);
+        assert_eq!(opened, Some(oid));
     }
 }

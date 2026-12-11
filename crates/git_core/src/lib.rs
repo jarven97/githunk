@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod blame;
 pub mod cli_runner;
 pub mod commit_actions;
 pub mod commit_store;
@@ -15,6 +16,7 @@ pub mod rewrite;
 pub mod status;
 pub mod watcher;
 
+pub use blame::{BlameLine, FileBlame, load_file_blame, parse_line_porcelain};
 pub use path_safety::{resolve_worktree_open_target, resolve_worktree_path};
 
 pub use diff_tree::{

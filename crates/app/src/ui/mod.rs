@@ -45,8 +45,9 @@ pub(crate) use diff_search::{
     files_fingerprint, normalize_selection_term, render_diff_search_overlays,
 };
 pub(crate) use diff_viewer::{
-    AddAnnotationCallback, DeleteAnnotationCallback, DiffViewerCallbacks, DiffViewerProps,
-    ReviewAnnotationData, ReviewDiffLayer, first_diff_change_position, render_diff,
+    AddAnnotationCallback, BlameViewLayer, DeleteAnnotationCallback, DiffViewerCallbacks,
+    DiffViewerProps, ReviewAnnotationData, ReviewDiffLayer, first_diff_change_position,
+    render_diff,
 };
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{

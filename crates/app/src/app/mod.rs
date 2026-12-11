@@ -206,6 +206,17 @@ impl CommitGraphUiState {
     }
 }
 
+pub(crate) type BlameCacheKey = (u64, PathBuf, PathBuf, Option<String>);
+
+#[derive(Clone)]
+pub(crate) enum BlameCacheEntry {
+    Loading,
+    Loaded(Arc<githunk_git_core::FileBlame>),
+    Failed(String),
+}
+
+const BLAME_CACHE_CAPACITY: usize = 64;
+
 pub(crate) struct FileTreeDiffState {
     pub(crate) file_tree: Entity<TreeState>,
     pub(crate) commit_file_tree: Entity<TreeState>,
@@ -217,6 +228,9 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) diff_markdown_preview: bool,
     pub(crate) diff_full_context: bool,
     pub(crate) diff_char_inline: bool,
+    pub(crate) diff_blame_enabled: bool,
+    pub(crate) blame_cache: LruCache<BlameCacheKey, BlameCacheEntry>,
+    pub(crate) blame_expanded_line: Option<gpui_kit::component::diff::DiffLinePosition>,
     pub(crate) empty_diff_state: Entity<DiffState>,
     pub(crate) file_preview_diff_state: Entity<DiffState>,
     pub(crate) image_view: ui::ImageViewState,
@@ -368,6 +382,9 @@ impl FileTreeDiffState {
             diff_markdown_preview: settings.diff_markdown_preview,
             diff_full_context: settings.diff_full_context,
             diff_char_inline: settings.diff_char_inline,
+            diff_blame_enabled: false,
+            blame_cache: bounded_cache(BLAME_CACHE_CAPACITY),
+            blame_expanded_line: None,
             empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode)),
             file_preview_diff_state,
             image_view: ui::ImageViewState::default(),

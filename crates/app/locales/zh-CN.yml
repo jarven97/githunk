@@ -159,6 +159,13 @@ diff.select_next_match: 选中下一个匹配项（Cmd/Ctrl+D）
 diff.clear_selection_matches: 清除多选匹配（Esc）
 diff.search_side_before: 左侧
 diff.search_side_after: 右侧
+blame.toggle: Blame
+blame.tooltip: 显示/隐藏 Git Blame 追溯信息
+blame.loading: 正在加载 Blame 信息…
+blame.unavailable: 当前文件暂无可用的 Blame 信息
+blame.uncommitted: 未提交改动
+blame.hover_hint: 悬停或点击代码行查看 Blame 信息
+blame.open_commit: 在提交图谱中查看此提交
 preview.loading: 正在加载文件…
 preview.load_failed: "无法加载文件：%{error}"
 preview.close: 关闭预览

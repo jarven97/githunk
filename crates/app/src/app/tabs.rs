@@ -1080,6 +1080,9 @@ impl GitHunk {
             &mut self.file_tree_diff.comparison_diffs,
             |(id, _, _, _)| *id != tab_id,
         );
+        retain_cached(&mut self.file_tree_diff.blame_cache, |(id, _, _, _)| {
+            *id != tab_id
+        });
         self.file_tree_diff
             .comparison_file_requests
             .retain(|key| key.0 != tab_id);
@@ -1234,6 +1237,9 @@ impl GitHunk {
                 &mut self.file_tree_diff.comparison_diffs,
                 |(id, _, _, _)| open_tab_ids.contains(id),
             );
+            retain_cached(&mut self.file_tree_diff.blame_cache, |(id, _, _, _)| {
+                open_tab_ids.contains(id)
+            });
             self.file_tree_diff
                 .comparison_file_requests
                 .retain(|key| open_tab_ids.contains(&key.0));
