@@ -271,7 +271,7 @@ pub fn load_working_tree_snapshot(
         let status_dir = work_dir.clone();
         let status = scope.spawn(move || {
             let repo = crate::open_repo_cached(&status_dir)?;
-            crate::status::list_changes(&repo)
+            crate::status::list_changes_smart(&repo, cli, &status_dir)
         });
         let submodule_list = scope.spawn(|| submodules(&work_dir));
         let worktree_dir = work_dir.clone();
@@ -329,7 +329,7 @@ pub fn refresh_snapshot_scoped(
     // Ultra-fast path: ordinary working-tree file edit with no metadata change.
     if scope.is_worktree_files_only() && !scan_other_worktrees {
         let repo = crate::open_repo_cached(&work_dir)?;
-        let changes = crate::status::list_changes(&repo)?;
+        let changes = crate::status::list_changes_smart(&repo, cli, &work_dir)?;
         let mut snapshot = previous.clone();
         let current_changes = changes.len();
         if let Some(current) = snapshot
@@ -383,7 +383,7 @@ pub fn refresh_snapshot_scoped(
             let status_dir = work_dir.clone();
             scope.spawn(move || {
                 let repo = crate::open_repo_cached(&status_dir)?;
-                crate::status::list_changes(&repo)
+                crate::status::list_changes_smart(&repo, cli, &status_dir)
             })
         });
         let submodule_handle = refresh_submodules.then(|| scope.spawn(|| submodules(&work_dir)));

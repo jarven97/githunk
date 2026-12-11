@@ -49,8 +49,188 @@ struct PendingChange {
     unstaged: Option<ChangeKind>,
 }
 
+/// Index entry threshold above which `core.untrackedCache` / `core.fsmonitor`
+/// via Git CLI significantly outperforms a full `gix` worktree directory walk.
+const HUGE_REPO_INDEX_THRESHOLD: usize = 50_000;
+
+/// Maximum candidate pairs for in-process `gix` staged rename detection so
+/// massive merges (thousands of added/deleted files) never trigger O(N²) stalls.
+const GIX_RENAME_DETECTION_LIMIT: usize = 500;
+
 pub fn list_changes(repo: &gix::Repository) -> Result<Vec<FileChange>, StatusError> {
     list_changes_with_untracked_files(repo, gix::status::UntrackedFiles::Files)
+}
+
+/// Adaptive working-tree status scanner for huge repositories.
+///
+/// Uses Git's native `core.fsmonitor` / `core.untrackedCache` via
+/// `git status --porcelain=v2 -z` when configured on large repositories so
+/// 100k+ file checkouts refresh in milliseconds instead of walking every
+/// directory on disk; otherwise stays completely in-process via `gix`.
+pub fn list_changes_smart(
+    repo: &gix::Repository,
+    cli: &crate::cli_runner::GitCli,
+    work_dir: &Path,
+) -> Result<Vec<FileChange>, StatusError> {
+    if should_use_git_status_fast_path(repo)
+        && let Some(changes) = list_changes_porcelain_v2(cli, work_dir)
+    {
+        return Ok(changes);
+    }
+    list_changes(repo)
+}
+
+fn should_use_git_status_fast_path(repo: &gix::Repository) -> bool {
+    let config = repo.config_snapshot();
+    let fsmonitor_enabled = config
+        .string_by("core", None, "fsmonitor")
+        .is_some_and(|val| {
+            let s = String::from_utf8_lossy(val.as_ref())
+                .trim()
+                .to_ascii_lowercase();
+            !s.is_empty() && s != "false" && s != "0" && s != "no"
+        });
+    if fsmonitor_enabled {
+        return true;
+    }
+    let untracked_cache_enabled = config
+        .string_by("core", None, "untrackedCache")
+        .is_some_and(|val| {
+            String::from_utf8_lossy(val.as_ref())
+                .trim()
+                .eq_ignore_ascii_case("true")
+        });
+    if !untracked_cache_enabled {
+        return false;
+    }
+    repo.index_or_empty()
+        .ok()
+        .is_some_and(|idx| idx.entries().len() >= HUGE_REPO_INDEX_THRESHOLD)
+}
+
+fn list_changes_porcelain_v2(
+    cli: &crate::cli_runner::GitCli,
+    work_dir: &Path,
+) -> Option<Vec<FileChange>> {
+    let output = cli
+        .output(
+            work_dir,
+            &[
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "-z",
+                "--untracked-files=all",
+                "--renames",
+            ],
+            None,
+        )
+        .ok()?;
+    Some(parse_porcelain_v2_z(&output.stdout))
+}
+
+fn parse_porcelain_xy_kind(code: u8) -> Option<ChangeKind> {
+    match code {
+        b'A' => Some(ChangeKind::Added),
+        b'D' => Some(ChangeKind::Deleted),
+        b'M' | b'R' | b'C' => Some(ChangeKind::Modified),
+        b'T' => Some(ChangeKind::TypeChanged),
+        _ => None,
+    }
+}
+
+fn parse_porcelain_v2_z(stdout: &[u8]) -> Vec<FileChange> {
+    let mut changes = BTreeMap::<PathBuf, PendingChange>::new();
+    let mut records = stdout.split(|&b| b == 0);
+    while let Some(rec) = records.next() {
+        if rec.len() < 3 {
+            continue;
+        }
+        match rec[0] {
+            b'1' => {
+                let Some(path_bytes) = nth_space_tail(rec, 8) else {
+                    continue;
+                };
+                let Ok(path) = path_from_bstring(path_bytes) else {
+                    continue;
+                };
+                let entry = changes.entry(path).or_default();
+                if let Some(kind) = parse_porcelain_xy_kind(rec[2]) {
+                    entry.staged = Some(kind);
+                }
+                if rec.len() > 3
+                    && let Some(kind) = parse_porcelain_xy_kind(rec[3])
+                {
+                    entry.unstaged = Some(kind);
+                }
+            }
+            b'2' => {
+                let orig_bytes = records.next();
+                let Some(path_bytes) = nth_space_tail(rec, 9) else {
+                    continue;
+                };
+                let Ok(path) = path_from_bstring(path_bytes) else {
+                    continue;
+                };
+                let entry = changes.entry(path).or_default();
+                if let Some(kind) = parse_porcelain_xy_kind(rec[2]) {
+                    entry.staged = Some(kind);
+                }
+                if rec.len() > 3
+                    && let Some(kind) = parse_porcelain_xy_kind(rec[3])
+                {
+                    entry.unstaged = Some(kind);
+                }
+                if let Some(orig) = orig_bytes
+                    && !orig.is_empty()
+                    && let Ok(old_path) = path_from_bstring(orig)
+                {
+                    entry.old_path = Some(old_path);
+                }
+            }
+            b'u' => {
+                let Some(path_bytes) = nth_space_tail(rec, 10) else {
+                    continue;
+                };
+                let Ok(path) = path_from_bstring(path_bytes) else {
+                    continue;
+                };
+                changes.entry(path).or_default().unstaged = Some(ChangeKind::Conflict);
+            }
+            b'?' => {
+                let Some(path_bytes) = rec.get(2..) else {
+                    continue;
+                };
+                let Ok(path) = path_from_bstring(path_bytes) else {
+                    continue;
+                };
+                changes.entry(path).or_default().unstaged = Some(ChangeKind::Untracked);
+            }
+            _ => {}
+        }
+    }
+    changes
+        .into_iter()
+        .map(|(path, change)| FileChange {
+            path,
+            old_path: change.old_path,
+            staged: change.staged,
+            unstaged: change.unstaged,
+        })
+        .collect()
+}
+
+fn nth_space_tail(bytes: &[u8], spaces: usize) -> Option<&[u8]> {
+    let mut remaining = spaces;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == b' ' {
+            remaining -= 1;
+            if remaining == 0 {
+                return bytes.get(idx + 1..);
+            }
+        }
+    }
+    None
 }
 
 /// Lists changes without walking the worktree for untracked files.
@@ -121,7 +301,10 @@ fn list_changes_with_untracked_files(
     let items = repo
         .status(gix::progress::Discard)?
         .tree_index_track_renames(gix::status::tree_index::TrackRenames::Given(
-            gix::diff::Rewrites::default(),
+            gix::diff::Rewrites {
+                limit: GIX_RENAME_DETECTION_LIMIT,
+                ..Default::default()
+            },
         ))
         .untracked_files(untracked_files)
         .into_iter(Vec::<BString>::new())?;
@@ -379,5 +562,44 @@ mod tests {
         let changes = list_changes(&repo.0).unwrap();
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].unstaged, Some(ChangeKind::TypeChanged));
+    }
+
+    #[test]
+    fn parses_porcelain_v2_z_records_including_renames_conflicts_and_spaces() {
+        let payload = concat!(
+            "1 MM N... 100644 100644 100644 aaa bbb src/my file.rs\0",
+            "2 R. N... 100644 100644 100644 aaa bbb R100 new name.rs\0old name.rs\0",
+            "u UU N... 100644 100644 100644 100644 aaa bbb ccc conflict.rs\0",
+            "? untracked dir/file.txt\0"
+        );
+        let parsed = parse_porcelain_v2_z(payload.as_bytes());
+        assert_eq!(parsed.len(), 4);
+
+        let modified = parsed
+            .iter()
+            .find(|c| c.path == Path::new("src/my file.rs"))
+            .unwrap();
+        assert_eq!(modified.staged, Some(ChangeKind::Modified));
+        assert_eq!(modified.unstaged, Some(ChangeKind::Modified));
+
+        let renamed = parsed
+            .iter()
+            .find(|c| c.path == Path::new("new name.rs"))
+            .unwrap();
+        assert_eq!(renamed.old_path.as_deref(), Some(Path::new("old name.rs")));
+        assert_eq!(renamed.staged, Some(ChangeKind::Modified));
+        assert_eq!(renamed.unstaged, None);
+
+        let conflict = parsed
+            .iter()
+            .find(|c| c.path == Path::new("conflict.rs"))
+            .unwrap();
+        assert_eq!(conflict.unstaged, Some(ChangeKind::Conflict));
+
+        let untracked = parsed
+            .iter()
+            .find(|c| c.path == Path::new("untracked dir/file.txt"))
+            .unwrap();
+        assert_eq!(untracked.unstaged, Some(ChangeKind::Untracked));
     }
 }
