@@ -1,12 +1,14 @@
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_app_log_sections(
     tab: Option<&Entity<RepoTab>>,
     alerts_only: bool,
     scroll: &ScrollHandle,
     last_revision: &mut u64,
     colors: ThemeColor,
-    cx: &mut Context<GitHunk>,
+    on_set_alerts_only: ToggleLogFilterCallback,
+    on_clear: ClearAppLogCallback,
 ) -> (Option<String>, Vec<AnyElement>, AnyElement) {
     let raw_entries = app_log::entries();
     let has_any_entries = !raw_entries.is_empty();
@@ -29,6 +31,7 @@ pub(super) fn render_app_log_sections(
         .map(app_log::format_entry)
         .collect::<Vec<_>>()
         .join("\n");
+    let on_filter_all = on_set_alerts_only.clone();
 
     let actions = vec![
         div()
@@ -41,10 +44,7 @@ pub(super) fn render_app_log_sections(
                     .when(alerts_only, |button| button.ghost())
                     .selected(!alerts_only)
                     .toggled(!alerts_only)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.bottom_panel.app_log_errors_only = false;
-                        cx.notify();
-                    })),
+                    .on_click(move |_, _, cx| on_filter_all(false, cx)),
             )
             .into_any_element(),
         div()
@@ -57,10 +57,7 @@ pub(super) fn render_app_log_sections(
                     .when(!alerts_only, |button| button.ghost())
                     .selected(alerts_only)
                     .toggled(alerts_only)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.bottom_panel.app_log_errors_only = true;
-                        cx.notify();
-                    })),
+                    .on_click(move |_, _, cx| on_set_alerts_only(true, cx)),
             )
             .into_any_element(),
         div()
@@ -72,14 +69,14 @@ pub(super) fn render_app_log_sections(
                     .xsmall()
                     .ghost()
                     .disabled(filtered.is_empty())
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                    .on_click(move |_, _, cx| {
                         copy_text_with_notice(
                             tab_for_copy_all.as_ref(),
                             copy_all_text.clone(),
                             crate::t!("log_panel.copied").to_string(),
                             cx,
                         );
-                    })),
+                    }),
             )
             .into_any_element(),
         div()
@@ -91,11 +88,7 @@ pub(super) fn render_app_log_sections(
                     .xsmall()
                     .ghost()
                     .disabled(!has_any_entries)
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app_log::clear();
-                        app.bottom_panel.app_log_last_revision = app_log::revision();
-                        cx.notify();
-                    })),
+                    .on_click(move |_, _, cx| on_clear(cx)),
             )
             .into_any_element(),
     ];
@@ -157,14 +150,14 @@ pub(super) fn render_app_log_sections(
                             .gap_2()
                             .text_xs()
                             .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
-                            .on_click(cx.listener(move |_, _, _, cx| {
+                            .on_click(move |_, _, cx| {
                                 copy_text_with_notice(
                                     entry_tab.as_ref(),
                                     formatted.clone(),
                                     crate::t!("log_panel.entry_copied").to_string(),
                                     cx,
                                 );
-                            }))
+                            })
                             .child(
                                 div()
                                     .flex_shrink_0()

@@ -28,7 +28,7 @@ pub(crate) use file_tree::{
     commit_expansion_ids, file_path_from_tree_id, file_selection_from_item_id,
     selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
 };
-pub(crate) use log_panel::render as render_log_panel;
+pub(crate) use log_panel::{LogPanelCallbacks, LogPanelProps, render as render_log_panel};
 pub(crate) use settings::{
     BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks, SettingsProps,
     render as render_settings,

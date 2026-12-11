@@ -359,8 +359,17 @@ pub(super) fn build_sidebar_context_menu(
                     .icon(Icon::new(AssetIconName::Plus))
                     .disabled(busy_or_stale)
                     .on_click(move |_, window, cx| {
+                        let app = add_app.clone();
+                        let tab = add_tab.clone();
                         crate::ui::remote_dialog::open_add_remote_dialog(
-                            &add_app, &add_tab, window, cx,
+                            &add_tab,
+                            Rc::new(move |name, fetch_url, push_url, cx| {
+                                let _ = app.update(cx, |app, cx| {
+                                    app.add_remote(tab.clone(), name, fetch_url, push_url, cx);
+                                });
+                            }),
+                            window,
+                            cx,
                         );
                     }),
             );
@@ -422,8 +431,25 @@ pub(super) fn build_sidebar_context_menu(
                     .icon(Icon::new(AssetIconName::Pencil))
                     .disabled(busy_or_stale)
                     .on_click(move |_, window, cx| {
+                        let app = edit_app.clone();
+                        let tab = edit_tab.clone();
                         crate::ui::remote_dialog::open_edit_remote_dialog(
-                            &edit_app, &edit_tab, &edit_info, window, cx,
+                            &edit_tab,
+                            &edit_info,
+                            Rc::new(move |current_name, name, fetch_url, push_url, cx| {
+                                let _ = app.update(cx, |app, cx| {
+                                    app.edit_remote(
+                                        tab.clone(),
+                                        current_name,
+                                        name,
+                                        fetch_url,
+                                        push_url,
+                                        cx,
+                                    );
+                                });
+                            }),
+                            window,
+                            cx,
                         );
                     }),
                 )
@@ -434,10 +460,15 @@ pub(super) fn build_sidebar_context_menu(
                     .icon(Icon::new(AssetIconName::Trash))
                     .disabled(busy_or_stale)
                     .on_click(move |_, window, cx| {
+                        let app = remove_app.clone();
+                        let tab = remove_tab.clone();
                         crate::ui::remote_dialog::confirm_remove_remote(
-                            &remove_app,
-                            &remove_tab,
                             remove_name.clone(),
+                            Rc::new(move |name, cx| {
+                                let _ = app.update(cx, |app, cx| {
+                                    app.remove_remote(tab.clone(), name, cx);
+                                });
+                            }),
                             window,
                             cx,
                         );

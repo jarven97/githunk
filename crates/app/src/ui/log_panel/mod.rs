@@ -2,6 +2,7 @@ mod app_log_view;
 mod repo_log;
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -10,16 +11,44 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, ClipboardItem, Context, Entity, Focusable as _, ScrollHandle, Window, div,
-};
+use gpui_kit::{AnyElement, App, ClipboardItem, Entity, Focusable as _, ScrollHandle, Window, div};
 
 use git_core::oplog::{
     OpLogEntry, OpLogKind, clear_for_directories, entries_for_directories, format_entry, revision,
 };
 
+use crate::BottomPanelTab;
 use crate::app_log::{self, AppLogEntry, AppLogLevel};
-use crate::{BottomPanelTab, GitHunk, state::RepoTab};
+use crate::state::RepoTab;
+use crate::ui::TerminalView;
+
+pub(crate) type SelectBottomTabCallback = Rc<dyn Fn(BottomPanelTab, &mut Window, &mut App)>;
+pub(crate) type LogWindowCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type ToggleLogFilterCallback = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type ClearRepoLogCallback = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
+pub(crate) type ClearAppLogCallback = Rc<dyn Fn(&mut App)>;
+
+pub(crate) struct LogPanelProps<'a> {
+    pub(crate) active_tab: BottomPanelTab,
+    pub(crate) repo_tab: Option<Entity<RepoTab>>,
+    pub(crate) terminal: Option<Entity<TerminalView>>,
+    pub(crate) repo_log_directories: Vec<PathBuf>,
+    pub(crate) repo_log_errors_only: bool,
+    pub(crate) repo_log_scroll: ScrollHandle,
+    pub(crate) repo_log_last_revision: &'a mut u64,
+    pub(crate) app_log_errors_only: bool,
+    pub(crate) app_log_scroll: ScrollHandle,
+    pub(crate) app_log_last_revision: &'a mut u64,
+}
+
+pub(crate) struct LogPanelCallbacks {
+    pub(crate) on_select_tab: SelectBottomTabCallback,
+    pub(crate) on_close: LogWindowCallback,
+    pub(crate) on_set_repo_log_errors_only: ToggleLogFilterCallback,
+    pub(crate) on_clear_repo_log: ClearRepoLogCallback,
+    pub(crate) on_set_app_log_errors_only: ToggleLogFilterCallback,
+    pub(crate) on_clear_app_log: ClearAppLogCallback,
+}
 
 fn directory_label(entry: &OpLogEntry) -> Option<String> {
     entry
@@ -33,7 +62,7 @@ fn copy_text_with_notice(
     tab: Option<&Entity<RepoTab>>,
     text: String,
     notice: String,
-    cx: &mut Context<GitHunk>,
+    cx: &mut App,
 ) {
     if text.is_empty() {
         return;
@@ -73,14 +102,15 @@ fn empty_state_view(colors: ThemeColor, message: String) -> AnyElement {
 }
 
 pub(crate) fn render(
-    app: &mut GitHunk,
-    _window: &mut Window,
-    cx: &mut Context<GitHunk>,
+    props: LogPanelProps<'_>,
+    callbacks: LogPanelCallbacks,
+    cx: &App,
 ) -> impl IntoElement + use<> {
     let colors = cx.theme().colors;
-    let active_tab = app.bottom_panel.bottom_panel_tab;
-    let repo_tab = app.active_tab();
-    let app_entity = cx.entity();
+    let active_tab = props.active_tab;
+    let repo_tab = props.repo_tab;
+    let on_select_tab = callbacks.on_select_tab;
+    let on_close = callbacks.on_close;
 
     let tab_bar = TabBar::new("bottom-panel-tabs")
         .xsmall()
@@ -96,9 +126,7 @@ pub(crate) fn render(
                 1 => BottomPanelTab::RepoLog,
                 _ => BottomPanelTab::AppLog,
             };
-            app_entity.update(cx, |app, cx| {
-                app.set_bottom_panel_tab(next, window, cx);
-            });
+            on_select_tab(next, window, cx);
         })
         .children([
             bottom_tab_item(
@@ -121,78 +149,69 @@ pub(crate) fn render(
     let (context_label, action_controls, body): (Option<String>, Vec<AnyElement>, AnyElement) =
         match active_tab {
             BottomPanelTab::Terminal => {
-                let terminal = app.active_terminal_view(cx);
-                let dir_label = terminal
-                    .read(cx)
-                    .working_dir()
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned());
-                let restart_term = terminal.clone();
-                let clear_term = terminal.clone();
-                let actions = vec![
-                    div()
-                        .debug_selector(|| "terminal-panel-restart".into())
-                        .child(
-                            Button::new("terminal-panel-restart")
-                                .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
-                                .label(crate::t!("terminal.restart").to_string())
-                                .xsmall()
-                                .ghost()
-                                .on_click(cx.listener(move |_, _, window, cx| {
-                                    restart_term.update(cx, |view, cx| view.restart(cx));
-                                    window.focus(&restart_term.read(cx).focus_handle(cx), cx);
-                                })),
-                        )
-                        .into_any_element(),
-                    div()
-                        .debug_selector(|| "terminal-panel-clear".into())
-                        .child(
-                            Button::new("terminal-panel-clear")
-                                .icon(Icon::new(AssetIconName::Ban).size_3p5())
-                                .label(crate::t!("terminal.clear").to_string())
-                                .xsmall()
-                                .ghost()
-                                .on_click(cx.listener(move |_, _, window, cx| {
-                                    clear_term.update(cx, |view, cx| view.clear(cx));
-                                    window.focus(&clear_term.read(cx).focus_handle(cx), cx);
-                                })),
-                        )
-                        .into_any_element(),
-                ];
-                (dir_label, actions, terminal.into_any_element())
+                if let Some(terminal) = props.terminal {
+                    let dir_label = terminal
+                        .read(cx)
+                        .working_dir()
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned());
+                    let restart_term = terminal.clone();
+                    let clear_term = terminal.clone();
+                    let actions = vec![
+                        div()
+                            .debug_selector(|| "terminal-panel-restart".into())
+                            .child(
+                                Button::new("terminal-panel-restart")
+                                    .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                    .label(crate::t!("terminal.restart").to_string())
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(move |_, window, cx| {
+                                        restart_term.update(cx, |view, cx| view.restart(cx));
+                                        window.focus(&restart_term.read(cx).focus_handle(cx), cx);
+                                    }),
+                            )
+                            .into_any_element(),
+                        div()
+                            .debug_selector(|| "terminal-panel-clear".into())
+                            .child(
+                                Button::new("terminal-panel-clear")
+                                    .icon(Icon::new(AssetIconName::Ban).size_3p5())
+                                    .label(crate::t!("terminal.clear").to_string())
+                                    .xsmall()
+                                    .ghost()
+                                    .on_click(move |_, window, cx| {
+                                        clear_term.update(cx, |view, cx| view.clear(cx));
+                                        window.focus(&clear_term.read(cx).focus_handle(cx), cx);
+                                    }),
+                            )
+                            .into_any_element(),
+                    ];
+                    (dir_label, actions, terminal.into_any_element())
+                } else {
+                    (None, Vec::new(), div().into_any_element())
+                }
             }
-            BottomPanelTab::RepoLog => {
-                let directories = app.active_tab_log_directories(cx);
-                let errors_only = app.bottom_panel.log_panel_errors_only;
-                let scroll = app.bottom_panel.log_panel_scroll.clone();
-                let mut last_revision = app.bottom_panel.log_panel_last_revision;
-                let sections = render_repo_log_sections(
-                    repo_tab.as_ref(),
-                    directories,
-                    errors_only,
-                    &scroll,
-                    &mut last_revision,
-                    colors,
-                    cx,
-                );
-                app.bottom_panel.log_panel_last_revision = last_revision;
-                sections
-            }
-            BottomPanelTab::AppLog => {
-                let errors_only = app.bottom_panel.app_log_errors_only;
-                let scroll = app.bottom_panel.app_log_scroll.clone();
-                let mut last_revision = app.bottom_panel.app_log_last_revision;
-                let sections = render_app_log_sections(
-                    repo_tab.as_ref(),
-                    errors_only,
-                    &scroll,
-                    &mut last_revision,
-                    colors,
-                    cx,
-                );
-                app.bottom_panel.app_log_last_revision = last_revision;
-                sections
-            }
+            BottomPanelTab::RepoLog => render_repo_log_sections(
+                repo_tab.as_ref(),
+                props.repo_log_directories,
+                props.repo_log_errors_only,
+                &props.repo_log_scroll,
+                props.repo_log_last_revision,
+                colors,
+                callbacks.on_set_repo_log_errors_only,
+                callbacks.on_clear_repo_log,
+                cx,
+            ),
+            BottomPanelTab::AppLog => render_app_log_sections(
+                repo_tab.as_ref(),
+                props.app_log_errors_only,
+                &props.app_log_scroll,
+                props.app_log_last_revision,
+                colors,
+                callbacks.on_set_app_log_errors_only,
+                callbacks.on_clear_app_log,
+            ),
         };
 
     let header = div()
@@ -240,9 +259,9 @@ pub(crate) fn render(
                             .tooltip(crate::t!("log_panel.close").to_string())
                             .xsmall()
                             .ghost()
-                            .on_click(cx.listener(|app, _, window, cx| {
-                                app.set_log_panel_open(false, window, cx);
-                            })),
+                            .on_click(move |_, window, cx| {
+                                on_close(window, cx);
+                            }),
                     ),
                 ),
         );

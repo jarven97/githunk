@@ -177,10 +177,88 @@ impl GitHunk {
 
     pub(crate) fn render_workspace_log_panel(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        ui::render_log_panel(self, window, cx).into_any_element()
+        let active_tab = self.bottom_panel.bottom_panel_tab;
+        let repo_tab = self.active_tab();
+        let terminal =
+            (active_tab == BottomPanelTab::Terminal).then(|| self.active_terminal_view(cx));
+        let repo_log_directories = if active_tab == BottomPanelTab::RepoLog {
+            self.active_tab_log_directories(cx)
+        } else {
+            Vec::new()
+        };
+        let repo_log_scroll = self.bottom_panel.log_panel_scroll.clone();
+        let app_log_scroll = self.bottom_panel.app_log_scroll.clone();
+        let app_weak = cx.weak_entity();
+        ui::render_log_panel(
+            ui::LogPanelProps {
+                active_tab,
+                repo_tab,
+                terminal,
+                repo_log_directories,
+                repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
+                repo_log_scroll,
+                repo_log_last_revision: &mut self.bottom_panel.log_panel_last_revision,
+                app_log_errors_only: self.bottom_panel.app_log_errors_only,
+                app_log_scroll,
+                app_log_last_revision: &mut self.bottom_panel.app_log_last_revision,
+            },
+            ui::LogPanelCallbacks {
+                on_select_tab: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |next, window, cx| {
+                        app.update(cx, |app, cx| app.set_bottom_panel_tab(next, window, cx))
+                            .ok();
+                    }
+                }),
+                on_close: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| app.set_log_panel_open(false, window, cx))
+                            .ok();
+                    }
+                }),
+                on_set_repo_log_errors_only: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |errors_only, cx| {
+                        app.update(cx, |app, cx| {
+                            app.bottom_panel.log_panel_errors_only = errors_only;
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                }),
+                on_clear_repo_log: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, cx| {
+                        app.update(cx, |_, cx| cx.notify()).ok();
+                    }
+                }),
+                on_set_app_log_errors_only: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |errors_only, cx| {
+                        app.update(cx, |app, cx| {
+                            app.bottom_panel.app_log_errors_only = errors_only;
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                }),
+                on_clear_app_log: std::rc::Rc::new(move |cx| {
+                    crate::app_log::clear();
+                    app_weak
+                        .update(cx, |app, cx| {
+                            app.bottom_panel.app_log_last_revision = crate::app_log::revision();
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+            },
+            cx,
+        )
+        .into_any_element()
     }
 
     pub(crate) fn branch_switcher_state(
