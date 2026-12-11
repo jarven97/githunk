@@ -1,5 +1,39 @@
 use super::*;
 
+fn spawn_log_refresh_while_busy(
+    tab_id: u64,
+    operation_generation: u64,
+    app: Entity<GitHunk>,
+    cx: &mut Context<GitHunk>,
+) {
+    cx.spawn(async move |_, cx| {
+        let mut last_rev = githunk_git_core::oplog::revision();
+        loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+            let still_running = app.update(cx, |app, cx| {
+                let Some(tab) = app.repository_tab(tab_id, cx) else {
+                    return false;
+                };
+                if !tab.read(cx).accepts_operation(operation_generation) {
+                    return false;
+                }
+                let rev = githunk_git_core::oplog::revision();
+                if rev != last_rev {
+                    last_rev = rev;
+                    cx.notify();
+                }
+                true
+            });
+            if !still_running {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 pub(crate) fn stage_all_changes(
     cli: &GitCli,
     context: &githunk_git_core::RepoContext,
@@ -1276,6 +1310,7 @@ impl GitHunk {
         let operation_worktree = worktree.clone();
         let operation_oid = githunk_git_core::oid_hex(&oid);
         let app = cx.entity();
+        spawn_log_refresh_while_busy(id, operation_generation, app.clone(), cx);
         cx.spawn(async move |_, cx| {
             let result = cx
                 .background_executor()
@@ -1458,6 +1493,7 @@ impl GitHunk {
         let log_command = format!("git {log_args}");
         githunk_git_core::oplog::repo_action(&worktree, "git-op", &log_command);
         let app = cx.entity();
+        spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
         cx.spawn(async move |_, cx| {
             let result = cx
                 .background_executor()

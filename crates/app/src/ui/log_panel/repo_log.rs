@@ -161,7 +161,9 @@ pub(super) fn render_repo_log_sections(
                             badge_color,
                             summary,
                             extra,
-                            inline_error,
+                            is_running,
+                            inline_preview,
+                            inline_preview_is_error,
                             detail_stdout,
                             detail_stderr,
                             detail_meta,
@@ -171,7 +173,9 @@ pub(super) fn render_repo_log_sections(
                                 colors.info,
                                 format!("{name} {detail}"),
                                 None,
+                                false,
                                 None,
+                                false,
                                 String::new(),
                                 String::new(),
                                 None,
@@ -211,14 +215,28 @@ pub(super) fn render_repo_log_sections(
                                         stderr.lines().next().unwrap_or(stderr).trim();
                                     Some(format!("{duration_ms}ms · {first_line}"))
                                 };
-                                let inline_err = (!*running && !*succeeded && !stderr.is_empty())
-                                    .then(|| {
-                                        stderr
-                                            .lines()
-                                            .take(3)
-                                            .collect::<Vec<_>>()
-                                            .join("\n")
+                                let (preview, preview_is_err) = if *running {
+                                    let live = if !stderr.is_empty() {
+                                        stderr.as_str()
+                                    } else {
+                                        stdout.as_str()
+                                    };
+                                    let tail = (!live.trim().is_empty()).then(|| {
+                                        let lines: Vec<&str> = live.lines().collect();
+                                        let start = lines.len().saturating_sub(3);
+                                        lines[start..].join("\n")
                                     });
+                                    (tail, false)
+                                } else if !*succeeded && !stderr.is_empty() {
+                                    let head = stderr
+                                        .lines()
+                                        .take(3)
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                    (Some(head), true)
+                                } else {
+                                    (None, false)
+                                };
                                 let meta = Some(format!(
                                     "{} · {}ms · stdout {}B",
                                     entry
@@ -234,7 +252,9 @@ pub(super) fn render_repo_log_sections(
                                     color,
                                     format!("{program} {arguments}"),
                                     detail,
-                                    inline_err,
+                                    *running,
+                                    preview,
+                                    preview_is_err,
                                     stdout.clone(),
                                     stderr.clone(),
                                     meta,
@@ -309,21 +329,42 @@ pub(super) fn render_repo_log_sections(
                                                 .text_color(colors.muted_foreground)
                                                 .child(extra),
                                         )
+                                    })
+                                    .when(is_running, |row| {
+                                        row.child(
+                                            Button::new(("log-entry-cancel", entry_id))
+                                                .icon(Icon::new(AssetIconName::X).size_3())
+                                                .small()
+                                                .ghost()
+                                                .text_color(colors.danger)
+                                                .tooltip(crate::t!("common.cancel").to_string())
+                                                .on_click(move |_, _, cx| {
+                                                    cancel_command(entry_id);
+                                                    cx.stop_propagation();
+                                                }),
+                                        )
                                     }),
                             )
-                            .when_some((!is_expanded).then_some(inline_error).flatten(), |col, err| {
-                                col.child(
-                                    div()
-                                        .px_3()
-                                        .pb_1()
-                                        .text_xs()
-                                        .text_color(colors.danger)
-                                        .font_family(
-                                            "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                                        )
-                                        .child(err),
-                                )
-                            })
+                            .when_some(
+                                (!is_expanded).then_some(inline_preview).flatten(),
+                                |col, preview| {
+                                    col.child(
+                                        div()
+                                            .px_3()
+                                            .pb_1()
+                                            .text_xs()
+                                            .text_color(if inline_preview_is_error {
+                                                colors.danger
+                                            } else {
+                                                colors.muted_foreground
+                                            })
+                                            .font_family(
+                                                "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                            )
+                                            .child(preview),
+                                    )
+                                },
+                            )
                             .when(is_expanded, |col| {
                                 col.child(
                                     div()

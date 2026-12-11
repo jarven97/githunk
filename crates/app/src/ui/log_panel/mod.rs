@@ -14,8 +14,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Entity, Focusable as _, ScrollHandle, Window, div};
 
 use githunk_git_core::oplog::{
-    OpLogEntry, OpLogKind, clear_for_directories, entries_for_directories, format_entry,
-    format_entry_detail, log_directory, revision,
+    OpLogEntry, OpLogKind, cancel_command, clear_for_directories, entries_for_directories,
+    format_entry, format_entry_detail, log_directory, revision,
 };
 
 use crate::BottomPanelTab;
