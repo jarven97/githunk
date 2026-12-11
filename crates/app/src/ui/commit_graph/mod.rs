@@ -1035,6 +1035,12 @@ fn column_header(
                                 CommitGraphColumn::Ref => {
                                     label.pl(refs_inset(rem_size)).into_any_element()
                                 }
+                                CommitGraphColumn::Graph => div()
+                                    .w_full()
+                                    .flex()
+                                    .justify_center()
+                                    .child(label)
+                                    .into_any_element(),
                                 CommitGraphColumn::Commit => label
                                     .id("commit-graph-commit-header-label")
                                     .test_support()
