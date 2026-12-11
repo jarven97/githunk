@@ -2306,14 +2306,40 @@ impl Render for GitHunk {
                                     })
                                     .on_drag_move::<AppTabId>(cx.listener(
                                         move |app, event: &DragMoveEvent<AppTabId>, _, cx| {
-                                            let next = if *event.drag(cx) == id {
+                                            let pos = event.event.position;
+                                            let hit = pos.y >= event.bounds.top()
+                                                && pos.y <= event.bounds.bottom()
+                                                && pos.x >= event.bounds.left() - px(2.0)
+                                                && pos.x <= event.bounds.right() + px(2.0);
+                                            if !hit {
+                                                if app
+                                                    .tab_state
+                                                    .tab_drag_indicator
+                                                    .is_some_and(|(target, _)| target == id)
+                                                {
+                                                    app.tab_state.tab_drag_indicator = None;
+                                                    cx.notify();
+                                                }
+                                                return;
+                                            }
+                                            let dragged = *event.drag(cx);
+                                            let next = if dragged == id {
                                                 None
-                                            } else if event.event.position.x
-                                                < event.bounds.center().x
-                                            {
-                                                Some((id, DragInsertSide::Before))
                                             } else {
-                                                Some((id, DragInsertSide::After))
+                                                let dragged_index = app.app_tab_index(dragged);
+                                                let side = if dragged_index
+                                                    .is_some_and(|from| from + 1 == index)
+                                                {
+                                                    DragInsertSide::After
+                                                } else if dragged_index
+                                                    .is_some_and(|from| index + 1 == from)
+                                                    || pos.x < event.bounds.center().x
+                                                {
+                                                    DragInsertSide::Before
+                                                } else {
+                                                    DragInsertSide::After
+                                                };
+                                                Some((id, side))
                                             };
                                             if app.tab_state.tab_drag_indicator != next {
                                                 app.tab_state.tab_drag_indicator = next;

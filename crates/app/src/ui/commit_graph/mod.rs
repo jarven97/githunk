@@ -30,7 +30,7 @@ use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::resizable::resize_handle;
-use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
+use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
@@ -372,6 +372,7 @@ pub(crate) fn render(
             let flex_description = raw_column_widths[CommitGraphColumn::Description.index()] <= 0.0
                 && visible_widths_sum(&visible_columns, column_widths) <= available_width + 0.5;
 
+            let on_header_drag_move = callbacks.on_drag_column_move.clone();
             div()
                 .flex_1()
                 .min_w_0()
@@ -391,6 +392,13 @@ pub(crate) fn render(
                                 on_scroll_to_top(cx);
                             }
                         })
+                        .on_drag_move::<DraggedGraphColumn>(
+                            move |event: &DragMoveEvent<DraggedGraphColumn>, _, cx| {
+                                if !event.bounds.contains(&event.event.position) {
+                                    on_header_drag_move(None, cx);
+                                }
+                            },
+                        )
                         .context_menu(move |mut menu, _, _| {
                             use gpui_kit::component::menu::PopupMenuItem;
                             for column in CommitGraphColumn::DEFAULT_ORDER {
@@ -899,6 +907,7 @@ fn column_header(
                     let drag_label = label_text.clone();
                     let on_move = on_drag_column_move.clone();
                     let on_drop = on_drop_column.clone();
+                    let visible_order: Vec<CommitGraphColumn> = visible_columns.to_vec();
                     let indicator_side = column_drag_indicator
                         .filter(|&(target, _)| target == column)
                         .map(|(_, side)| side);
@@ -922,11 +931,27 @@ fn column_header(
                         })
                         .on_drag_move::<DraggedGraphColumn>(
                             move |event: &DragMoveEvent<DraggedGraphColumn>, _, cx| {
-                                if event.drag(cx).0 == column {
+                                let pos = event.event.position;
+                                let half_gap = px(COLUMN_GAP / 2.0);
+                                let hit = pos.y >= event.bounds.top()
+                                    && pos.y <= event.bounds.bottom()
+                                    && pos.x >= event.bounds.left() - half_gap
+                                    && pos.x <= event.bounds.right() + half_gap;
+                                if !hit {
+                                    return;
+                                }
+                                let dragged = event.drag(cx).0;
+                                if dragged == column {
                                     on_move(None, cx);
                                     return;
                                 }
-                                let side = if event.event.position.x < event.bounds.center().x {
+                                let dragged_index =
+                                    visible_order.iter().position(|&c| c == dragged);
+                                let side = if dragged_index.is_some_and(|from| from + 1 == index) {
+                                    DragInsertSide::After
+                                } else if dragged_index.is_some_and(|from| index + 1 == from)
+                                    || pos.x < event.bounds.center().x
+                                {
                                     DragInsertSide::Before
                                 } else {
                                     DragInsertSide::After
