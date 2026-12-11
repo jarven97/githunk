@@ -22,7 +22,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{
     Disableable, InteractiveElementExt, ResizeHandleRenderer, ResizeHandleState, Selectable,
-    TooltipPositioner,
+    TooltipPositioner, Transition, transition,
 };
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -895,26 +895,73 @@ fn column_resize_handle(
     on_end_resize: GraphActionFn,
     on_reset_column_width: GraphColumnFn,
 ) -> AnyElement {
-    let appearance: ResizeHandleRenderer = Rc::new(move |handle, _, cx| {
+    const INDICATOR_THICKNESS: Pixels = px(3.0);
+    let appearance: ResizeHandleRenderer = Rc::new(move |handle, window, cx| {
         let colors = cx.theme().colors;
-        let color = match handle.state() {
-            ResizeHandleState::Idle if !show_idle_line => {
-                // Returning `None` tells `gpui_base::resize_handle` to draw its
-                // built-in opaque divider line on top of the graph body (which
-                // slices across the HEAD branch connector). Return an empty
-                // transparent element instead so idle body dividers stay hidden.
-                return Some(div().into_any_element());
-            }
-            ResizeHandleState::Idle => colors.border,
-            ResizeHandleState::Hovered => colors.ring,
-            ResizeHandleState::Pressed | ResizeHandleState::Dragging => colors.primary,
+        if show_idle_line {
+            let color = match handle.state() {
+                ResizeHandleState::Idle => colors.border,
+                ResizeHandleState::Hovered => colors.muted_foreground.opacity(0.45),
+                ResizeHandleState::Pressed | ResizeHandleState::Dragging => {
+                    colors.muted_foreground.opacity(0.8)
+                }
+            };
+            return Some(
+                div()
+                    .flex_none()
+                    .w_px()
+                    .h_full()
+                    .bg(color)
+                    .into_any_element(),
+            );
+        }
+
+        // Match `gpui_component::resizable::render_resize_handle_with` so body
+        // column dividers use the same resting-transparent hairline + centered
+        // animated pill indicator as `gpui-kit`'s Resizable handles.
+        let (target_length, target_opacity) = match handle.state() {
+            ResizeHandleState::Idle => (px(0.0), 0.0),
+            ResizeHandleState::Hovered => (px(20.0), 0.35),
+            ResizeHandleState::Pressed => (px(28.0), 0.6),
+            ResizeHandleState::Dragging => (px(44.0), 0.9),
         };
+        let motion = cx.theme().motion_tokens();
+        let policy = Transition::new(motion.duration_fast).easing(motion.easing_move.clone());
+        let length = transition(
+            "resizable-handle-indicator-length",
+            target_length,
+            policy.clone(),
+            window,
+            cx,
+        );
+        let opacity = transition(
+            "resizable-handle-indicator-opacity",
+            target_opacity,
+            policy,
+            window,
+            cx,
+        )
+        .clamp(0.0, 1.0);
+
         Some(
             div()
                 .flex_none()
-                .w_px()
+                .flex()
+                .w(px(1.0))
                 .h_full()
-                .bg(color)
+                .items_center()
+                .when(length > px(0.5), |line| {
+                    line.bg(colors.border.opacity(opacity)).child(
+                        div()
+                            .flex_none()
+                            .rounded(cx.theme().radius_full())
+                            .bg(colors.muted_foreground)
+                            .opacity(opacity)
+                            .w(INDICATOR_THICKNESS)
+                            .h(length)
+                            .ml((INDICATOR_THICKNESS - px(1.0)) * -0.5),
+                    )
+                })
                 .into_any_element(),
         )
     });
@@ -1077,10 +1124,14 @@ fn column_header(
                                     label.pl(refs_inset(rem_size)).into_any_element()
                                 }
                                 CommitGraphColumn::Graph => div()
-                                    .w_full()
+                                    .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .justify_center()
-                                    .child(label)
+                                    .when(index > 0, |this| this.pr(px(COLUMN_GAP)))
+                                    .child(
+                                        label.id("commit-graph-graph-header-label").test_support(),
+                                    )
                                     .into_any_element(),
                                 CommitGraphColumn::Commit => label
                                     .id("commit-graph-commit-header-label")
