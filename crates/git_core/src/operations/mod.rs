@@ -102,7 +102,10 @@ pub enum ResetMode {
 }
 
 pub fn checkout_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["switch", "--detach", "--", oid])
+    cli.run(
+        &context.work_dir,
+        &["switch", "--recurse-submodules", "--detach", "--", oid],
+    )
 }
 
 pub fn create_branch(
@@ -168,13 +171,17 @@ pub fn revert_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(
     cli.run(&context.work_dir, &["revert", "--no-edit", "--", oid])
 }
 
-/// Checks out an existing branch by name, as opposed to detaching at a commit.
+/// Checks out an existing branch by name, updating initialized submodules to
+/// match the target branch's recorded commits.
 pub fn checkout_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["switch", "--", branch])
+    cli.run(
+        &context.work_dir,
+        &["switch", "--recurse-submodules", "--", branch],
+    )
 }
 
 /// Checks out a local branch corresponding to `remote_branch`, creating and
-/// tracking it first when `create_tracking` is set.
+/// tracking it first when `create_tracking` is set, and updating submodules.
 pub fn checkout_remote_branch(
     cli: &GitCli,
     context: &RepoContext,
@@ -192,7 +199,14 @@ pub fn checkout_remote_branch(
     let remote_ref = format!("refs/remotes/{remote_branch}");
     cli.run(
         &context.work_dir,
-        &["switch", "-c", local_branch, "--track", &remote_ref],
+        &[
+            "switch",
+            "--recurse-submodules",
+            "-c",
+            local_branch,
+            "--track",
+            &remote_ref,
+        ],
     )
 }
 

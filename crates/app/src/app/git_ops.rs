@@ -1531,7 +1531,12 @@ impl GitHunk {
         self.run_toolbar_git_operation(
             tab,
             t!("commit.switching_branch").to_string(),
-            vec!["switch".into(), "--".into(), branch],
+            vec![
+                "switch".into(),
+                "--recurse-submodules".into(),
+                "--".into(),
+                branch,
+            ],
             Some(t!("commit.branch_switched").to_string()),
             cx,
         );

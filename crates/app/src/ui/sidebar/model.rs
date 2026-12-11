@@ -226,7 +226,12 @@ pub(crate) fn resolve_remote_branch_checkout(
 impl SidebarGitAction {
     pub(crate) fn command_args(&self) -> Vec<String> {
         match self {
-            Self::CheckoutBranch(name) => vec!["switch".into(), "--".into(), name.clone()],
+            Self::CheckoutBranch(name) => vec![
+                "switch".into(),
+                "--recurse-submodules".into(),
+                "--".into(),
+                name.clone(),
+            ],
             Self::CheckoutRemoteBranch(name) => {
                 let short = name
                     .split_once('/')
@@ -235,6 +240,7 @@ impl SidebarGitAction {
                     .unwrap_or(name.as_str());
                 vec![
                     "switch".into(),
+                    "--recurse-submodules".into(),
                     "-c".into(),
                     short.to_owned(),
                     "--track".into(),
@@ -243,6 +249,7 @@ impl SidebarGitAction {
             }
             Self::CheckoutTag(name) => vec![
                 "switch".into(),
+                "--recurse-submodules".into(),
                 "--detach".into(),
                 "--".into(),
                 name.clone(),
