@@ -308,6 +308,17 @@ push_rejected.pull: 拉取 (Pull)
 push_rejected.force_push: 强制推送
 push_rejected.force_pushing: 正在强制推送…
 push_rejected.force_push_complete: 强制推送完成
+pull_no_tracking.title: 选择远程与分支并拉取
+pull_no_tracking.description: "当前本地分支“%{local}”尚未关联远程跟踪分支。请选择要拉取并设为上游的远程仓库和分支。"
+pull_no_tracking.description_detached: 当前处于分离 HEAD 状态且未关联远程分支。请选择要拉取的远程仓库和分支。
+pull_no_tracking.remote_label: 远程仓库
+pull_no_tracking.branch_label: 远程分支
+pull_no_tracking.branch_placeholder: 例如：main 或 dev
+pull_no_tracking.existing_branches: 选择已有远程分支
+pull_no_tracking.tracking_hint: "将从 “%{remote}/%{branch}” 拉取更新，并将其设为 “%{local}” 的上游分支。"
+pull_no_tracking.branch_required: 请输入远程分支名称。
+pull_no_tracking.submit: 拉取并关联上游
+pull_no_tracking.submit_detached: 拉取
 submodule_dialog.add_title: 添加子模块
 submodule_dialog.url_label: 仓库地址（URL）
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"

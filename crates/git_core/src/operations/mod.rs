@@ -562,6 +562,56 @@ pub fn is_push_rejected_non_fast_forward(error: &CliError) -> bool {
         || (lower.contains("[rejected]") && lower.contains("updates were rejected"))
 }
 
+/// Returns `true` when `error` is a `git pull` failure caused by the current
+/// branch having no upstream tracking branch configured.
+pub fn is_pull_no_tracking_information(error: &CliError) -> bool {
+    let CliError::Failed { stderr, .. } = error else {
+        return false;
+    };
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("there is no tracking information for the current branch")
+        || lower.contains("no tracking information")
+}
+
+/// Pulls `remote_branch` from `remote` using `mode` and, when `local_branch`
+/// is provided, sets `<remote>/<remote_branch>` as its upstream tracking branch.
+pub fn pull_from_remote_branch_and_track(
+    cli: &GitCli,
+    context: &RepoContext,
+    mode: PullMode,
+    remote: &str,
+    remote_branch: &str,
+    local_branch: Option<&str>,
+) -> Result<(), CliError> {
+    validate_remote_name(cli, context, remote)?;
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", remote_branch],
+    )?;
+    if let Some(local) = local_branch {
+        cli.run(&context.work_dir, &["check-ref-format", "--branch", local])?;
+    }
+    let mode_flag = match mode {
+        PullMode::FetchAll | PullMode::FastForwardIfPossible => "--ff",
+        PullMode::FastForwardOnly => "--ff-only",
+        PullMode::Rebase => "--rebase",
+    };
+    cli.run(
+        &context.work_dir,
+        &["pull", mode_flag, "--progress", "--", remote, remote_branch],
+    )?;
+    if let Some(local) = local_branch {
+        let tracking = format!("{remote}/{remote_branch}");
+        if set_upstream(cli, context, &tracking, local).is_err() {
+            let refspec =
+                format!("refs/heads/{remote_branch}:refs/remotes/{remote}/{remote_branch}");
+            let _ = cli.run(&context.work_dir, &["fetch", "--", remote, &refspec]);
+            set_upstream(cli, context, &tracking, local)?;
+        }
+    }
+    Ok(())
+}
+
 /// Merges `branch` (local or remote ref) into the currently checked out branch.
 pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result<(), CliError> {
     if branch.trim().is_empty() || branch.starts_with('-') {

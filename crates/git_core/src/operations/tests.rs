@@ -1451,3 +1451,101 @@ fn fetch_all_syncs_new_and_pruned_remote_branches_without_pruning_local_tags() {
     let _ = std::fs::remove_dir_all(&clone);
     let _ = std::fs::remove_dir_all(&remote);
 }
+
+#[test]
+fn detects_pull_no_tracking_information_error() {
+    use std::process::ExitStatus;
+    #[cfg(unix)]
+    let status = {
+        use std::os::unix::process::ExitStatusExt;
+        ExitStatus::from_raw(1 << 8)
+    };
+    #[cfg(windows)]
+    let status = {
+        use std::os::windows::process::ExitStatusExt;
+        ExitStatus::from_raw(1)
+    };
+
+    let err = CliError::Failed {
+        program: "git pull --ff --progress".to_owned(),
+        status,
+        stderr: "There is no tracking information for the current branch.\nPlease specify which branch you want to merge with.\n".to_owned(),
+    };
+    assert!(is_pull_no_tracking_information(&err));
+
+    let unrelated = CliError::Failed {
+        program: "git pull".to_owned(),
+        status,
+        stderr: "fatal: could not read from remote repository.\n".to_owned(),
+    };
+    assert!(!is_pull_no_tracking_information(&unrelated));
+}
+
+#[test]
+fn pull_from_remote_branch_and_track_pulls_and_sets_upstream() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&repo);
+    let remote = add_bare_remote(&repo, "pull-no-tracking");
+    cli.run(&repo.0, &["push", "-q", "-u", "origin", "main"])
+        .unwrap();
+
+    // Clone into another repo, create `dev` with a new commit, and push `dev` to `origin`.
+    let clone = repo.0.with_file_name(format!(
+        "{}-pull-track-clone",
+        repo.0.file_name().unwrap().to_string_lossy()
+    ));
+    let _ = std::fs::remove_dir_all(&clone);
+    cli.run(
+        &repo.0,
+        &[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    cli.run(&clone, &["config", "user.name", "GitHunk Test"])
+        .unwrap();
+    cli.run(&clone, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    cli.run(&clone, &["switch", "-q", "-c", "dev"]).unwrap();
+    std::fs::write(clone.join("dev.txt"), "from remote dev\n").unwrap();
+    cli.run(&clone, &["add", "dev.txt"]).unwrap();
+    cli.run(&clone, &["commit", "-qm", "remote dev commit"])
+        .unwrap();
+    cli.run(&clone, &["push", "-q", "origin", "dev"]).unwrap();
+
+    // Locally create `dev` without tracking info and verify plain `pull` fails with no tracking info.
+    cli.run(&repo.0, &["switch", "-q", "-c", "dev"]).unwrap();
+    let err = pull_with_mode(&cli, &ctx, PullMode::FastForwardIfPossible).unwrap_err();
+    assert!(is_pull_no_tracking_information(&err));
+
+    // Now pull from origin/dev and set upstream.
+    pull_from_remote_branch_and_track(
+        &cli,
+        &ctx,
+        PullMode::FastForwardIfPossible,
+        "origin",
+        "dev",
+        Some("dev"),
+    )
+    .unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(repo.0.join("dev.txt")).unwrap(),
+        "from remote dev\n"
+    );
+    let snap = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(
+        snap.branch_upstreams
+            .iter()
+            .any(|(b, u)| b == "dev" && u == "origin/dev")
+    );
+    // Subsequent plain `pull` succeeds without error.
+    pull_with_mode(&cli, &ctx, PullMode::FastForwardIfPossible).unwrap();
+
+    let _ = std::fs::remove_dir_all(&clone);
+    let _ = std::fs::remove_dir_all(&remote);
+}

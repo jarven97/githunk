@@ -308,6 +308,17 @@ push_rejected.pull: Pull
 push_rejected.force_push: Force Push
 push_rejected.force_pushing: Force pushing…
 push_rejected.force_push_complete: Force push complete
+pull_no_tracking.title: Set Upstream & Pull
+pull_no_tracking.description: "Local branch '%{local}' has no upstream tracking branch. Choose the remote and branch to pull from and set as upstream."
+pull_no_tracking.description_detached: HEAD is detached and has no tracking branch. Choose the remote and branch to pull from.
+pull_no_tracking.remote_label: Remote
+pull_no_tracking.branch_label: Remote branch
+pull_no_tracking.branch_placeholder: e.g. main or feature/my-branch
+pull_no_tracking.existing_branches: Choose existing remote branch
+pull_no_tracking.tracking_hint: "Will pull from '%{remote}/%{branch}' and set it as upstream for '%{local}'."
+pull_no_tracking.branch_required: Enter a remote branch name.
+pull_no_tracking.submit: Pull & Set Upstream
+pull_no_tracking.submit_detached: Pull
 submodule_dialog.add_title: Add submodule
 submodule_dialog.url_label: Repository URL
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"
