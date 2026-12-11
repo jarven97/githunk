@@ -156,6 +156,9 @@ pub fn change_expansion_ids(changes: &[FileChange]) -> HashSet<SharedString> {
 }
 
 pub fn all_file_items_expanded(changes: &[FileChange], expanded: &HashSet<SharedString>) -> bool {
+    if expanded.is_empty() {
+        return false;
+    }
     let mut buf = String::with_capacity(64);
     for section in ChangeSection::ALL {
         buf.clear();
@@ -218,6 +221,9 @@ pub fn commit_expansion_ids(files: &[FileChange]) -> HashSet<SharedString> {
 }
 
 pub fn commit_items_all_expanded(files: &[FileChange], expanded: &HashSet<SharedString>) -> bool {
+    if expanded.is_empty() {
+        return !files.iter().any(|f| f.path.parent().is_some_and(|p| !p.as_os_str().is_empty()));
+    }
     let mut buf = String::with_capacity(64);
     for file in files {
         for parent in file.path.ancestors().skip(1) {
@@ -446,6 +452,9 @@ pub fn repo_file_expansion_ids(paths: &[PathBuf]) -> HashSet<SharedString> {
 }
 
 pub fn repo_items_all_expanded(paths: &[PathBuf], expanded: &HashSet<SharedString>) -> bool {
+    if expanded.is_empty() {
+        return false;
+    }
     let mut has_any_folder = false;
     let mut buf = String::with_capacity(64);
     for path in paths {

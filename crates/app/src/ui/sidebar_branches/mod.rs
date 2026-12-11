@@ -27,6 +27,7 @@ struct BranchNode {
 
 #[derive(Default)]
 struct CompiledGroupingRules {
+    literal_separator: Option<String>,
     rules: Vec<Regex>,
 }
 
@@ -42,6 +43,7 @@ impl CompiledGroupingRules {
             return Self::default();
         };
         Self {
+            literal_separator: None,
             rules: rules
                 .iter()
                 .filter(|rule| !rule.pattern.is_empty())
@@ -72,12 +74,10 @@ fn compiled_grouping_rules(separator: &str) -> Arc<CompiledGroupingRules> {
     static CACHE: OnceLock<Mutex<LruCache<String, Arc<CompiledGroupingRules>>>> = OnceLock::new();
 
     if !separator.starts_with(GROUPING_CACHE_PREFIX) {
-        let rules = if separator.is_empty() {
-            Vec::new()
-        } else {
-            vec![Regex::new(&regex::escape(separator)).expect("escaped separator is valid")]
-        };
-        return Arc::new(CompiledGroupingRules { rules });
+        return Arc::new(CompiledGroupingRules {
+            literal_separator: (!separator.is_empty()).then(|| separator.to_owned()),
+            rules: Vec::new(),
+        });
     }
 
     // SidebarCache owns rebuild timing; revision-keyed entries prevent regex compilation per render.
@@ -190,6 +190,15 @@ fn insert_grouped_branch(
     branch: &str,
     scratch: &mut Vec<String>,
 ) {
+    if let Some(sep) = grouping.literal_separator.as_deref() {
+        root.insert(
+            prefix
+                .into_iter()
+                .chain(name.split(sep).filter(|segment| !segment.is_empty())),
+            branch,
+        );
+        return;
+    }
     match grouping.rules.as_slice() {
         [] => root.insert(prefix.into_iter().chain(std::iter::once(name)), branch),
         [rule] => root.insert(
