@@ -1763,6 +1763,9 @@ impl Render for GitHunk {
         let busy = self
             .active_tab()
             .is_some_and(|tab| tab.read(cx).busy.is_some());
+        let refreshing = self
+            .active_tab()
+            .is_some_and(|tab| tab.read(cx).refreshing);
         let active = self.active_app_tab().map(|tab| tab.id);
         let repository_names = self
             .tab_state
@@ -2156,10 +2159,17 @@ impl Render for GitHunk {
                                 .w_6()
                                 .p_0()
                                 .rounded_sm()
-                                .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                .when(!refreshing, |button| {
+                                    button.icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                })
+                                .when(refreshing, |button| {
+                                    button
+                                        .loading(true)
+                                        .loading_icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                })
                                 .tooltip(t!("common.refresh").to_string())
                                 .accessibility_label(t!("common.refresh").to_string())
-                                .disabled(busy)
+                                .disabled(busy || !has_active_tab)
                                 .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                     if let Some(tab) = app.active_tab() {
                                         app.refresh_tab(tab, cx);
