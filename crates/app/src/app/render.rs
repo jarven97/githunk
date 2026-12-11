@@ -1823,6 +1823,7 @@ impl GitHunk {
             cx,
         );
 
+        let merge_in_progress = tab.read(cx).merge_head().is_some();
         let commit_summary_input = self.search_inputs.commit_summary_input.clone();
         let commit_input = self.search_inputs.commit_input.clone();
         let (commit_header, commit_body) = ui::commit_box::render_pane_parts(
@@ -1838,6 +1839,7 @@ impl GitHunk {
                 staged,
                 busy,
                 collapsed: !commit_expanded,
+                merge_in_progress,
             },
             cx.listener(|app, _: &ClickEvent, _, cx| {
                 app.toggle_commit_box_collapsed(cx);
@@ -1878,6 +1880,7 @@ impl GitHunk {
             },
             cx.listener(|app, _: &ClickEvent, _, cx| app.load_commit_template_into_box(cx)),
             cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
+            cx.listener(|app, _: &ClickEvent, _, cx| app.abort_merge(cx)),
             cx,
         );
 
@@ -1939,7 +1942,7 @@ impl GitHunk {
             .as_ref()
             .is_some_and(|s| githunk_git_core::rebase_in_progress(&s.context));
         let conflict_count = tab_ref.changes().iter().filter(|c| c.is_conflict()).count();
-        if !merge_in_progress && !rebase_in_progress && conflict_count == 0 {
+        if !rebase_in_progress || merge_in_progress {
             return None;
         }
         let busy = tab_ref.busy.is_some();
@@ -1949,16 +1952,10 @@ impl GitHunk {
         } else {
             colors.success
         };
-        let title = if rebase_in_progress {
-            if conflict_count > 0 {
-                t!("conflict.rebase_banner_conflicts", count = conflict_count).to_string()
-            } else {
-                t!("conflict.rebase_banner_ready").to_string()
-            }
-        } else if conflict_count > 0 {
-            t!("conflict.merge_banner_conflicts", count = conflict_count).to_string()
+        let title = if conflict_count > 0 {
+            t!("conflict.rebase_banner_conflicts", count = conflict_count).to_string()
         } else {
-            t!("conflict.merge_banner_ready").to_string()
+            t!("conflict.rebase_banner_ready").to_string()
         };
         let rebase_tab_abort = tab.clone();
         let rebase_tab_skip = tab.clone();
@@ -1990,35 +1987,7 @@ impl GitHunk {
                         )
                         .child(title),
                 )
-                .when(merge_in_progress, |banner| {
-                    banner.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                Button::new("merge-banner-abort")
-                                    .label(t!("conflict.abort_merge").to_string())
-                                    .danger()
-                                    .compact()
-                                    .disabled(busy)
-                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                        app.abort_merge(cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("merge-banner-complete")
-                                    .label(t!("conflict.complete_merge").to_string())
-                                    .primary()
-                                    .compact()
-                                    .disabled(busy || conflict_count > 0)
-                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                        app.continue_merge(cx);
-                                    })),
-                            ),
-                    )
-                })
-                .when(rebase_in_progress && !merge_in_progress, |banner| {
+                .when(rebase_in_progress, |banner| {
                     banner.child(
                         div()
                             .flex()

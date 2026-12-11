@@ -86,6 +86,7 @@ files.delete_file: Delete file
 files.deleted_file: Deleted file
 commit.title: Commit
 commit.action: Commit
+commit.commit_and_merge: Commit and Merge
 commit.amend: Amend
 commit.amend_action: Amend
 commit.staged_count: "%{count} staged"

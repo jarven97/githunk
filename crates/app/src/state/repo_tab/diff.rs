@@ -279,12 +279,17 @@ impl RepoTab {
     }
 
     pub(crate) fn can_commit(&self) -> bool {
-        let has_commit_target = self.has_staged_changes()
+        if self.busy.is_some() || self.commit_message().trim().is_empty() {
+            return false;
+        }
+        if self.merge_head().is_some() {
+            return !self.changes().iter().any(FileChange::is_conflict);
+        }
+        self.has_staged_changes()
             || (self.amend()
                 && self
                     .snapshot
                     .as_ref()
-                    .is_some_and(|snapshot| snapshot.head.is_some()));
-        has_commit_target && !self.commit_message().trim().is_empty() && self.busy.is_none()
+                    .is_some_and(|snapshot| snapshot.head.is_some()))
     }
 }
