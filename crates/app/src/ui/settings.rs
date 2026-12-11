@@ -127,8 +127,8 @@ pub(crate) fn render(
 ) -> impl IntoElement {
     let colors = cx.theme().colors;
     let app_entity = cx.weak_entity();
-    let current_theme = app.settings.theme;
-    let current_language = app.settings.language;
+    let current_theme = app.settings_form.settings.theme;
+    let current_language = app.settings_form.settings.language;
     let sidebar_width = rems(12.).to_pixels(window.rem_size());
     let content_width = rems(44.).to_pixels(window.rem_size());
 
@@ -335,30 +335,45 @@ pub(crate) fn render(
                                                 ),
                                         ),
                                 )
-                                .when(!app.branch_grouping_rule_inputs.is_empty(), |content| {
-                                    content.child(v_flex().gap_3().children(
-                                        app.branch_grouping_rule_inputs.iter().enumerate().map(
-                                            |(index, rule)| {
-                                                branch_grouping_rule_row(
-                                                    rule,
-                                                    index,
-                                                    app.settings
-                                                        .branch_grouping_separator
-                                                        .error(rule.id()),
-                                                    colors.danger,
-                                                    &app_entity,
-                                                )
-                                            },
-                                        ),
-                                    ))
-                                })
-                                .when(app.branch_grouping_rule_inputs.is_empty(), |content| {
-                                    content.child(
-                                        div().text_sm().text_color(colors.muted_foreground).child(
-                                            crate::t!("settings.branch_grouping.empty").to_string(),
-                                        ),
-                                    )
-                                })
+                                .when(
+                                    !app.settings_form.branch_grouping_rule_inputs.is_empty(),
+                                    |content| {
+                                        content.child(
+                                            v_flex().gap_3().children(
+                                                app.settings_form
+                                                    .branch_grouping_rule_inputs
+                                                    .iter()
+                                                    .enumerate()
+                                                    .map(|(index, rule)| {
+                                                        branch_grouping_rule_row(
+                                                            rule,
+                                                            index,
+                                                            app.settings_form
+                                                                .settings
+                                                                .branch_grouping_separator
+                                                                .error(rule.id()),
+                                                            colors.danger,
+                                                            &app_entity,
+                                                        )
+                                                    }),
+                                            ),
+                                        )
+                                    },
+                                )
+                                .when(
+                                    app.settings_form.branch_grouping_rule_inputs.is_empty(),
+                                    |content| {
+                                        content.child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(colors.muted_foreground)
+                                                .child(
+                                                    crate::t!("settings.branch_grouping.empty")
+                                                        .to_string(),
+                                                ),
+                                        )
+                                    },
+                                )
                                 .child(
                                     Button::new("branch-grouping-add-rule")
                                         .label(
@@ -402,23 +417,31 @@ pub(crate) fn render(
                                                 ),
                                         ),
                                 )
-                                .when(!app.custom_command_inputs.is_empty(), |content| {
-                                    content.child(
-                                        v_flex().gap_3().children(
-                                            app.custom_command_inputs
-                                                .iter()
-                                                .map(|row| custom_command_row(row, &app_entity)),
-                                        ),
-                                    )
-                                })
-                                .when(app.custom_command_inputs.is_empty(), |content| {
-                                    content.child(
-                                        div()
-                                            .text_sm()
-                                            .text_color(colors.muted_foreground)
-                                            .child(crate::t!("custom_command.empty").to_string()),
-                                    )
-                                })
+                                .when(
+                                    !app.settings_form.custom_command_inputs.is_empty(),
+                                    |content| {
+                                        content.child(
+                                            v_flex().gap_3().children(
+                                                app.settings_form.custom_command_inputs.iter().map(
+                                                    |row| custom_command_row(row, &app_entity),
+                                                ),
+                                            ),
+                                        )
+                                    },
+                                )
+                                .when(
+                                    app.settings_form.custom_command_inputs.is_empty(),
+                                    |content| {
+                                        content.child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(colors.muted_foreground)
+                                                .child(
+                                                    crate::t!("custom_command.empty").to_string(),
+                                                ),
+                                        )
+                                    },
+                                )
                                 .child(
                                     h_flex().gap_3().child(
                                         Button::new("custom-command-add")

@@ -82,8 +82,9 @@ impl GitHunk {
         } else {
             Vec::new()
         };
-        if let Some(state) = self.branch_switcher_comboboxes.get(&scope) {
+        if let Some(state) = self.search_inputs.branch_switcher_comboboxes.get(&scope) {
             let items_stale = self
+                .search_inputs
                 .branch_switcher_branches
                 .get(&scope)
                 .is_none_or(|cached| cached != &branches);
@@ -95,7 +96,8 @@ impl GitHunk {
                         state_cx,
                     )
                 });
-                self.branch_switcher_branches
+                self.search_inputs
+                    .branch_switcher_branches
                     .insert(scope.clone(), branches.clone());
             }
             if state.read(cx).selected_values() != desired {
@@ -143,11 +145,15 @@ impl GitHunk {
                 }
             },
         );
-        self.branch_switcher_comboboxes
+        self.search_inputs
+            .branch_switcher_comboboxes
             .insert(scope.clone(), state.clone());
-        self.branch_switcher_subscriptions
+        self.search_inputs
+            .branch_switcher_subscriptions
             .insert(scope.clone(), subscription);
-        self.branch_switcher_branches.insert(scope, branches);
+        self.search_inputs
+            .branch_switcher_branches
+            .insert(scope, branches);
         state
     }
 
@@ -375,6 +381,7 @@ impl Render for GitHunk {
             .is_some_and(|tab| tab.read(cx).busy.is_some());
         let active = self.active_app_tab().map(|tab| tab.id);
         let repository_names = self
+            .tab_state
             .tabs
             .iter()
             .filter_map(|tab| {
@@ -395,6 +402,7 @@ impl Render for GitHunk {
             .cloned()
             .collect::<HashSet<_>>();
         let tab_names: Vec<_> = self
+            .tab_state
             .tabs
             .iter()
             .enumerate()
@@ -428,7 +436,7 @@ impl Render for GitHunk {
         let tab_button_variant = ButtonCustomVariant::new(cx)
             .hover(cx.theme().transparent)
             .active(cx.theme().transparent);
-        let tab_bar_scroll = self.tab_bar_scroll.clone();
+        let tab_bar_scroll = self.tab_state.tab_bar_scroll.clone();
         let tab_bar_app = cx.weak_entity();
         let tab_bar = div()
             .debug_selector(|| "app-tab-bar".into())
@@ -448,7 +456,7 @@ impl Render for GitHunk {
                     .gap_1()
                     .overflow_x_scroll()
                     .lock_scroll_axis()
-                    .track_scroll(&self.tab_bar_scroll)
+                    .track_scroll(&self.tab_state.tab_bar_scroll)
                     .on_scroll(move |event, window, cx| {
                         let gpui_kit::ScrollDelta::Lines(lines) = event.delta else {
                             return;
@@ -783,7 +791,7 @@ impl Render for GitHunk {
                     }
                     _ => ui::render_welcome(self, cx, window).into_any_element(),
                 };
-                if self.log_panel_open {
+                if self.bottom_panel.log_panel_open {
                     let bottom_panel = self.render_workspace_log_panel(window, cx);
                     div()
                         .flex_1()
@@ -893,7 +901,7 @@ impl Render for GitHunk {
                                     )
                             })
                             .child({
-                                let open = self.log_panel_open;
+                                let open = self.bottom_panel.log_panel_open;
                                 div()
                                     .debug_selector(|| "status-bar-log-toggle".into())
                                     .child(

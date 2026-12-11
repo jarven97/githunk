@@ -8,7 +8,8 @@ impl GitHunk {
         report_error: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.repository_tab(id, cx).is_none() || !self.pending_repositories.insert(path.clone())
+        if self.repository_tab(id, cx).is_none()
+            || !self.tab_state.pending_repositories.insert(path.clone())
         {
             return;
         }
@@ -44,7 +45,7 @@ impl GitHunk {
                         format!("{}: {error}", path.display()),
                         started,
                     );
-                    app.pending_repositories.remove(&path);
+                    app.tab_state.pending_repositories.remove(&path);
                     let error = error.to_string();
                     app.fail_repository_load(id, &path, &error, report_error, cx);
                 }
@@ -80,11 +81,11 @@ impl GitHunk {
                 self.activate_app_tab(index, cx);
             }
             self.switch_worktree(existing_id, snapshot.context.work_dir, cx);
-            self.pending_repositories.remove(path);
+            self.tab_state.pending_repositories.remove(path);
             return;
         }
         let Some(tab) = self.repository_tab(id, cx) else {
-            self.pending_repositories.remove(path);
+            self.tab_state.pending_repositories.remove(path);
             return;
         };
         let carry = snapshot.clone();
@@ -93,13 +94,15 @@ impl GitHunk {
             cx.notify();
         });
         self.watch_active(cx);
-        self.deferred_working_tree.insert(id, carry.clone());
+        self.tab_state
+            .deferred_working_tree
+            .insert(id, carry.clone());
         // The graph is what the first paint shows; its page is requested before
         // the working tree is allowed to start. When history is already loaded
         // (switching back to a tab) there is nothing to wait for, so the scan
         // starts right away.
         if !self.load_history(tab, cx) {
-            self.deferred_working_tree.remove(&id);
+            self.tab_state.deferred_working_tree.remove(&id);
             self.start_working_tree_load(id, carry, cx);
         }
         self.sync_recent_repositories(cx);
@@ -114,7 +117,9 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) {
         if self.repository_tab(id, cx).is_none() {
-            self.pending_repositories.remove(&snapshot.context.work_dir);
+            self.tab_state
+                .pending_repositories
+                .remove(&snapshot.context.work_dir);
             return;
         }
         let started = Instant::now();
@@ -128,7 +133,7 @@ impl GitHunk {
                 .spawn(async move { load_working_tree_snapshot(snapshot, &cli) })
                 .await;
             app.update(cx, |app, cx| {
-                app.pending_repositories.remove(&full_path);
+                app.tab_state.pending_repositories.remove(&full_path);
                 match full {
                     Ok(snapshot) => {
                         app_log::timed(
@@ -170,7 +175,7 @@ impl GitHunk {
 
     /// Starts a deferred working-tree scan once the graph of that tab is up.
     pub(crate) fn after_history_first_page(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(snapshot) = self.deferred_working_tree.remove(&id) else {
+        let Some(snapshot) = self.tab_state.deferred_working_tree.remove(&id) else {
             return;
         };
         // The tab may have been switched to another worktree while its first
@@ -180,7 +185,9 @@ impl GitHunk {
             .repository_tab(id, cx)
             .is_some_and(|tab| tab.read(cx).active_worktree == snapshot.context.work_dir);
         if !still_current {
-            self.pending_repositories.remove(&snapshot.context.work_dir);
+            self.tab_state
+                .pending_repositories
+                .remove(&snapshot.context.work_dir);
             return;
         }
         self.start_working_tree_load(id, snapshot, cx);
@@ -206,8 +213,8 @@ impl GitHunk {
             tab.apply_snapshot(snapshot);
             cx.notify();
         });
-        self.file_tree_revision = None;
-        self.commit_file_tree_revision = None;
+        self.file_tree_diff.file_tree_revision = None;
+        self.file_tree_diff.commit_file_tree_revision = None;
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
         self.load_active_diff(tab.clone(), cx);
@@ -244,19 +251,19 @@ impl GitHunk {
         // that failed only for the snapshot — a directory that is still there
         // but not a repository, say — keeps it as the recorded choice, so the
         // next start still offers it.
-        let last_active = self.last_active_repository.clone();
+        let last_active = self.tab_state.last_active_repository.clone();
         if let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
             self.close_tab(index, cx);
         }
-        if !missing && self.last_active_repository.is_none() {
-            self.last_active_repository = last_active;
+        if !missing && self.tab_state.last_active_repository.is_none() {
+            self.tab_state.last_active_repository = last_active;
         }
         if missing {
-            self.recent_repositories.remove(path);
+            self.tab_state.recent_repositories.remove(path);
             self.save_recent_repositories();
         }
         if report_error {
-            self.open_error = Some(format!("{}: {error}", path.display()));
+            self.tab_state.open_error = Some(format!("{}: {error}", path.display()));
         }
         if self.repository_tabs().next().is_none()
             && self.active_app_tab().map(|tab| tab.id) != Some(AppTabId::Settings)
@@ -377,7 +384,7 @@ impl GitHunk {
     }
 
     pub(crate) fn suppress_watcher_after_internal_op(&mut self) {
-        self.watch_suppress_until = Some(Instant::now() + Duration::from_millis(750));
+        self.watcher.watch_suppress_until = Some(Instant::now() + Duration::from_millis(750));
     }
 
     pub(crate) fn watch_active(&mut self, cx: &mut Context<Self>) {
@@ -387,23 +394,24 @@ impl GitHunk {
                 .as_ref()
                 .map(|snapshot| snapshot.context.work_dir.clone())
         }) else {
-            self.watch_generation += 1;
-            self._watcher = None;
-            self.watch_receiver = None;
-            self.watched_worktree = None;
+            self.watcher.watch_generation += 1;
+            self.watcher._watcher = None;
+            self.watcher.watch_receiver = None;
+            self.watcher.watched_worktree = None;
             return;
         };
-        if self.watched_worktree.as_ref() == Some(&path) && self._watcher.is_some() {
+        if self.watcher.watched_worktree.as_ref() == Some(&path) && self.watcher._watcher.is_some()
+        {
             return;
         }
-        self.watch_generation += 1;
-        let generation = self.watch_generation;
-        self._watcher = None;
-        self.watch_receiver = None;
-        self.watched_worktree = Some(path.clone());
+        self.watcher.watch_generation += 1;
+        let generation = self.watcher.watch_generation;
+        self.watcher._watcher = None;
+        self.watcher.watch_receiver = None;
+        self.watcher.watched_worktree = Some(path.clone());
         let (watcher, receiver) = spawn_watcher(vec![path]);
-        self._watcher = Some(watcher);
-        self.watch_receiver = Some(receiver);
+        self.watcher._watcher = Some(watcher);
+        self.watcher.watch_receiver = Some(receiver);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             loop {
@@ -411,12 +419,12 @@ impl GitHunk {
                     .timer(Duration::from_millis(250))
                     .await;
                 let (running, changed, retry_watcher) = app.update(cx, |app_cx, cx| {
-                    if app_cx.watch_generation != generation {
+                    if app_cx.watcher.watch_generation != generation {
                         return (false, false, false);
                     }
                     let mut changed_event = false;
                     let mut failed_error = None;
-                    if let Some(receiver) = app_cx.watch_receiver.as_ref() {
+                    if let Some(receiver) = app_cx.watcher.watch_receiver.as_ref() {
                         while let Ok(event) = receiver.try_recv() {
                             match event {
                                 WatchEvent::Changed => changed_event = true,
@@ -432,16 +440,17 @@ impl GitHunk {
                         if let Some(tab) = app_cx.active_tab() {
                             tab.update(cx, |tab, _| tab.notice = Some(message));
                         }
-                        app_cx._watcher = None;
-                        app_cx.watch_receiver = None;
-                        app_cx.watched_worktree = None;
+                        app_cx.watcher._watcher = None;
+                        app_cx.watcher.watch_receiver = None;
+                        app_cx.watcher.watched_worktree = None;
                         (true, false, true)
                     } else if changed_event {
                         let suppressed = app_cx
+                            .watcher
                             .watch_suppress_until
                             .is_some_and(|until| Instant::now() < until);
                         if !suppressed {
-                            app_cx.watch_suppress_until = None;
+                            app_cx.watcher.watch_suppress_until = None;
                         }
                         (true, !suppressed, false)
                     } else {
@@ -469,7 +478,7 @@ impl GitHunk {
                 if retry_watcher {
                     cx.background_executor().timer(Duration::from_secs(1)).await;
                     app.update(cx, |app, cx| {
-                        if app.watch_generation == generation {
+                        if app.watcher.watch_generation == generation {
                             app.watch_active(cx);
                         }
                     });

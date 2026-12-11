@@ -8,6 +8,7 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) {
         if !self
+            .settings_form
             .settings
             .branch_grouping_separator
             .set_pattern(&id, pattern)
@@ -19,29 +20,42 @@ impl GitHunk {
     }
 
     pub(crate) fn add_branch_grouping_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let id = self.settings.branch_grouping_separator.add_rule();
+        let id = self
+            .settings_form
+            .settings
+            .branch_grouping_separator
+            .add_rule();
         let (input, subscription) =
             Self::new_branch_grouping_rule_input(id.clone(), String::new(), window, cx);
-        self.branch_grouping_rule_inputs.push(input);
-        self.branch_grouping_rule_subscriptions.push(subscription);
+        self.settings_form.branch_grouping_rule_inputs.push(input);
+        self.settings_form
+            .branch_grouping_rule_subscriptions
+            .push(subscription);
         self.save_settings();
         cx.notify();
     }
 
     pub(crate) fn remove_branch_grouping_rule(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.settings.branch_grouping_separator.remove_rule(id) {
+        if !self
+            .settings_form
+            .settings
+            .branch_grouping_separator
+            .remove_rule(id)
+        {
             return;
         }
-        self.branch_grouping_rule_inputs
+        self.settings_form
+            .branch_grouping_rule_inputs
             .retain(|rule| rule.id() != id);
-        self.branch_grouping_rule_subscriptions
+        self.settings_form
+            .branch_grouping_rule_subscriptions
             .retain(|(rule_id, _)| rule_id != id);
         self.save_settings();
         cx.notify();
     }
 
     pub(crate) fn set_theme(&mut self, theme: ThemePreference, cx: &mut Context<Self>) {
-        self.settings.theme = theme;
+        self.settings_form.settings.theme = theme;
         apply_theme(theme, None, cx);
         self.save_settings();
         cx.notify();
@@ -53,19 +67,23 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings.language = language;
+        self.settings_form.settings.language = language;
         i18n::apply(language);
         tray::refresh(cx);
-        self.commit_input.update(cx, |input, cx| {
+        self.search_inputs.commit_input.update(cx, |input, cx| {
             input.set_placeholder(t!("commit.message_label").to_string(), window, cx);
         });
-        self.commit_search_input.update(cx, |input, cx| {
-            input.set_placeholder(t!("graph.search_commits").to_string(), window, cx);
-        });
-        self.sidebar_search_input.update(cx, |input, cx| {
-            input.set_placeholder(t!("sidebar.search_placeholder").to_string(), window, cx);
-        });
-        for rule in &self.branch_grouping_rule_inputs {
+        self.search_inputs
+            .commit_search_input
+            .update(cx, |input, cx| {
+                input.set_placeholder(t!("graph.search_commits").to_string(), window, cx);
+            });
+        self.search_inputs
+            .sidebar_search_input
+            .update(cx, |input, cx| {
+                input.set_placeholder(t!("sidebar.search_placeholder").to_string(), window, cx);
+            });
+        for rule in &self.settings_form.branch_grouping_rule_inputs {
             rule.pattern().update(cx, |input, cx| {
                 input.set_placeholder(
                     t!("settings.branch_grouping.placeholder").to_string(),
@@ -79,8 +97,8 @@ impl GitHunk {
     }
 
     pub(crate) fn save_settings(&self) {
-        if let Some(path) = &self.settings_path
-            && let Err(error) = settings::save(path, &self.settings)
+        if let Some(path) = &self.settings_form.settings_path
+            && let Err(error) = settings::save(path, &self.settings_form.settings)
         {
             log::warn!("Could not save {}: {error}", path.display());
         }
@@ -161,6 +179,7 @@ impl GitHunk {
 
     pub(crate) fn sync_custom_commands(&mut self, cx: &mut Context<Self>) {
         let commands = self
+            .settings_form
             .custom_command_inputs
             .iter()
             .map(|row| CustomCommand {
@@ -170,7 +189,7 @@ impl GitHunk {
                 args: row.args.read(cx).value().to_string(),
             })
             .collect();
-        self.settings.custom_commands = commands;
+        self.settings_form.settings.custom_commands = commands;
         self.save_settings();
         cx.notify();
     }
@@ -178,20 +197,26 @@ impl GitHunk {
     pub(crate) fn add_custom_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (input, subscriptions) =
             Self::new_custom_command_input(&CustomCommand::empty(), window, cx);
-        self.custom_command_inputs.push(input);
-        self.custom_command_subscriptions.extend(subscriptions);
+        self.settings_form.custom_command_inputs.push(input);
+        self.settings_form
+            .custom_command_subscriptions
+            .extend(subscriptions);
         self.sync_custom_commands(cx);
     }
 
     pub(crate) fn remove_custom_command(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.custom_command_inputs.retain(|row| row.id != id);
-        self.custom_command_subscriptions
+        self.settings_form
+            .custom_command_inputs
+            .retain(|row| row.id != id);
+        self.settings_form
+            .custom_command_subscriptions
             .retain(|(row_id, _)| row_id != id);
         self.sync_custom_commands(cx);
     }
 
     pub(crate) fn custom_menu_commands(&self) -> Vec<CustomCommand> {
-        self.settings
+        self.settings_form
+            .settings
             .custom_commands
             .iter()
             .filter(|command| !command.name.trim().is_empty() && !command.program.trim().is_empty())
@@ -245,14 +270,17 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if open && self.active_tab().is_none() && self.bottom_panel_tab == BottomPanelTab::RepoLog {
-            self.bottom_panel_tab = BottomPanelTab::AppLog;
+        if open
+            && self.active_tab().is_none()
+            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::RepoLog
+        {
+            self.bottom_panel.bottom_panel_tab = BottomPanelTab::AppLog;
         }
-        if self.log_panel_open != open {
-            self.log_panel_open = open;
+        if self.bottom_panel.log_panel_open != open {
+            self.bottom_panel.log_panel_open = open;
         }
         self.workspace_dock.set_bottom_open(open, window, cx);
-        if open && self.bottom_panel_tab == BottomPanelTab::Terminal {
+        if open && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal {
             let terminal = self.active_terminal_view(cx);
             window.focus(&terminal.read(cx).focus_handle(cx), cx);
         }
@@ -265,8 +293,8 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.bottom_panel_tab != tab {
-            self.bottom_panel_tab = tab;
+        if self.bottom_panel.bottom_panel_tab != tab {
+            self.bottom_panel.bottom_panel_tab = tab;
             app_log::info("ui", "switch-bottom-panel-tab", format!("{tab:?}"));
         }
         if tab == BottomPanelTab::Terminal {
@@ -286,12 +314,13 @@ impl GitHunk {
                 (tab.id, tab.active_worktree.clone())
             };
             return self
+                .bottom_panel
                 .terminal_sessions
                 .entry((tab_id, worktree.clone()))
                 .or_insert_with(|| cx.new(|cx| ui::TerminalView::new(worktree, cx)))
                 .clone();
         }
-        if let Some(existing) = &self.fallback_terminal_session {
+        if let Some(existing) = &self.bottom_panel.fallback_terminal_session {
             return existing.clone();
         }
         let default_dir = std::env::var_os("HOME")
@@ -301,7 +330,7 @@ impl GitHunk {
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(std::env::temp_dir);
         let entity = cx.new(|cx| ui::TerminalView::new(default_dir, cx));
-        self.fallback_terminal_session = Some(entity.clone());
+        self.bottom_panel.fallback_terminal_session = Some(entity.clone());
         entity
     }
 
@@ -338,7 +367,7 @@ impl GitHunk {
     }
 
     pub(crate) fn toggle_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_log_panel_open(!self.log_panel_open, window, cx);
+        self.set_log_panel_open(!self.bottom_panel.log_panel_open, window, cx);
     }
 
     pub(crate) fn active_tab_log_directories(&self, cx: &Context<Self>) -> Vec<PathBuf> {

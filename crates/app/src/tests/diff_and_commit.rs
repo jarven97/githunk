@@ -337,7 +337,7 @@ fn run_diff_mode_persists_across_files(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|window, cx| window.render_frame(cx));
     assert_eq!(diff_mode(cx, &app), DiffMode::Split);
     assert_eq!(
-        with_app(cx, |cx| app.read(cx).settings.diff_mode),
+        with_app(cx, |cx| app.read(cx).settings_form.settings.diff_mode),
         DiffMode::Split,
         "the chosen layout is written to the saved settings"
     );
@@ -549,7 +549,7 @@ fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
         .debug_bounds("commit-date-resize-header")
         .expect("date resize handle is laid out");
     drag(cx, date_handle.center(), gpui_kit::px(24.0));
-    let widths = with_app(cx, |cx| app.read(cx).commit_graph_column_widths);
+    let widths = with_app(cx, |cx| app.read(cx).graph_ui.commit_graph_column_widths);
     assert_eq!(widths[CommitGraphColumn::Date.index()], 100.0);
     assert_eq!(widths[CommitGraphColumn::Author.index()], 80.0);
 
@@ -584,17 +584,27 @@ fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
         cx.notify();
     });
     app.update(cx, |app, cx| {
-        app.tabs.push(AppTab::repository(2, second.clone()));
-        app.active_tab = Some(1);
+        app.tab_state
+            .tabs
+            .push(AppTab::repository(2, second.clone()));
+        app.tab_state.active_tab = Some(1);
         cx.notify();
     });
     cx.update(|window, cx| window.render_frame(cx));
     cx.update(|window, cx| window.click(("close-app-tab", 1_u64), cx));
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.tabs.len(), 1);
-        assert_eq!(app.active_tab, Some(0));
-        assert_eq!(app.tabs[0].repository.as_ref().unwrap().read(cx).id, 2);
+        assert_eq!(app.tab_state.tabs.len(), 1);
+        assert_eq!(app.tab_state.active_tab, Some(0));
+        assert_eq!(
+            app.tab_state.tabs[0]
+                .repository
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .id,
+            2
+        );
     });
 }
 
@@ -769,7 +779,9 @@ fn stale_comparison_request_retries_after_returning_to_the_original_worktree() {
                 )
             });
             app.update(cx, |app, _| {
-                app.comparison_file_requests.insert(request_key.clone());
+                app.file_tree_diff
+                    .comparison_file_requests
+                    .insert(request_key.clone());
             });
             assert!(tab.update(cx, |tab, _| tab.begin_worktree_switch(worktree_b.clone())));
             let mut snapshot_b = repo.snapshot.clone();
@@ -783,11 +795,18 @@ fn stale_comparison_request_retries_after_returning_to_the_original_worktree() {
                 app.load_comparison_files(tab.clone(), Comparison::Commits(pair), cx)
             });
             with_app(cx, |cx| {
-                assert!(app.read(cx).comparison_file_requests.contains(&request_key));
+                assert!(
+                    app.read(cx)
+                        .file_tree_diff
+                        .comparison_file_requests
+                        .contains(&request_key)
+                );
                 assert!(tab.read(cx).comparison_files(pair).is_none());
             });
             app.update(cx, |app, cx| {
-                app.comparison_file_requests.remove(&request_key);
+                app.file_tree_diff
+                    .comparison_file_requests
+                    .remove(&request_key);
                 app.finish_comparison_files_load(
                     tab.clone(),
                     worktree_a,
@@ -806,7 +825,12 @@ fn stale_comparison_request_retries_after_returning_to_the_original_worktree() {
                     tab.comparison_files(pair)
                         .is_some_and(|files| !files.is_empty())
                 );
-                assert!(app.read(cx).comparison_file_requests.is_empty());
+                assert!(
+                    app.read(cx)
+                        .file_tree_diff
+                        .comparison_file_requests
+                        .is_empty()
+                );
             });
         },
     );
@@ -971,7 +995,10 @@ fn changed_files_controls_expand_switch_view_and_run_bulk_operations() {
             cx.update(|window, cx| window.click("toggle-changed-files-view", cx));
             cx.update(|window, cx| window.render_frame(cx));
             with_app(cx, |cx| {
-                assert_eq!(app.read(cx).file_tree_view, crate::ui::FileTreeView::List);
+                assert_eq!(
+                    app.read(cx).file_tree_diff.file_tree_view,
+                    crate::ui::FileTreeView::List
+                );
             });
             assert!(
                 cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_some())
@@ -1076,7 +1103,10 @@ fn directory_rows_expand_without_changing_the_selected_file_diff() {
             cx.update(|window, cx| window.render_frame(cx));
             with_app(cx, |cx| {
                 let app = app.read(cx);
-                assert_eq!(app.file_tree_view, crate::ui::FileTreeView::List);
+                assert_eq!(
+                    app.file_tree_diff.file_tree_view,
+                    crate::ui::FileTreeView::List
+                );
                 assert_eq!(
                     app.active_tab().unwrap().read(cx).selected_path(),
                     Some(Path::new("src/nested.rs"))
@@ -1148,6 +1178,7 @@ fn commit_message_textarea_grows_when_inspector_splitter_resizes() {
                 .expect("commit message wrapper is laid out");
             let input_before = with_app(cx, |cx| {
                 app.read(cx)
+                    .search_inputs
                     .commit_input
                     .read(cx)
                     .input_bounds()
@@ -1169,6 +1200,7 @@ fn commit_message_textarea_grows_when_inspector_splitter_resizes() {
                 .expect("commit message wrapper stays laid out");
             let input_after = with_app(cx, |cx| {
                 app.read(cx)
+                    .search_inputs
                     .commit_input
                     .read(cx)
                     .input_bounds()
@@ -1189,7 +1221,13 @@ fn commit_message_textarea_grows_when_inspector_splitter_resizes() {
                 input_before,
             );
 
-            let focus = with_app(cx, |cx| app.read(cx).commit_input.read(cx).focus_handle(cx));
+            let focus = with_app(cx, |cx| {
+                app.read(cx)
+                    .search_inputs
+                    .commit_input
+                    .read(cx)
+                    .focus_handle(cx)
+            });
             cx.update(|window, cx| focus.focus(window, cx));
             cx.simulate_input("Subject line\nBody details");
             cx.run_until_parked();

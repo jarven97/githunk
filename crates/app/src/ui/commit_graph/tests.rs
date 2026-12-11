@@ -159,8 +159,8 @@ pub(super) fn mount_graph(
             tab.apply_history(history, layout);
             cx.notify();
         });
-        app.tabs.push(crate::AppTab::repository(1, tab));
-        app.active_tab = Some(0);
+        app.tab_state.tabs.push(crate::AppTab::repository(1, tab));
+        app.tab_state.active_tab = Some(0);
         app
     });
     cx.run_until_parked();
@@ -1530,13 +1530,13 @@ fn fixed_canvas_paints_visible_rows_once_at_top_middle_bottom_and_beyond_a_viewp
     let (app, cx) = mount_graph(cx);
     let (row_height, viewport, table_width) = cx.read(|cx| {
         let app = app.read(cx);
-        let viewport = app.commit_graph_scroll.bounds();
+        let viewport = app.graph_ui.commit_graph_scroll.bounds();
         let widths = resolved_column_widths(
-            app.commit_graph_column_widths,
+            app.graph_ui.commit_graph_column_widths,
             available_table_width(f32::from(viewport.size.width)),
         );
         (
-            px(app.commit_graph_row_height),
+            px(app.graph_ui.commit_graph_row_height),
             viewport,
             table_right_from_widths(widths),
         )
@@ -1552,7 +1552,9 @@ fn fixed_canvas_paints_visible_rows_once_at_top_middle_bottom_and_beyond_a_viewp
 
     for offset in offsets {
         app.update(cx, |app, cx| {
-            app.commit_graph_scroll.set_offset(point(px(0.0), -offset));
+            app.graph_ui
+                .commit_graph_scroll
+                .set_offset(point(px(0.0), -offset));
             cx.notify();
         });
         cx.run_until_parked();
@@ -1616,8 +1618,8 @@ fn fixed_canvas_keeps_click_hover_wheel_and_context_menu_on_the_scroll_owner(
     let (row_height, viewport) = cx.read(|cx| {
         let app = app.read(cx);
         (
-            px(app.commit_graph_row_height),
-            app.commit_graph_scroll.bounds(),
+            px(app.graph_ui.commit_graph_row_height),
+            app.graph_ui.commit_graph_scroll.bounds(),
         )
     });
     cx.update(|window, cx| {
@@ -1640,20 +1642,20 @@ fn fixed_canvas_keeps_click_hover_wheel_and_context_menu_on_the_scroll_owner(
     cx.update(|window, cx| window.hover("commit-history-scroll", cx));
     let hovered_index = cx.read(|cx| {
         let app = app.read(cx);
-        let viewport = app.commit_graph_scroll.bounds();
-        let offset = f32::from((-app.commit_graph_scroll.offset().y).max(px(0.0)));
+        let viewport = app.graph_ui.commit_graph_scroll.bounds();
+        let offset = f32::from((-app.graph_ui.commit_graph_scroll.offset().y).max(px(0.0)));
         commit_at_position(
             viewport.center(),
             viewport,
             offset,
-            px(app.commit_graph_row_height),
+            px(app.graph_ui.commit_graph_row_height),
             80,
         )
         .expect("viewport center is over a commit")
     });
     let hover_y = viewport.top() + row_height * hovered_index as f32
         - px(f32::from(
-            (-cx.read(|cx| app.read(cx).commit_graph_scroll.offset().y)).max(px(0.0)),
+            (-cx.read(|cx| app.read(cx).graph_ui.commit_graph_scroll.offset().y)).max(px(0.0)),
         ))
         + px(1.0);
     let hover_color = cx.read(|cx| cx.theme().colors.list_hover.opacity(0.45));
@@ -1673,7 +1675,7 @@ fn fixed_canvas_keeps_click_hover_wheel_and_context_menu_on_the_scroll_owner(
         );
     });
     assert_eq!(
-        cx.read(|cx| app.read(cx).commit_graph_scroll.offset().y),
+        cx.read(|cx| app.read(cx).graph_ui.commit_graph_scroll.offset().y),
         -row_height
     );
     assert_eq!(
@@ -1711,15 +1713,15 @@ fn overflowing_tooltip_trigger_tracks_its_row_and_disappears_when_text_fits(
 ) {
     let (app, cx) = mount_graph(cx);
     app.update(cx, |app, cx| {
-        app.commit_graph_column_widths = [176.0, 120.0, 120.0, 80.0, 100.0, 52.0];
+        app.graph_ui.commit_graph_column_widths = [176.0, 120.0, 120.0, 80.0, 100.0, 52.0];
         cx.notify();
     });
     cx.run_until_parked();
     let (row_height, viewport) = cx.read(|cx| {
         let app = app.read(cx);
         (
-            px(app.commit_graph_row_height),
-            app.commit_graph_scroll.bounds(),
+            px(app.graph_ui.commit_graph_row_height),
+            app.graph_ui.commit_graph_scroll.bounds(),
         )
     });
     let widths = [176.0, 120.0, 120.0, 80.0, 100.0, 52.0];
@@ -1794,7 +1796,7 @@ fn overflowing_tooltip_trigger_tracks_its_row_and_disappears_when_text_fits(
     assert_tooltip_popup_uses_trigger_bounds(cx, second_bounds);
 
     app.update(cx, |app, cx| {
-        app.commit_graph_column_widths = [176.0, 120.0, 2000.0, 80.0, 100.0, 52.0];
+        app.graph_ui.commit_graph_column_widths = [176.0, 120.0, 2000.0, 80.0, 100.0, 52.0];
         cx.notify();
     });
     cx.run_until_parked();
@@ -1816,7 +1818,7 @@ fn overflowing_tooltips_anchor_all_five_columns_to_their_trigger_bounds(
     let (app, cx) = mount_graph(cx);
     let widths = [96.0, 120.0, 120.0, 64.0, 80.0, 48.0];
     app.update(cx, |app, cx| {
-        app.commit_graph_column_widths = widths;
+        app.graph_ui.commit_graph_column_widths = widths;
         cx.notify();
     });
     cx.run_until_parked();
@@ -1824,8 +1826,8 @@ fn overflowing_tooltips_anchor_all_five_columns_to_their_trigger_bounds(
     let (row_height, viewport) = cx.read(|cx| {
         let app = app.read(cx);
         (
-            px(app.commit_graph_row_height),
-            app.commit_graph_scroll.bounds(),
+            px(app.graph_ui.commit_graph_row_height),
+            app.graph_ui.commit_graph_scroll.bounds(),
         )
     });
     let columns = [
@@ -1888,7 +1890,7 @@ fn overflowing_tooltip_is_height_constrained_and_scrollable_in_a_small_viewport(
     );
     let widths = [96.0, 120.0, 120.0, 64.0, 80.0, 48.0];
     app.update(cx, |app, cx| {
-        app.commit_graph_column_widths = widths;
+        app.graph_ui.commit_graph_column_widths = widths;
         let tab = app
             .active_tab()
             .expect("graph test has an active repository");
@@ -1907,8 +1909,8 @@ fn overflowing_tooltip_is_height_constrained_and_scrollable_in_a_small_viewport(
     let (row_height, viewport) = cx.read(|cx| {
         let app = app.read(cx);
         (
-            px(app.commit_graph_row_height),
-            app.commit_graph_scroll.bounds(),
+            px(app.graph_ui.commit_graph_row_height),
+            app.graph_ui.commit_graph_scroll.bounds(),
         )
     });
     let (rem_size, window_viewport_height) =
@@ -1993,7 +1995,7 @@ fn overflowing_tooltip_anchor_tracks_column_width_rem_and_hover_changes(
     let (app, cx) = mount_graph(cx);
     let widths = [176.0, 120.0, 120.0, 80.0, 100.0, 48.0];
     app.update(cx, |app, cx| {
-        app.commit_graph_column_widths = widths;
+        app.graph_ui.commit_graph_column_widths = widths;
         cx.notify();
     });
     cx.run_until_parked();
@@ -2001,8 +2003,8 @@ fn overflowing_tooltip_anchor_tracks_column_width_rem_and_hover_changes(
     let (row_height, viewport) = cx.read(|cx| {
         let app = app.read(cx);
         (
-            px(app.commit_graph_row_height),
-            app.commit_graph_scroll.bounds(),
+            px(app.graph_ui.commit_graph_row_height),
+            app.graph_ui.commit_graph_scroll.bounds(),
         )
     });
     let pointer = point(
@@ -2023,7 +2025,7 @@ fn overflowing_tooltip_anchor_tracks_column_width_rem_and_hover_changes(
 
     let expanded_widths = [176.0, 120.0, 120.0, 80.0, 100.0, 52.0];
     app.update(cx, |app, cx| {
-        app.commit_graph_column_widths = expanded_widths;
+        app.graph_ui.commit_graph_column_widths = expanded_widths;
         cx.notify();
     });
     cx.run_until_parked();
@@ -2059,8 +2061,8 @@ fn overflowing_tooltip_anchor_tracks_column_width_rem_and_hover_changes(
     let (new_row_height, new_viewport) = cx.read(|cx| {
         let app = app.read(cx);
         (
-            px(app.commit_graph_row_height),
-            app.commit_graph_scroll.bounds(),
+            px(app.graph_ui.commit_graph_row_height),
+            app.graph_ui.commit_graph_scroll.bounds(),
         )
     });
     let new_pointer = point(
@@ -2225,7 +2227,7 @@ fn narrow_commit_header_stays_inside_the_body_text_inset(cx: &mut gpui_kit::Test
     let (app, cx) = mount_graph(cx);
     let widths = [96.0, 120.0, 120.0, 64.0, 80.0, 48.0];
     app.update(cx, |app, cx| {
-        app.commit_graph_column_widths = widths;
+        app.graph_ui.commit_graph_column_widths = widths;
         cx.notify();
     });
     cx.run_until_parked();
@@ -2262,13 +2264,13 @@ fn graph_lanes_stay_inside_the_body_and_never_repaint_the_column_header(
     let (app, cx) = mount_graph(cx);
     let (row_height, viewport, graph_offset, graph_width) = cx.read(|cx| {
         let app = app.read(cx);
-        let viewport = app.commit_graph_scroll.bounds();
+        let viewport = app.graph_ui.commit_graph_scroll.bounds();
         let widths = resolved_column_widths(
-            app.commit_graph_column_widths,
+            app.graph_ui.commit_graph_column_widths,
             available_table_width(f32::from(viewport.size.width)),
         );
         (
-            px(app.commit_graph_row_height),
+            px(app.graph_ui.commit_graph_row_height),
             viewport,
             px(widths[CommitGraphColumn::Ref.index()] + COLUMN_GAP),
             px(widths[CommitGraphColumn::Graph.index()]),
@@ -2279,7 +2281,9 @@ fn graph_lanes_stay_inside_the_body_and_never_repaint_the_column_header(
 
     for offset in [px(0.0), row_height / 2.0, max_offset] {
         app.update(cx, |app, cx| {
-            app.commit_graph_scroll.set_offset(point(px(0.0), -offset));
+            app.graph_ui
+                .commit_graph_scroll
+                .set_offset(point(px(0.0), -offset));
             cx.notify();
         });
         cx.run_until_parked();
@@ -2901,8 +2905,8 @@ fn mount_wide_graph(
             tab.apply_history(history, layout);
             cx.notify();
         });
-        app.tabs.push(crate::AppTab::repository(1, tab));
-        app.active_tab = Some(0);
+        app.tab_state.tabs.push(crate::AppTab::repository(1, tab));
+        app.tab_state.active_tab = Some(0);
         app
     });
     cx.run_until_parked();
@@ -2952,8 +2956,8 @@ fn horizontal_scroll_with_vertical_jitter_moves_graph_without_vertical_drift(
     let (offset_x, offset_y) = cx.read(|cx| {
         let app = app.read(cx);
         (
-            app.commit_graph_horizontal_scroll.offset().x,
-            app.commit_graph_scroll.offset().y,
+            app.graph_ui.commit_graph_horizontal_scroll.offset().x,
+            app.graph_ui.commit_graph_scroll.offset().y,
         )
     });
     assert_eq!(offset_x, px(-50.0));
@@ -2978,7 +2982,12 @@ fn horizontal_scroll_with_vertical_jitter_moves_graph_without_vertical_drift(
         window.render_frame(cx);
     });
     assert_eq!(
-        cx.read(|cx| app.read(cx).commit_graph_horizontal_scroll.offset().x),
+        cx.read(|cx| app
+            .read(cx)
+            .graph_ui
+            .commit_graph_horizontal_scroll
+            .offset()
+            .x),
         px(-74.0)
     );
 }
@@ -2998,7 +3007,15 @@ fn horizontal_scrollbar_click_and_drag_scrolls_wide_graph(cx: &mut gpui_kit::Tes
         window.pointer_up(track_right, gpui_kit::MouseButton::Left, cx);
         window.render_frame(cx);
     });
-    assert!(cx.read(|cx| app.read(cx).commit_graph_horizontal_scroll.offset().x) < px(0.0));
+    assert!(
+        cx.read(|cx| app
+            .read(cx)
+            .graph_ui
+            .commit_graph_horizontal_scroll
+            .offset()
+            .x)
+            < px(0.0)
+    );
 }
 
 #[gpui_kit::test]
@@ -3010,13 +3027,24 @@ fn reveal_commit_lane_scrolls_horizontally_only_when_node_is_outside_safe_viewpo
     // Already visible lane 0 stays put.
     assert!(!app.update(cx, |app, _| reveal_commit_lane(app, 0, 32)));
     assert_eq!(
-        cx.read(|cx| app.read(cx).commit_graph_horizontal_scroll.offset().x),
+        cx.read(|cx| app
+            .read(cx)
+            .graph_ui
+            .commit_graph_horizontal_scroll
+            .offset()
+            .x),
         px(0.0)
     );
 
     // Revealing far-right lane 24 scrolls horizontally negative to center it.
     assert!(app.update(cx, |app, _| reveal_commit_lane(app, 24, 32)));
-    let after_right = cx.read(|cx| app.read(cx).commit_graph_horizontal_scroll.offset().x);
+    let after_right = cx.read(|cx| {
+        app.read(cx)
+            .graph_ui
+            .commit_graph_horizontal_scroll
+            .offset()
+            .x
+    });
     assert!(after_right < px(-100.0), "got {after_right:?}");
 
     // Already revealed lane 24 stays put on repeat reveal.
@@ -3024,7 +3052,13 @@ fn reveal_commit_lane_scrolls_horizontally_only_when_node_is_outside_safe_viewpo
 
     // Now lane 0 is offscreen left; revealing lane 0 scrolls back toward 0.
     assert!(app.update(cx, |app, _| reveal_commit_lane(app, 0, 32)));
-    let after_left = cx.read(|cx| app.read(cx).commit_graph_horizontal_scroll.offset().x);
+    let after_left = cx.read(|cx| {
+        app.read(cx)
+            .graph_ui
+            .commit_graph_horizontal_scroll
+            .offset()
+            .x
+    });
     assert!(
         after_left > after_right,
         "got {after_left:?} vs {after_right:?}"
@@ -3050,7 +3084,13 @@ fn reveal_sidebar_commit_scrolls_horizontally_to_offscreen_node(cx: &mut gpui_ki
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    let right_offset = cx.read(|cx| app.read(cx).commit_graph_horizontal_scroll.offset().x);
+    let right_offset = cx.read(|cx| {
+        app.read(cx)
+            .graph_ui
+            .commit_graph_horizontal_scroll
+            .offset()
+            .x
+    });
     assert!(
         right_offset < px(-100.0),
         "expected reveal_sidebar_commit to scroll horizontally toward offscreen right node, got {right_offset:?}"
@@ -3065,7 +3105,13 @@ fn reveal_sidebar_commit_scrolls_horizontally_to_offscreen_node(cx: &mut gpui_ki
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    let left_offset = cx.read(|cx| app.read(cx).commit_graph_horizontal_scroll.offset().x);
+    let left_offset = cx.read(|cx| {
+        app.read(cx)
+            .graph_ui
+            .commit_graph_horizontal_scroll
+            .offset()
+            .x
+    });
     assert!(
         left_offset > right_offset,
         "expected reveal_sidebar_commit to scroll back left, got {left_offset:?} vs {right_offset:?}"
@@ -3078,7 +3124,7 @@ fn unrelated_app_notify_reuses_cached_commit_graph_body_view(cx: &mut gpui_kit::
     let (app, cx) = mount_graph(cx);
     // One extra draw populates GPUI's ViewElementState cache entry after mount.
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    let body_view = cx.read(|cx| app.read(cx).commit_graph_view.clone());
+    let body_view = cx.read(|cx| app.read(cx).graph_ui.commit_graph_view.clone());
     let invalidations = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let count = invalidations.clone();
     let _observer = cx.update(|_, cx| {
@@ -3130,7 +3176,7 @@ fn horizontal_scrollbar_aligns_symmetrically_with_graph_column_dividers(
 #[gpui_kit::test]
 fn ctrl_and_platform_scroll_do_not_zoom_commit_graph(cx: &mut gpui_kit::TestAppContext) {
     let (app, cx) = mount_graph(cx);
-    let initial_row_height = cx.read(|cx| app.read(cx).commit_graph_row_height);
+    let initial_row_height = cx.read(|cx| app.read(cx).graph_ui.commit_graph_row_height);
     let graph_bounds = cx
         .debug_bounds("commit-history-scroll")
         .expect("graph viewport is laid out");
@@ -3161,7 +3207,7 @@ fn ctrl_and_platform_scroll_do_not_zoom_commit_graph(cx: &mut gpui_kit::TestAppC
             window.render_frame(cx);
         });
         assert_eq!(
-            cx.read(|cx| app.read(cx).commit_graph_row_height),
+            cx.read(|cx| app.read(cx).graph_ui.commit_graph_row_height),
             initial_row_height
         );
     }

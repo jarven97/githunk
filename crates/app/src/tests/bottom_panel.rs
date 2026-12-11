@@ -26,7 +26,7 @@ fn run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel(
     });
 
     assert!(cx.debug_bounds("log-panel").is_some());
-    with_app(cx, |cx| assert!(app.read(cx).log_panel_open));
+    with_app(cx, |cx| assert!(app.read(cx).bottom_panel.log_panel_open));
 
     let errors_btn = cx
         .debug_bounds("log-panel-filter-errors")
@@ -37,7 +37,9 @@ fn run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel(
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    with_app(cx, |cx| assert!(app.read(cx).log_panel_errors_only));
+    with_app(cx, |cx| {
+        assert!(app.read(cx).bottom_panel.log_panel_errors_only)
+    });
 
     let copy_btn = cx
         .debug_bounds("log-panel-copy-all")
@@ -200,8 +202,8 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     assert!(cx.debug_bounds("log-panel").is_some());
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert!(app.log_panel_open);
-        assert_eq!(app.bottom_panel_tab, BottomPanelTab::AppLog);
+        assert!(app.bottom_panel.log_panel_open);
+        assert_eq!(app.bottom_panel.bottom_panel_tab, BottomPanelTab::AppLog);
     });
 
     // 2. Open two repositories, switch bottom panel tabs, verify App Log timings/filters,
@@ -223,6 +225,7 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     let tab_b_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
     let tab_a_index = with_app(cx, |cx| {
         app.read(cx)
+            .tab_state
             .tabs
             .iter()
             .position(|tab| {
@@ -233,7 +236,7 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
             .expect("repo_a tab")
     });
     let tab_a_id = with_app(cx, |cx| {
-        app.read(cx).tabs[tab_a_index]
+        app.read(cx).tab_state.tabs[tab_a_index]
             .repository
             .as_ref()
             .unwrap()
@@ -248,7 +251,10 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     cx.simulate_click(repo_tab_btn.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
     with_app(cx, |cx| {
-        assert_eq!(app.read(cx).bottom_panel_tab, BottomPanelTab::RepoLog);
+        assert_eq!(
+            app.read(cx).bottom_panel.bottom_panel_tab,
+            BottomPanelTab::RepoLog
+        );
     });
 
     // Switch to App Log tab, filter errors, copy all, clear.
@@ -258,14 +264,19 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     cx.simulate_click(app_tab_btn.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
     with_app(cx, |cx| {
-        assert_eq!(app.read(cx).bottom_panel_tab, BottomPanelTab::AppLog);
+        assert_eq!(
+            app.read(cx).bottom_panel.bottom_panel_tab,
+            BottomPanelTab::AppLog
+        );
     });
     let alerts_btn = cx
         .debug_bounds("app-log-filter-errors")
         .expect("app log alerts filter");
     cx.simulate_click(alerts_btn.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
-    with_app(cx, |cx| assert!(app.read(cx).app_log_errors_only));
+    with_app(cx, |cx| {
+        assert!(app.read(cx).bottom_panel.app_log_errors_only)
+    });
 
     let copy_btn = cx
         .debug_bounds("app-log-copy-all")
@@ -322,6 +333,7 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     assert!(cx.debug_bounds("terminal-view").is_some());
     let term_b = with_app(cx, |cx| {
         app.read(cx)
+            .bottom_panel
             .terminal_sessions
             .get(&(tab_b_id, repo_b_dir.clone()))
             .cloned()
@@ -332,6 +344,7 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     draw_frames(cx);
     let term_a = with_app(cx, |cx| {
         app.read(cx)
+            .bottom_panel
             .terminal_sessions
             .get(&(tab_a_id, repo_a_dir.clone()))
             .cloned()
@@ -345,6 +358,7 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
 
     let tab_b_index = with_app(cx, |cx| {
         app.read(cx)
+            .tab_state
             .tabs
             .iter()
             .position(|tab| {
@@ -359,11 +373,13 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert!(
-            app.terminal_sessions
+            app.bottom_panel
+                .terminal_sessions
                 .contains_key(&(tab_a_id, repo_a_dir.clone()))
         );
         assert!(
-            !app.terminal_sessions
+            !app.bottom_panel
+                .terminal_sessions
                 .contains_key(&(tab_b_id, repo_b_dir.clone()))
         );
     });

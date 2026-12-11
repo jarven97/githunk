@@ -186,8 +186,8 @@ pub(crate) fn render(
             empty_state(&crate::t!("graph.no_commits"), colors)
         } else {
             let commits = history;
-            let mut column_widths = app.commit_graph_column_widths;
-            let viewport_width = f32::from(app.commit_graph_scroll.bounds().size.width);
+            let mut column_widths = app.graph_ui.commit_graph_column_widths;
+            let viewport_width = f32::from(app.graph_ui.commit_graph_scroll.bounds().size.width);
             let available_width = if viewport_width > 0.0 {
                 available_table_width(viewport_width)
             } else {
@@ -224,7 +224,7 @@ pub(crate) fn render(
                     tab.selected_commit().is_none() && tab.comparison_target().is_none(),
                 )
             };
-            let body_view = app.commit_graph_view.clone();
+            let body_view = app.graph_ui.commit_graph_view.clone();
             let body_updated = sync_body(
                 &body_view,
                 app,
@@ -333,17 +333,17 @@ pub(crate) fn render(
                 )
                 .on_drag_move::<DraggedColumn>(cx.listener(
                     |app, event: &DragMoveEvent<DraggedColumn>, _, cx| {
-                        if app.commit_graph_resize_origin.is_some() {
+                        if app.graph_ui.commit_graph_resize_origin.is_some() {
                             resize_commit_graph_columns(app, event.event.position.x, cx);
                         }
                     },
                 ))
                 .on_drop::<DraggedColumn>(cx.listener(|app, _, _, cx| {
-                    if app.commit_graph_resize_origin.take().is_some() {
+                    if app.graph_ui.commit_graph_resize_origin.take().is_some() {
                         cx.notify();
                     }
                 }))
-                .when(app.commit_graph_resize_origin.is_some(), |this| {
+                .when(app.graph_ui.commit_graph_resize_origin.is_some(), |this| {
                     this.cursor_col_resize()
                 })
                 .into_any_element()
@@ -354,7 +354,11 @@ pub(crate) fn render(
         empty_state(&crate::t!("graph.history_not_loaded"), colors)
     };
 
-    let search_focus_handle = app.commit_search_input.read(cx).focus_handle(cx);
+    let search_focus_handle = app
+        .search_inputs
+        .commit_search_input
+        .read(cx)
+        .focus_handle(cx);
     let search_overlay = div()
         .absolute()
         .top_2()
@@ -391,7 +395,7 @@ pub(crate) fn render(
             div()
                 .debug_selector(|| "commit-search-control".into())
                 .child(
-                    Input::new(&app.commit_search_input)
+                    Input::new(&app.search_inputs.commit_search_input)
                         .id("commit-search-input")
                         .aria_label(crate::t!("graph.search_commits").to_string())
                         .prefix(Icon::new(AssetIconName::Search))
@@ -512,7 +516,9 @@ pub(crate) fn render(
         .debug_selector(|| "commit-history-view".into())
         .children(solo_banner)
         .child(content)
-        .when(app.commit_search_open, |this| this.child(search_overlay))
+        .when(app.search_inputs.commit_search_open, |this| {
+            this.child(search_overlay)
+        })
 }
 
 fn format_visibility_names(targets: &[git_core::VisibilityTarget]) -> String {
@@ -736,10 +742,10 @@ fn column_resize_handle(
                 .on_mouse_down(
                     gpui_kit::MouseButton::Left,
                     cx.listener(move |app, event: &gpui_kit::MouseDownEvent, _, cx| {
-                        app.commit_graph_resize_origin = Some((
+                        app.graph_ui.commit_graph_resize_origin = Some((
                             f32::from(event.position.x),
                             column,
-                            app.commit_graph_column_widths,
+                            app.graph_ui.commit_graph_column_widths,
                         ));
                         cx.notify();
                         cx.stop_propagation();
@@ -749,17 +755,17 @@ fn column_resize_handle(
                 .on_mouse_up(
                     gpui_kit::MouseButton::Left,
                     cx.listener(|app, _, _, cx| {
-                        if app.commit_graph_resize_origin.take().is_some() {
+                        if app.graph_ui.commit_graph_resize_origin.take().is_some() {
                             cx.notify();
                         }
                     }),
                 )
                 .on_double_click(cx.listener(move |app, _, _, cx| {
                     let available_width = available_table_width(f32::from(
-                        app.commit_graph_scroll.bounds().size.width,
+                        app.graph_ui.commit_graph_scroll.bounds().size.width,
                     ));
-                    app.commit_graph_column_widths = reset_column_widths(
-                        app.commit_graph_column_widths,
+                    app.graph_ui.commit_graph_column_widths = reset_column_widths(
+                        app.graph_ui.commit_graph_column_widths,
                         column,
                         available_width,
                     );
@@ -776,12 +782,13 @@ fn resize_commit_graph_columns(
     position_x: gpui_kit::Pixels,
     cx: &mut gpui_kit::Context<GitHunk>,
 ) {
-    let Some((start_x, column, start_widths)) = app.commit_graph_resize_origin else {
+    let Some((start_x, column, start_widths)) = app.graph_ui.commit_graph_resize_origin else {
         return;
     };
-    let available_width =
-        available_table_width(f32::from(app.commit_graph_scroll.bounds().size.width));
-    app.commit_graph_column_widths = resize_column_widths(
+    let available_width = available_table_width(f32::from(
+        app.graph_ui.commit_graph_scroll.bounds().size.width,
+    ));
+    app.graph_ui.commit_graph_column_widths = resize_column_widths(
         start_widths,
         column,
         f32::from(position_x - px(start_x)),

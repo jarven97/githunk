@@ -71,7 +71,7 @@ pub(crate) fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> 
                 .min_h(rems(3.5))
                 .w_full()
                 .child(
-                    Textarea::new(&app.commit_input)
+                    Textarea::new(&app.search_inputs.commit_input)
                         .aria_label(crate::t!("commit.message_label").to_string())
                         .small()
                         .h(relative(1.))

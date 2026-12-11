@@ -78,7 +78,7 @@ pub(crate) fn render(
     cx: &mut Context<GitHunk>,
 ) -> impl IntoElement + use<> {
     let colors = cx.theme().colors;
-    let active_tab = app.bottom_panel_tab;
+    let active_tab = app.bottom_panel.bottom_panel_tab;
     let repo_tab = app.active_tab();
     let app_entity = cx.entity();
 
@@ -163,9 +163,9 @@ pub(crate) fn render(
             }
             BottomPanelTab::RepoLog => {
                 let directories = app.active_tab_log_directories(cx);
-                let errors_only = app.log_panel_errors_only;
-                let scroll = app.log_panel_scroll.clone();
-                let mut last_revision = app.log_panel_last_revision;
+                let errors_only = app.bottom_panel.log_panel_errors_only;
+                let scroll = app.bottom_panel.log_panel_scroll.clone();
+                let mut last_revision = app.bottom_panel.log_panel_last_revision;
                 let sections = render_repo_log_sections(
                     repo_tab.as_ref(),
                     directories,
@@ -175,13 +175,13 @@ pub(crate) fn render(
                     colors,
                     cx,
                 );
-                app.log_panel_last_revision = last_revision;
+                app.bottom_panel.log_panel_last_revision = last_revision;
                 sections
             }
             BottomPanelTab::AppLog => {
-                let errors_only = app.app_log_errors_only;
-                let scroll = app.app_log_scroll.clone();
-                let mut last_revision = app.app_log_last_revision;
+                let errors_only = app.bottom_panel.app_log_errors_only;
+                let scroll = app.bottom_panel.app_log_scroll.clone();
+                let mut last_revision = app.bottom_panel.app_log_last_revision;
                 let sections = render_app_log_sections(
                     repo_tab.as_ref(),
                     errors_only,
@@ -190,7 +190,7 @@ pub(crate) fn render(
                     colors,
                     cx,
                 );
-                app.app_log_last_revision = last_revision;
+                app.bottom_panel.app_log_last_revision = last_revision;
                 sections
             }
         };

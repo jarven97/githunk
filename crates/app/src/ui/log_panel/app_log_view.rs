@@ -42,7 +42,7 @@ pub(super) fn render_app_log_sections(
                     .selected(!alerts_only)
                     .toggled(!alerts_only)
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.app_log_errors_only = false;
+                        app.bottom_panel.app_log_errors_only = false;
                         cx.notify();
                     })),
             )
@@ -58,7 +58,7 @@ pub(super) fn render_app_log_sections(
                     .selected(alerts_only)
                     .toggled(alerts_only)
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.app_log_errors_only = true;
+                        app.bottom_panel.app_log_errors_only = true;
                         cx.notify();
                     })),
             )
@@ -93,7 +93,7 @@ pub(super) fn render_app_log_sections(
                     .disabled(!has_any_entries)
                     .on_click(cx.listener(|app, _, _, cx| {
                         app_log::clear();
-                        app.app_log_last_revision = app_log::revision();
+                        app.bottom_panel.app_log_last_revision = app_log::revision();
                         cx.notify();
                     })),
             )

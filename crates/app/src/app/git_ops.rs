@@ -685,11 +685,11 @@ impl GitHunk {
                 )
             })
             .unwrap_or_default();
-        if self.commit_input_scope != scope
-            || self.commit_input.read(cx).value().as_ref() != message.as_str()
+        if self.search_inputs.commit_input_scope != scope
+            || self.search_inputs.commit_input.read(cx).value().as_ref() != message.as_str()
         {
-            self.commit_input_scope = scope;
-            self.commit_input.update(cx, |input, cx| {
+            self.search_inputs.commit_input_scope = scope;
+            self.search_inputs.commit_input.update(cx, |input, cx| {
                 input.set_value(message, window, cx);
             });
         }

@@ -1484,11 +1484,17 @@ fn run_sidebar_cache_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         "graph scrolling should reuse the cached sidebar",
     );
     assert!(
-        with_app(cx, |cx| app.read(cx).commit_graph_offset_y) > 0.0,
+        with_app(cx, |cx| app.read(cx).graph_ui.commit_graph_offset_y) > 0.0,
         "the native wheel event should move the graph down",
     );
     assert!(
-        with_app(cx, |cx| app.read(cx).commit_graph_scroll.offset().y) < gpui_kit::px(0.0),
+        with_app(cx, |cx| app
+            .read(cx)
+            .graph_ui
+            .commit_graph_scroll
+            .offset()
+            .y)
+            < gpui_kit::px(0.0),
         "the graph should use the scroll owner's negative downward offset",
     );
     cx.update(|window, cx| {
@@ -1515,13 +1521,18 @@ fn run_sidebar_cache_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let app = app.read(cx);
         let tab = app.active_tab().expect("graph tab");
         (
-            gpui_kit::px(app.commit_graph_row_height),
+            gpui_kit::px(app.graph_ui.commit_graph_row_height),
             tab.read(cx).history().expect("graph history").commits.len(),
         )
     });
     let max_offset = row_height * commit_count as f32 - graph_bounds.size.height;
     assert_eq!(
-        with_app(cx, |cx| app.read(cx).commit_graph_scroll.offset().y),
+        with_app(cx, |cx| app
+            .read(cx)
+            .graph_ui
+            .commit_graph_scroll
+            .offset()
+            .y),
         gpui_kit::px(-f32::from(max_offset.max(gpui_kit::px(0.0)))),
         "scrolling past the end should stop with the last row at the viewport bottom",
     );
@@ -1645,7 +1656,7 @@ fn run_sidebar_visible_jump_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     // Scrolling to the branch first leaves its neighbouring tag row inside
     // the viewport, which is exactly the case that used to recenter.
     assert_sidebar_commit_jump(cx, &app, tab_id, "Local", "old-line", branch_oid);
-    let offset_before = with_app(cx, |cx| app.read(cx).commit_graph_offset_y);
+    let offset_before = with_app(cx, |cx| app.read(cx).graph_ui.commit_graph_offset_y);
     assert!(offset_before > 0.0, "the first jump scrolls the graph");
 
     let header = sidebar_header(tab_id, "Tags");
@@ -1667,7 +1678,7 @@ fn run_sidebar_visible_jump_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
             "clicking a visible tag still selects its commit"
         );
         assert_eq!(
-            app.commit_graph_offset_y, offset_before,
+            app.graph_ui.commit_graph_offset_y, offset_before,
             "a commit that is already on screen should not move the graph"
         );
     });
@@ -1688,7 +1699,9 @@ fn sidebar_custom_dash_grouping_renders_and_collapses_nested_folders() {
             let (app, cx) = mount_repo(cx, &repo);
             cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
             app.update(cx, |app, cx| {
-                let id = app.settings.branch_grouping_separator.rules()[0].id.clone();
+                let id = app.settings_form.settings.branch_grouping_separator.rules()[0]
+                    .id
+                    .clone();
                 app.set_branch_grouping_rule_pattern(id, "-".into(), cx);
             });
             cx.run_until_parked();
@@ -1764,7 +1777,11 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
 
             // Type fuzzy query targeting the collapsed Tags group ("v100" -> "v1.0.0").
             let search_focus = with_app(cx, |cx| {
-                app.read(cx).sidebar_search_input.read(cx).focus_handle(cx)
+                app.read(cx)
+                    .search_inputs
+                    .sidebar_search_input
+                    .read(cx)
+                    .focus_handle(cx)
             });
             cx.update(|window, cx| search_focus.focus(window, cx));
             cx.simulate_input("v100");
@@ -1819,8 +1836,10 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
                 cx.notify();
             });
             app.update(cx, |app, cx| {
-                app.tabs.push(AppTab::repository(2, second.clone()));
-                app.active_tab = Some(1);
+                app.tab_state
+                    .tabs
+                    .push(AppTab::repository(2, second.clone()));
+                app.tab_state.active_tab = Some(1);
                 cx.notify();
             });
             cx.run_until_parked();
@@ -1830,7 +1849,12 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
             });
             with_app(cx, |cx| {
                 assert_eq!(
-                    app.read(cx).sidebar_search_input.read(cx).value().as_ref(),
+                    app.read(cx)
+                        .search_inputs
+                        .sidebar_search_input
+                        .read(cx)
+                        .value()
+                        .as_ref(),
                     ""
                 );
             });
@@ -1842,7 +1866,12 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
             });
             with_app(cx, |cx| {
                 assert_eq!(
-                    app.read(cx).sidebar_search_input.read(cx).value().as_ref(),
+                    app.read(cx)
+                        .search_inputs
+                        .sidebar_search_input
+                        .read(cx)
+                        .value()
+                        .as_ref(),
                     "review"
                 );
             });

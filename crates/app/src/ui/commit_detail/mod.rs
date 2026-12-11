@@ -97,11 +97,13 @@ fn render_single_commit(
     let files = tab_state.commit_files(oid).unwrap_or_default();
     let loading = tab_state.commit_files_loading(oid);
     let colors = cx.theme().colors;
-    let tree = app.commit_file_tree.clone();
+    let tree = app.file_tree_diff.commit_file_tree.clone();
     let app_entity = cx.entity();
-    let view = app.commit_file_tree_view;
-    let all_expanded =
-        crate::ui::file_tree::commit_items_all_expanded(files, &app.expanded_tree_items);
+    let view = app.file_tree_diff.commit_file_tree_view;
+    let all_expanded = crate::ui::file_tree::commit_items_all_expanded(
+        files,
+        &app.file_tree_diff.expanded_tree_items,
+    );
 
     div()
         .size_full()
