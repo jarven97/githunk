@@ -393,11 +393,7 @@ pub(super) fn open_text_dialog(
                     .text_sm()
                     .text_color(colors.muted_foreground)
                     .child(description.clone())
-                    .child(
-                        div()
-                            .text_color(colors.foreground)
-                            .child(label.clone()),
-                    )
+                    .child(div().text_color(colors.foreground).child(label.clone()))
                     .child(
                         Input::new(&input)
                             .id("commit-text-input")
@@ -481,7 +477,11 @@ pub(crate) fn open_worktree_dialog_for_tab(
         let tab = tab.read(cx);
         let head_oid = tab
             .history()
-            .and_then(|history| history.head.or_else(|| history.commits.first().map(|c| c.oid)))
+            .and_then(|history| {
+                history
+                    .head
+                    .or_else(|| history.commits.first().map(|c| c.oid))
+            })
             .unwrap_or([0u8; 20]);
         let start = tab
             .snapshot
@@ -596,8 +596,7 @@ pub(super) fn open_worktree_dialog(
                             )
                             .child({
                                 let browse_input = path_input.clone();
-                                let browse_label =
-                                    crate::t!("common.choose_directory").to_string();
+                                let browse_label = crate::t!("common.choose_directory").to_string();
                                 Button::new("worktree-path-browse")
                                     .icon(Icon::new(IconName::FolderOpen))
                                     .outline()
@@ -606,28 +605,25 @@ pub(super) fn open_worktree_dialog(
                                     .accessibility_label(browse_label.clone())
                                     .on_click(move |_, window, cx| {
                                         let browse_input = browse_input.clone();
-                                        let paths = cx.prompt_for_paths(
-                                            gpui_kit::PathPromptOptions {
+                                        let paths =
+                                            cx.prompt_for_paths(gpui_kit::PathPromptOptions {
                                                 files: false,
                                                 directories: true,
                                                 multiple: false,
                                                 prompt: Some(browse_label.clone().into()),
-                                            },
-                                        );
+                                            });
                                         let window_handle = window.window_handle();
                                         cx.spawn(async move |cx| {
                                             if let Ok(Ok(Some(mut paths))) = paths.await
                                                 && let Some(chosen) = paths.pop()
                                             {
                                                 let value = chosen.to_string_lossy().into_owned();
-                                                let _ = window_handle.update(
-                                                    cx,
-                                                    |_, window, cx| {
+                                                let _ =
+                                                    window_handle.update(cx, |_, window, cx| {
                                                         browse_input.update(cx, |input, cx| {
                                                             input.set_value(value, window, cx);
                                                         });
-                                                    },
-                                                );
+                                                    });
                                             }
                                         })
                                         .detach();

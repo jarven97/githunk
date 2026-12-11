@@ -30,8 +30,7 @@ pub(crate) struct BuiltinThemeSpec {
 }
 
 impl BuiltinThemeSpec {
-
-    pub(crate) fn to_theme_config(&self) -> Rc<ThemeConfig> {
+    pub(crate) fn to_theme_config(self) -> Rc<ThemeConfig> {
         let mode = if self.is_dark { "dark" } else { "light" };
         let mut colors = serde_json::Map::new();
         for (key, value) in [
@@ -92,16 +91,12 @@ impl BuiltinThemeSpec {
             ("info.foreground", "#ffffff"),
             ("progress_bar.background", self.primary),
         ] {
-            colors.insert(
-                key.to_owned(),
-                serde_json::Value::String(value.to_owned()),
-            );
+            colors.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
         }
         let mut syntax = serde_json::Map::new();
         let color_style = |color: &str| serde_json::json!({ "color": color });
-        let italic_color_style = |color: &str| {
-            serde_json::json!({ "color": color, "font_style": "italic" })
-        };
+        let italic_color_style =
+            |color: &str| serde_json::json!({ "color": color, "font_style": "italic" });
         for (key, style) in [
             ("comment", italic_color_style(self.muted_foreground)),
             ("comment.doc", italic_color_style(self.muted_foreground)),
@@ -112,7 +107,10 @@ impl BuiltinThemeSpec {
             ("label", color_style(self.primary)),
             ("function", color_style(self.info)),
             ("link_text", color_style(self.info)),
-            ("title", serde_json::json!({ "color": self.info, "font_weight": 600 })),
+            (
+                "title",
+                serde_json::json!({ "color": self.info, "font_weight": 600 }),
+            ),
             ("string", color_style(self.success)),
             ("string.escape", color_style(self.warning)),
             ("string.regex", color_style(self.warning)),
@@ -169,7 +167,10 @@ impl BuiltinThemeSpec {
             "name".to_owned(),
             serde_json::Value::String(self.name.to_owned()),
         );
-        root.insert("mode".to_owned(), serde_json::Value::String(mode.to_owned()));
+        root.insert(
+            "mode".to_owned(),
+            serde_json::Value::String(mode.to_owned()),
+        );
         root.insert("colors".to_owned(), serde_json::Value::Object(colors));
         root.insert("highlight".to_owned(), highlight);
         let config: ThemeConfig = serde_json::from_value(serde_json::Value::Object(root))

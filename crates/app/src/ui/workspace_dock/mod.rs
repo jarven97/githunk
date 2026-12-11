@@ -334,9 +334,7 @@ impl WorkspaceDock {
                 ))
         } else {
             let panel_content: AnyElement = match props.sidebar_panel {
-                crate::settings::SidebarPanel::FileTree => {
-                    render_collapsed_sidebar(window, cx)
-                }
+                crate::settings::SidebarPanel::FileTree => render_collapsed_sidebar(window, cx),
                 _ => self.sidebar_view.clone().into_any_element(),
             };
             let on_sidebar_hover = props.on_sidebar_hover;
@@ -405,8 +403,8 @@ fn render_activity_bar(
     on_select: DockSidebarPanelCallback,
     cx: &App,
 ) -> AnyElement {
-    use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::component::Icon;
+    use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::prelude::FluentBuilder as _;
 
     let colors = cx.theme().colors;
@@ -425,10 +423,7 @@ fn render_activity_bar(
         .py_1()
         .gap_1();
 
-    for (panel, tooltip) in crate::settings::SidebarPanel::ALL
-        .into_iter()
-        .zip(tooltips)
-    {
+    for (panel, tooltip) in crate::settings::SidebarPanel::ALL.into_iter().zip(tooltips) {
         let id = panel.activity_bar_id();
         let icon = activity_bar_icon(panel);
         let is_active = !collapsed && active_panel == panel;
