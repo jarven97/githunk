@@ -2346,6 +2346,7 @@ version = "0.0.1"
 dependencies = [
  "chrono",
  "gix",
+ "logging",
  "notify",
  "parking_lot 0.13.0",
  "review-model",
@@ -2366,6 +2367,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "log",
+ "logging",
  "lru",
  "regex",
  "review-model",
@@ -5244,6 +5246,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 dependencies = [
  "serde_core",
+]
+
+[[package]]
+name = "logging"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "log",
 ]
 
 [[package]]

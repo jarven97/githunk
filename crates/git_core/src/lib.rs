@@ -6,7 +6,7 @@ pub mod diff_tree;
 pub mod error;
 pub mod fuzzy;
 pub mod operations;
-pub mod oplog;
+pub use logging::oplog;
 pub mod remote;
 pub mod repository;
 pub mod rewrite;

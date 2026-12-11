@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 chrono.workspace = true
 gix.workspace = true
+logging = { path = "../logging" }
 review-model = { path = "../review_model" }
 notify.workspace = true
 parking_lot.workspace = true

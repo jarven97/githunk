@@ -1,6 +1,6 @@
 //! Application-wide structured execution log with duration tracking.
 //!
-//! Unlike [`git_core::oplog`], which records repository-scoped Git commands,
+//! Unlike [`crate::oplog`], which records repository-scoped Git commands,
 //! `app_log` captures application lifecycle events, async operation timings
 //! (snapshot, history, diff, shell environment, refreshes, user commands),
 //! and Rust `log` records across the whole application.
@@ -14,14 +14,14 @@ const MEMORY_LIMIT: usize = 2000;
 const DETAIL_LIMIT: usize = 1200;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AppLogLevel {
+pub enum AppLogLevel {
     Info,
     Warn,
     Error,
 }
 
 impl AppLogLevel {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Info => "INFO",
             Self::Warn => "WARN",
@@ -29,20 +29,20 @@ impl AppLogLevel {
         }
     }
 
-    pub(crate) fn is_alert(self) -> bool {
+    pub fn is_alert(self) -> bool {
         matches!(self, Self::Warn | Self::Error)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AppLogEntry {
-    pub(crate) id: u64,
-    pub(crate) timestamp: String,
-    pub(crate) level: AppLogLevel,
-    pub(crate) category: &'static str,
-    pub(crate) action: String,
-    pub(crate) detail: String,
-    pub(crate) duration_ms: Option<u128>,
+pub struct AppLogEntry {
+    pub id: u64,
+    pub timestamp: String,
+    pub level: AppLogLevel,
+    pub category: &'static str,
+    pub action: String,
+    pub detail: String,
+    pub duration_ms: Option<u128>,
 }
 
 static MEMORY: OnceLock<Mutex<VecDeque<AppLogEntry>>> = OnceLock::new();
@@ -73,15 +73,15 @@ fn clip(text: &str) -> String {
     format!("{clipped}…")
 }
 
-pub(crate) fn revision() -> u64 {
+pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
 }
 
-pub(crate) fn entries() -> Vec<AppLogEntry> {
+pub fn entries() -> Vec<AppLogEntry> {
     lock(memory_buffer()).iter().cloned().collect()
 }
 
-pub(crate) fn clear() {
+pub fn clear() {
     let mut guard = lock(memory_buffer());
     if !guard.is_empty() {
         guard.clear();
@@ -89,7 +89,7 @@ pub(crate) fn clear() {
     }
 }
 
-pub(crate) fn format_entry(entry: &AppLogEntry) -> String {
+pub fn format_entry(entry: &AppLogEntry) -> String {
     let mut line = format!(
         "{} [app][{}][{}] {}",
         entry.timestamp,
@@ -107,7 +107,7 @@ pub(crate) fn format_entry(entry: &AppLogEntry) -> String {
     line
 }
 
-pub(crate) fn record(
+pub fn record(
     level: AppLogLevel,
     category: &'static str,
     action: impl Into<String>,
@@ -145,23 +145,22 @@ pub(crate) fn record(
         guard.push_back(entry);
         REVISION.fetch_add(1, Ordering::Release);
     }
-    git_core::oplog::append_line(&disk_line);
+    crate::oplog::append_line(&disk_line);
 }
 
-pub(crate) fn info(category: &'static str, action: impl Into<String>, detail: impl Into<String>) {
+pub fn info(category: &'static str, action: impl Into<String>, detail: impl Into<String>) {
     record(AppLogLevel::Info, category, action, detail, None);
 }
 
-#[cfg(test)]
-pub(crate) fn warn(category: &'static str, action: impl Into<String>, detail: impl Into<String>) {
+pub fn warn(category: &'static str, action: impl Into<String>, detail: impl Into<String>) {
     record(AppLogLevel::Warn, category, action, detail, None);
 }
 
-pub(crate) fn error(category: &'static str, action: impl Into<String>, detail: impl Into<String>) {
+pub fn error(category: &'static str, action: impl Into<String>, detail: impl Into<String>) {
     record(AppLogLevel::Error, category, action, detail, None);
 }
 
-pub(crate) fn timed(
+pub fn timed(
     category: &'static str,
     action: impl Into<String>,
     detail: impl Into<String>,
@@ -176,7 +175,7 @@ pub(crate) fn timed(
     );
 }
 
-pub(crate) fn timed_level(
+pub fn timed_level(
     level: AppLogLevel,
     category: &'static str,
     action: impl Into<String>,
@@ -197,6 +196,8 @@ struct AppLogger;
 fn category_for_target(target: &str) -> &'static str {
     if target.contains("updater") || target.contains("update_view") {
         "update"
+    } else if target.contains("terminal") {
+        "terminal"
     } else if target.contains("settings") {
         "settings"
     } else if target.contains("shell_environment") {
@@ -215,7 +216,10 @@ impl log::Log for AppLogger {
         let target = metadata.target();
         let own_crate = target.starts_with("githunk")
             || target.starts_with("git_core")
-            || target.starts_with("review_model");
+            || target.starts_with("review_model")
+            || target.starts_with("terminal")
+            || target.starts_with("updater")
+            || target.starts_with("logging");
         if own_crate {
             metadata.level() <= log::Level::Info
         } else {
@@ -240,8 +244,10 @@ impl log::Log for AppLogger {
     fn flush(&self) {}
 }
 
-pub(crate) fn install_logger() {
-    let _ = log::set_boxed_logger(Box::new(AppLogger));
+static LOGGER: AppLogger = AppLogger;
+
+pub fn install_logger() {
+    let _ = log::set_logger(&LOGGER);
     log::set_max_level(log::LevelFilter::Info);
 }
 
