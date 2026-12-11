@@ -61,20 +61,6 @@ pub(super) fn solo_submenu(
     let solo_target = target.clone();
     let visibility = facts.visibility.clone();
 
-    // When Solo mode is already active, render a direct top-level menu item
-    // with an active indicator icon so one click exits Solo without a submenu.
-    if !visibility.solo.is_empty() {
-        return menu.item(
-            PopupMenuItem::new(crate::t!("commit_menu.solo").to_string())
-                .icon(Icon::new(IconName::Check))
-                .checked(true)
-                .disabled(disabled)
-                .on_click(move |_, _, cx| {
-                    (solo_target.host.clear_history_visibility)(&solo_target.tab, cx);
-                }),
-        );
-    }
-
     // When only a single branch can be soloed, render a direct top-level item
     // instead of wrapping a one-item submenu.
     let total_targets = priority_local.len() + priority_remote.len();
@@ -98,8 +84,19 @@ pub(super) fn solo_submenu(
         );
     }
 
+    let any_target_soloed = priority_local
+        .iter()
+        .any(|branch| visibility.is_soloed(&VisibilityTarget::LocalBranch(branch.clone())))
+        || priority_remote
+            .iter()
+            .any(|branch| visibility.is_soloed(&VisibilityTarget::RemoteBranch(branch.clone())));
+
     menu.submenu_with_icon(
-        Some(Icon::new(IconName::Eye)),
+        Some(Icon::new(if any_target_soloed {
+            IconName::Check
+        } else {
+            IconName::Eye
+        })),
         crate::t!("commit_menu.solo").to_string(),
         window,
         cx,
@@ -134,7 +131,12 @@ pub(super) fn solo_submenu(
                         )
                         .to_string(),
                     )
-                    .icon(Icon::new(IconName::Link))
+                    .icon(Icon::new(if both_soloed {
+                        IconName::Check
+                    } else {
+                        IconName::Link
+                    }))
+                    .checked(both_soloed)
                     .disabled(disabled || both_soloed)
                     .on_click(move |_, _, cx| {
                         let targets = vec![
@@ -191,7 +193,8 @@ pub(super) fn solo_visibility_item(
     let target = target.clone();
     menu.item(
         PopupMenuItem::new(label)
-            .icon(Icon::new(icon))
+            .icon(Icon::new(if active { IconName::Check } else { icon }))
+            .checked(active)
             .disabled(disabled)
             .on_click(move |_, _, cx| {
                 (target.host.toggle_solo)(&target.tab, item.clone(), cx);
