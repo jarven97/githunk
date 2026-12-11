@@ -12,8 +12,8 @@ pub(super) fn render_repo_log_sections(
     on_set_errors_only: ToggleLogFilterCallback,
     on_toggle_entry: ToggleExpandEntryCallback,
     on_clear: ClearRepoLogCallback,
-    cx: &App,
-) -> (Option<String>, Vec<AnyElement>, AnyElement) {
+    _cx: &App,
+) -> (Vec<AnyElement>, AnyElement) {
     let raw_entries = entries_for_directories(&directories);
     let has_any_entries = !raw_entries.is_empty();
     let show_dir_label = directories.len() > 1;
@@ -477,11 +477,7 @@ pub(super) fn render_repo_log_sections(
             .into_any_element()
     };
 
-    let repo_label = tab
-        .and_then(|t| t.read(cx).active_worktree.file_name())
-        .map(|name| format!("{} ({})", name.to_string_lossy(), filtered.len()))
-        .unwrap_or_else(|| format!("({})", filtered.len()));
-    (Some(repo_label), actions, body)
+    (actions, body)
 }
 
 fn open_log_directory(dir: &std::path::Path) {

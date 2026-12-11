@@ -9,7 +9,7 @@ pub(super) fn render_app_log_sections(
     colors: ThemeColor,
     on_set_alerts_only: ToggleLogFilterCallback,
     on_clear: ClearAppLogCallback,
-) -> (Option<String>, Vec<AnyElement>, AnyElement) {
+) -> (Vec<AnyElement>, AnyElement) {
     let raw_entries = app_log::entries();
     let has_any_entries = !raw_entries.is_empty();
     let filtered: Vec<AppLogEntry> = raw_entries
@@ -199,5 +199,5 @@ pub(super) fn render_app_log_sections(
             .into_any_element()
     };
 
-    (Some(format!("({})", filtered.len())), actions, body)
+    (actions, body)
 }

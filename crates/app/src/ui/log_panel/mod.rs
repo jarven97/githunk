@@ -148,50 +148,44 @@ pub(crate) fn render(
             ),
         ]);
 
-    let (context_label, action_controls, body): (Option<String>, Vec<AnyElement>, AnyElement) =
-        match active_tab {
-            BottomPanelTab::Terminal => {
-                if let Some(terminal) = props.terminal {
-                    let dir_label = terminal
-                        .read(cx)
-                        .working_dir()
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned());
-                    let restart_term = terminal.clone();
-                    let clear_term = terminal.clone();
-                    let actions = vec![
-                        div()
-                            .debug_selector(|| "terminal-panel-restart".into())
-                            .child(
-                                Button::new("terminal-panel-restart")
-                                    .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
-                                    .label(crate::t!("terminal.restart").to_string())
-                                    .ghost()
-                                    .on_click(move |_, window, cx| {
-                                        restart_term.update(cx, |view, cx| view.restart(cx));
-                                        window.focus(&restart_term.read(cx).focus_handle(cx), cx);
-                                    }),
-                            )
-                            .into_any_element(),
-                        div()
-                            .debug_selector(|| "terminal-panel-clear".into())
-                            .child(
-                                Button::new("terminal-panel-clear")
-                                    .icon(Icon::new(AssetIconName::Ban).size_3p5())
-                                    .label(crate::t!("terminal.clear").to_string())
-                                    .ghost()
-                                    .on_click(move |_, window, cx| {
-                                        clear_term.update(cx, |view, cx| view.clear(cx));
-                                        window.focus(&clear_term.read(cx).focus_handle(cx), cx);
-                                    }),
-                            )
-                            .into_any_element(),
-                    ];
-                    (dir_label, actions, terminal.into_any_element())
-                } else {
-                    (None, Vec::new(), div().into_any_element())
-                }
+    let (action_controls, body): (Vec<AnyElement>, AnyElement) = match active_tab {
+        BottomPanelTab::Terminal => {
+            if let Some(terminal) = props.terminal {
+                let restart_term = terminal.clone();
+                let clear_term = terminal.clone();
+                let actions = vec![
+                    div()
+                        .debug_selector(|| "terminal-panel-restart".into())
+                        .child(
+                            Button::new("terminal-panel-restart")
+                                .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                .label(crate::t!("terminal.restart").to_string())
+                                .ghost()
+                                .on_click(move |_, window, cx| {
+                                    restart_term.update(cx, |view, cx| view.restart(cx));
+                                    window.focus(&restart_term.read(cx).focus_handle(cx), cx);
+                                }),
+                        )
+                        .into_any_element(),
+                    div()
+                        .debug_selector(|| "terminal-panel-clear".into())
+                        .child(
+                            Button::new("terminal-panel-clear")
+                                .icon(Icon::new(AssetIconName::Ban).size_3p5())
+                                .label(crate::t!("terminal.clear").to_string())
+                                .ghost()
+                                .on_click(move |_, window, cx| {
+                                    clear_term.update(cx, |view, cx| view.clear(cx));
+                                    window.focus(&clear_term.read(cx).focus_handle(cx), cx);
+                                }),
+                        )
+                        .into_any_element(),
+                ];
+                (actions, terminal.into_any_element())
+            } else {
+                (Vec::new(), div().into_any_element())
             }
+        }
             BottomPanelTab::RepoLog => render_repo_log_sections(
                 repo_tab.as_ref(),
                 props.repo_log_directories,
@@ -236,16 +230,7 @@ pub(crate) fn render(
                 .items_center()
                 .gap_2()
                 .min_w_0()
-                .child(tab_bar)
-                .when_some(context_label, |left, label| {
-                    left.child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(colors.muted_foreground)
-                            .child(label),
-                    )
-                }),
+                .child(tab_bar),
         )
         .child(
             div()
