@@ -144,6 +144,7 @@ struct WorktreeReview {
     commit_author_oids: OnceLock<CommitAuthorOids>,
     commit_index_by_oid: OnceLock<HashMap<[u8; 20], usize>>,
     branch_owners_cache: BranchOwnersCache,
+    wip_relayout_pending: bool,
     repo_files: Arc<[PathBuf]>,
     repo_files_loaded: bool,
     repo_files_loading: bool,
@@ -204,6 +205,7 @@ impl Default for WorktreeReview {
             commit_author_oids: OnceLock::new(),
             commit_index_by_oid: OnceLock::new(),
             branch_owners_cache: BranchOwnersCache::default(),
+            wip_relayout_pending: false,
             repo_files: Arc::from([]),
             repo_files_loaded: false,
             repo_files_loading: false,
@@ -1009,7 +1011,7 @@ impl RepoTab {
         self.working_tree_loading = false;
         self.error = None;
         if had_changes != !self.changes().is_empty() {
-            self.sync_graph_layout_wip_reservation();
+            self.sync_or_defer_graph_layout_wip_reservation();
         }
     }
 

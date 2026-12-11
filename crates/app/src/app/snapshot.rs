@@ -399,6 +399,7 @@ impl GitHunk {
             tab.merge_working_tree_snapshot(snapshot);
             cx.notify();
         });
+        self.dispatch_wip_relayout_if_needed(tab.clone(), cx);
         self.prefill_merge_commit_message_if_needed(&tab, false, cx);
         self.file_tree_diff.file_tree_revision = None;
         self.file_tree_diff.commit_file_tree_revision = None;
@@ -907,6 +908,7 @@ impl GitHunk {
                     } else {
                         app.load_active_diff(current.clone(), cx);
                     }
+                    app.dispatch_wip_relayout_if_needed(current.clone(), cx);
                     if current.read(cx).history_needs_load() {
                         app.load_history(current, cx);
                     }

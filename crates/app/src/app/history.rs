@@ -664,8 +664,18 @@ impl GitHunk {
                                 let layout_ms = layout_started.elapsed().as_millis();
                                 let authors =
                                     Arc::new(state::repo_tab::compute_commit_authors(&history));
+                                let commit_index: HashMap<[u8; 20], usize> = history
+                                    .commits
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(idx, c)| (c.oid, idx))
+                                    .collect();
                                 Ok::<_, githunk_git_core::HistoryError>((
-                                    history, layout, authors, layout_ms,
+                                    history,
+                                    layout,
+                                    authors,
+                                    commit_index,
+                                    layout_ms,
                                 ))
                             },
                         ))
@@ -682,7 +692,7 @@ impl GitHunk {
                 let page_is_complete = !used_fast_local_first_page
                     && matches!(
                         &page,
-                        Ok((history, _, _, _)) if history.is_complete()
+                        Ok((history, _, _, _, _)) if history.is_complete()
                     );
                 let applied = app.update(cx, |app, cx| {
                     // The graph's first page has arrived (or failed) and `git log`
@@ -701,7 +711,9 @@ impl GitHunk {
                             return false;
                         }
                         match page {
-                            Ok((history, layout, authors, layout_ms)) if page_is_complete => {
+                            Ok((history, layout, authors, commit_index, layout_ms))
+                                if page_is_complete =>
+                            {
                                 app_log::timed(
                                     "history",
                                     "history-first-page",
@@ -715,12 +727,17 @@ impl GitHunk {
                                     ),
                                     page_started,
                                 );
-                                tab.apply_history_with_authors(history, layout, authors);
+                                tab.apply_history_with_authors(
+                                    history,
+                                    layout,
+                                    authors,
+                                    commit_index,
+                                );
                                 if tab.changes().is_empty() == has_changes {
-                                    tab.sync_graph_layout_wip_reservation();
+                                    tab.sync_or_defer_graph_layout_wip_reservation();
                                 }
                             }
-                            Ok((history, layout, authors, layout_ms)) => {
+                            Ok((history, layout, authors, commit_index, layout_ms)) => {
                                 app_log::timed(
                                     "history",
                                     "history-first-page",
@@ -734,9 +751,14 @@ impl GitHunk {
                                     ),
                                     page_started,
                                 );
-                                tab.apply_history_page_with_authors(history, layout, authors);
+                                tab.apply_history_page_with_authors(
+                                    history,
+                                    layout,
+                                    authors,
+                                    commit_index,
+                                );
                                 if tab.changes().is_empty() == has_changes {
-                                    tab.sync_graph_layout_wip_reservation();
+                                    tab.sync_or_defer_graph_layout_wip_reservation();
                                 }
                             }
                             Err(error) => {
@@ -799,8 +821,18 @@ impl GitHunk {
                             let layout_ms = layout_started.elapsed().as_millis();
                             let authors =
                                 Arc::new(state::repo_tab::compute_commit_authors(&history));
+                            let commit_index: HashMap<[u8; 20], usize> = history
+                                .commits
+                                .iter()
+                                .enumerate()
+                                .map(|(idx, c)| (c.oid, idx))
+                                .collect();
                             Ok::<_, githunk_git_core::HistoryError>((
-                                history, layout, authors, layout_ms,
+                                history,
+                                layout,
+                                authors,
+                                commit_index,
+                                layout_ms,
                             ))
                         },
                     ))
@@ -822,7 +854,7 @@ impl GitHunk {
                         return false;
                     }
                     match result {
-                        Ok((history, layout, authors, layout_ms)) => {
+                        Ok((history, layout, authors, commit_index, layout_ms)) => {
                             app_log::timed(
                                 "history",
                                 "history-full",
@@ -836,9 +868,9 @@ impl GitHunk {
                                 ),
                                 full_started,
                             );
-                            tab.apply_history_with_authors(history, layout, authors);
+                            tab.apply_history_with_authors(history, layout, authors, commit_index);
                             if tab.changes().is_empty() == has_changes {
-                                tab.sync_graph_layout_wip_reservation();
+                                tab.sync_or_defer_graph_layout_wip_reservation();
                             }
                         }
                         Err(error) => {
@@ -865,6 +897,55 @@ impl GitHunk {
         true
     }
 
+    /// Runs deferred WIP lane reservation relayout on a background thread for
+    /// huge histories (>2k commits) so toggling dirty/clean state never stalls
+    /// the UI thread.
+    pub(crate) fn dispatch_wip_relayout_if_needed(
+        &mut self,
+        tab: Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, worktree, history, reserve_wip_lane, pinned_colors)) = tab.update(cx, |tab, _| {
+            let (history, reserve_wip_lane, pinned_colors) = tab.take_pending_wip_relayout()?;
+            Some((tab.id, tab.active_worktree.clone(), history, reserve_wip_lane, pinned_colors))
+        }) else {
+            return;
+        };
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let history_for_task = Arc::clone(&history);
+            let Some(layout) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::RepoLoad,
+                move || {
+                    layout_history_graph_with_colors(
+                        &history_for_task,
+                        history_for_task.is_complete(),
+                        reserve_wip_lane,
+                        pinned_colors.as_deref(),
+                    )
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                if let Some(current) = app.repository_tab(id, cx) {
+                    current.update(cx, |tab, cx| {
+                        if tab.active_worktree == worktree
+                            && tab.apply_async_graph_layout(&history, layout)
+                        {
+                            cx.notify();
+                        }
+                    });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Reload whatever the detail pane shows once a history result has been
     /// applied, so the diff or file list matches the refreshed commits.
     pub(crate) fn after_history_applied(
@@ -872,6 +953,19 @@ impl GitHunk {
         current: Entity<RepoTab>,
         cx: &mut Context<Self>,
     ) {
+        self.dispatch_wip_relayout_if_needed(current.clone(), cx);
+        // Re-run active commit search asynchronously for huge histories.
+        let deferred_search = {
+            let tab_ref = current.read(cx);
+            let q = tab_ref.commit_search_query();
+            let huge = tab_ref
+                .history()
+                .is_some_and(|h| h.commits.len() > 5_000);
+            (!cfg!(test) && huge && !q.trim().is_empty()).then(|| q.to_owned())
+        };
+        if let Some(query) = deferred_search {
+            self.set_commit_search_query(query, cx);
+        }
         // A commit picked in the sidebar may only have become addressable now
         // that the page (or the full history) holding it has arrived.
         self.apply_pending_reveal(cx);
