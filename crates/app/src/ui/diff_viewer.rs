@@ -941,8 +941,8 @@ fn render_diff_overview_strip(
             .absolute()
             .top_0()
             .bottom_0()
-            .right_0()
-            .w(px(12.0))
+            .right(px(4.0))
+            .w(px(6.0))
             .children(markers.iter().map(|marker| {
                 let top_frac = (marker.start_row as f32 / denom).clamp(0.0, 0.99);
                 let height_frac = ((marker.end_row.saturating_sub(marker.start_row)) as f32
@@ -957,8 +957,8 @@ fn render_diff_overview_strip(
                 let jump_pos = marker.jump_pos.clone();
                 div()
                     .absolute()
-                    .left(px(2.0))
-                    .right(px(2.0))
+                    .left_0()
+                    .right_0()
                     .top(relative(top_frac))
                     .h(relative(height_frac))
                     .min_h(px(3.0))
