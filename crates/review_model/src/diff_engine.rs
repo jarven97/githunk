@@ -15,6 +15,7 @@ pub const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
 pub struct BlobDiff {
     pub rows: Arc<Vec<DiffRow>>,
     pub patch: String,
+    pub full_patch: String,
     pub added: u32,
     pub removed: u32,
     pub size_bytes: u64,
@@ -139,6 +140,14 @@ pub fn diff_blobs_with_presence(
         ContextSize::symmetrical(3),
     )
     .consume()?;
+    let full_context_lines = (input.before.len().max(input.after.len()) as u32).saturating_add(1);
+    let full_collected = UnifiedDiff::new(
+        &diff,
+        &input,
+        HunkCollector::default(),
+        ContextSize::symmetrical(full_context_lines),
+    )
+    .consume()?;
     rows[0] = DiffRow::FileHeader {
         path: path.to_path_buf(),
         added: collected.added,
@@ -146,10 +155,13 @@ pub fn diff_blobs_with_presence(
         is_viewed: false,
     };
     rows.extend(collected.rows);
+    let mut full_patch = patch.clone();
     patch.push_str(&collected.patch);
+    full_patch.push_str(&full_collected.patch);
     Ok(BlobDiff {
         rows: Arc::new(rows),
         patch,
+        full_patch,
         added: collected.added,
         removed: collected.removed,
         size_bytes,
@@ -182,9 +194,11 @@ pub fn skipped_file_diff(
             is_binary,
         },
     ];
+    let full_patch = patch.clone();
     BlobDiff {
         rows: Arc::new(rows),
         patch,
+        full_patch,
         added: 0,
         removed: 0,
         size_bytes,
@@ -518,5 +532,29 @@ mod tests {
         let expected =
             format!("diff --git {quoted_old} {quoted_new}\n--- {quoted_old}\n+++ {quoted_new}\n");
         assert!(special.patch.starts_with(&expected), "{:?}", special.patch);
+    }
+
+    #[test]
+    fn full_patch_retains_entire_file_while_patch_uses_standard_context() {
+        let before = (1..=20).map(|i| format!("line {i}\n")).collect::<String>();
+        let after = (1..=20)
+            .map(|i| {
+                if i == 10 {
+                    "line 10 changed\n".to_string()
+                } else {
+                    format!("line {i}\n")
+                }
+            })
+            .collect::<String>();
+        let diff = diff_blobs(Path::new("long.txt"), before.as_bytes(), after.as_bytes()).unwrap();
+
+        assert!(diff.patch.contains(" line 7\n"));
+        assert!(!diff.patch.contains(" line 1\n"));
+        assert!(!diff.patch.contains(" line 20\n"));
+
+        assert!(diff.full_patch.contains("@@ -1,20 +1,20 @@\n"));
+        assert!(diff.full_patch.contains(" line 1\n"));
+        assert!(diff.full_patch.contains("-line 10\n+line 10 changed\n"));
+        assert!(diff.full_patch.contains(" line 20\n"));
     }
 }

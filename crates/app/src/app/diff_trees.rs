@@ -113,11 +113,19 @@ impl GitHunk {
                     );
                 }
                 let mode = self.file_tree_diff.diff_mode;
+                let full_context = self.file_tree_diff.diff_full_context;
                 let state = self.diff_state_for_target(&current, &target, cx);
                 state.update(cx, |state, cx| {
                     state.set_files(files, cx);
                     if state.mode() != mode {
                         state.set_mode(mode, cx);
+                    }
+                    if full_context {
+                        state.set_context_lines(None, cx);
+                        state.expand_unchanged(cx);
+                    } else {
+                        state.set_context_lines(Some(3), cx);
+                        state.collapse_unchanged(cx);
                     }
                 });
                 current.update(cx, |tab, cx| {
@@ -355,10 +363,18 @@ impl GitHunk {
                                     .put(diff_key.clone(), state.clone());
                                 state
                             };
+                            let full_context = app.file_tree_diff.diff_full_context;
                             state.update(cx, |state, cx| {
                                 state.set_files(files, cx);
                                 if state.mode() != mode {
                                     state.set_mode(mode, cx);
+                                }
+                                if full_context {
+                                    state.set_context_lines(None, cx);
+                                    state.expand_unchanged(cx);
+                                } else {
+                                    state.set_context_lines(Some(3), cx);
+                                    state.collapse_unchanged(cx);
                                 }
                             });
                             app.file_tree_diff
@@ -1188,6 +1204,7 @@ pub(crate) fn combine_change_diffs(
     diffs: Vec<FileDiff>,
 ) -> Result<(FileDiff, Vec<DiffFile>), String> {
     let mut patch = String::new();
+    let mut full_patch = String::new();
     let mut rows = Vec::new();
     let mut added = 0;
     let mut removed = 0;
@@ -1208,6 +1225,15 @@ pub(crate) fn combine_change_diffs(
             patch.push('\n');
         }
         patch.push_str(&diff.patch);
+        let source_full = if diff.full_patch.is_empty() {
+            diff.patch.as_str()
+        } else {
+            diff.full_patch.as_str()
+        };
+        if !full_patch.is_empty() && !full_patch.ends_with('\n') {
+            full_patch.push('\n');
+        }
+        full_patch.push_str(source_full);
         rows.extend(diff.rows.iter().cloned());
         added += diff.added;
         removed += diff.removed;
@@ -1224,10 +1250,15 @@ pub(crate) fn combine_change_diffs(
             markdown_before = diff.markdown_before;
         }
     }
-    let files = if patch.trim().is_empty() {
+    let parse_source = if full_patch.trim().is_empty() {
+        patch.as_str()
+    } else {
+        full_patch.as_str()
+    };
+    let files = if parse_source.trim().is_empty() {
         Vec::new()
     } else {
-        DiffFile::parse(&patch)
+        DiffFile::parse(parse_source)
             .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?
     };
     Ok((
@@ -1235,6 +1266,7 @@ pub(crate) fn combine_change_diffs(
             path: target.path().to_path_buf(),
             rows: Arc::new(rows),
             patch,
+            full_patch,
             added,
             removed,
             fingerprint: std::hash::Hasher::finish(&fingerprint),

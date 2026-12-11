@@ -51,6 +51,7 @@ fn diff_at(path: &Path, content: &str) -> FileDiff {
             word_highlights: Default::default(),
         }]),
         patch: String::new(),
+        full_patch: String::new(),
         added: 1,
         removed: 0,
         fingerprint,
