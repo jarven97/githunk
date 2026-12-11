@@ -66,6 +66,10 @@ fn test_repo() -> TestRepo {
     let cli = GitCli::default();
     cli.run(&path, &["init", "-b", "main"])
         .expect("initialize test repository");
+    cli.run(&path, &["config", "user.name", "GitHunk Tests"])
+        .expect("configure test user.name");
+    cli.run(&path, &["config", "user.email", "githunk@example.invalid"])
+        .expect("configure test user.email");
     fs::write(path.join("notes.txt"), "one\n").expect("write notes");
     fs::write(path.join("README.md"), "readme\n").expect("write readme");
     cli.run(&path, &["add", "."]).expect("stage initial files");
