@@ -1,0 +1,717 @@
+use super::*;
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct RefSlotMetadata {
+    pub(super) branch_upstreams: Vec<(String, String)>,
+    pub(super) remote_names_longest_first: Vec<String>,
+    pub(super) fingerprint: u64,
+}
+
+impl RefSlotMetadata {
+    pub(super) fn from_snapshot(snapshot: Option<&git_core::RepoSnapshot>) -> Self {
+        let Some(snapshot) = snapshot else {
+            return Self::default();
+        };
+        let mut remote_names_longest_first: Vec<String> = snapshot
+            .remotes
+            .iter()
+            .map(|remote| remote.name.clone())
+            .collect();
+        for remote_branch in &snapshot.remote_branches {
+            if let Some((remote, _)) = remote_branch.split_once('/')
+                && !remote.is_empty()
+                && !remote_names_longest_first
+                    .iter()
+                    .any(|existing| existing == remote)
+            {
+                remote_names_longest_first.push(remote.to_owned());
+            }
+        }
+        remote_names_longest_first.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        let mut hasher = DefaultHasher::new();
+        snapshot.branch_upstreams.hash(&mut hasher);
+        remote_names_longest_first.hash(&mut hasher);
+        Self {
+            branch_upstreams: snapshot.branch_upstreams.clone(),
+            remote_names_longest_first,
+            fingerprint: hasher.finish(),
+        }
+    }
+}
+
+pub(super) fn compute_commit_branch_owners(
+    commits: &git_core::CommitHistory,
+    layout: &GraphLayout,
+    ref_metadata: &RefSlotMetadata,
+) -> Vec<Option<usize>> {
+    let count = commits.commits.len();
+    let mut owners = vec![None; count];
+    if count == 0 {
+        return owners;
+    }
+
+    let mut oid_to_index = std::collections::HashMap::with_capacity(count);
+    for (index, commit) in commits.commits.iter().enumerate() {
+        oid_to_index.insert(commit.oid, index);
+    }
+
+    let mut has_branch_ref = vec![false; count];
+    let mut has_any_ref = vec![false; count];
+    for (index, commit) in commits.commits.iter().enumerate() {
+        if layout.rows.get(index).is_some_and(|row| row.is_stash) || commit.refs.is_empty() {
+            continue;
+        }
+        let badges = build_ref_slot_badges(&commit.refs, ref_metadata);
+        if badges.is_empty() {
+            continue;
+        }
+        has_any_ref[index] = true;
+        has_branch_ref[index] = badges
+            .iter()
+            .any(|badge| badge.has_local || badge.has_remote);
+    }
+
+    // Pass 1: propagate direct first-parent branch spines (HEAD/branches win over tags).
+    for (index, commit) in commits.commits.iter().enumerate() {
+        if layout.rows.get(index).is_some_and(|row| row.is_stash) {
+            continue;
+        }
+        if has_branch_ref[index] || (has_any_ref[index] && owners[index].is_none()) {
+            owners[index] = Some(index);
+        }
+        let Some(owner) = owners[index] else {
+            continue;
+        };
+        if let Some(first_parent) = commit.parents.first()
+            && let Some(&parent_idx) = oid_to_index.get(first_parent)
+            && !layout.rows.get(parent_idx).is_some_and(|row| row.is_stash)
+            && owners[parent_idx].is_none()
+        {
+            owners[parent_idx] = Some(owner);
+        }
+    }
+
+    // Pass 2: attribute merged-in anonymous side branches to the enclosing branch tip.
+    for (index, commit) in commits.commits.iter().enumerate() {
+        if layout.rows.get(index).is_some_and(|row| row.is_stash) {
+            continue;
+        }
+        let Some(owner) = owners[index] else {
+            continue;
+        };
+        for parent in &commit.parents {
+            if let Some(&parent_idx) = oid_to_index.get(parent)
+                && !layout.rows.get(parent_idx).is_some_and(|row| row.is_stash)
+                && owners[parent_idx].is_none()
+            {
+                owners[parent_idx] = Some(owner);
+            }
+        }
+    }
+
+    owners
+}
+
+pub(super) fn paint_ref_slot(
+    slot: &PreparedRefSlot,
+    bounds: Bounds<gpui_kit::Pixels>,
+    color: gpui_kit::Hsla,
+    radius: gpui_kit::Pixels,
+    clip_top: gpui_kit::Pixels,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) {
+    paint_ref_slot_with_style(
+        slot,
+        bounds,
+        color.opacity(if slot.is_head { 0.28 } else { 0.12 }),
+        slot.is_head.then(|| (px(1.5), color.opacity(0.85))),
+        color,
+        radius,
+        clip_top,
+        window,
+        cx,
+    );
+}
+
+pub(super) fn paint_ref_slot_ghost(
+    slot: &PreparedRefSlot,
+    bounds: Bounds<gpui_kit::Pixels>,
+    colors: ThemeColor,
+    radius: gpui_kit::Pixels,
+    clip_top: gpui_kit::Pixels,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) {
+    paint_ref_slot_with_style(
+        slot,
+        bounds,
+        colors.muted.opacity(0.45),
+        Some((px(1.0), colors.border.opacity(0.65))),
+        colors.muted_foreground.opacity(0.85),
+        radius,
+        clip_top,
+        window,
+        cx,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_ref_slot_with_style(
+    slot: &PreparedRefSlot,
+    bounds: Bounds<gpui_kit::Pixels>,
+    fill_color: gpui_kit::Hsla,
+    border: Option<(gpui_kit::Pixels, gpui_kit::Hsla)>,
+    icon_color: gpui_kit::Hsla,
+    radius: gpui_kit::Pixels,
+    clip_top: gpui_kit::Pixels,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) {
+    let width = slot.total_inner_width + px(TAG_HORIZONTAL_PADDING * 2.0);
+    let height = px(20.0);
+    let tag_bounds = Bounds::new(
+        point(
+            bounds.origin.x,
+            bounds.origin.y + (bounds.size.height - height) / 2.0,
+        ),
+        size(width, height),
+    );
+    let mut quad = fill(tag_bounds, fill_color).corner_radii(Corners::all(radius));
+    if let Some((border_width, border_color)) = border {
+        quad.border_widths = gpui_kit::Edges::all(border_width);
+        quad.border_color = border_color;
+    }
+    window.paint_quad(quad);
+
+    let icon_size = px(REF_ICON_SIZE);
+    let icon_y = tag_bounds.origin.y + (height - icon_size) / 2.0;
+    let mut cursor_x = tag_bounds.origin.x + px(TAG_HORIZONTAL_PADDING);
+    if let Some(leading) = slot.leading_icon {
+        let icon_bounds = Bounds::new(point(cursor_x, icon_y), size(icon_size, icon_size));
+        window
+            .paint_svg(
+                icon_bounds,
+                leading.path(),
+                None,
+                gpui_kit::TransformationMatrix::unit(),
+                icon_color,
+                cx,
+            )
+            .ok();
+        cursor_x += icon_size + px(REF_ICON_GAP);
+    }
+    paint_line(
+        &slot.label,
+        point(cursor_x, tag_bounds.origin.y),
+        height,
+        None,
+        clip_top,
+        window,
+        cx,
+    );
+    cursor_x += slot.label.line.width;
+    if slot.show_local_icon || slot.show_remote_icon {
+        cursor_x += px(REF_ICON_GAP);
+        if slot.show_local_icon {
+            let icon_bounds = Bounds::new(point(cursor_x, icon_y), size(icon_size, icon_size));
+            window
+                .paint_svg(
+                    icon_bounds,
+                    AssetIconName::Laptop.path(),
+                    None,
+                    gpui_kit::TransformationMatrix::unit(),
+                    icon_color,
+                    cx,
+                )
+                .ok();
+            cursor_x += icon_size;
+            if slot.show_remote_icon {
+                cursor_x += px(REF_PAIR_GAP);
+            }
+        }
+        if slot.show_remote_icon {
+            let icon_bounds = Bounds::new(point(cursor_x, icon_y), size(icon_size, icon_size));
+            window
+                .paint_svg(
+                    icon_bounds,
+                    AssetIconName::Cloud.path(),
+                    None,
+                    gpui_kit::TransformationMatrix::unit(),
+                    icon_color,
+                    cx,
+                )
+                .ok();
+            cursor_x += icon_size;
+        }
+    }
+    if let Some(extra) = &slot.extra_count_label {
+        cursor_x += px(REF_ICON_GAP);
+        paint_line(
+            extra,
+            point(cursor_x, tag_bounds.origin.y),
+            height,
+            None,
+            clip_top,
+            window,
+            cx,
+        );
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum GraphBranchCheckout {
+    Local(String),
+    Remote(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RefSlotBadge {
+    pub(super) label: String,
+    pub(super) is_head: bool,
+    pub(super) leading_icon: Option<AssetIconName>,
+    pub(super) has_local: bool,
+    pub(super) has_remote: bool,
+    pub(super) raw_refs: Vec<String>,
+    pub(super) tooltip_lines: Vec<String>,
+    pub(super) checkout_target: Option<GraphBranchCheckout>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ParsedCommitRef {
+    LocalBranch {
+        name: String,
+        is_head: bool,
+        raw: String,
+    },
+    RemoteBranch {
+        full_name: String,
+        short_name: String,
+        raw: String,
+    },
+    Tag {
+        name: String,
+        raw: String,
+    },
+    DetachedHead {
+        raw: String,
+    },
+}
+
+pub(super) fn strip_remote_prefix<'a>(
+    short: &'a str,
+    metadata: &'a RefSlotMetadata,
+) -> Option<(&'a str, &'a str)> {
+    for remote in &metadata.remote_names_longest_first {
+        if let Some(rest) = short
+            .strip_prefix(remote.as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+            && !rest.is_empty()
+        {
+            return Some((remote.as_str(), rest));
+        }
+    }
+    if metadata.remote_names_longest_first.is_empty()
+        && let Some((remote, rest)) = short.split_once('/')
+        && remote == "origin"
+        && !rest.is_empty()
+    {
+        return Some((remote, rest));
+    }
+    None
+}
+
+pub(super) fn parse_commit_ref(
+    reference: &str,
+    metadata: &RefSlotMetadata,
+) -> Option<ParsedCommitRef> {
+    let reference = reference.trim();
+    if reference.is_empty()
+        || reference == "refs/stash"
+        || reference.starts_with("stash@{")
+        || reference.starts_with("refs/stash@{")
+    {
+        return None;
+    }
+    if let Some(name) = reference.strip_prefix("HEAD -> ") {
+        let name = name.strip_prefix("refs/heads/").unwrap_or(name);
+        return Some(ParsedCommitRef::LocalBranch {
+            name: name.to_owned(),
+            is_head: true,
+            raw: reference.to_owned(),
+        });
+    }
+    if let Some(name) = reference.strip_prefix("refs/heads/") {
+        return Some(ParsedCommitRef::LocalBranch {
+            name: name.to_owned(),
+            is_head: false,
+            raw: reference.to_owned(),
+        });
+    }
+    if let Some(name) = reference
+        .strip_prefix("tag: ")
+        .or_else(|| reference.strip_prefix("refs/tags/"))
+    {
+        return Some(ParsedCommitRef::Tag {
+            name: name.to_owned(),
+            raw: reference.to_owned(),
+        });
+    }
+    if reference == "HEAD" {
+        return Some(ParsedCommitRef::DetachedHead {
+            raw: reference.to_owned(),
+        });
+    }
+    if let Some(short) = reference.strip_prefix("refs/remotes/") {
+        if short.ends_with("/HEAD") || short.contains("/HEAD -> ") {
+            return None;
+        }
+        let (_, short_name) = strip_remote_prefix(short, metadata)
+            .or_else(|| short.split_once('/'))
+            .unwrap_or(("", short));
+        return Some(ParsedCommitRef::RemoteBranch {
+            full_name: short.to_owned(),
+            short_name: short_name.to_owned(),
+            raw: reference.to_owned(),
+        });
+    }
+    if reference.ends_with("/HEAD") || reference.contains("/HEAD -> ") {
+        return None;
+    }
+    if let Some((_, short_name)) = strip_remote_prefix(reference, metadata) {
+        return Some(ParsedCommitRef::RemoteBranch {
+            full_name: reference.to_owned(),
+            short_name: short_name.to_owned(),
+            raw: reference.to_owned(),
+        });
+    }
+    Some(ParsedCommitRef::LocalBranch {
+        name: reference.to_owned(),
+        is_head: false,
+        raw: reference.to_owned(),
+    })
+}
+
+pub(super) fn build_ref_slot_badges(
+    refs: &[String],
+    metadata: &RefSlotMetadata,
+) -> Vec<RefSlotBadge> {
+    let mut locals = Vec::new();
+    let mut remotes = Vec::new();
+    let mut tags = Vec::new();
+    let mut detached = Vec::new();
+
+    for raw in refs {
+        let Some(parsed) = parse_commit_ref(raw, metadata) else {
+            continue;
+        };
+        match parsed {
+            ParsedCommitRef::LocalBranch { name, is_head, raw } => {
+                locals.push((name, is_head, raw));
+            }
+            ParsedCommitRef::RemoteBranch {
+                full_name,
+                short_name,
+                raw,
+            } => {
+                remotes.push((full_name, short_name, raw));
+            }
+            ParsedCommitRef::Tag { name, raw } => tags.push((name, raw)),
+            ParsedCommitRef::DetachedHead { raw } => detached.push(raw),
+        }
+    }
+
+    let mut remote_consumed = vec![false; remotes.len()];
+    let mut head_badges = Vec::new();
+    let mut local_badges = Vec::new();
+
+    for (local_name, is_head, raw) in locals {
+        let mut raw_refs = vec![raw.clone()];
+        let mut tooltip_lines = vec![raw];
+        let mut has_remote = false;
+        let has_explicit_upstream = metadata
+            .branch_upstreams
+            .iter()
+            .any(|(branch, _)| branch == &local_name);
+        for (idx, (full_name, short_name, remote_raw)) in remotes.iter().enumerate() {
+            let upstream_match = metadata
+                .branch_upstreams
+                .iter()
+                .any(|(branch, tracking)| branch == &local_name && tracking == full_name);
+            let same_name_match = short_name == &local_name;
+            if upstream_match || same_name_match {
+                remote_consumed[idx] = true;
+                has_remote = true;
+                raw_refs.push(remote_raw.clone());
+                let same_name_associated = same_name_match
+                    && (upstream_match
+                        || (!has_explicit_upstream
+                            && metadata.remote_names_longest_first.len() <= 1));
+                if !same_name_associated {
+                    tooltip_lines.push(remote_raw.clone());
+                }
+            }
+        }
+        let badge = RefSlotBadge {
+            label: local_name.clone(),
+            is_head,
+            leading_icon: is_head.then_some(AssetIconName::Check),
+            has_local: true,
+            has_remote,
+            raw_refs,
+            tooltip_lines,
+            checkout_target: (!is_head).then_some(GraphBranchCheckout::Local(local_name)),
+        };
+        if is_head {
+            head_badges.push(badge);
+        } else {
+            local_badges.push(badge);
+        }
+    }
+
+    local_badges.sort_by_key(|badge| !badge.has_remote);
+    let mut badges = head_badges;
+    badges.extend(local_badges);
+
+    let show_remote_prefix = metadata.remote_names_longest_first.len() > 1;
+    for (idx, (full_name, short_name, raw)) in remotes.into_iter().enumerate() {
+        if remote_consumed[idx] {
+            continue;
+        }
+        badges.push(RefSlotBadge {
+            label: if show_remote_prefix {
+                full_name.clone()
+            } else {
+                short_name
+            },
+            is_head: false,
+            leading_icon: None,
+            has_local: false,
+            has_remote: true,
+            raw_refs: vec![raw.clone()],
+            tooltip_lines: vec![raw],
+            checkout_target: Some(GraphBranchCheckout::Remote(full_name)),
+        });
+    }
+
+    for (name, raw) in tags {
+        badges.push(RefSlotBadge {
+            label: name,
+            is_head: false,
+            leading_icon: Some(AssetIconName::Tag),
+            has_local: false,
+            has_remote: false,
+            raw_refs: vec![raw.clone()],
+            tooltip_lines: vec![raw],
+            checkout_target: None,
+        });
+    }
+
+    for raw in detached {
+        badges.push(RefSlotBadge {
+            label: "HEAD".to_owned(),
+            is_head: true,
+            leading_icon: Some(AssetIconName::Check),
+            has_local: false,
+            has_remote: false,
+            raw_refs: vec![raw.clone()],
+            tooltip_lines: vec![raw],
+            checkout_target: None,
+        });
+    }
+
+    if badges.is_empty()
+        && let Some(first) = refs.first()
+    {
+        let label = first
+            .strip_prefix("refs/stash@{")
+            .map_or_else(|| first.clone(), |rest| format!("stash@{{{rest}"));
+        badges.push(RefSlotBadge {
+            label,
+            is_head: false,
+            leading_icon: None,
+            has_local: false,
+            has_remote: false,
+            raw_refs: vec![first.clone()],
+            tooltip_lines: vec![first.clone()],
+            checkout_target: None,
+        });
+    }
+
+    badges
+}
+
+pub(super) struct PreparedRefSlot {
+    pub(super) label: FittedText,
+    pub(super) is_head: bool,
+    pub(super) leading_icon: Option<AssetIconName>,
+    pub(super) show_local_icon: bool,
+    pub(super) show_remote_icon: bool,
+    pub(super) extra_count_label: Option<FittedText>,
+    pub(super) tooltip_text: String,
+    pub(super) show_tooltip: bool,
+    pub(super) outer_max_width: gpui_kit::Pixels,
+    pub(super) total_inner_width: gpui_kit::Pixels,
+}
+
+impl PreparedRefSlot {
+    pub(super) fn tooltip_text(&self) -> Option<&str> {
+        (self.show_tooltip && self.outer_max_width > px(0.0)).then_some(self.tooltip_text.as_str())
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_ref_slot(
+    refs: &[String],
+    metadata: &RefSlotMetadata,
+    max_width: gpui_kit::Pixels,
+    ref_color: gpui_kit::Hsla,
+    search_query: &str,
+    ref_highlight: Option<SearchHighlightStyle>,
+    window: &mut gpui_kit::Window,
+) -> Option<PreparedRefSlot> {
+    prepare_ref_slot_with_mode(
+        refs,
+        metadata,
+        max_width,
+        ref_color,
+        search_query,
+        ref_highlight,
+        false,
+        window,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_ref_slot_with_mode(
+    refs: &[String],
+    metadata: &RefSlotMetadata,
+    max_width: gpui_kit::Pixels,
+    ref_color: gpui_kit::Hsla,
+    search_query: &str,
+    ref_highlight: Option<SearchHighlightStyle>,
+    ghost: bool,
+    window: &mut gpui_kit::Window,
+) -> Option<PreparedRefSlot> {
+    let badges = build_ref_slot_badges(refs, metadata);
+    let primary = badges.first()?;
+    let mut leading_icon = if ghost && primary.leading_icon == Some(AssetIconName::Check) {
+        None
+    } else {
+        primary.leading_icon
+    };
+    let mut show_local_icon = primary.has_local;
+    let mut show_remote_icon = primary.has_remote;
+    let extra_badges = badges.len().saturating_sub(1);
+    let extra_text = (extra_badges > 0).then(|| format!("+{extra_badges}"));
+    let mut extra_count_label = extra_text.as_deref().map(|label| {
+        fit_text_highlighted(
+            label,
+            max_width,
+            px(REF_COUNT_FONT_SIZE),
+            ref_color,
+            gpui_kit::FontWeight::MEDIUM,
+            &[],
+            None,
+            window,
+        )
+    });
+
+    let decoration_width =
+        |lead: Option<AssetIconName>, local: bool, remote: bool, extra: Option<&FittedText>| {
+            let mut width = px(0.0);
+            if lead.is_some() {
+                width += px(REF_ICON_SIZE + REF_ICON_GAP);
+            }
+            if local || remote {
+                width += px(REF_ICON_GAP);
+                if local {
+                    width += px(REF_ICON_SIZE);
+                    if remote {
+                        width += px(REF_PAIR_GAP);
+                    }
+                }
+                if remote {
+                    width += px(REF_ICON_SIZE);
+                }
+            }
+            if let Some(extra) = extra {
+                width += px(REF_ICON_GAP) + extra.line.width;
+            }
+            width
+        };
+
+    let min_text_width = px(14.0);
+    if max_width
+        < decoration_width(
+            leading_icon,
+            show_local_icon,
+            show_remote_icon,
+            extra_count_label.as_ref(),
+        ) + min_text_width
+    {
+        extra_count_label = None;
+    }
+    if max_width
+        < decoration_width(leading_icon, show_local_icon, show_remote_icon, None) + min_text_width
+    {
+        show_local_icon = false;
+        show_remote_icon = false;
+    }
+    if max_width < decoration_width(leading_icon, false, false, None) + px(10.0) {
+        leading_icon = None;
+    }
+
+    let used_decor = decoration_width(
+        leading_icon,
+        show_local_icon,
+        show_remote_icon,
+        extra_count_label.as_ref(),
+    );
+    let text_budget = (max_width - used_decor).max(px(0.0));
+    let ref_ranges = if !search_query.is_empty() {
+        git_core::fuzzy_match_ranges(&primary.label, search_query).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut label = fit_text_highlighted(
+        &primary.label,
+        text_budget,
+        px(11.0),
+        ref_color,
+        gpui_kit::FontWeight::MEDIUM,
+        &ref_ranges,
+        ref_highlight,
+        window,
+    );
+    label.max_width = text_budget;
+    let total_inner_width = (used_decor + label.line.width).min(max_width);
+
+    let all_tooltip_lines = badges
+        .iter()
+        .flat_map(|badge| badge.tooltip_lines.iter().cloned())
+        .collect::<Vec<_>>();
+    let tooltip_text = if all_tooltip_lines.is_empty() {
+        refs.join("\n")
+    } else {
+        all_tooltip_lines.join("\n")
+    };
+    let show_tooltip = label.truncated
+        || all_tooltip_lines.len() > 1
+        || all_tooltip_lines
+            .first()
+            .is_some_and(|line| line != &primary.label);
+
+    Some(PreparedRefSlot {
+        label,
+        is_head: !ghost && primary.is_head,
+        leading_icon,
+        show_local_icon,
+        show_remote_icon,
+        extra_count_label,
+        tooltip_text,
+        show_tooltip,
+        outer_max_width: max_width,
+        total_inner_width,
+    })
+}
