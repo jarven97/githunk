@@ -1244,7 +1244,7 @@ impl GitHunk {
                 gpui_kit::component::Theme::update(cx, apply_app_theme_defaults);
             }
         });
-        let sidebar_view = cx.new(|_| ui::sidebar::SidebarView::new());
+        let sidebar_view = cx.new(ui::sidebar::SidebarView::new);
         let rem_size = window.rem_size();
         let dock_settings = settings_form.settings.dock.clone();
         let sidebar_expanded_width = dock_settings

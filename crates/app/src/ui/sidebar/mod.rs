@@ -101,10 +101,13 @@ pub(crate) struct SidebarView {
     cache: SidebarCache,
     rail_group: Option<SidebarGroup>,
     context_menu_entry: Option<ElementId>,
+    branches_pane_stack: Entity<crate::ui::AccordionPaneStackState>,
+    local_branches_collapsed: bool,
+    remote_branches_collapsed: bool,
 }
 
 impl SidebarView {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         Self {
             host: None,
             tab: None,
@@ -113,6 +116,9 @@ impl SidebarView {
             cache: SidebarCache::new(),
             rail_group: None,
             context_menu_entry: None,
+            branches_pane_stack: cx.new(|_| crate::ui::AccordionPaneStackState::default()),
+            local_branches_collapsed: false,
+            remote_branches_collapsed: false,
         }
     }
 
@@ -219,6 +225,9 @@ impl Render for SidebarView {
             search_input: self.search_input.as_ref(),
             selected_id: &self.cache.selected_id,
             context_menu_entry: &self.context_menu_entry,
+            branches_pane_stack: self.branches_pane_stack.clone(),
+            local_branches_collapsed: self.local_branches_collapsed,
+            remote_branches_collapsed: self.remote_branches_collapsed,
         };
         render_sidebar(cx.entity(), tab, host, data, window, cx)
     }

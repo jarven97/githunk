@@ -354,8 +354,8 @@ where
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SidebarPanel {
     #[default]
+    #[serde(alias = "remote", alias = "branches")]
     Local,
-    Remote,
     Stashes,
     Tags,
     Worktrees,
@@ -364,9 +364,8 @@ pub(crate) enum SidebarPanel {
 }
 
 impl SidebarPanel {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 6] = [
         Self::Local,
-        Self::Remote,
         Self::Stashes,
         Self::Tags,
         Self::Worktrees,
@@ -378,7 +377,6 @@ impl SidebarPanel {
         use crate::state::repo_tab::SidebarGroup;
         match self {
             Self::Local => Some(SidebarGroup::Local),
-            Self::Remote => Some(SidebarGroup::Remote),
             Self::Stashes => Some(SidebarGroup::Stashes),
             Self::Tags => Some(SidebarGroup::Tags),
             Self::Worktrees => Some(SidebarGroup::Worktrees),
@@ -390,7 +388,6 @@ impl SidebarPanel {
     pub(crate) const fn activity_bar_id(self) -> &'static str {
         match self {
             Self::Local => "activity-bar-local",
-            Self::Remote => "activity-bar-remote",
             Self::Stashes => "activity-bar-stashes",
             Self::Tags => "activity-bar-tags",
             Self::Worktrees => "activity-bar-worktrees",

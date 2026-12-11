@@ -91,6 +91,9 @@ pub(super) struct SidebarRenderData<'a> {
     pub(super) search_input: Option<&'a Entity<InputState>>,
     pub(super) selected_id: &'a Option<ElementId>,
     pub(super) context_menu_entry: &'a Option<ElementId>,
+    pub(super) branches_pane_stack: Entity<crate::ui::AccordionPaneStackState>,
+    pub(super) local_branches_collapsed: bool,
+    pub(super) remote_branches_collapsed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

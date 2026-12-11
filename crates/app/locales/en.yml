@@ -207,6 +207,7 @@ commit_detail.select_commit: Select a commit to inspect it
 commit_detail.close: Close commit details
 sidebar.tags: Tags
 sidebar.stashes: Stashes
+sidebar.branches: Branches
 sidebar.remote: Remote
 sidebar.local: Local
 sidebar.worktrees: Worktrees

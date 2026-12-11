@@ -74,7 +74,7 @@ pub(crate) struct WorkspaceDockRenderProps {
     pub(crate) sidebar_collapsed: bool,
     pub(crate) sidebar_expanded_width: Pixels,
     pub(crate) sidebar_panel: crate::settings::SidebarPanel,
-    pub(crate) activity_tooltips: [String; 7],
+    pub(crate) activity_tooltips: [String; 6],
     pub(crate) log_panel_open: bool,
     pub(crate) log_panel_minimized: bool,
     pub(crate) inspector_collapsed: bool,
@@ -409,7 +409,6 @@ fn activity_bar_icon(panel: crate::settings::SidebarPanel) -> gpui_kit::assets::
     use gpui_kit::assets::IconName as AssetIconName;
     match panel {
         SidebarPanel::Local => AssetIconName::GitBranch,
-        SidebarPanel::Remote => AssetIconName::Cloud,
         SidebarPanel::Stashes => AssetIconName::ArchiveRestore,
         SidebarPanel::Tags => AssetIconName::Tag,
         SidebarPanel::Worktrees => AssetIconName::FolderGit2,
@@ -421,7 +420,7 @@ fn activity_bar_icon(panel: crate::settings::SidebarPanel) -> gpui_kit::assets::
 fn render_activity_bar(
     active_panel: crate::settings::SidebarPanel,
     collapsed: bool,
-    tooltips: [String; 7],
+    tooltips: [String; 6],
     on_select: DockSidebarPanelCallback,
     cx: &App,
 ) -> AnyElement {

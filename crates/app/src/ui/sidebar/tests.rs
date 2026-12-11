@@ -386,7 +386,7 @@ fn rail_flyout_selection_closes_the_flyout_without_changing_the_rail() {
                 Some("sidebar-rail-flyout-selection"),
             );
             let _entity_refcounts = cx.app.borrow().ref_counts_drop_handle();
-            let view = cx.new(|_| SidebarView::new());
+            let view = cx.new(SidebarView::new);
             let entry = entry_id(7, SidebarGroup::Local, "main");
             cx.update(|cx| {
                 view.update(cx, |view, cx| {
