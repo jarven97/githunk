@@ -127,7 +127,7 @@ GitHunk 的信息架构遵循 GitKraken 的功能模型，而不是仅模仿外�
 - 公共数据结构、错误和 API 应保持窄而明确；避免暴露内部实现细节。
 - 新增行为同时添加回归测试。纯模型和 Git 逻辑使用普通 `#[test]`；GPUI 上下文或交互测试遵循本地 gpui-kit testing guide。
 - Git 测试使用系统临时目录中的独立仓库，并在结束时清理；不要操作用户的真实仓库。
-- 修改设置或最近仓库逻辑时，保留平台路径约定：macOS/Linux 使用 `~/.githunk`，Windows 使用 `%APPDATA%/GitHunk`。
+- 修改设置或最近仓库逻辑时，保留平台路径约定：macOS 使用 `~/Library/Application Support/dev.GitHunk.GitHunk`，Windows 使用 `%APPDATA%/GitHunk`；Linux 暂不支持。
 
 ## 完成前检查
 
