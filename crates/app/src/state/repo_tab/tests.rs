@@ -975,7 +975,7 @@ fn comparison_selection_is_additive_normalized_and_cleared_by_regular_selection(
     assert_eq!(tab.selected_commits(), &[[3; 20]]);
     assert_eq!(
         tab.toggle_commit_selection([1; 20]),
-        Some(CommitPair::new([1; 20], [3; 20]))
+        Some(CommitPair::new([3; 20], [1; 20]))
     );
     assert_eq!(tab.selected_commits(), &[[3; 20], [1; 20]]);
     assert_eq!(tab.center_view(), CenterView::Graph);
@@ -996,7 +996,7 @@ fn ctrl_click_adds_to_an_existing_single_selection() {
 
     assert_eq!(
         tab.toggle_commit_selection([3; 20]),
-        Some(CommitPair::new([1; 20], [3; 20]))
+        Some(CommitPair::new([3; 20], [1; 20]))
     );
     assert_eq!(tab.selected_commits(), &[[1; 20], [3; 20]]);
     assert_eq!(tab.selected_commit(), Some([3; 20]));

@@ -287,8 +287,23 @@ impl WorktreeReview {
         let first_index = self.commit_index(first);
         let second_index = self.commit_index(second);
         let pair = match (first_index, second_index) {
-            (Some(_), Some(_)) if first_index < second_index => CommitPair::new(first, second),
-            (Some(_), Some(_)) => CommitPair::new(second, first),
+            (Some(fi), Some(si)) => {
+                let first_is_older = self.history.as_ref().map_or(fi > si, |history| {
+                    let first_time = history.commits[fi].authored_at.as_str();
+                    let second_time = history.commits[si].authored_at.as_str();
+                    match first_time.cmp(second_time) {
+                        std::cmp::Ordering::Less => true,
+                        std::cmp::Ordering::Greater => false,
+                        // In git log order, a larger index is an older commit.
+                        std::cmp::Ordering::Equal => fi > si,
+                    }
+                });
+                if first_is_older {
+                    CommitPair::new(first, second)
+                } else {
+                    CommitPair::new(second, first)
+                }
+            }
             _ if first <= second => CommitPair::new(first, second),
             _ => CommitPair::new(second, first),
         };

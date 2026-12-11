@@ -487,8 +487,8 @@ fn run_comparison_directory_toggles_without_opening_a_diff(cx: &mut gpui_kit::Te
         assert_eq!(
             tab.read(cx).comparison_pair(),
             Some(githunk_git_core::CommitPair::new(
-                history[2].oid,
-                history[0].oid
+                history[0].oid,
+                history[2].oid
             ))
         );
     });
