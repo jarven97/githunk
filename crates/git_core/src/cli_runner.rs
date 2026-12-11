@@ -193,10 +193,45 @@ impl Drop for AskpassGuard {
     }
 }
 
+#[cfg(unix)]
+fn has_controlling_terminal() -> bool {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .open("/dev/tty")
+        .is_ok()
+}
+
+#[cfg(unix)]
+fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
+    let mut result = Vec::new();
+    let mut queue = std::collections::VecDeque::from([root_pid]);
+    while let Some(parent) = queue.pop_front() {
+        let Ok(output) = Command::new("pgrep")
+            .args(["-P", &parent.to_string()])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        for token in String::from_utf8_lossy(&output.stdout).split_whitespace() {
+            if let Ok(child_pid) = token.parse::<u32>()
+                && child_pid != root_pid
+                && !result.contains(&child_pid)
+            {
+                result.push(child_pid);
+                queue.push_back(child_pid);
+            }
+        }
+    }
+    result
+}
+
 fn wait_child_with_liveness_timeout(
     child: &mut Child,
     liveness: &LivenessClock,
     timeout: Duration,
+    own_process_group: bool,
 ) -> io::Result<(std::process::ExitStatus, bool)> {
     let started = Instant::now();
     loop {
@@ -204,7 +239,7 @@ fn wait_child_with_liveness_timeout(
             return Ok((status, false));
         }
         if liveness.idle() >= timeout {
-            terminate_child_tree(child);
+            terminate_child_tree(child, own_process_group);
             let status = child.wait()?;
             return Ok((status, true));
         }
@@ -220,32 +255,68 @@ fn wait_child_with_liveness_timeout(
     }
 }
 
-fn terminate_child_tree(child: &mut Child) {
+fn terminate_child_tree(child: &mut Child, own_process_group: bool) {
     #[cfg(unix)]
     {
-        let pgid = format!("-{}", child.id());
-        let _ = Command::new("kill")
-            .args(["-TERM", "--", &pgid])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < deadline {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                break;
+        let root_pid = child.id();
+        if own_process_group {
+            let pgid = format!("-{root_pid}");
+            let _ = Command::new("kill")
+                .args(["-TERM", "--", &pgid])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < deadline {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
             }
-            thread::sleep(Duration::from_millis(10));
+            let _ = Command::new("kill")
+                .args(["-KILL", "--", &pgid])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        } else {
+            let mut targets = collect_descendant_pids(root_pid);
+            targets.reverse();
+            targets.push(root_pid);
+            let term_args: Vec<String> = targets.iter().map(u32::to_string).collect();
+            let _ = Command::new("kill")
+                .arg("-TERM")
+                .arg("--")
+                .args(&term_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < deadline {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            let mut survivors = collect_descendant_pids(root_pid);
+            survivors.reverse();
+            survivors.push(root_pid);
+            let kill_args: Vec<String> = survivors.iter().map(u32::to_string).collect();
+            let _ = Command::new("kill")
+                .arg("-KILL")
+                .arg("--")
+                .args(&kill_args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
-        let _ = Command::new("kill")
-            .args(["-KILL", "--", &pgid])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
     }
     #[cfg(windows)]
     {
+        let _ = own_process_group;
         let mut taskkill = Command::new("taskkill");
         configure_background_command(&mut taskkill);
         let _ = taskkill
@@ -321,18 +392,34 @@ impl GitCli {
             Stdio::null()
         });
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        #[cfg(unix)]
-        if capture_stdout || may_require_auth {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
+        // Only isolate the child into its own process group when GitHunk has no
+        // controlling terminal (for example when launched as a macOS `.app`).
+        // When launched from a terminal (`cargo run`), putting git and credential
+        // helpers like GCM into a background process group causes macOS to
+        // suspend them with SIGTTIN/SIGTTOU if they touch `/dev/tty`.
+        let own_process_group = {
+            #[cfg(unix)]
+            {
+                if (capture_stdout || may_require_auth) && !has_controlling_terminal() {
+                    use std::os::unix::process::CommandExt;
+                    command.process_group(0);
+                    true
+                } else {
+                    false
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                false
+            }
+        };
         let timeout = silence_timeout();
         let output = thread::scope(|scope| {
             let mut child = command.spawn().map_err(|source| CliError::Spawn {
                 program: "git".into(),
                 source,
             })?;
-            crate::oplog::set_command_pid(log_id, child.id());
+            crate::oplog::set_command_process(log_id, child.id(), own_process_group);
             let stdin = input.map(|bytes| {
                 let mut pipe = child.stdin.take().unwrap();
                 scope.spawn(move || {
@@ -375,7 +462,12 @@ impl GitCli {
                     }
                     buf
                 });
-                let wait_result = wait_child_with_liveness_timeout(&mut child, &liveness, timeout);
+                let wait_result = wait_child_with_liveness_timeout(
+                    &mut child,
+                    &liveness,
+                    timeout,
+                    own_process_group,
+                );
                 let stdout = stdout_reader.join().unwrap_or_default();
                 let mut stderr = stderr_reader.join().unwrap_or_default();
                 wait_result.map(|(status, timed_out)| {

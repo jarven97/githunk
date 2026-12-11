@@ -52,9 +52,15 @@ struct Sink {
     file: File,
 }
 
+#[derive(Clone, Copy, Debug)] 
+struct RunningProcess {
+    pid: u32,
+    own_process_group: bool,
+}
+
 static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
 static MEMORY: OnceLock<Mutex<VecDeque<OpLogEntry>>> = OnceLock::new();
-static RUNNING_PIDS: OnceLock<Mutex<HashMap<u64, u32>>> = OnceLock::new();
+static RUNNING_PIDS: OnceLock<Mutex<HashMap<u64, RunningProcess>>> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
@@ -62,7 +68,7 @@ fn memory_buffer() -> &'static Mutex<VecDeque<OpLogEntry>> {
     MEMORY.get_or_init(|| Mutex::new(VecDeque::with_capacity(256)))
 }
 
-fn running_pids() -> &'static Mutex<HashMap<u64, u32>> {
+fn running_pids() -> &'static Mutex<HashMap<u64, RunningProcess>> {
     RUNNING_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -325,7 +331,18 @@ pub fn begin_command(directory: &Path, program: &str, arguments: &str) -> u64 {
 
 /// Registers the OS process ID of a running command so the UI can cancel it.
 pub fn set_command_pid(id: u64, pid: u32) {
-    lock(running_pids()).insert(id, pid);
+    set_command_process(id, pid, false);
+}
+
+/// Registers the OS process ID and whether the child runs in its own Unix process group.
+pub fn set_command_process(id: u64, pid: u32, own_process_group: bool) {
+    lock(running_pids()).insert(
+        id,
+        RunningProcess {
+            pid,
+            own_process_group,
+        },
+    );
 }
 
 /// Unregisters the OS process ID once the command has exited.
@@ -333,25 +350,76 @@ pub fn clear_command_pid(id: u64) {
     lock(running_pids()).remove(&id);
 }
 
-/// Terminates a running command (and its entire process group on Unix) by log entry ID.
+#[cfg(unix)]
+fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
+    let mut result = Vec::new();
+    let mut queue = VecDeque::from([root_pid]);
+    while let Some(parent) = queue.pop_front() {
+        let Ok(output) = std::process::Command::new("pgrep")
+            .args(["-P", &parent.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        for token in String::from_utf8_lossy(&output.stdout).split_whitespace() {
+            if let Ok(child_pid) = token.parse::<u32>()
+                && child_pid != root_pid
+                && !result.contains(&child_pid)
+            {
+                result.push(child_pid);
+                queue.push_back(child_pid);
+            }
+        }
+    }
+    result
+}
+
+/// Terminates a running command (and its descendants) by log entry ID.
 pub fn cancel_command(id: u64) -> bool {
-    let pid = lock(running_pids()).get(&id).copied();
-    let Some(pid) = pid else {
+    let process = lock(running_pids()).get(&id).copied();
+    let Some(process) = process else {
         return false;
     };
+    let pid = process.pid;
     #[cfg(unix)]
     {
-        let pgid = format!("-{pid}");
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", "--", &pgid])
-            .status();
-        let _ = std::process::Command::new("kill")
-            .args(["-KILL", "--", &pgid])
-            .status();
+        if process.own_process_group {
+            let pgid = format!("-{pid}");
+            let _ = std::process::Command::new("kill")
+                .args(["-TERM", "--", &pgid])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", "--", &pgid])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        } else {
+            let mut targets = collect_descendant_pids(pid);
+            targets.reverse();
+            targets.push(pid);
+            let pid_args: Vec<String> = targets.iter().map(u32::to_string).collect();
+            for signal in ["-TERM", "-KILL"] {
+                let _ = std::process::Command::new("kill")
+                    .arg(signal)
+                    .arg("--")
+                    .args(&pid_args)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .status();
+            }
+        }
         true
     }
     #[cfg(not(unix))]
     {
+        let _ = process.own_process_group;
         let mut cmd = std::process::Command::new("taskkill");
         #[cfg(windows)]
         {
