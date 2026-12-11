@@ -700,6 +700,56 @@ pub(crate) struct GitHunk {
     pub(crate) reviews_dir: PathBuf,
     pub(crate) review: review::ReviewWorkspace,
     pub(crate) command_palette_open: bool,
+    pub(crate) git_slots: GitTaskSlots,
+}
+
+#[derive(Default)]
+pub(crate) struct GitTaskSlots {
+    pub(crate) active_diff: githunk_git_core::LatestTaskSlot,
+    pub(crate) comparison_diff: githunk_git_core::LatestTaskSlot,
+    pub(crate) commit_files: githunk_git_core::LatestTaskSlot,
+    pub(crate) comparison_files: githunk_git_core::LatestTaskSlot,
+    pub(crate) file_preview: githunk_git_core::LatestTaskSlot,
+    pub(crate) refresh_snapshot: HashMap<u64, githunk_git_core::LatestTaskSlot>,
+}
+
+pub(crate) async fn run_git_task<T: Send + 'static>(
+    cx: &AsyncApp,
+    pool: githunk_git_core::GitExecutorPool,
+    task: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let rx = githunk_git_core::GitExecutor::global().spawn_oneshot(pool, task);
+    #[cfg(test)]
+    {
+        cx.background_executor()
+            .spawn(async move { futures::executor::block_on(rx).ok() })
+            .await
+    }
+    #[cfg(not(test))]
+    {
+        let _ = cx;
+        rx.await.ok()
+    }
+}
+
+pub(crate) async fn run_git_latest<T: Send + 'static>(
+    cx: &AsyncApp,
+    pool: githunk_git_core::GitExecutorPool,
+    slot: &githunk_git_core::LatestTaskSlot,
+    task: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let rx = githunk_git_core::GitExecutor::global().spawn_latest_oneshot(pool, slot, task);
+    #[cfg(test)]
+    {
+        cx.background_executor()
+            .spawn(async move { futures::executor::block_on(rx).ok() })
+            .await
+    }
+    #[cfg(not(test))]
+    {
+        let _ = cx;
+        rx.await.ok()
+    }
 }
 
 pub(crate) fn bounded_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {
@@ -983,6 +1033,7 @@ impl GitHunk {
             review: review::ReviewWorkspace::new(reviews_dir.clone()),
             reviews_dir,
             command_palette_open: false,
+            git_slots: GitTaskSlots::default(),
         }
     }
 }

@@ -17,10 +17,15 @@ impl GitHunk {
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let fast_path = path.clone();
-            let fast = cx
-                .background_executor()
-                .spawn(async move { load_snapshot_fast(&fast_path) })
-                .await;
+            let Some(fast) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::RepoLoad,
+                move || load_snapshot_fast(&fast_path),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| match fast {
                 Ok(snapshot) => {
                     app_log::timed(
@@ -135,10 +140,15 @@ impl GitHunk {
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let full_path = path.clone();
-            let full = cx
-                .background_executor()
-                .spawn(async move { load_working_tree_snapshot(snapshot, &cli) })
-                .await;
+            let Some(full) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::RepoLoad,
+                move || load_working_tree_snapshot(snapshot, &cli),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 app.tab_state.pending_repositories.remove(&full_path);
                 match full {
@@ -355,10 +365,15 @@ impl GitHunk {
         git_ops::spawn_log_refresh_while_busy(id, operation_generation, app.clone(), cx);
 
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { githunk_git_core::fetch_all(&cli, &context) })
-                .await;
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || githunk_git_core::fetch_all(&cli, &context),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -465,13 +480,20 @@ impl GitHunk {
         let started = Instant::now();
         let refresh_path = path.clone();
         let cli = self.cli.clone();
+        let refresh_slot = self.git_slots.refresh_snapshot.entry(id).or_default().clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             const MIN_REFRESH_SPIN: Duration = Duration::from_millis(350);
-            let result = cx
-                .background_executor()
-                .spawn(async move { load_snapshot_with_parents(&path, parent_stack, &cli) })
-                .await;
+            let Some(result) = run_git_latest(
+                cx,
+                githunk_git_core::GitExecutorPool::RepoLoad,
+                &refresh_slot,
+                move || load_snapshot_with_parents(&path, parent_stack, &cli),
+            )
+            .await
+            else {
+                return;
+            };
             let remaining_spin = MIN_REFRESH_SPIN.checked_sub(started.elapsed());
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
@@ -578,13 +600,18 @@ impl GitHunk {
         self.watcher.watched_worktree = Some(path.clone());
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let (watcher, receiver) = cx
-                .background_executor()
-                .spawn(async move {
+            let Some((watcher, receiver)) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::RepoLoad,
+                move || {
                     drop(old_watcher);
                     spawn_watcher(vec![path])
-                })
-                .await;
+                },
+            )
+            .await
+            else {
+                return;
+            };
             let attached = app.update(cx, |app_cx, _| {
                 if app_cx.watcher.watch_generation != generation {
                     return false;

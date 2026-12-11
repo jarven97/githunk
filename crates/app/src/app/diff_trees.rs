@@ -53,15 +53,25 @@ impl GitHunk {
             }
             ActiveDiff::Comparison { .. } => "comparison".to_string(),
         };
+        let slot = self.git_slots.active_diff.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let target = target.clone();
-                    async move { load_worktree_changes_diff(&context, &target, &changes, staged) }
-                })
-                .await;
+            let target_for_load = target.clone();
+            let Some(result) = run_git_latest(
+                cx,
+                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || load_worktree_changes_diff(&context, &target_for_load, &changes, staged),
+            )
+            .await
+            else {
+                app.update(cx, |app, cx| {
+                    if let Some(current) = app.repository_tab(id, cx) {
+                        current.update(cx, |tab, _| tab.finish_diff_load(&target, diff_generation));
+                    }
+                });
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -188,19 +198,32 @@ impl GitHunk {
             .comparison_file_requests
             .insert(request_key.clone());
         let cli = self.cli.clone();
+        let slot = self.git_slots.comparison_files.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    match target {
-                        Comparison::Commits(pair) => load_commit_pair_files(&context, &cli, pair),
-                        Comparison::Worktree { oid } => {
-                            githunk_git_core::commit_worktree_files(&context, &cli, oid)
-                        }
+            let Some(result) = run_git_latest(
+                cx,
+                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || match target {
+                    Comparison::Commits(pair) => load_commit_pair_files(&context, &cli, pair),
+                    Comparison::Worktree { oid } => {
+                        githunk_git_core::commit_worktree_files(&context, &cli, oid)
                     }
-                })
-                .await;
+                },
+            )
+            .await
+            else {
+                app.update(cx, |app, cx| {
+                    app.file_tree_diff
+                        .comparison_file_requests
+                        .remove(&request_key);
+                    if let Some(current) = app.repository_tab(id, cx) {
+                        current.update(cx, |tab, _| tab.finish_comparison_files_load(&worktree, target));
+                    }
+                });
+                return;
+            };
             app.update(cx, |app, cx| {
                 app.file_tree_diff
                     .comparison_file_requests
@@ -307,16 +330,28 @@ impl GitHunk {
         };
         let started = Instant::now();
         let diff_kind = format!("comparison path={}", path.display());
+        let slot = self.git_slots.comparison_diff.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let changes = changes.clone();
-                    let path = path.clone();
-                    async move { load_comparison_changes_diff(&context, target, &path, &changes) }
-                })
-                .await;
+            let changes_for_load = changes.clone();
+            let path_for_load = path.clone();
+            let Some(result) = run_git_latest(
+                cx,
+                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || load_comparison_changes_diff(&context, target, &path_for_load, &changes_for_load),
+            )
+            .await
+            else {
+                app.update(cx, |app, cx| {
+                    if let Some(current) = app.repository_tab(id, cx) {
+                        current.update(cx, |tab, _| {
+                            tab.finish_comparison_diff_load(target, &path, diff_generation);
+                        });
+                    }
+                });
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -436,16 +471,26 @@ impl GitHunk {
             githunk_git_core::oid_hex(&oid),
             target.path().display()
         );
+        let slot = self.git_slots.active_diff.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let changes = changes.clone();
-                    let target = target.clone();
-                    async move { load_commit_changes_diff(&context, &oid, &target, &changes) }
-                })
-                .await;
+            let changes_for_load = changes.clone();
+            let target_for_load = target.clone();
+            let Some(result) = run_git_latest(
+                cx,
+                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || load_commit_changes_diff(&context, &oid, &target_for_load, &changes_for_load),
+            )
+            .await
+            else {
+                app.update(cx, |app, cx| {
+                    if let Some(current) = app.repository_tab(id, cx) {
+                        current.update(cx, |tab, _| tab.finish_diff_load(&target, diff_generation));
+                    }
+                });
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -481,12 +526,24 @@ impl GitHunk {
             return;
         };
         let cli = self.cli.clone();
+        let slot = self.git_slots.commit_files.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { load_commit_files(&context, &cli, oid) })
-                .await;
+            let Some(result) = run_git_latest(
+                cx,
+                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || load_commit_files(&context, &cli, oid),
+            )
+            .await
+            else {
+                app.update(cx, |app, cx| {
+                    if let Some(current) = app.repository_tab(id, cx) {
+                        current.update(cx, |tab, _| tab.finish_commit_files_load(oid));
+                    }
+                });
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -1408,10 +1465,15 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { githunk_git_core::list_repository_files(&cli, &context) })
-                .await;
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                move || githunk_git_core::list_repository_files(&cli, &context),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -1533,28 +1595,33 @@ impl GitHunk {
             return;
         };
         cx.notify();
+        let slot = self.git_slots.file_preview.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let path = path.clone();
-                    async move {
-                        let preview = githunk_git_core::load_repo_file_content(&context, &path)
-                            .map_err(|err| err.to_string())?;
-                        let diff_files = match &preview.content {
-                            githunk_git_core::RepoFilePreviewContent::Text { text, .. } => {
-                                vec![apply_extra_language_override(DiffFile::unchanged(
-                                    path.display().to_string(),
-                                    text.as_str(),
-                                ))]
-                            }
-                            _ => Vec::new(),
-                        };
-                        Ok::<_, String>((preview, diff_files))
-                    }
-                })
-                .await;
+            let path_for_load = path.clone();
+            let Some(result) = run_git_latest(
+                cx,
+                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || {
+                    let preview = githunk_git_core::load_repo_file_content(&context, &path_for_load)
+                        .map_err(|err| err.to_string())?;
+                    let diff_files = match &preview.content {
+                        githunk_git_core::RepoFilePreviewContent::Text { text, .. } => {
+                            vec![apply_extra_language_override(DiffFile::unchanged(
+                                path_for_load.display().to_string(),
+                                text.as_str(),
+                            ))]
+                        }
+                        _ => Vec::new(),
+                    };
+                    Ok::<_, String>((preview, diff_files))
+                },
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;

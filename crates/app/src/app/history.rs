@@ -523,43 +523,48 @@ impl GitHunk {
                 // First paint: a small page using git's default order. `--topo-order`
                 // must walk the entire graph before emitting even one commit, which
                 // dominates open time on large repositories.
-                let page = cx
-                    .background_executor()
-                    .spawn({
-                        let context = context.clone();
-                        let cli = cli.clone();
-                        let visibility = visibility.clone();
-                        async move {
-                            // The snapshot already knows `HEAD`; asking git for it
-                            // again costs a whole subprocess on the first paint.
-                            let history = match head {
-                                Some(head) => load_history_page_at_head(
-                                    &context,
-                                    &cli,
-                                    head,
-                                    HISTORY_FIRST_PAGE_SIZE,
-                                    &visibility,
-                                )?,
-                                None => load_history_page_with_visibility(
-                                    &context,
-                                    &cli,
-                                    HISTORY_FIRST_PAGE_SIZE,
-                                    &visibility,
-                                )?,
-                            };
-                            let layout_started = Instant::now();
-                            let layout = layout_history_graph_with_colors(
-                                &history,
-                                history.is_complete(),
-                                has_changes,
-                                page_pinned_colors.as_deref(),
-                            );
-                            let layout_ms = layout_started.elapsed().as_millis();
-                            let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
-                            Ok::<_, githunk_git_core::HistoryError>((history, layout, authors, layout_ms))
-                        }
-                    })
-                    .await;
+                let page_context = context.clone();
+                let page_cli = cli.clone();
+                let page_visibility = visibility.clone();
+                let Some(page) = run_git_task(
+                    cx,
+                    githunk_git_core::GitExecutorPool::RepoLoad,
+                    move || {
+                        // The snapshot already knows `HEAD`; asking git for it
+                        // again costs a whole subprocess on the first paint.
+                        let history = match head {
+                            Some(head) => load_history_page_at_head(
+                                &page_context,
+                                &page_cli,
+                                head,
+                                HISTORY_FIRST_PAGE_SIZE,
+                                &page_visibility,
+                            )?,
+                            None => load_history_page_with_visibility(
+                                &page_context,
+                                &page_cli,
+                                HISTORY_FIRST_PAGE_SIZE,
+                                &page_visibility,
+                            )?,
+                        };
+                        let layout_started = Instant::now();
+                        let layout = layout_history_graph_with_colors(
+                            &history,
+                            history.is_complete(),
+                            has_changes,
+                            page_pinned_colors.as_deref(),
+                        );
+                        let layout_ms = layout_started.elapsed().as_millis();
+                        let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
+                        Ok::<_, githunk_git_core::HistoryError>((
+                            history, layout, authors, layout_ms,
+                        ))
+                    },
+                )
+                .await
+                else {
+                    return;
+                };
                 // A short page (where git did not hit the page limit) means `git log -n`
                 // ran out of commits: the page is already the complete history, so the
                 // second full walk would only repeat the same work.
@@ -653,9 +658,10 @@ impl GitHunk {
             // switched tab are still rejected. Both loads share the same
             // ordering, so the full history keeps the visible page as its
             // prefix and the graph does not re-lay out underneath the user.
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::RepoLoad,
+                move || {
                     let history = match head {
                         Some(head) => load_history_at_head_with_visibility(
                             &context,
@@ -674,9 +680,15 @@ impl GitHunk {
                     );
                     let layout_ms = layout_started.elapsed().as_millis();
                     let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
-                    Ok::<_, githunk_git_core::HistoryError>((history, layout, authors, layout_ms))
-                })
-                .await;
+                    Ok::<_, githunk_git_core::HistoryError>((
+                        history, layout, authors, layout_ms,
+                    ))
+                },
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
