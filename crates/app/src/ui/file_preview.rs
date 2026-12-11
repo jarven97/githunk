@@ -206,7 +206,7 @@ pub(crate) fn render_file_preview(
                             .child(
                                 Button::new("file-preview-md-source")
                                     .label(crate::t!("preview.source").to_string())
-                                    .small()
+                                    .xsmall().h_6()
                                     .when(!rendered, |b| b.secondary())
                                     .when(rendered, |b| b.ghost())
                                     .toggled(!rendered)
@@ -222,7 +222,7 @@ pub(crate) fn render_file_preview(
                             .child(
                                 Button::new("file-preview-md-rendered")
                                     .label(crate::t!("diff.preview").to_string())
-                                    .small()
+                                    .xsmall().h_6()
                                     .when(rendered, |b| b.secondary())
                                     .when(!rendered, |b| b.ghost())
                                     .toggled(rendered)
@@ -241,7 +241,7 @@ pub(crate) fn render_file_preview(
                         .child(
                             Button::new("file-preview-copy-path")
                                 .icon(Icon::new(AssetIconName::Copy))
-                                .small()
+                                .xsmall().h_6()
                                 .ghost()
                                 .tooltip(crate::t!("files.copy_path").to_string())
                                 .accessibility_label(crate::t!("files.copy_path").to_string())
@@ -253,7 +253,7 @@ pub(crate) fn render_file_preview(
                         .child(
                             Button::new("file-preview-open-default")
                                 .icon(Icon::new(AssetIconName::ExternalLink))
-                                .small()
+                                .xsmall().h_6()
                                 .ghost()
                                 .tooltip(crate::t!("files.open_default").to_string())
                                 .accessibility_label(crate::t!("files.open_default").to_string())
@@ -263,7 +263,7 @@ pub(crate) fn render_file_preview(
                 .child(
                     Button::new("file-preview-close")
                         .icon(Icon::new(AssetIconName::X))
-                        .small()
+                        .xsmall().h_6()
                         .ghost()
                         .tooltip(crate::t!("preview.close").to_string())
                         .accessibility_label(crate::t!("preview.close").to_string())
