@@ -148,6 +148,8 @@ pub struct ReviewRecord {
     #[serde(default)]
     pub comments: Vec<ReviewComment>,
     #[serde(default)]
+    pub viewed_files: Vec<String>,
+    #[serde(default)]
     pub reviewed_files: u32,
     #[serde(default)]
     pub total_files: u32,
