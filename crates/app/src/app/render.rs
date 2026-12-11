@@ -4214,6 +4214,9 @@ impl Render for GitHunk {
                     app.focus_commit_search(window, cx);
                 }
             }))
+            .on_action(cx.listener(|app, _: &FocusBranchSearch, window, cx| {
+                app.focus_branch_search(window, cx);
+            }))
             .on_action(cx.listener(|app, _: &NextDiffSearchMatch, window, cx| {
                 app.step_focused_diff_search(true, window, cx);
             }))
