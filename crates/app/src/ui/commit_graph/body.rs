@@ -1258,9 +1258,9 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     )
                 });
                 if let Some((oid, ref_target)) = dropdown_hit {
-                    return crate::ui::commit_menu::build_ref_menu(
+                    return crate::ui::sidebar::build_unified_ref_context_menu(
                         menu,
-                        context_host.sidebar_host.commit_menu_host.clone(),
+                        context_host.sidebar_host.clone(),
                         context_tab.clone(),
                         context_scope.clone(),
                         Some(oid),
@@ -1318,24 +1318,31 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         start + px(column_widths[CommitGraphColumn::Ref.index()]) + px(COLUMN_GAP);
                     mouse_pos.x >= start && mouse_pos.x < end
                 });
-                if in_ref_column
-                    && let Some(commit) = commit
-                    && let Some(ref_target) =
-                        build_ref_slot_badges(&commit.refs, &context_ref_metadata)
-                            .into_iter()
-                            .next()
-                            .and_then(|badge| badge.menu_target)
-                {
-                    return crate::ui::commit_menu::build_ref_menu(
-                        menu,
-                        context_host.sidebar_host.commit_menu_host.clone(),
-                        context_tab.clone(),
-                        context_scope.clone(),
-                        Some(commit.oid),
-                        ref_target,
-                        window,
-                        cx,
-                    );
+                if let Some(commit) = commit {
+                    let badges = build_ref_slot_badges(&commit.refs, &context_ref_metadata);
+                    let ref_target = if in_ref_column {
+                        badges.into_iter().next().and_then(|badge| badge.menu_target)
+                    } else {
+                        badges.into_iter().find_map(|badge| match badge.menu_target {
+                            Some(
+                                target @ (crate::ui::commit_menu::RefMenuTarget::LocalBranch(_)
+                                | crate::ui::commit_menu::RefMenuTarget::RemoteBranch(_)),
+                            ) => Some(target),
+                            _ => None,
+                        })
+                    };
+                    if let Some(ref_target) = ref_target {
+                        return crate::ui::sidebar::build_unified_ref_context_menu(
+                            menu,
+                            context_host.sidebar_host.clone(),
+                            context_tab.clone(),
+                            context_scope.clone(),
+                            Some(commit.oid),
+                            ref_target,
+                            window,
+                            cx,
+                        );
+                    }
                 }
                 let commit_index = visual_index.and_then(|index| index.checked_sub(wip_offset));
                 let oid = commit.map(|commit| commit.oid);
