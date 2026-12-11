@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use gpui_kit::component::FocusableExt as _;
+use gpui_kit::component::{FocusableExt as _, Sizable as _};
 
 use super::*;
 
@@ -207,6 +207,7 @@ pub(crate) fn author_filter_control<H: 'static>(
                     Button::new(trigger_id.clone())
                         .dropdown_caret(true)
                         .ghost()
+                        .small()
                         .focus_ring(false)
                         .px_2()
                         .w_full()
