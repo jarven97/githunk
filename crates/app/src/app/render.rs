@@ -97,6 +97,128 @@ impl GitHunk {
         }
     }
 
+    fn render_active_commit_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(tab) = self.active_tab() else {
+            return div().into_any_element();
+        };
+        let app_weak = cx.weak_entity();
+        ui::render_commit_detail(
+            ui::CommitDetailProps {
+                tab,
+                commit_file_tree: self.file_tree_diff.commit_file_tree.clone(),
+                comparison_file_tree: self.file_tree_diff.comparison_file_tree.clone(),
+                file_tree_view: self.file_tree_diff.commit_file_tree_view,
+                expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
+            },
+            ui::CommitDetailCallbacks {
+                on_select_commit_path: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, _, cx| {
+                        app.update(cx, |app, cx| app.select_commit_path(path, cx))
+                            .ok();
+                    }
+                }),
+                on_select_comparison_path: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, _, cx| {
+                        app.update(cx, |app, cx| app.select_comparison_path(path, cx))
+                            .ok();
+                    }
+                }),
+                on_swap_comparison: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.swap_comparison(cx)).ok();
+                    }
+                }),
+                on_set_file_tree_view: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |view, cx| {
+                        app.update(cx, |app, cx| app.set_commit_file_tree_view(view, cx))
+                            .ok();
+                    }
+                }),
+                on_set_all_expanded: std::rc::Rc::new(move |expanded, cx| {
+                    app_weak
+                        .update(cx, |app, cx| {
+                            app.set_all_commit_file_items_expanded(expanded, cx)
+                        })
+                        .ok();
+                }),
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
+    fn render_active_file_tree(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(tab) = self.active_tab() else {
+            return div().into_any_element();
+        };
+        let app_weak = cx.weak_entity();
+        ui::render_file_tree(
+            ui::FileTreeProps {
+                tab,
+                tree: self.file_tree_diff.file_tree.clone(),
+                view: self.file_tree_diff.file_tree_view,
+                expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
+            },
+            ui::FileTreeCallbacks {
+                on_refresh: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| {
+                            if let Some(tab) = app.active_tab() {
+                                app.refresh_tab(tab, cx);
+                            }
+                        })
+                        .ok();
+                    }
+                }),
+                on_set_view: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |view, cx| {
+                        app.update(cx, |app, cx| app.set_file_tree_view(view, cx))
+                            .ok();
+                    }
+                }),
+                on_set_all_expanded: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |expanded, cx| {
+                        app.update(cx, |app, cx| app.set_all_file_items_expanded(expanded, cx))
+                            .ok();
+                    }
+                }),
+                on_stage_all: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.stage_all(cx)).ok();
+                    }
+                }),
+                on_unstage_all: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.unstage_all(cx)).ok();
+                    }
+                }),
+                on_stage_path: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, unstage, cx| {
+                        app.update(cx, |app, cx| app.stage_path(path, unstage, cx))
+                            .ok();
+                    }
+                }),
+                on_select_path: std::rc::Rc::new(move |path, staged, cx| {
+                    app_weak
+                        .update(cx, |app, cx| app.select_path(path, staged, cx))
+                        .ok();
+                }),
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
     pub(crate) fn render_workspace_inspector(
         &mut self,
         window: &mut Window,
@@ -110,10 +232,10 @@ impl GitHunk {
                 .active_tab()
                 .is_some_and(|tab| tab.read(cx).selected_commit().is_some()) =>
             {
-                ui::render_commit_detail(self, cx, window).into_any_element()
+                self.render_active_commit_detail(cx)
             }
             Some(ActiveDiff::Worktree { .. }) | None => v_resizable("review-inspector")
-                .child(resizable_panel().child(ui::render_file_tree(self, cx, window)))
+                .child(resizable_panel().child(self.render_active_file_tree(cx)))
                 .child(
                     resizable_panel()
                         .size(rems(11.).to_pixels(window.rem_size()))
@@ -170,7 +292,7 @@ impl GitHunk {
                 )
                 .into_any_element(),
             Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
-                ui::render_commit_detail(self, cx, window).into_any_element()
+                self.render_active_commit_detail(cx)
             }
         }
     }

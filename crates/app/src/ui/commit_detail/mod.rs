@@ -1,7 +1,7 @@
 mod comparison;
 mod files_section;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -13,19 +13,38 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tree::{Tree, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Entity, div};
+use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div};
 
-use crate::GitHunk;
-use crate::state::Comparison;
+use crate::state::{Comparison, RepoTab};
+use crate::ui::file_tree::FileTreeView;
+
+pub(crate) type CommitPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
+pub(crate) type CommitActionCallback = Rc<dyn Fn(&mut App)>;
+pub(crate) type CommitFileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
+pub(crate) type CommitBoolCallback = Rc<dyn Fn(bool, &mut App)>;
+
+pub(crate) struct CommitDetailProps<'a> {
+    pub(crate) tab: Entity<RepoTab>,
+    pub(crate) commit_file_tree: Entity<TreeState>,
+    pub(crate) comparison_file_tree: Entity<TreeState>,
+    pub(crate) file_tree_view: FileTreeView,
+    pub(crate) expanded_tree_items: &'a HashSet<SharedString>,
+}
+
+pub(crate) struct CommitDetailCallbacks {
+    pub(crate) on_select_commit_path: CommitPathCallback,
+    pub(crate) on_select_comparison_path: CommitPathCallback,
+    pub(crate) on_swap_comparison: CommitActionCallback,
+    pub(crate) on_set_file_tree_view: CommitFileTreeViewCallback,
+    pub(crate) on_set_all_expanded: CommitBoolCallback,
+}
 
 pub(crate) fn render(
-    app: &mut GitHunk,
-    cx: &mut gpui_kit::Context<GitHunk>,
-    window: &mut gpui_kit::Window,
+    props: CommitDetailProps<'_>,
+    callbacks: CommitDetailCallbacks,
+    cx: &App,
 ) -> impl IntoElement {
-    let Some(tab) = app.active_tab() else {
-        return div();
-    };
+    let tab = &props.tab;
     let target = tab.read(cx).comparison_target();
     let pair = target.and_then(|target| match target {
         Comparison::Commits(pair) => Some(pair),
@@ -53,9 +72,9 @@ pub(crate) fn render(
     };
 
     let content: AnyElement = if target.is_some() || anchor.is_some() {
-        render_comparison(app, &tab, target, pair, anchor, cx, window)
+        render_comparison(&props, &callbacks, target, pair, anchor, cx)
     } else if let Some(commit) = commit {
-        render_single_commit(app, &tab, commit, cx)
+        render_single_commit(&props, &callbacks, commit, cx)
     } else {
         empty_state(colors)
     };
@@ -87,23 +106,18 @@ pub(crate) fn render(
 }
 
 fn render_single_commit(
-    app: &mut GitHunk,
-    tab: &gpui_kit::Entity<crate::state::RepoTab>,
+    props: &CommitDetailProps<'_>,
+    callbacks: &CommitDetailCallbacks,
     commit: CommitInfo,
-    cx: &mut gpui_kit::Context<GitHunk>,
+    cx: &App,
 ) -> AnyElement {
     let oid = commit.oid;
-    let tab_state = tab.read(cx);
+    let tab_state = props.tab.read(cx);
     let files = tab_state.commit_files(oid).unwrap_or_default();
     let loading = tab_state.commit_files_loading(oid);
     let colors = cx.theme().colors;
-    let tree = app.file_tree_diff.commit_file_tree.clone();
-    let app_entity = cx.entity();
-    let view = app.file_tree_diff.commit_file_tree_view;
-    let all_expanded = crate::ui::file_tree::commit_items_all_expanded(
-        files,
-        &app.file_tree_diff.expanded_tree_items,
-    );
+    let all_expanded =
+        crate::ui::file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
 
     div()
         .size_full()
@@ -123,15 +137,16 @@ fn render_single_commit(
         )
         .child(file_tree_section(
             CommitFilesSection {
-                app: &app_entity,
-                tree: tree.clone(),
+                tree: props.commit_file_tree.clone(),
                 files,
                 loading,
-                view,
+                view: props.file_tree_view,
                 all_expanded,
+                on_set_view: callbacks.on_set_file_tree_view.clone(),
+                on_set_all_expanded: callbacks.on_set_all_expanded.clone(),
             },
             colors,
-            cx.processor(|app, path: PathBuf, _, cx| app.select_commit_path(path, cx)),
+            callbacks.on_select_commit_path.clone(),
         ))
         .into_any_element()
 }

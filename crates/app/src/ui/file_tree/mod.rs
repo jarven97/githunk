@@ -2,21 +2,22 @@ mod tree_builder;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::skeleton::Skeleton;
-use gpui_kit::component::tree::{Tree, TreeItem};
+use gpui_kit::component::tree::{Tree, TreeItem, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Entity, SharedString, Window, div, px, relative};
+use gpui_kit::{App, Entity, SharedString, div, px, relative};
 
 use git_core::FileChange;
 
-use crate::GitHunk;
 use crate::file_order::compare_file_names;
 use crate::file_order::compare_paths;
+use crate::state::RepoTab;
 
 use tree_builder::*;
 pub(crate) use tree_builder::{
@@ -26,19 +27,39 @@ pub(crate) use tree_builder::{
     selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
 };
 
+pub(crate) type FileTreeActionCallback = Rc<dyn Fn(&mut App)>;
+pub(crate) type FileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
+pub(crate) type FileTreeBoolCallback = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type FileTreePathFlagCallback = Rc<dyn Fn(PathBuf, bool, &mut App)>;
+
+pub(crate) struct FileTreeProps<'a> {
+    pub(crate) tab: Entity<RepoTab>,
+    pub(crate) tree: Entity<TreeState>,
+    pub(crate) view: FileTreeView,
+    pub(crate) expanded_tree_items: &'a HashSet<SharedString>,
+}
+
+pub(crate) struct FileTreeCallbacks {
+    pub(crate) on_refresh: FileTreeActionCallback,
+    pub(crate) on_set_view: FileTreeViewCallback,
+    pub(crate) on_set_all_expanded: FileTreeBoolCallback,
+    pub(crate) on_stage_all: FileTreeActionCallback,
+    pub(crate) on_unstage_all: FileTreeActionCallback,
+    pub(crate) on_stage_path: FileTreePathFlagCallback,
+    pub(crate) on_select_path: FileTreePathFlagCallback,
+}
+
 pub(crate) fn render(
-    app: &mut GitHunk,
-    cx: &mut Context<GitHunk>,
-    _window: &mut Window,
+    props: FileTreeProps<'_>,
+    callbacks: FileTreeCallbacks,
+    cx: &App,
 ) -> impl IntoElement {
-    let Some(tab) = app.active_tab() else {
-        return div();
-    };
+    let tab = &props.tab;
     let total = tab.read(cx).changes().len();
     let reviewed = tab.read(cx).reviewed_count();
     let busy = tab.read(cx).busy.is_some();
     let working_tree_loading = tab.read(cx).is_working_tree_loading();
-    let view = app.file_tree_diff.file_tree_view;
+    let view = props.view;
     let mut viewed = HashSet::with_capacity(reviewed.min(total));
     let mut folder_counts: HashMap<SharedString, usize> = HashMap::new();
     let mut section_counts = [0; 2];
@@ -66,15 +87,8 @@ pub(crate) fn render(
         }
     }
     let colors = cx.theme().colors;
-    let state = app.file_tree_diff.file_tree.clone();
-    let tree_state = state.clone();
-    let app_entity: Entity<GitHunk> = cx.entity();
-    let view_entity = app_entity.clone();
-    let tree_entity = app_entity.clone();
-    let all_expanded = all_file_items_expanded(
-        tab.read(cx).changes(),
-        &app.file_tree_diff.expanded_tree_items,
-    );
+    let tree_state = props.tree;
+    let all_expanded = all_file_items_expanded(tab.read(cx).changes(), props.expanded_tree_items);
     let (view_icon, view_label) = match view {
         FileTreeView::Tree => (
             AssetIconName::FolderTree,
@@ -96,6 +110,13 @@ pub(crate) fn render(
             crate::t!("files.expand_all").to_string(),
         )
     };
+    let on_refresh = callbacks.on_refresh;
+    let on_set_view = callbacks.on_set_view;
+    let on_set_all_expanded = callbacks.on_set_all_expanded;
+    let on_stage_all = callbacks.on_stage_all;
+    let on_unstage_all = callbacks.on_unstage_all;
+    let on_stage_path = callbacks.on_stage_path;
+    let on_select_path = callbacks.on_select_path;
 
     div()
         .size_full()
@@ -148,16 +169,7 @@ pub(crate) fn render(
                         .disabled(busy)
                         .accessibility_label(crate::t!("common.refresh").to_string())
                         .tooltip(crate::t!("common.refresh").to_string())
-                        .on_click({
-                            let refresh_entity = view_entity.clone();
-                            move |_, _, cx| {
-                                refresh_entity.update(cx, |app, cx| {
-                                    if let Some(tab) = app.active_tab() {
-                                        app.refresh_tab(tab, cx);
-                                    }
-                                });
-                            }
-                        }),
+                        .on_click(move |_, _, cx| on_refresh(cx)),
                 ),
         )
         .child(
@@ -181,11 +193,7 @@ pub(crate) fn render(
                                 .ghost()
                                 .accessibility_label(view_label.clone())
                                 .tooltip(view_label)
-                                .on_click(move |_, _, cx| {
-                                    view_entity.update(cx, |app, cx| {
-                                        app.set_file_tree_view(view.toggled(), cx);
-                                    });
-                                }),
+                                .on_click(move |_, _, cx| on_set_view(view.toggled(), cx)),
                         )
                         .child(
                             Button::new("toggle-all-file-items")
@@ -195,14 +203,7 @@ pub(crate) fn render(
                                 .disabled(busy || total == 0)
                                 .accessibility_label(expansion_label.clone())
                                 .tooltip(expansion_label)
-                                .on_click({
-                                    let expansion_entity = tree_entity.clone();
-                                    move |_, _, cx| {
-                                        expansion_entity.update(cx, |app, cx| {
-                                            app.set_all_file_items_expanded(!all_expanded, cx);
-                                        });
-                                    }
-                                }),
+                                .on_click(move |_, _, cx| on_set_all_expanded(!all_expanded, cx)),
                         ),
                 ),
         )
@@ -259,7 +260,8 @@ pub(crate) fn render(
                                             IconName::Minus,
                                         ),
                                     };
-                                    let operation_entity = tree_entity.clone();
+                                    let on_stage_all = on_stage_all.clone();
+                                    let on_unstage_all = on_unstage_all.clone();
                                     actions =
                                         actions.child(
                                             Button::new(match section {
@@ -276,17 +278,10 @@ pub(crate) fn render(
                                             .tooltip(action_label)
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
-                                                operation_entity.update(
-                                                    cx,
-                                                    |app, cx| match section {
-                                                        ChangeSection::Unstaged => {
-                                                            app.stage_all(cx)
-                                                        }
-                                                        ChangeSection::Staged => {
-                                                            app.unstage_all(cx)
-                                                        }
-                                                    },
-                                                );
+                                                match section {
+                                                    ChangeSection::Unstaged => on_stage_all(cx),
+                                                    ChangeSection::Staged => on_unstage_all(cx),
+                                                }
                                             }),
                                         );
                                 }
@@ -370,7 +365,7 @@ pub(crate) fn render(
                                     crate::t!("files.stage_file", path = path.display().to_string())
                                         .to_string()
                                 };
-                                let operation_entity = tree_entity.clone();
+                                let on_stage_path = on_stage_path.clone();
                                 let operation_path = path.clone();
                                 contents = contents.child(
                                     div().flex_shrink_0().child(
@@ -391,13 +386,7 @@ pub(crate) fn render(
                                             .tooltip(action_label)
                                             .on_click(move |_, _, cx| {
                                                 cx.stop_propagation();
-                                                operation_entity.update(cx, |app, cx| {
-                                                    app.stage_path(
-                                                        operation_path.clone(),
-                                                        unstage,
-                                                        cx,
-                                                    );
-                                                });
+                                                on_stage_path(operation_path.clone(), unstage, cx);
                                             }),
                                     ),
                                 );
@@ -444,7 +433,7 @@ pub(crate) fn render(
                                 .pl(padding)
                                 .pr_2()
                                 .when(file_path.is_some(), |item| {
-                                    let selection_entity = tree_entity.clone();
+                                    let on_select_path = on_select_path.clone();
                                     let selection_tree = tree_state.clone();
                                     let selection_id = id.clone();
                                     let selection_path =
@@ -457,13 +446,11 @@ pub(crate) fn render(
                                                 tree.set_selected_index(Some(index), cx);
                                             }
                                         });
-                                        selection_entity.update(cx, |app, cx| {
-                                            app.select_path(
-                                                selection_path.clone(),
-                                                selection_staged,
-                                                cx,
-                                            );
-                                        });
+                                        on_select_path(
+                                            selection_path.clone(),
+                                            selection_staged,
+                                            cx,
+                                        );
                                     })
                                 })
                                 .child(contents)

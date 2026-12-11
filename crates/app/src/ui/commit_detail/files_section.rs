@@ -1,28 +1,29 @@
 use super::*;
 
 pub(super) struct CommitFilesSection<'a> {
-    pub(super) app: &'a Entity<GitHunk>,
     pub(super) tree: Entity<TreeState>,
     pub(super) files: &'a [git_core::FileChange],
     pub(super) loading: bool,
-    pub(super) view: crate::ui::file_tree::FileTreeView,
+    pub(super) view: FileTreeView,
     pub(super) all_expanded: bool,
+    pub(super) on_set_view: CommitFileTreeViewCallback,
+    pub(super) on_set_all_expanded: CommitBoolCallback,
 }
 
 pub(super) fn file_tree_section(
     section: CommitFilesSection<'_>,
     colors: ThemeColor,
-    on_file_click: impl Fn(PathBuf, &mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
+    on_file_click: CommitPathCallback,
 ) -> AnyElement {
     let CommitFilesSection {
-        app,
         tree,
         files,
         loading,
         view,
         all_expanded,
+        on_set_view,
+        on_set_all_expanded,
     } = section;
-    let on_file_click = Rc::new(on_file_click);
     let statuses: HashMap<PathBuf, ChangeKind> = files
         .iter()
         .map(|file| {
@@ -35,11 +36,11 @@ pub(super) fn file_tree_section(
         })
         .collect();
     let (view_icon, view_label) = match view {
-        crate::ui::file_tree::FileTreeView::Tree => (
+        FileTreeView::Tree => (
             AssetIconName::FolderTree,
             crate::t!("files.list_view").to_string(),
         ),
-        crate::ui::file_tree::FileTreeView::List => (
+        FileTreeView::List => (
             AssetIconName::List,
             crate::t!("files.tree_view").to_string(),
         ),
@@ -56,8 +57,6 @@ pub(super) fn file_tree_section(
         )
     };
     let next_view = view.toggled();
-    let view_app = app.clone();
-    let expansion_app = app.clone();
 
     div()
         .size_full()
@@ -103,11 +102,7 @@ pub(super) fn file_tree_section(
                                 .ghost()
                                 .accessibility_label(view_label.clone())
                                 .tooltip(view_label)
-                                .on_click(move |_, _, cx| {
-                                    view_app.update(cx, |app, cx| {
-                                        app.set_commit_file_tree_view(next_view, cx);
-                                    });
-                                }),
+                                .on_click(move |_, _, cx| on_set_view(next_view, cx)),
                         )
                         .child(
                             Button::new("toggle-all-commit-file-items")
@@ -117,11 +112,7 @@ pub(super) fn file_tree_section(
                                 .disabled(files.is_empty())
                                 .accessibility_label(expansion_label.clone())
                                 .tooltip(expansion_label)
-                                .on_click(move |_, _, cx| {
-                                    expansion_app.update(cx, |app, cx| {
-                                        app.set_all_commit_file_items_expanded(!all_expanded, cx);
-                                    });
-                                }),
+                                .on_click(move |_, _, cx| on_set_all_expanded(!all_expanded, cx)),
                         ),
                 ),
         )

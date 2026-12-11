@@ -1,41 +1,35 @@
 use super::*;
 
 pub(super) fn render_comparison(
-    app: &mut GitHunk,
-    tab: &gpui_kit::Entity<crate::state::RepoTab>,
+    props: &CommitDetailProps<'_>,
+    callbacks: &CommitDetailCallbacks,
     target: Option<Comparison>,
     pair: Option<CommitPair>,
     anchor: Option<[u8; 20]>,
-    cx: &mut gpui_kit::Context<GitHunk>,
-    _window: &mut gpui_kit::Window,
+    cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
-    let tab_state = tab.read(cx);
+    let tab_state = props.tab.read(cx);
     let find_commit = |oid: [u8; 20]| tab_state.commit_by_oid(oid).cloned();
     let files_tree = {
-        let view = app.file_tree_diff.commit_file_tree_view;
-        let tab_state = tab.read(cx);
         let files = target
             .and_then(|target| tab_state.comparison_files(target))
             .unwrap_or_default();
         let loading = target.is_some_and(|target| tab_state.comparison_files_loading(target));
-        let tree = app.file_tree_diff.comparison_file_tree.clone();
-        let all_expanded = crate::ui::file_tree::commit_items_all_expanded(
-            files,
-            &app.file_tree_diff.expanded_tree_items,
-        );
-        let app_entity = cx.entity();
+        let all_expanded =
+            crate::ui::file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
         file_tree_section(
             CommitFilesSection {
-                app: &app_entity,
-                tree: tree.clone(),
+                tree: props.comparison_file_tree.clone(),
                 files,
                 loading,
-                view,
+                view: props.file_tree_view,
                 all_expanded,
+                on_set_view: callbacks.on_set_file_tree_view.clone(),
+                on_set_all_expanded: callbacks.on_set_all_expanded.clone(),
             },
             colors,
-            cx.processor(|app, path: PathBuf, _, cx| app.select_comparison_path(path, cx)),
+            callbacks.on_select_comparison_path.clone(),
         )
     };
 
@@ -44,6 +38,7 @@ pub(super) fn render_comparison(
         Comparison::Worktree { oid } => find_commit(oid),
     });
     let target_commit = pair.and_then(|pair| find_commit(pair.target));
+    let on_swap = callbacks.on_swap_comparison.clone();
     let cards = if let (Some(_pair), Some(base), Some(target)) =
         (pair, base_commit.clone(), target_commit.clone())
     {
@@ -76,9 +71,7 @@ pub(super) fn render_comparison(
                                 crate::t!("commit_detail.swap_comparison").to_string(),
                             )
                             .tooltip(crate::t!("commit_detail.swap_comparison").to_string())
-                            .on_click(cx.listener(|app, _: &gpui_kit::ClickEvent, _, cx| {
-                                app.swap_comparison(cx)
-                            })),
+                            .on_click(move |_, _, cx| on_swap(cx)),
                     ),
             )
             .child(commit_card(Some("B"), &target, colors.success, colors))
