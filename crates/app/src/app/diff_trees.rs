@@ -3579,8 +3579,8 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tab_ref = tab.read(cx);
-        let context = &tab_ref.snapshot.as_ref()?.context;
-        if !context.git_dir.join("BISECT_START").exists() {
+        let snapshot = tab_ref.snapshot.as_ref()?;
+        if !snapshot.bisect_in_progress {
             return None;
         }
         let head_short = tab_ref

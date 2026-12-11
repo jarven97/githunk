@@ -5,9 +5,10 @@
 //! Windows (standard install path & `PATH` discovery + PowerShell `System.Drawing`
 //! icon extraction + `Command` launching), and Linux (`xdg-open` + `PATH` discovery).
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -38,6 +39,17 @@ impl DetectedExternalApp {
     /// is stored.
     pub fn cached_icon_path(&self) -> PathBuf {
         icon_cache_dir().join(format!("{}.png", self.id))
+    }
+
+    /// Returns the cached icon path when background icon warmup has verified
+    /// that the PNG exists on disk, without performing any filesystem `stat()`
+    /// on the calling thread.
+    pub fn cached_icon_path_if_ready(&self) -> Option<PathBuf> {
+        let ready = CACHED_ICON_IDS
+            .get()
+            .and_then(|set| set.lock().ok().map(|guard| guard.contains(self.id)))
+            .unwrap_or(false);
+        ready.then(|| self.cached_icon_path())
     }
 }
 
@@ -314,6 +326,7 @@ const EXTERNAL_APP_SPECS: &[ExternalAppSpec] = &[
 
 static INSTALLED_APPS: OnceLock<Vec<DetectedExternalApp>> = OnceLock::new();
 static ICON_WARMUP_STARTED: OnceLock<()> = OnceLock::new();
+static CACHED_ICON_IDS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
 
 /// Returns all detected external applications on this machine, cached once per
 /// process.
@@ -406,20 +419,28 @@ pub fn warm_icon_cache_sync() -> bool {
     if ICON_WARMUP_STARTED.set(()).is_err() {
         return false;
     }
+    let ready_ids = CACHED_ICON_IDS.get_or_init(|| Mutex::new(HashSet::new()));
     let mut extracted_any = false;
+    let mut found_ready = Vec::new();
     for app in installed_apps() {
         let target = app.cached_icon_path();
         if target.is_file() {
+            found_ready.push(app.id);
             continue;
         }
         let Some(app_target) = app.target_path.as_deref() else {
             continue;
         };
         if extract_platform_app_icon_png(app_target, &target) {
+            found_ready.push(app.id);
             extracted_any = true;
         }
     }
-    extracted_any
+    let has_ready = !found_ready.is_empty();
+    if has_ready && let Ok(mut guard) = ready_ids.lock() {
+        guard.extend(found_ready);
+    }
+    extracted_any || has_ready
 }
 
 /// Launches `dir` in the selected external application.
