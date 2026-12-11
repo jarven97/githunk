@@ -62,9 +62,9 @@ impl ChangeSection {
 }
 
 #[derive(Default)]
-struct TreeNode {
-    children: BTreeMap<String, TreeNode>,
-    file: Option<PathBuf>,
+struct TreeNode<'a> {
+    children: BTreeMap<String, TreeNode<'a>>,
+    file: Option<&'a Path>,
 }
 
 pub fn selected_file_id_for_section(path: &Path, staged: bool) -> SharedString {
@@ -153,9 +153,31 @@ pub fn all_file_items_expanded(
     changes: &[FileChange],
     expanded: &HashSet<SharedString>,
 ) -> bool {
-    change_expansion_ids(changes)
-        .iter()
-        .all(|id| expanded.contains(id))
+    let mut buf = String::with_capacity(64);
+    for section in ChangeSection::ALL {
+        buf.clear();
+        buf.push_str("group:");
+        buf.push_str(section.id());
+        if !expanded.contains(buf.as_str()) {
+            return false;
+        }
+        for change in changes.iter().filter(|change| section.contains(change)) {
+            for parent in change.path.ancestors().skip(1) {
+                if !parent.as_os_str().is_empty() {
+                    buf.clear();
+                    buf.push_str("dir:");
+                    buf.push_str(section.id());
+                    buf.push(':');
+                    use std::fmt::Write;
+                    let _ = write!(buf, "{}", parent.display());
+                    if !expanded.contains(buf.as_str()) {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+    true
 }
 
 pub fn build_commit_items(
@@ -198,9 +220,34 @@ pub fn commit_items_all_expanded(
     files: &[FileChange],
     expanded: &HashSet<SharedString>,
 ) -> bool {
-    commit_expansion_ids(files)
-        .iter()
-        .all(|id| expanded.contains(id))
+    let mut buf = String::with_capacity(64);
+    for file in files {
+        for parent in file.path.ancestors().skip(1) {
+            if !parent.as_os_str().is_empty() {
+                buf.clear();
+                buf.push_str("dir:");
+                use std::fmt::Write;
+                let _ = write!(buf, "{}", parent.display());
+                if !expanded.contains(buf.as_str()) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+#[inline]
+fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len()).any(|window| window.eq_ignore_ascii_case(n))
 }
 
 pub fn build_repo_file_items(
@@ -209,15 +256,12 @@ pub fn build_repo_file_items(
     view: FileTreeView,
     search_query: &str,
 ) -> Vec<TreeItem> {
-    let query = search_query.trim().to_ascii_lowercase();
+    let query = search_query.trim();
     let filtered = paths
         .iter()
         .filter(|path| {
             query.is_empty()
-                || path
-                    .to_string_lossy()
-                    .to_ascii_lowercase()
-                    .contains(&query)
+                || contains_ascii_case_insensitive(path.to_string_lossy().as_ref(), query)
         })
         .map(PathBuf::as_path);
 
@@ -248,8 +292,23 @@ pub fn repo_file_expansion_ids(paths: &[PathBuf]) -> HashSet<SharedString> {
 }
 
 pub fn repo_items_all_expanded(paths: &[PathBuf], expanded: &HashSet<SharedString>) -> bool {
-    let ids = repo_file_expansion_ids(paths);
-    !ids.is_empty() && ids.iter().all(|id| expanded.contains(id))
+    let mut has_any_folder = false;
+    let mut buf = String::with_capacity(64);
+    for path in paths {
+        for parent in path.ancestors().skip(1) {
+            if !parent.as_os_str().is_empty() {
+                has_any_folder = true;
+                buf.clear();
+                buf.push_str("dir:");
+                use std::fmt::Write;
+                let _ = write!(buf, "{}", parent.display());
+                if !expanded.contains(buf.as_str()) {
+                    return false;
+                }
+            }
+        }
+    }
+    has_any_folder
 }
 
 pub fn build_change_items(
@@ -263,7 +322,6 @@ pub fn build_change_items(
             let mut section_changes = changes
                 .iter()
                 .filter(|change| section.contains(change))
-                .cloned()
                 .collect::<Vec<_>>();
             section_changes.sort_by(|left, right| compare_paths(&left.path, &right.path));
             let group_id = section.group_id();
@@ -296,24 +354,30 @@ fn build_tree_items_for_paths<'a>(
     let mut root = TreeNode::default();
     for path in paths {
         let mut node = &mut root;
-        let components: Vec<_> = path
-            .components()
-            .map(|component| component.as_os_str().to_string_lossy().into_owned())
-            .collect();
-        for (index, component) in components.iter().enumerate() {
-            node = node.children.entry(component.clone()).or_default();
-            if index + 1 == components.len() {
-                node.file = Some(path.to_path_buf());
+        let mut components = path.components().peekable();
+        while let Some(component) = components.next() {
+            let name = component.as_os_str().to_string_lossy();
+            if node.children.contains_key(name.as_ref()) {
+                node = node.children.get_mut(name.as_ref()).expect("checked key");
+            } else {
+                node = node.children.entry(name.into_owned()).or_default();
+            }
+            if components.peek().is_none() {
+                node.file = Some(path);
             }
         }
     }
+    let mut rel_buf = String::with_capacity(64);
+    let mut id_buf = String::with_capacity(80);
     sorted_children(root.children)
         .into_iter()
-        .map(|(name, node)| build_item(name, node, Path::new(""), expanded, namespace))
+        .map(|(name, node)| {
+            build_item(name, node, &mut rel_buf, &mut id_buf, expanded, namespace)
+        })
         .collect()
 }
 
-fn sorted_children(children: BTreeMap<String, TreeNode>) -> Vec<(String, TreeNode)> {
+fn sorted_children(children: BTreeMap<String, TreeNode<'_>>) -> Vec<(String, TreeNode<'_>)> {
     let mut children: Vec<_> = children.into_iter().collect();
     children.sort_by(|(left_name, left), (right_name, right)| {
         right
@@ -327,37 +391,50 @@ fn sorted_children(children: BTreeMap<String, TreeNode>) -> Vec<(String, TreeNod
 
 fn build_item(
     name: String,
-    node: TreeNode,
-    parent: &Path,
+    node: TreeNode<'_>,
+    rel_buf: &mut String,
+    id_buf: &mut String,
     expanded: &HashSet<SharedString>,
     namespace: &str,
 ) -> TreeItem {
     let is_folder = node.file.is_none();
-    let path = parent.join(&name);
-    let id = if is_folder {
-        format!("dir:{namespace}{}", path.display())
-    } else {
-        format!("file:{namespace}{}", path.display())
-    };
-    let label = if is_folder {
-        name.clone()
-    } else {
-        node.file
-            .as_ref()
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or(name)
-    };
-    let id = SharedString::from(id);
-    let mut item = TreeItem::new(id.clone(), label);
-    if is_folder {
-        item = item.children(
-            sorted_children(node.children)
-                .into_iter()
-                .map(|(name, child)| build_item(name, child, &path, expanded, namespace)),
-        );
-        item = item.expanded(expanded.contains(&id));
+    let prev_len = rel_buf.len();
+    if prev_len > 0 {
+        rel_buf.push('/');
     }
+    rel_buf.push_str(&name);
+
+    id_buf.clear();
+    id_buf.push_str(if is_folder { "dir:" } else { "file:" });
+    id_buf.push_str(namespace);
+    id_buf.push_str(rel_buf);
+    let id = SharedString::from(id_buf.as_str());
+
+    let mut item = if is_folder {
+        let mut children = Vec::with_capacity(node.children.len());
+        for (child_name, child) in sorted_children(node.children) {
+            children.push(build_item(
+                child_name,
+                child,
+                rel_buf,
+                id_buf,
+                expanded,
+                namespace,
+            ));
+        }
+        TreeItem::new(id.clone(), name)
+            .children(children)
+            .expanded(expanded.contains(&id))
+    } else {
+        let label = node
+            .file
+            .and_then(|path| path.file_name())
+            .map(|file_name| file_name.to_string_lossy().into_owned())
+            .unwrap_or(name);
+        TreeItem::new(id, label)
+    };
+    let _ = &mut item;
+    rel_buf.truncate(prev_len);
     item
 }
 

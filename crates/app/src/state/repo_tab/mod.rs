@@ -103,7 +103,7 @@ struct WorktreeReview {
     commit_authors: OnceLock<Arc<Vec<CommitAuthor>>>,
     commit_author_oids: OnceLock<CommitAuthorOids>,
     commit_index_by_oid: OnceLock<HashMap<[u8; 20], usize>>,
-    repo_files: Vec<PathBuf>,
+    repo_files: Arc<[PathBuf]>,
     repo_files_loaded: bool,
     repo_files_loading: bool,
 }
@@ -157,7 +157,7 @@ impl Default for WorktreeReview {
             commit_authors: OnceLock::new(),
             commit_author_oids: OnceLock::new(),
             commit_index_by_oid: OnceLock::new(),
-            repo_files: Vec::new(),
+            repo_files: Arc::from([]),
             repo_files_loaded: false,
             repo_files_loading: false,
         }
@@ -187,6 +187,10 @@ impl RepoTab {
         &self.review().repo_files
     }
 
+    pub(crate) fn repo_files_arc(&self) -> Arc<[PathBuf]> {
+        Arc::clone(&self.review().repo_files)
+    }
+
     pub(crate) fn repo_files_loaded(&self) -> bool {
         self.review().repo_files_loaded
     }
@@ -201,7 +205,7 @@ impl RepoTab {
 
     pub(crate) fn set_repo_files(&mut self, files: Vec<PathBuf>) {
         let review = self.review_mut();
-        review.repo_files = files;
+        review.repo_files = Arc::from(files);
         review.repo_files_loaded = true;
         review.repo_files_loading = false;
     }

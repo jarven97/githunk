@@ -1002,21 +1002,18 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let (id, worktree, files) = {
+        let (id, worktree, files_len) = {
             let tab = tab.read(cx);
-            (
-                tab.id,
-                tab.active_worktree.clone(),
-                tab.repo_files().to_vec(),
-            )
+            (tab.id, tab.active_worktree.clone(), tab.repo_files().len())
         };
         let view = self.file_tree_diff.repo_file_tree_view;
         let query = self.search_inputs.repo_files_search_query.clone();
-        let revision = (id, worktree, files.len(), view, query.clone());
+        let revision = (id, worktree, files_len, view, query.clone());
         if self.file_tree_diff.repo_file_tree_revision.as_ref() == Some(&revision) {
             return;
         }
         self.file_tree_diff.repo_file_tree_revision = Some(revision);
+        let files = tab.read(cx).repo_files_arc();
         let items = githunk_file_tree::build_repo_file_items(
             &files,
             &self.file_tree_diff.repo_file_expanded_items,
