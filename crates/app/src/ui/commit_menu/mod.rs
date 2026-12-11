@@ -2,7 +2,8 @@ mod dialogs;
 mod facts;
 mod visibility;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use git_core::{HistoryVisibility, ResetMode, VisibilityTarget};
 use gpui_kit::assets::IconName;
@@ -13,36 +14,30 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::*;
-use gpui_kit::{Entity, Focusable, Window, div, px, rems};
+use gpui_kit::{App, Entity, Focusable, Window, div, px, rems};
 
-use crate::{CommitHistoryAction, GitHunk, state::RepoTab};
+use crate::custom_commands::CustomCommand;
+use crate::{CommitHistoryAction, state::RepoTab};
 
 use dialogs::*;
-pub(crate) use facts::CommitMenuScope;
 use facts::*;
+pub(crate) use facts::{CommitMenuHost, CommitMenuScope};
 use visibility::*;
 
-fn can_use_action(
-    app: &GitHunk,
-    tab: &Entity<RepoTab>,
-    scope: &CommitMenuScope,
-    oid: [u8; 20],
-    cx: &gpui_kit::App,
-) -> bool {
-    scope.is_active(app, cx)
-        && tab.read(cx).busy.is_none()
-        && app.commit_action_is_current(scope.tab_id, &scope.worktree, oid, cx)
+fn can_use_action(target: &CommitMenuTarget, cx: &mut App) -> bool {
+    target.scope.is_active(&target.host, cx)
+        && target.tab.read(cx).busy.is_none()
+        && (target.host.commit_action_is_current)(
+            target.scope.tab_id,
+            &target.scope.worktree,
+            target.oid,
+            cx,
+        )
 }
 
-fn run_action(
-    target: &CommitMenuTarget,
-    action: CommitHistoryAction,
-    cx: &mut gpui_kit::App,
-) -> bool {
-    target.app.update(cx, |app, cx| {
-        can_use_action(app, &target.tab, &target.scope, target.oid, cx)
-            && app.run_commit_operation(target.tab.clone(), target.oid, action, cx)
-    })
+fn run_action(target: &CommitMenuTarget, action: CommitHistoryAction, cx: &mut App) -> bool {
+    can_use_action(target, cx)
+        && (target.host.run_commit_operation)(target.tab.clone(), target.oid, action, cx)
 }
 
 fn menu_action(
@@ -75,14 +70,15 @@ fn menu_branch_action(
         .icon(Icon::new(icon))
         .disabled(disabled)
         .on_click(move |_, _, cx| {
-            let ready = {
-                let app = target.app.read(cx);
-                target.scope.is_active(app, cx) && target.tab.read(cx).busy.is_none()
-            };
+            let ready =
+                target.scope.is_active(&target.host, cx) && target.tab.read(cx).busy.is_none();
             if ready {
-                target.app.update(cx, |app, cx| {
-                    app.run_commit_operation(target.tab.clone(), target.oid, action.clone(), cx);
-                });
+                (target.host.run_commit_operation)(
+                    target.tab.clone(),
+                    target.oid,
+                    action.clone(),
+                    cx,
+                );
             }
         })
 }
@@ -100,7 +96,7 @@ fn branch_picker(
     disabled: bool,
     window: &mut Window,
     cx: &mut gpui_kit::Context<PopupMenu>,
-    on_pick: impl Fn(String, &mut Window, &mut gpui_kit::App) + Clone + 'static,
+    on_pick: impl Fn(String, &mut Window, &mut App) + Clone + 'static,
 ) -> PopupMenu {
     match choices.len() {
         0 => menu.item(
@@ -141,7 +137,7 @@ fn branch_picker(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build(
     menu: PopupMenu,
-    app: Entity<GitHunk>,
+    host: CommitMenuHost,
     tab: Entity<RepoTab>,
     scope: CommitMenuScope,
     oid: Option<[u8; 20]>,
@@ -154,29 +150,23 @@ pub(super) fn build(
         return menu.min_w(px(240.0)).max_h(px(460.0)).scrollable(true);
     };
     let target = CommitMenuTarget {
-        app,
+        host,
         tab,
         scope,
         oid,
     };
     let facts = facts(&target, focused_branch, fallback_owner_oid, cx);
-    let current = target.app.update(cx, |app, cx| {
-        app.commit_action_is_current(
-            target.scope.tab_id,
-            target.scope.worktree.as_path(),
-            target.oid,
-            cx,
-        )
-    });
-    let (disabled, custom_commands, custom_disabled) = {
-        let app_read = target.app.read(cx);
-        let disabled =
-            target.tab.read(cx).busy.is_some() || !target.scope.is_active(app_read, cx) || !current;
-        let custom_commands = app_read.custom_menu_commands();
-        let custom_disabled =
-            target.tab.read(cx).busy.is_some() || !target.scope.is_active(app_read, cx);
-        (disabled, custom_commands, custom_disabled)
-    };
+    let current = (target.host.commit_action_is_current)(
+        target.scope.tab_id,
+        target.scope.worktree.as_path(),
+        target.oid,
+        cx,
+    );
+    let scope_active = target.scope.is_active(&target.host, cx);
+    let tab_busy = target.tab.read(cx).busy.is_some();
+    let disabled = tab_busy || !scope_active || !current;
+    let custom_commands = (target.host.custom_menu_commands)(cx);
+    let custom_disabled = tab_busy || !scope_active;
     // The menu carries every branch action, so it follows the window height and
     // scrolls only when the window itself is short.
     let max_height = (window.viewport_size().height - px(120.0)).max(px(240.0));
@@ -192,10 +182,7 @@ pub(super) fn build(
                 PopupMenuItem::new(crate::t!("commit_menu.abort_rebase").to_string())
                     .icon(Icon::new(IconName::TriangleAlert))
                     .on_click(move |_, _, cx| {
-                        let target = abort_target.clone();
-                        target
-                            .app
-                            .update(cx, |app, cx| app.abort_rebase(&target.tab, cx));
+                        (abort_target.host.abort_rebase)(&abort_target.tab, cx);
                     }),
             )
             .separator();
@@ -400,9 +387,7 @@ pub(super) fn build(
     });
     if let Some(commit) = commit {
         menu = menu.separator();
-        menu = target.app.update(cx, |app, cx| {
-            app.commit_context_menu(&target.tab, commit, menu, cx)
-        });
+        menu = (target.host.append_commit_context_menu)(&target.tab, commit, menu, cx);
     }
     menu = menu.separator();
 
@@ -434,16 +419,14 @@ pub(super) fn build(
             .label(crate::t!("custom_command.section").to_string());
         for command in custom_commands {
             let label = command.name.clone();
-            let app = target.app.clone();
+            let on_run = target.host.run_custom_command.clone();
             let tab = target.tab.clone();
             menu = menu.item(
                 PopupMenuItem::new(label)
                     .icon(Icon::new(IconName::Terminal))
                     .disabled(custom_disabled)
                     .on_click(move |_, _, cx| {
-                        app.update(cx, |app, cx| {
-                            app.run_custom_command(tab.clone(), command.clone(), oid, cx);
-                        });
+                        on_run(tab.clone(), command.clone(), oid, cx);
                     }),
             );
         }
@@ -581,11 +564,8 @@ fn edit_message_action(target: &CommitMenuTarget, disabled: bool) -> PopupMenuIt
         .icon(Icon::new(IconName::MessageSquare))
         .disabled(disabled)
         .on_click(move |_, window, cx| {
-            let app = target.app.clone();
-            app.update(cx, |app, cx| {
-                if can_use_action(app, &target.tab, &target.scope, target.oid, cx) {
-                    open_message_dialog(&target, window, cx);
-                }
-            });
+            if can_use_action(&target, cx) {
+                open_message_dialog(&target, window, cx);
+            }
         })
 }

@@ -2,11 +2,11 @@ use super::*;
 
 pub(super) fn menu_target_for(
     tab: &Entity<RepoTab>,
-    app: &WeakEntity<GitHunk>,
+    host: &SidebarHost,
     target: SidebarTarget,
 ) -> SidebarMenuTarget {
     SidebarMenuTarget {
-        app: app.clone(),
+        host: host.clone(),
         tab: tab.clone(),
         worktree: PathBuf::new(),
         target,
@@ -103,7 +103,7 @@ pub(super) fn open_sidebar_context_menu(
 
 #[derive(Clone)]
 pub(super) struct SidebarMenuTarget {
-    pub(super) app: WeakEntity<GitHunk>,
+    pub(super) host: SidebarHost,
     pub(super) tab: Entity<RepoTab>,
     pub(super) worktree: PathBuf,
     pub(super) target: SidebarTarget,
@@ -111,31 +111,11 @@ pub(super) struct SidebarMenuTarget {
 
 impl SidebarMenuTarget {
     pub(super) fn is_active(&self, cx: &App) -> bool {
-        self.app
-            .upgrade()
-            .is_some_and(|app| self.is_active_with(app.read(cx), cx))
-    }
-
-    pub(super) fn is_active_with(&self, app: &GitHunk, cx: &App) -> bool {
-        app.active_tab().is_some_and(|tab| {
-            let tab = tab.read(cx);
-            sidebar_scope_matches(
-                tab.id,
-                &tab.active_worktree,
-                self.tab.read(cx).id,
-                &self.worktree,
-            )
-        })
+        (self.host.is_scope_active)(self.tab.read(cx).id, &self.worktree, cx)
     }
 
     pub(super) fn can_run(&self, action: &SidebarGitAction, cx: &App) -> bool {
-        self.app
-            .upgrade()
-            .is_some_and(|app| self.can_run_with(app.read(cx), action, cx))
-    }
-
-    pub(super) fn can_run_with(&self, app: &GitHunk, action: &SidebarGitAction, cx: &App) -> bool {
-        if !self.is_active_with(app, cx) || self.tab.read(cx).busy.is_some() {
+        if !self.is_active(cx) || self.tab.read(cx).busy.is_some() {
             return false;
         }
         let tab = self.tab.read(cx);
@@ -161,6 +141,7 @@ impl SidebarMenuTarget {
     }
 }
 
+#[cfg(test)]
 pub(super) fn sidebar_scope_matches(
     active_tab_id: u64,
     active_worktree: &Path,
@@ -200,17 +181,15 @@ pub(super) fn sidebar_menu_action(
         .icon(Icon::new(icon))
         .disabled(disabled)
         .on_click(move |_, window, cx| {
-            let _ = target.app.update(cx, |app, cx| {
-                if target.can_run_with(app, &action, cx) {
-                    app.run_sidebar_git_action(
-                        target.tab.clone(),
-                        action.clone(),
-                        target.worktree.clone(),
-                        window,
-                        cx,
-                    );
-                }
-            });
+            if target.can_run(&action, cx) {
+                (target.host.on_run_git_action)(
+                    target.tab.clone(),
+                    action.clone(),
+                    target.worktree.clone(),
+                    window,
+                    cx,
+                );
+            }
         })
 }
 
@@ -245,14 +224,13 @@ pub(super) fn build_branch_commit_menu(
     target: &SidebarMenuTarget,
     tip: [u8; 20],
     branch_name: String,
-    app: Entity<GitHunk>,
     window: &mut Window,
     cx: &mut gpui_kit::Context<PopupMenu>,
 ) -> PopupMenu {
     let scope = crate::ui::commit_menu::CommitMenuScope::new(target.tab.read(cx));
     crate::ui::commit_menu::build(
         menu,
-        app,
+        target.host.commit_menu_host.clone(),
         target.tab.clone(),
         scope,
         Some(tip),
@@ -265,7 +243,7 @@ pub(super) fn build_branch_commit_menu(
 
 pub(crate) fn build_stash_context_menu(
     menu: PopupMenu,
-    app: WeakEntity<GitHunk>,
+    host: SidebarHost,
     tab: Entity<RepoTab>,
     worktree: PathBuf,
     reference: String,
@@ -278,7 +256,7 @@ pub(crate) fn build_stash_context_menu(
         .max_h(rems(28.).to_pixels(window.rem_size()))
         .scrollable(true);
     let target = SidebarMenuTarget {
-        app,
+        host,
         tab,
         worktree,
         target: SidebarTarget::Stash(reference.clone()),
@@ -329,14 +307,13 @@ pub(super) fn build_sidebar_context_menu(
 ) -> PopupMenu {
     if let SidebarTarget::Branch(name) = &target.target
         && let Some(tip) = branch_tip_oid(target.tab.read(cx), name)
-        && let Some(app) = target.app.upgrade()
     {
-        return build_branch_commit_menu(menu, target, tip, name.clone(), app, window, cx);
+        return build_branch_commit_menu(menu, target, tip, name.clone(), window, cx);
     }
     if let SidebarTarget::Stash(reference) = &target.target {
         return build_stash_context_menu(
             menu,
-            target.app.clone(),
+            target.host.clone(),
             target.tab.clone(),
             target.worktree.clone(),
             reference.clone(),
@@ -352,21 +329,19 @@ pub(super) fn build_sidebar_context_menu(
     let busy_or_stale = !target.is_active(cx) || target.tab.read(cx).busy.is_some();
     match &target.target {
         SidebarTarget::RemoteGroup => {
-            let add_app = target.app.clone();
+            let on_add_remote = target.host.on_add_remote.clone();
             let add_tab = target.tab.clone();
             menu = menu.item(
                 PopupMenuItem::new(crate::t!("sidebar.add_remote").to_string())
                     .icon(Icon::new(AssetIconName::Plus))
                     .disabled(busy_or_stale)
                     .on_click(move |_, window, cx| {
-                        let app = add_app.clone();
+                        let on_add_remote = on_add_remote.clone();
                         let tab = add_tab.clone();
                         crate::ui::remote_dialog::open_add_remote_dialog(
                             &add_tab,
                             Rc::new(move |name, fetch_url, push_url, cx| {
-                                let _ = app.update(cx, |app, cx| {
-                                    app.add_remote(tab.clone(), name, fetch_url, push_url, cx);
-                                });
+                                on_add_remote(tab.clone(), name, fetch_url, push_url, cx);
                             }),
                             window,
                             cx,
@@ -392,19 +367,19 @@ pub(super) fn build_sidebar_context_menu(
             let is_soloed = visibility.is_soloed(&remote_target);
             let active_only = !target.is_active(cx) || tab_read.busy.is_some();
 
-            let fetch_app = target.app.clone();
+            let on_fetch_remote = target.host.on_fetch_remote.clone();
             let fetch_tab = target.tab.clone();
             let fetch_name = name.clone();
-            let edit_app = target.app.clone();
+            let on_edit_remote = target.host.on_edit_remote.clone();
             let edit_tab = target.tab.clone();
             let edit_info = remote_info.clone();
-            let remove_app = target.app.clone();
+            let on_remove_remote = target.host.on_remove_remote.clone();
             let remove_tab = target.tab.clone();
             let remove_name = name.clone();
-            let hide_app = target.app.clone();
+            let on_toggle_hide = target.host.on_toggle_hide.clone();
             let hide_tab = target.tab.clone();
             let hide_target = remote_target.clone();
-            let solo_app = target.app.clone();
+            let on_toggle_solo = target.host.on_toggle_solo.clone();
             let solo_tab = target.tab.clone();
             let solo_target = remote_target;
             let copy_target = target.clone();
@@ -418,9 +393,7 @@ pub(super) fn build_sidebar_context_menu(
                     .icon(Icon::new(AssetIconName::CloudDownload))
                     .disabled(busy_or_stale)
                     .on_click(move |_, _, cx| {
-                        let _ = fetch_app.update(cx, |app, cx| {
-                            app.fetch_remote(fetch_tab.clone(), fetch_name.clone(), cx);
-                        });
+                        on_fetch_remote(fetch_tab.clone(), fetch_name.clone(), cx);
                     }),
                 )
                 .separator()
@@ -431,22 +404,20 @@ pub(super) fn build_sidebar_context_menu(
                     .icon(Icon::new(AssetIconName::Pencil))
                     .disabled(busy_or_stale)
                     .on_click(move |_, window, cx| {
-                        let app = edit_app.clone();
+                        let on_edit_remote = on_edit_remote.clone();
                         let tab = edit_tab.clone();
                         crate::ui::remote_dialog::open_edit_remote_dialog(
                             &edit_tab,
                             &edit_info,
                             Rc::new(move |current_name, name, fetch_url, push_url, cx| {
-                                let _ = app.update(cx, |app, cx| {
-                                    app.edit_remote(
-                                        tab.clone(),
-                                        current_name,
-                                        name,
-                                        fetch_url,
-                                        push_url,
-                                        cx,
-                                    );
-                                });
+                                on_edit_remote(
+                                    tab.clone(),
+                                    current_name,
+                                    name,
+                                    fetch_url,
+                                    push_url,
+                                    cx,
+                                );
                             }),
                             window,
                             cx,
@@ -460,14 +431,12 @@ pub(super) fn build_sidebar_context_menu(
                     .icon(Icon::new(AssetIconName::Trash))
                     .disabled(busy_or_stale)
                     .on_click(move |_, window, cx| {
-                        let app = remove_app.clone();
+                        let on_remove_remote = on_remove_remote.clone();
                         let tab = remove_tab.clone();
                         crate::ui::remote_dialog::confirm_remove_remote(
                             remove_name.clone(),
                             Rc::new(move |name, cx| {
-                                let _ = app.update(cx, |app, cx| {
-                                    app.remove_remote(tab.clone(), name, cx);
-                                });
+                                on_remove_remote(tab.clone(), name, cx);
                             }),
                             window,
                             cx,
@@ -488,9 +457,7 @@ pub(super) fn build_sidebar_context_menu(
                     }))
                     .disabled(active_only)
                     .on_click(move |_, _, cx| {
-                        let _ = hide_app.update(cx, |app, cx| {
-                            app.toggle_hide(&hide_tab, hide_target.clone(), cx);
-                        });
+                        on_toggle_hide(&hide_tab, hide_target.clone(), cx);
                     }),
                 )
                 .item(
@@ -502,9 +469,7 @@ pub(super) fn build_sidebar_context_menu(
                     .icon(Icon::new(AssetIconName::Eye))
                     .disabled(active_only)
                     .on_click(move |_, _, cx| {
-                        let _ = solo_app.update(cx, |app, cx| {
-                            app.toggle_solo(&solo_tab, solo_target.clone(), cx);
-                        });
+                        on_toggle_solo(&solo_tab, solo_target.clone(), cx);
                     }),
                 )
                 .separator()
@@ -582,14 +547,10 @@ pub(super) fn build_sidebar_context_menu(
                     .icon(Icon::new(AssetIconName::FolderOpen))
                     .disabled(busy_or_stale || current)
                     .on_click(move |_, _, cx| {
-                        let _ = open_target.app.update(cx, |app, cx| {
-                            if open_target.is_active_with(app, cx)
-                                && open_target.tab.read(cx).busy.is_none()
-                            {
-                                let tab_id = open_target.tab.read(cx).id;
-                                app.switch_worktree(tab_id, open_path.clone(), cx);
-                            }
-                        });
+                        if open_target.is_active(cx) && open_target.tab.read(cx).busy.is_none() {
+                            let tab_id = open_target.tab.read(cx).id;
+                            (open_target.host.on_switch_worktree)(tab_id, open_path.clone(), cx);
+                        }
                     }),
                 )
                 .item(
@@ -635,14 +596,12 @@ pub(super) fn build_sidebar_context_menu(
                     .icon(Icon::new(AssetIconName::FolderOpen))
                     .disabled(busy_or_stale || !can_open)
                     .on_click(move |_, _, cx| {
-                        let _ = open_target.app.update(cx, |app, cx| {
-                            if open_target.is_active_with(app, cx)
-                                && open_target.tab.read(cx).busy.is_none()
-                                && let Some(path) = submodule_path(&open_work_dir, &open_relative)
-                            {
-                                app.open_repository(path, cx);
-                            }
-                        });
+                        if open_target.is_active(cx)
+                            && open_target.tab.read(cx).busy.is_none()
+                            && let Some(path) = submodule_path(&open_work_dir, &open_relative)
+                        {
+                            (open_target.host.on_open_repository)(path, cx);
+                        }
                     }),
                 )
                 .item(

@@ -23,6 +23,7 @@ pub(crate) use commit_graph::{
     DEFAULT_COLUMN_WIDTHS as DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS, author_filter_scope_is_active,
     commit_row_offset_for_tab, reveal_commit_lane,
 };
+pub(crate) use commit_menu::CommitMenuHost;
 pub(crate) use diff_viewer::{DiffViewerCallbacks, DiffViewerProps, render_diff};
 pub(crate) use file_tree::{
     FileTreeCallbacks, FileTreeProps, FileTreeView, build_change_items, build_commit_items,

@@ -350,12 +350,54 @@ impl SidebarGitAction {
     }
 }
 
+pub(crate) type SidebarScopeActiveFn = Rc<dyn Fn(u64, &Path, &App) -> bool>;
+pub(crate) type SidebarWindowFn = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type SidebarNotifyFn = Rc<dyn Fn(&mut App)>;
+pub(crate) type SidebarRunGitActionFn =
+    Rc<dyn Fn(Entity<RepoTab>, SidebarGitAction, PathBuf, &mut Window, &mut App)>;
+pub(crate) type SidebarTabPathFn = Rc<dyn Fn(u64, PathBuf, &mut App)>;
+pub(crate) type SidebarRevealCommitFn = Rc<dyn Fn(u64, [u8; 20], &mut App)>;
+pub(crate) type SidebarPathFn = Rc<dyn Fn(PathBuf, &mut App)>;
+pub(crate) type SidebarAddRemoteFn =
+    Rc<dyn Fn(Entity<RepoTab>, String, String, Option<String>, &mut App)>;
+pub(crate) type SidebarEditRemoteFn =
+    Rc<dyn Fn(Entity<RepoTab>, String, String, String, Option<String>, &mut App)>;
+pub(crate) type SidebarRemoveRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
+pub(crate) type SidebarFetchRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
+pub(crate) type SidebarVisibilityFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct SidebarHost {
+    pub(crate) is_scope_active: SidebarScopeActiveFn,
+    pub(crate) on_clear_search: SidebarWindowFn,
+    pub(crate) on_notify: SidebarNotifyFn,
+    pub(crate) on_run_git_action: SidebarRunGitActionFn,
+    pub(crate) on_switch_worktree: SidebarTabPathFn,
+    pub(crate) on_reveal_commit: SidebarRevealCommitFn,
+    pub(crate) on_enter_submodule: SidebarTabPathFn,
+    pub(crate) on_open_repository: SidebarPathFn,
+    pub(crate) on_add_remote: SidebarAddRemoteFn,
+    pub(crate) on_edit_remote: SidebarEditRemoteFn,
+    pub(crate) on_remove_remote: SidebarRemoveRemoteFn,
+    pub(crate) on_fetch_remote: SidebarFetchRemoteFn,
+    pub(crate) on_toggle_hide: SidebarVisibilityFn,
+    pub(crate) on_toggle_solo: SidebarVisibilityFn,
+    pub(crate) commit_menu_host: crate::ui::CommitMenuHost,
+}
+
+pub(crate) struct SidebarSyncProps<'a> {
+    pub(crate) tab: Option<Entity<RepoTab>>,
+    pub(crate) grouping_separator: &'a str,
+    pub(crate) search_input: Entity<InputState>,
+    pub(crate) host: SidebarHost,
+}
+
 pub(super) type SelectSidebarEntry = Rc<dyn Fn(ElementId, &mut App)>;
 
 #[derive(Clone)]
 pub(super) struct SidebarActions {
     pub(super) tab: Entity<RepoTab>,
-    pub(super) app: WeakEntity<GitHunk>,
+    pub(super) host: SidebarHost,
     pub(super) on_select: SelectSidebarEntry,
     pub(super) compact: bool,
 }

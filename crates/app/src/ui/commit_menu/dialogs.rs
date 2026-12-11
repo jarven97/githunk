@@ -19,12 +19,9 @@ pub(super) fn name_dialog_action(
         .icon(Icon::new(icon))
         .disabled(disabled)
         .on_click(move |_, window, cx| {
-            let app = target.app.clone();
-            app.update(cx, |app, cx| {
-                if can_use_action(app, &target.tab, &target.scope, target.oid, cx) {
-                    open_name_dialog(&target, kind, window, cx);
-                }
-            })
+            if can_use_action(&target, cx) {
+                open_name_dialog(&target, kind, window, cx);
+            }
         })
 }
 
@@ -45,12 +42,9 @@ pub(super) fn reset_menu_item(
         .disabled(disabled)
         .on_click(move |_, window, cx| {
             if hard_reset {
-                let app = target.app.clone();
-                app.update(cx, |app, cx| {
-                    if can_use_action(app, &target.tab, &target.scope, target.oid, cx) {
-                        confirm_hard_reset(&target, window, cx);
-                    }
-                });
+                if can_use_action(&target, cx) {
+                    confirm_hard_reset(&target, window, cx);
+                }
             } else {
                 run_action(&target, CommitHistoryAction::Reset(mode), cx);
             }
@@ -196,16 +190,10 @@ pub(super) fn confirm_delete_both(
 pub(super) fn run_branch_action(
     target: &CommitMenuTarget,
     action: CommitHistoryAction,
-    cx: &mut gpui_kit::App,
+    cx: &mut App,
 ) -> bool {
-    let ready = {
-        let app = target.app.read(cx);
-        target.scope.is_active(app, cx) && target.tab.read(cx).busy.is_none()
-    };
-    ready
-        && target.app.update(cx, |app, cx| {
-            app.run_commit_operation(target.tab.clone(), target.oid, action, cx)
-        })
+    let ready = target.scope.is_active(&target.host, cx) && target.tab.read(cx).busy.is_none();
+    ready && (target.host.run_commit_operation)(target.tab.clone(), target.oid, action, cx)
 }
 
 pub(super) fn open_name_dialog(
