@@ -1,6 +1,206 @@
 use super::*;
 
 impl GitHunk {
+    pub(crate) fn commit_menu_host(app: WeakEntity<Self>) -> ui::CommitMenuHost {
+        ui::CommitMenuHost {
+            is_scope_active: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab_id, worktree, cx| {
+                    app.upgrade().is_some_and(|app| {
+                        app.read(cx).active_tab().is_some_and(|tab| {
+                            let tab = tab.read(cx);
+                            tab.id == tab_id && tab.active_worktree == worktree
+                        })
+                    })
+                }
+            }),
+            commit_action_is_current: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab_id, worktree, oid, cx| {
+                    app.update(cx, |app, cx| {
+                        app.commit_action_is_current(tab_id, worktree, oid, cx)
+                    })
+                    .unwrap_or(false)
+                }
+            }),
+            custom_menu_commands: std::rc::Rc::new({
+                let app = app.clone();
+                move |cx| {
+                    app.upgrade()
+                        .map(|app| app.read(cx).custom_menu_commands())
+                        .unwrap_or_default()
+                }
+            }),
+            run_commit_operation: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, oid, action, cx| {
+                    app.update(cx, |app, cx| app.run_commit_operation(tab, oid, action, cx))
+                        .unwrap_or(false)
+                }
+            }),
+            abort_rebase: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, cx| {
+                    app.update(cx, |app, cx| app.abort_rebase(tab, cx)).ok();
+                }
+            }),
+            append_commit_context_menu: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, commit, menu, cx| {
+                    let mut menu_slot = Some(menu);
+                    if let Ok(updated) = app.update(cx, |app, cx| {
+                        app.commit_context_menu(tab, commit, menu_slot.take().unwrap(), cx)
+                    }) {
+                        updated
+                    } else {
+                        menu_slot.take().unwrap()
+                    }
+                }
+            }),
+            run_custom_command: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, command, oid, cx| {
+                    app.update(cx, |app, cx| app.run_custom_command(tab, command, oid, cx))
+                        .ok();
+                }
+            }),
+            add_solo_targets: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, targets, cx| {
+                    app.update(cx, |app, cx| app.add_solo_targets(tab, targets, cx))
+                        .ok();
+                }
+            }),
+            clear_history_visibility: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, cx| {
+                    app.update(cx, |app, cx| app.clear_history_visibility(tab, cx))
+                        .ok();
+                }
+            }),
+            toggle_solo: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, target, cx| {
+                    app.update(cx, |app, cx| app.toggle_solo(tab, target, cx))
+                        .ok();
+                }
+            }),
+            toggle_hide: std::rc::Rc::new(move |tab, target, cx| {
+                app.update(cx, |app, cx| app.toggle_hide(tab, target, cx))
+                    .ok();
+            }),
+        }
+    }
+
+    pub(crate) fn sidebar_host(app: WeakEntity<Self>) -> ui::sidebar::SidebarHost {
+        let commit_menu_host = Self::commit_menu_host(app.clone());
+        ui::sidebar::SidebarHost {
+            is_scope_active: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab_id, worktree, cx| {
+                    app.upgrade().is_some_and(|app| {
+                        app.read(cx).active_tab().is_some_and(|tab| {
+                            let tab = tab.read(cx);
+                            tab.id == tab_id && tab.active_worktree == worktree
+                        })
+                    })
+                }
+            }),
+            on_clear_search: std::rc::Rc::new({
+                let app = app.clone();
+                move |window, cx| {
+                    app.update(cx, |app, cx| app.clear_sidebar_search(window, cx))
+                        .ok();
+                }
+            }),
+            on_notify: std::rc::Rc::new({
+                let app = app.clone();
+                move |cx| {
+                    app.update(cx, |_, cx| cx.notify()).ok();
+                }
+            }),
+            on_run_git_action: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, action, worktree, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.run_sidebar_git_action(tab, action, worktree, window, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_switch_worktree: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab_id, path, cx| {
+                    app.update(cx, |app, cx| app.switch_worktree(tab_id, path, cx))
+                        .ok();
+                }
+            }),
+            on_reveal_commit: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab_id, oid, cx| {
+                    app.update(cx, |app, cx| app.reveal_sidebar_commit(tab_id, oid, cx))
+                        .ok();
+                }
+            }),
+            on_enter_submodule: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab_id, path, cx| {
+                    app.update(cx, |app, cx| app.enter_submodule(tab_id, path, cx))
+                        .ok();
+                }
+            }),
+            on_open_repository: std::rc::Rc::new({
+                let app = app.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| app.open_repository(path, cx)).ok();
+                }
+            }),
+            on_add_remote: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, name, fetch_url, push_url, cx| {
+                    app.update(cx, |app, cx| {
+                        app.add_remote(tab, name, fetch_url, push_url, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_edit_remote: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, current_name, name, fetch_url, push_url, cx| {
+                    app.update(cx, |app, cx| {
+                        app.edit_remote(tab, current_name, name, fetch_url, push_url, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_remove_remote: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, name, cx| {
+                    app.update(cx, |app, cx| app.remove_remote(tab, name, cx))
+                        .ok();
+                }
+            }),
+            on_fetch_remote: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, name, cx| {
+                    app.update(cx, |app, cx| app.fetch_remote(tab, name, cx))
+                        .ok();
+                }
+            }),
+            on_toggle_hide: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, target, cx| {
+                    app.update(cx, |app, cx| app.toggle_hide(tab, target, cx))
+                        .ok();
+                }
+            }),
+            on_toggle_solo: std::rc::Rc::new(move |tab, target, cx| {
+                app.update(cx, |app, cx| app.toggle_solo(tab, target, cx))
+                    .ok();
+            }),
+            commit_menu_host,
+        }
+    }
     pub(crate) fn render_workspace_center(
         &mut self,
         window: &mut Window,
@@ -700,7 +900,21 @@ impl Render for GitHunk {
         self.sync_commit_input(window, cx);
         self.sync_commit_search_input(window, cx);
         self.sync_sidebar_search_input(window, cx);
-        ui::sidebar::sync(&self.sidebar_view, self, cx);
+        let sidebar_host = Self::sidebar_host(cx.weak_entity());
+        ui::sidebar::sync(
+            &self.sidebar_view,
+            ui::sidebar::SidebarSyncProps {
+                tab: self.active_tab(),
+                grouping_separator: self
+                    .settings_form
+                    .settings
+                    .branch_grouping_separator
+                    .cache_key(),
+                search_input: self.search_inputs.sidebar_search_input.clone(),
+                host: sidebar_host,
+            },
+            cx,
+        );
         let colors = cx.theme().colors;
         let busy = self
             .active_tab()
@@ -1241,13 +1455,14 @@ impl Render for GitHunk {
                     page
                 }
             } else {
-                let sidebar_collapsed = self
-                    .active_tab()
+                let active_tab = self.active_tab();
+                let sidebar_collapsed = active_tab
+                    .as_ref()
                     .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
                 let sidebar_view = self.sidebar_view.clone();
                 let dock = self.workspace_dock.clone();
                 let app_weak = cx.weak_entity();
-                let app_weak_rail = app_weak.clone();
+                let rail_host = Self::sidebar_host(app_weak.clone());
                 dock.render(
                     ui::WorkspaceDockRenderProps {
                         sidebar_collapsed,
@@ -1269,12 +1484,14 @@ impl Render for GitHunk {
                         }),
                     },
                     move |window, cx| {
-                        app_weak_rail
-                            .update(cx, |app, cx| {
-                                ui::sidebar::render_collapsed(&sidebar_view, app, window, cx)
-                                    .into_any_element()
-                            })
-                            .unwrap_or_else(|_| div().into_any_element())
+                        ui::sidebar::render_collapsed(
+                            &sidebar_view,
+                            active_tab,
+                            rail_host,
+                            window,
+                            cx,
+                        )
+                        .into_any_element()
                     },
                     window,
                     cx,

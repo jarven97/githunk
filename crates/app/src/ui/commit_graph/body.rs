@@ -788,9 +788,10 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         stash_reference_for_commit(commit, context_tab.read(cx))
                 {
                     let worktree = context_tab.read(cx).active_worktree.clone();
+                    let host = GitHunk::sidebar_host(context_app.downgrade());
                     return crate::ui::sidebar::build_stash_context_menu(
                         menu,
-                        context_app.downgrade(),
+                        host,
                         context_tab.clone(),
                         worktree,
                         stash_reference,
@@ -803,9 +804,10 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 let fallback_owner_oid = commit_index.and_then(|index| {
                     context_text_cache.owner_oid_for_commit(index, &context_commits)
                 });
+                let host = GitHunk::commit_menu_host(context_app.downgrade());
                 crate::ui::commit_menu::build(
                     menu,
-                    context_app,
+                    host,
                     context_tab.clone(),
                     context_scope.clone(),
                     oid,

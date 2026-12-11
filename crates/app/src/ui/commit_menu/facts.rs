@@ -1,5 +1,34 @@
 use super::*;
 
+pub(crate) type CommitScopeActiveFn = Rc<dyn Fn(u64, &Path, &App) -> bool>;
+pub(crate) type CommitCurrentFn = Rc<dyn Fn(u64, &Path, [u8; 20], &mut App) -> bool>;
+pub(crate) type CommitCustomCommandsFn = Rc<dyn Fn(&App) -> Vec<CustomCommand>>;
+pub(crate) type CommitRunOpFn =
+    Rc<dyn Fn(Entity<RepoTab>, [u8; 20], CommitHistoryAction, &mut App) -> bool>;
+pub(crate) type CommitAbortRebaseFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
+pub(crate) type CommitContextMenuFn =
+    Rc<dyn Fn(&Entity<RepoTab>, git_core::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
+pub(crate) type CommitRunCustomCmdFn =
+    Rc<dyn Fn(Entity<RepoTab>, CustomCommand, [u8; 20], &mut App)>;
+pub(crate) type CommitAddSoloFn = Rc<dyn Fn(&Entity<RepoTab>, Vec<VisibilityTarget>, &mut App)>;
+pub(crate) type CommitClearVisFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
+pub(crate) type CommitToggleVisFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct CommitMenuHost {
+    pub(crate) is_scope_active: CommitScopeActiveFn,
+    pub(crate) commit_action_is_current: CommitCurrentFn,
+    pub(crate) custom_menu_commands: CommitCustomCommandsFn,
+    pub(crate) run_commit_operation: CommitRunOpFn,
+    pub(crate) abort_rebase: CommitAbortRebaseFn,
+    pub(crate) append_commit_context_menu: CommitContextMenuFn,
+    pub(crate) run_custom_command: CommitRunCustomCmdFn,
+    pub(crate) add_solo_targets: CommitAddSoloFn,
+    pub(crate) clear_history_visibility: CommitClearVisFn,
+    pub(crate) toggle_solo: CommitToggleVisFn,
+    pub(crate) toggle_hide: CommitToggleVisFn,
+}
+
 #[derive(Clone)]
 pub(crate) struct CommitMenuScope {
     pub(super) tab_id: u64,
@@ -14,17 +43,14 @@ impl CommitMenuScope {
         }
     }
 
-    pub(super) fn is_active(&self, app: &GitHunk, cx: &gpui_kit::App) -> bool {
-        app.active_tab().is_some_and(|tab| {
-            let tab = tab.read(cx);
-            tab.id == self.tab_id && tab.active_worktree == self.worktree
-        })
+    pub(super) fn is_active(&self, host: &CommitMenuHost, cx: &App) -> bool {
+        (host.is_scope_active)(self.tab_id, &self.worktree, cx)
     }
 }
 
 #[derive(Clone)]
 pub(super) struct CommitMenuTarget {
-    pub(super) app: Entity<GitHunk>,
+    pub(super) host: CommitMenuHost,
     pub(super) tab: Entity<RepoTab>,
     pub(super) scope: CommitMenuScope,
     pub(super) oid: [u8; 20],
@@ -173,7 +199,7 @@ pub(super) fn facts(
     target: &CommitMenuTarget,
     focused_branch: Option<String>,
     fallback_owner_oid: Option<[u8; 20]>,
-    cx: &gpui_kit::App,
+    cx: &App,
 ) -> CommitMenuFacts {
     let tab = target.tab.read(cx);
     let mut facts = CommitMenuFacts {

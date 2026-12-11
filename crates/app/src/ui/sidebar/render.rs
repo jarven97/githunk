@@ -70,7 +70,7 @@ pub(super) fn sidebar_skeleton() -> gpui_kit::AnyElement {
 pub(super) fn render_sidebar<V: Render>(
     view_entity: Entity<SidebarView>,
     tab_entity: Entity<RepoTab>,
-    app_weak: WeakEntity<GitHunk>,
+    host: SidebarHost,
     data: SidebarRenderData<'_>,
     window: &mut Window,
     cx: &mut Context<V>,
@@ -83,7 +83,7 @@ pub(super) fn render_sidebar<V: Render>(
         .iter()
         .map(|group| group.filtered_leaf_count)
         .sum();
-    let app_for_clear = app_weak.clone();
+    let on_clear_search = host.on_clear_search.clone();
     let search_input = data.search_input;
     let selection_view = view_entity.clone();
     let tab_loading = {
@@ -96,7 +96,7 @@ pub(super) fn render_sidebar<V: Render>(
         render_groups(
             view_entity,
             tab_entity,
-            app_weak,
+            host,
             Rc::new(move |id, cx: &mut App| {
                 selection_view.update(cx, |view, cx| {
                     view.select_entry(id, false, cx);
@@ -135,9 +135,7 @@ pub(super) fn render_sidebar<V: Render>(
                         .debug_selector(|| "sidebar-search-control".into())
                         .key_context("SidebarSearch")
                         .on_action(move |_: &crate::actions::ClearSidebarSearch, window, cx| {
-                            app_for_clear
-                                .update(cx, |app, cx| app.clear_sidebar_search(window, cx))
-                                .ok();
+                            on_clear_search(window, cx);
                         })
                         .when_some(search_input, |this, search_input| {
                             this.child(
@@ -174,7 +172,7 @@ pub(super) fn render_sidebar<V: Render>(
 pub(super) fn render_groups<V: Render>(
     owner: Entity<SidebarView>,
     tab: Entity<RepoTab>,
-    app: WeakEntity<GitHunk>,
+    host: SidebarHost,
     on_select: SelectSidebarEntry,
     data: SidebarRenderData<'_>,
     scope: SidebarScope,
@@ -210,7 +208,7 @@ pub(super) fn render_groups<V: Render>(
 
     let actions = SidebarActions {
         tab: tab.clone(),
-        app: app.clone(),
+        host,
         on_select,
         compact: false,
     };
@@ -298,7 +296,7 @@ pub(super) fn render_entries<V: Render>(
     cx: &mut Context<V>,
 ) -> impl IntoElement {
     let tab = actions.tab;
-    let app = actions.app;
+    let host = actions.host;
     let on_select = actions.on_select;
     let compact = actions.compact;
     let search_query = SharedString::from(key.search_query.trim().to_owned());
@@ -344,7 +342,7 @@ pub(super) fn render_entries<V: Render>(
                                         search_query.as_ref(),
                                         &visibility,
                                         tab.clone(),
-                                        app.clone(),
+                                        host.clone(),
                                         on_select.clone(),
                                         owner.downgrade(),
                                         context_menu_entry.clone(),
@@ -374,7 +372,7 @@ pub(super) fn render_expanded_header<V: Render>(
     cx: &mut Context<V>,
 ) -> gpui_kit::AnyElement {
     let tab = actions.tab.clone();
-    let app = actions.app.clone();
+    let host = actions.host.clone();
     let button = render_header(id.clone(), group, count, collapsed, actions, cx);
     if group != SidebarGroup::Remote {
         return button.into_any_element();
@@ -398,7 +396,7 @@ pub(super) fn render_expanded_header<V: Render>(
     let row_bounds = ui_state.read(cx).bounds.clone();
     let bounds_slot = row_bounds;
     let add_label = crate::t!("sidebar.add_remote").to_string();
-    let add_app = app.clone();
+    let on_add_remote = host.on_add_remote.clone();
     let add_tab = tab.clone();
     let add_button = Button::new(namespaced_id(&id, "add-remote"))
         .icon(Icon::new(AssetIconName::Plus))
@@ -414,14 +412,12 @@ pub(super) fn render_expanded_header<V: Render>(
         .tooltip(add_label)
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            let app = add_app.clone();
+            let on_add_remote = on_add_remote.clone();
             let tab = add_tab.clone();
             crate::ui::remote_dialog::open_add_remote_dialog(
                 &add_tab,
                 Rc::new(move |name, fetch_url, push_url, cx| {
-                    let _ = app.update(cx, |app, cx| {
-                        app.add_remote(tab.clone(), name, fetch_url, push_url, cx);
-                    });
+                    on_add_remote(tab.clone(), name, fetch_url, push_url, cx);
                 }),
                 window,
                 cx,
@@ -430,11 +426,11 @@ pub(super) fn render_expanded_header<V: Render>(
     let pointer_owner = owner.downgrade();
     let pointer_entry = entry_id.clone();
     let pointer_state = ui_state.clone();
-    let pointer_target = menu_target_for(&tab, &app, SidebarTarget::RemoteGroup);
+    let pointer_target = menu_target_for(&tab, &host, SidebarTarget::RemoteGroup);
     let keyboard_owner = owner.downgrade();
     let keyboard_entry = entry_id.clone();
     let keyboard_state = ui_state.clone();
-    let keyboard_target = menu_target_for(&tab, &app, SidebarTarget::RemoteGroup);
+    let keyboard_target = menu_target_for(&tab, &host, SidebarTarget::RemoteGroup);
     let button = button
         .track_focus(&focus)
         .group(header_group)
@@ -525,7 +521,7 @@ pub(super) fn render_header(
 ) -> Button {
     let compact = actions.compact;
     let tab = actions.tab;
-    let app = actions.app;
+    let on_notify = actions.host.on_notify;
     let expanded = !collapsed;
     let title = group.title();
     let action = if expanded {
@@ -643,14 +639,11 @@ pub(super) fn render_header(
             if compact {
                 return;
             }
-            app.update(cx, |_, cx| {
-                tab.update(cx, |tab, cx| {
-                    tab.toggle_sidebar_group(group);
-                    cx.notify();
-                });
+            tab.update(cx, |tab, cx| {
+                tab.toggle_sidebar_group(group);
                 cx.notify();
-            })
-            .ok();
+            });
+            on_notify(cx);
         })
 }
 
@@ -893,7 +886,7 @@ pub(super) fn render_entry<V: Render>(
     search_query: &str,
     visibility: &HistoryVisibility,
     tab: Entity<RepoTab>,
-    app: WeakEntity<GitHunk>,
+    host: SidebarHost,
     on_select: SelectSidebarEntry,
     owner: WeakEntity<SidebarView>,
     context_menu_entry: Option<ElementId>,
@@ -937,7 +930,7 @@ pub(super) fn render_entry<V: Render>(
     };
     let click_tab = tab.clone();
     let click_target = entry.target.clone();
-    let click_app = app.clone();
+    let click_host = host.clone();
     let checkout_action = entry.checkout_action();
     let switch_worktree_path = entry.switch_worktree_action();
     let checkout_owner = owner.clone();
@@ -983,11 +976,7 @@ pub(super) fn render_entry<V: Render>(
             {
                 let worktree = click_tab.read(cx).active_worktree.clone();
                 let checkout_tab = click_tab.clone();
-                click_app
-                    .update(cx, move |app, cx| {
-                        app.run_sidebar_git_action(checkout_tab, action, worktree, window, cx);
-                    })
-                    .ok();
+                (click_host.on_run_git_action)(checkout_tab, action, worktree, window, cx);
                 checkout_owner
                     .update(cx, |view, cx| {
                         if view.rail_group.is_some() {
@@ -1002,9 +991,7 @@ pub(super) fn render_entry<V: Render>(
                 && let Some(path) = switch_worktree_path.clone()
             {
                 let tab_id = click_tab.read(cx).id;
-                click_app
-                    .update(cx, |app, cx| app.switch_worktree(tab_id, path, cx))
-                    .ok();
+                (click_host.on_switch_worktree)(tab_id, path, cx);
                 worktree_owner
                     .update(cx, |view, cx| {
                         if view.rail_group.is_some() {
@@ -1036,23 +1023,17 @@ pub(super) fn render_entry<V: Render>(
                         Some((tab.id, oid))
                     });
                     if let Some((tab_id, oid)) = jump {
-                        click_app
-                            .update(cx, |app, cx| app.reveal_sidebar_commit(tab_id, oid, cx))
-                            .ok();
+                        (click_host.on_reveal_commit)(tab_id, oid, cx);
                     }
                 }
                 EntryAction::Inert => {}
                 EntryAction::ToggleFolder(folder) => {
                     let folder = folder.clone();
-                    click_app
-                        .update(cx, |_, cx| {
-                            click_tab.update(cx, |tab, cx| {
-                                tab.toggle_sidebar_folder(folder);
-                                cx.notify();
-                            });
-                            cx.notify();
-                        })
-                        .ok();
+                    click_tab.update(cx, |tab, cx| {
+                        tab.toggle_sidebar_folder(folder);
+                        cx.notify();
+                    });
+                    (click_host.on_notify)(cx);
                 }
                 EntryAction::OpenSubmodule {
                     work_dir,
@@ -1061,9 +1042,7 @@ pub(super) fn render_entry<V: Render>(
                 } => {
                     if *initialized && let Some(path) = submodule_path(work_dir, relative) {
                         let tab_id = click_tab.read(cx).id;
-                        click_app
-                            .update(cx, |app, cx| app.enter_submodule(tab_id, path, cx))
-                            .ok();
+                        (click_host.on_enter_submodule)(tab_id, path, cx);
                     }
                 }
             }
@@ -1218,11 +1197,11 @@ pub(super) fn render_entry<V: Render>(
     let keyboard_owner = owner.clone();
     let keyboard_entry = entry_id.clone();
     let keyboard_state = ui_state.clone();
-    let keyboard_target = menu_target_for(&tab, &app, target.clone());
+    let keyboard_target = menu_target_for(&tab, &host, target.clone());
     let pointer_owner = owner.clone();
     let pointer_entry = entry_id.clone();
     let pointer_state = ui_state.clone();
-    let pointer_target = menu_target_for(&tab, &app, target.clone());
+    let pointer_target = menu_target_for(&tab, &host, target.clone());
     let button = button
         .track_focus(&focus)
         .group(row_group.clone())
@@ -1277,7 +1256,7 @@ pub(super) fn render_entry<V: Render>(
             );
         });
     let more_label = crate::t!("sidebar.more_actions").to_string();
-    let menu_button_target = menu_target_for(&tab, &app, target.clone());
+    let menu_button_target = menu_target_for(&tab, &host, target.clone());
     let menu_button_owner = owner.clone();
     let menu_button_entry = entry_id.clone();
     let menu_button_state = ui_state.clone();
@@ -1368,11 +1347,12 @@ pub(super) struct SidebarEntryUiState {
 
 pub(crate) fn render_collapsed(
     sidebar_view: &Entity<SidebarView>,
-    app: &mut GitHunk,
+    tab: Option<Entity<RepoTab>>,
+    host: SidebarHost,
     window: &mut Window,
-    cx: &mut Context<GitHunk>,
+    cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let Some(tab) = app.active_tab() else {
+    let Some(tab) = tab else {
         return div().into_any_element();
     };
     let view = sidebar_view.read(cx);
@@ -1383,7 +1363,6 @@ pub(crate) fn render_collapsed(
     let rail_group = view.rail_group;
     let search_active = !key.search_query.trim().is_empty();
     let colors = cx.theme().colors;
-    let app_weak = cx.weak_entity();
     let view_entity = sidebar_view.clone();
 
     let rem_size = window.rem_size();
@@ -1414,7 +1393,7 @@ pub(crate) fn render_collapsed(
     let mut rail_groups = div().flex().flex_col().flex_1().min_h_0().gap_1();
     let actions = SidebarActions {
         tab: tab.clone(),
-        app: app_weak.clone(),
+        host: host.clone(),
         on_select: Rc::new({
             let view = view_entity.clone();
             move |id, cx: &mut App| {
@@ -1447,7 +1426,7 @@ pub(crate) fn render_collapsed(
         } else {
             let flyout_view = view_entity.clone();
             let flyout_tab = tab.clone();
-            let flyout_app = app_weak.clone();
+            let flyout_host = host.clone();
 
             let open_owner = view_entity.clone();
             div()
@@ -1523,7 +1502,7 @@ pub(crate) fn render_collapsed(
                         let select_view = flyout_view.clone();
                         let flyout_actions = SidebarActions {
                             tab: flyout_tab.clone(),
-                            app: flyout_app.clone(),
+                            host: flyout_host.clone(),
                             on_select: Rc::new(move |id, cx: &mut App| {
                                 select_view.update(cx, |view, cx| view.select_entry(id, true, cx));
                             }),

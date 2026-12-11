@@ -29,7 +29,6 @@ use gpui_kit::{
     deferred, div, point, px, relative, rems,
 };
 
-use crate::GitHunk;
 use crate::state::repo_tab::{RepoTab, SidebarFolderId, SidebarGroup};
 use crate::ui::sidebar_branches;
 
@@ -96,13 +95,14 @@ pub(crate) use menu::build_stash_context_menu;
 use menu::*;
 use model::*;
 pub(crate) use model::{
-    SidebarGitAction, SidebarStashAction, SidebarTarget, resolve_remote_branch_checkout,
+    SidebarGitAction, SidebarHost, SidebarStashAction, SidebarSyncProps, SidebarTarget,
+    resolve_remote_branch_checkout,
 };
 pub(crate) use render::render_collapsed;
 use render::*;
 
 pub(crate) struct SidebarView {
-    app: Option<WeakEntity<GitHunk>>,
+    host: Option<SidebarHost>,
     tab: Option<Entity<RepoTab>>,
     key: Option<SidebarKey>,
     search_input: Option<Entity<InputState>>,
@@ -114,7 +114,7 @@ pub(crate) struct SidebarView {
 impl SidebarView {
     pub(crate) fn new() -> Self {
         Self {
-            app: None,
+            host: None,
             tab: None,
             key: None,
             search_input: None,
@@ -147,14 +147,10 @@ impl SidebarView {
     }
 }
 
-pub(crate) fn sync(view: &Entity<SidebarView>, app: &GitHunk, cx: &mut Context<GitHunk>) -> bool {
-    let tab = app.active_tab();
-    let separator = app
-        .settings_form
-        .settings
-        .branch_grouping_separator
-        .cache_key();
-    let search_input = app.search_inputs.sidebar_search_input.clone();
+pub(crate) fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: &mut App) -> bool {
+    let tab = props.tab;
+    let separator = props.grouping_separator;
+    let search_input = props.search_input;
     let matches_current = {
         let current_view = view.read(cx);
         let key_matches = match (current_view.key.as_ref(), tab.as_ref()) {
@@ -162,7 +158,9 @@ pub(crate) fn sync(view: &Entity<SidebarView>, app: &GitHunk, cx: &mut Context<G
             (None, None) => true,
             _ => false,
         };
-        key_matches && current_view.search_input.as_ref() == Some(&search_input)
+        key_matches
+            && current_view.search_input.as_ref() == Some(&search_input)
+            && current_view.host.is_some()
     };
     if matches_current {
         return false;
@@ -170,10 +168,10 @@ pub(crate) fn sync(view: &Entity<SidebarView>, app: &GitHunk, cx: &mut Context<G
     let key = tab
         .as_ref()
         .map(|tab| SidebarKey::new(tab.read(cx), separator, cx));
-    let app = cx.weak_entity();
+    let host = props.host;
     view.update(cx, |view, cx| {
-        if view.app.is_none() {
-            view.app = Some(app);
+        if view.host.is_none() {
+            view.host = Some(host);
         }
         let search_input_changed = view.search_input.as_ref() != Some(&search_input);
         if search_input_changed {
@@ -211,7 +209,7 @@ pub(crate) fn sync(view: &Entity<SidebarView>, app: &GitHunk, cx: &mut Context<G
 
 impl Render for SidebarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(app_weak) = self.app.clone() else {
+        let Some(host) = self.host.clone() else {
             return div().size_full().into_any_element();
         };
         let Some(tab) = self.tab.clone() else {
@@ -227,7 +225,7 @@ impl Render for SidebarView {
             selected_id: &self.cache.selected_id,
             context_menu_entry: &self.context_menu_entry,
         };
-        render_sidebar(cx.entity(), tab, app_weak, data, window, cx)
+        render_sidebar(cx.entity(), tab, host, data, window, cx)
     }
 }
 

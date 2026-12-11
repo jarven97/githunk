@@ -99,14 +99,11 @@ pub(super) fn solo_submenu(
                     .icon(Icon::new(IconName::Link))
                     .disabled(disabled || both_soloed)
                     .on_click(move |_, _, cx| {
-                        let target = target.clone();
                         let targets = vec![
                             VisibilityTarget::LocalBranch(branch_name.clone()),
                             VisibilityTarget::RemoteBranch(remote_name.clone()),
                         ];
-                        target
-                            .app
-                            .update(cx, |app, cx| app.add_solo_targets(&target.tab, targets, cx));
+                        (target.host.add_solo_targets)(&target.tab, targets, cx);
                     }),
                 );
                 has_items = true;
@@ -131,10 +128,7 @@ pub(super) fn solo_submenu(
                 PopupMenuItem::new(crate::t!("commit_menu.solo_exit").to_string())
                     .disabled(disabled || visibility.is_empty())
                     .on_click(move |_, _, cx| {
-                        let target = target.clone();
-                        target
-                            .app
-                            .update(cx, |app, cx| app.clear_history_visibility(&target.tab, cx));
+                        (target.host.clear_history_visibility)(&target.tab, cx);
                     }),
             )
         },
@@ -161,11 +155,7 @@ pub(super) fn solo_visibility_item(
             .icon(Icon::new(icon))
             .disabled(disabled)
             .on_click(move |_, _, cx| {
-                let target = target.clone();
-                let item = item.clone();
-                target
-                    .app
-                    .update(cx, |app, cx| app.toggle_solo(&target.tab, item, cx));
+                (target.host.toggle_solo)(&target.tab, item.clone(), cx);
             }),
     )
 }
@@ -258,11 +248,7 @@ pub(super) fn hide_visibility_item(
             .icon(Icon::new(icon))
             .disabled(disabled)
             .on_click(move |_, _, cx| {
-                let target = target.clone();
-                let item = item.clone();
-                target
-                    .app
-                    .update(cx, |app, cx| app.toggle_hide(&target.tab, item, cx));
+                (target.host.toggle_hide)(&target.tab, item.clone(), cx);
             }),
     )
 }
