@@ -1263,6 +1263,9 @@ impl GitHunk {
                         Button::new(trigger_id.clone())
                             .xsmall()
                             .ghost()
+                            .h_6()
+                            .px_1p5()
+                            .rounded_sm()
                             .dropdown_caret(true)
                             .tooltip(worktree_tooltip.clone())
                             .child(
@@ -1350,6 +1353,9 @@ impl GitHunk {
                 .label(repo_name)
                 .xsmall()
                 .ghost()
+                .h_6()
+                .px_1p5()
+                .rounded_sm()
                 .on_click(move |_, _, cx| {
                     app.update(cx, |app, cx| {
                         app.switch_view(tab_id, target.clone(), Vec::new(), cx)
@@ -1359,6 +1365,7 @@ impl GitHunk {
                 .into_any_element()
         } else {
             div()
+                .px_1()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(colors.foreground)
@@ -1368,9 +1375,21 @@ impl GitHunk {
         let mut breadcrumb = div()
             .flex_shrink_0()
             .min_w_0()
+            .h_7()
+            .px_1p5()
+            .rounded_md()
+            .bg(colors.background)
+            .border_1()
+            .border_color(colors.border.opacity(0.85))
             .flex()
             .items_center()
             .gap_1()
+            .child(
+                Icon::new(AssetIconName::FolderGit2)
+                    .size_3p5()
+                    .flex_shrink_0()
+                    .text_color(colors.muted_foreground),
+            )
             .child(
                 div()
                     .id("repo-breadcrumb")
@@ -1598,6 +1617,7 @@ impl Render for GitHunk {
                                 Button::new((element_kind, key))
                                     .label(name.clone())
                                     .small()
+                                    .text_xs()
                                     .custom(tab_button_variant)
                                     .flex_1()
                                     .min_w_0()
@@ -1675,14 +1695,28 @@ impl Render for GitHunk {
             .debug_selector(|| "app-titlebar".into())
             .flex_shrink_0()
             .child(TitleBar::new().child(tab_bar).child(titlebar_actions));
-        let toolbar_divider = || {
+        let pill_divider = || {
             div()
                 .h_3p5()
                 .w_px()
-                .mx_1()
+                .mx_0p5()
                 .flex_shrink_0()
-                .bg(colors.border)
+                .bg(colors.border.opacity(0.75))
         };
+        let pill_group = || {
+            div()
+                .h_7()
+                .px_0p5()
+                .rounded_md()
+                .bg(colors.background)
+                .border_1()
+                .border_color(colors.border.opacity(0.85))
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .flex_shrink_0()
+        };
+        let has_active_tab = self.active_tab().is_some();
         let toolbar = Toolbar::new("app-toolbar")
             .xsmall()
             .size_full()
@@ -1690,138 +1724,202 @@ impl Render for GitHunk {
             .h_full()
             .p_0()
             .px_3()
-            .gap_0p5()
-            .when(self.active_tab().is_some(), |toolbar| {
+            .gap_2()
+            .when(has_active_tab, |toolbar| {
                 toolbar.content(
                     div()
-                        .max_w(rems(40.).to_pixels(window.rem_size()))
+                        .max_w(rems(30.).to_pixels(window.rem_size()))
                         .min_w_0()
                         .overflow_hidden()
                         .child(self.render_toolbar_breadcrumb(window, cx)),
                 )
             })
             .content(div().flex_1().min_w_2())
-            .child(
-                Button::new("pull")
-                    .icon(Icon::new(AssetIconName::ArrowDownToLine).size_3p5())
-                    .label(t!("toolbar.pull").to_string())
-                    .tooltip(t!("toolbar.pull_tooltip").to_string())
-                    .disabled(busy || self.active_tab().is_none())
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                        if let Some(tab) = app.active_tab() {
-                            app.run_toolbar_git_operation(
-                                tab,
-                                t!("commit.pulling").to_string(),
-                                vec!["pull".into(), "--ff-only".into()],
-                                Some(t!("commit.pull_complete").to_string()),
-                                cx,
-                            );
-                        }
-                    })),
-            )
-            .child(
-                Button::new("push")
-                    .icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
-                    .label(t!("toolbar.push").to_string())
-                    .tooltip(t!("toolbar.push_tooltip").to_string())
-                    .disabled(busy || self.active_tab().is_none())
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                        if let Some(tab) = app.active_tab() {
-                            app.run_toolbar_git_operation(
-                                tab,
-                                t!("commit.pushing").to_string(),
-                                vec!["push".into()],
-                                Some(t!("commit.push_complete").to_string()),
-                                cx,
-                            );
-                        }
-                    })),
-            )
-            .content(toolbar_divider())
-            .child(
-                DropdownButton::new("toolbar-branch")
-                    .ghost()
-                    .xsmall()
-                    .button(
-                        Button::new("branch")
-                            .icon(Icon::new(AssetIconName::GitBranch).size_3p5())
-                            .label(t!("toolbar.branch").to_string())
-                            .ghost()
-                            .xsmall(),
+            .content(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(
+                        pill_group()
+                            .child(
+                                Button::new("pull")
+                                    .xsmall()
+                                    .ghost()
+                                    .h_6()
+                                    .px_2()
+                                    .rounded_sm()
+                                    .icon(Icon::new(AssetIconName::ArrowDownToLine).size_3p5())
+                                    .label(t!("toolbar.pull").to_string())
+                                    .tooltip(t!("toolbar.pull_tooltip").to_string())
+                                    .disabled(busy || !has_active_tab)
+                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                        if let Some(tab) = app.active_tab() {
+                                            app.run_toolbar_git_operation(
+                                                tab,
+                                                t!("commit.pulling").to_string(),
+                                                vec!["pull".into(), "--ff-only".into()],
+                                                Some(t!("commit.pull_complete").to_string()),
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            )
+                            .child(pill_divider())
+                            .child(
+                                Button::new("push")
+                                    .xsmall()
+                                    .ghost()
+                                    .h_6()
+                                    .px_2()
+                                    .rounded_sm()
+                                    .icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
+                                    .label(t!("toolbar.push").to_string())
+                                    .tooltip(t!("toolbar.push_tooltip").to_string())
+                                    .disabled(busy || !has_active_tab)
+                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                        if let Some(tab) = app.active_tab() {
+                                            app.run_toolbar_git_operation(
+                                                tab,
+                                                t!("commit.pushing").to_string(),
+                                                vec!["push".into()],
+                                                Some(t!("commit.push_complete").to_string()),
+                                                cx,
+                                            );
+                                        }
+                                    })),
+                            ),
                     )
-                    .menu_accessibility_label(t!("navigation.switch_branch").to_string())
-                    .dropdown_menu({
-                        let app = cx.weak_entity();
-                        move |menu, _, menu_cx| {
-                            let mut menu = menu;
-                            if let Some(tab) = app
-                                .update(menu_cx, |app, _| app.active_tab())
-                                .ok()
-                                .flatten()
-                            {
-                                let snapshot = tab.read(menu_cx).snapshot.clone();
-                                if let Some(snapshot) = snapshot {
-                                    for branch in snapshot.branches {
-                                        let app = app.clone();
-                                        let current = branch == snapshot.branch;
-                                        let label = branch.clone();
-                                        menu = menu.item(
-                                            PopupMenuItem::new(branch).checked(current).on_click(
-                                                move |_, _, cx| {
-                                                    app.update(cx, |app, cx| {
-                                                        app.switch_branch(label.clone(), cx)
-                                                    })
-                                                    .ok();
-                                                },
-                                            ),
-                                        );
+                    .child(
+                        pill_group()
+                            .child(
+                                DropdownButton::new("toolbar-branch")
+                                    .ghost()
+                                    .xsmall()
+                                    .button(
+                                        Button::new("branch")
+                                            .xsmall()
+                                            .ghost()
+                                            .h_6()
+                                            .px_2()
+                                            .rounded_sm()
+                                            .icon(Icon::new(AssetIconName::GitBranch).size_3p5())
+                                            .label(t!("toolbar.branch").to_string()),
+                                    )
+                                    .menu_accessibility_label(
+                                        t!("navigation.switch_branch").to_string(),
+                                    )
+                                    .dropdown_menu({
+                                        let app = cx.weak_entity();
+                                        move |menu, _, menu_cx| {
+                                            let mut menu = menu;
+                                            if let Some(tab) = app
+                                                .update(menu_cx, |app, _| app.active_tab())
+                                                .ok()
+                                                .flatten()
+                                            {
+                                                let snapshot = tab.read(menu_cx).snapshot.clone();
+                                                if let Some(snapshot) = snapshot {
+                                                    for branch in snapshot.branches {
+                                                        let app = app.clone();
+                                                        let current = branch == snapshot.branch;
+                                                        let label = branch.clone();
+                                                        menu = menu.item(
+                                                            PopupMenuItem::new(branch)
+                                                                .checked(current)
+                                                                .on_click(move |_, _, cx| {
+                                                                    app.update(cx, |app, cx| {
+                                                                        app.switch_branch(
+                                                                            label.clone(),
+                                                                            cx,
+                                                                        )
+                                                                    })
+                                                                    .ok();
+                                                                }),
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            menu
+                                        }
+                                    })
+                                    .disabled(busy || !has_active_tab),
+                            )
+                            .child(pill_divider())
+                            .child(
+                                Button::new("stash")
+                                    .xsmall()
+                                    .ghost()
+                                    .h_6()
+                                    .px_2()
+                                    .rounded_sm()
+                                    .icon(Icon::new(AssetIconName::Archive).size_3p5())
+                                    .label(t!("toolbar.stash").to_string())
+                                    .tooltip(t!("toolbar.stash_tooltip").to_string())
+                                    .disabled(busy || !has_active_tab)
+                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                        app.stash_changes(false, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("pop")
+                                    .xsmall()
+                                    .ghost()
+                                    .h_6()
+                                    .px_2()
+                                    .rounded_sm()
+                                    .icon(Icon::new(AssetIconName::ArchiveRestore).size_3p5())
+                                    .label(t!("toolbar.pop").to_string())
+                                    .tooltip(t!("toolbar.pop_tooltip").to_string())
+                                    .disabled(busy || !has_active_tab)
+                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                        app.stash_changes(true, cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .content(div().flex_1().min_w_2())
+            .content(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .flex_shrink_0()
+                    .child(
+                        pill_group().child(
+                            Button::new("header-refresh")
+                                .xsmall()
+                                .ghost()
+                                .h_6()
+                                .w_6()
+                                .p_0()
+                                .rounded_sm()
+                                .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                .tooltip(t!("common.refresh").to_string())
+                                .accessibility_label(t!("common.refresh").to_string())
+                                .disabled(busy)
+                                .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                    if let Some(tab) = app.active_tab() {
+                                        app.refresh_tab(tab, cx);
                                     }
-                                }
-                            }
-                            menu
-                        }
-                    })
-                    .disabled(busy || self.active_tab().is_none()),
-            )
-            .child(
-                Button::new("stash")
-                    .icon(Icon::new(AssetIconName::Archive).size_3p5())
-                    .label(t!("toolbar.stash").to_string())
-                    .tooltip(t!("toolbar.stash_tooltip").to_string())
-                    .disabled(busy || self.active_tab().is_none())
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.stash_changes(false, cx);
-                    })),
-            )
-            .child(
-                Button::new("pop")
-                    .icon(Icon::new(AssetIconName::ArchiveRestore).size_3p5())
-                    .label(t!("toolbar.pop").to_string())
-                    .tooltip(t!("toolbar.pop_tooltip").to_string())
-                    .disabled(busy || self.active_tab().is_none())
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                        app.stash_changes(true, cx);
-                    })),
-            )
-            .child(
-                Button::new("header-refresh")
-                    .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
-                    .tooltip(t!("common.refresh").to_string())
-                    .accessibility_label(t!("common.refresh").to_string())
-                    .disabled(busy)
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                        if let Some(tab) = app.active_tab() {
-                            app.refresh_tab(tab, cx);
-                        }
-                    })),
-            )
-            .content(toolbar_divider())
-            .child(
-                Button::new("open")
-                    .icon(Icon::new(AssetIconName::FolderOpen).size_3p5())
-                    .label(t!("toolbar.open").to_string())
-                    .on_click(
-                        cx.listener(|app, _: &ClickEvent, window, cx| app.open_picker(window, cx)),
+                                })),
+                        ),
+                    )
+                    .child(
+                        pill_group().child(
+                            Button::new("open")
+                                .xsmall()
+                                .ghost()
+                                .h_6()
+                                .px_2()
+                                .rounded_sm()
+                                .icon(Icon::new(AssetIconName::FolderOpen).size_3p5())
+                                .label(t!("toolbar.open").to_string())
+                                .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
+                                    app.open_picker(window, cx)
+                                })),
+                        ),
                     ),
             );
 
@@ -1904,7 +2002,7 @@ impl Render for GitHunk {
                 this.child(
                     div()
                         .debug_selector(|| "app-command-toolbar".into())
-                        .h_9()
+                        .h_10()
                         .flex_shrink_0()
                         .bg(colors.sidebar)
                         .border_b_1()
