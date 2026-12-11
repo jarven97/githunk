@@ -11,6 +11,11 @@ welcome.open_error: Cannot open %{error}
 common.choose_directory: Choose folder…
 settings.title: Settings
 settings.general: General
+settings.reset.title: Reset to Default Settings
+settings.reset.description: Restore theme, language, branch grouping, custom commands, diff, graph columns, and dock layout to their default values.
+settings.reset.action: Reset to Defaults
+settings.reset.confirm_title: Reset all settings to defaults?
+settings.reset.confirm_body: All customized preferences, branch grouping rules, custom commands, and layout settings will be restored to their defaults.
 settings.appearance: Appearance
 settings.appearance.description: Choose how GitHunk looks.
 settings.theme.system: System

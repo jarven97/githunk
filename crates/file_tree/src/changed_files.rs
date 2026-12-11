@@ -149,6 +149,8 @@ pub fn render_changed_files(
     let on_create_patch = callbacks.on_create_patch;
     let on_delete_path = callbacks.on_delete_path;
 
+    let _ = on_refresh;
+
     div()
         .size_full()
         .bg(colors.sidebar)
@@ -157,9 +159,9 @@ pub fn render_changed_files(
         .flex_col()
         .child(
             div()
+                .h_9()
                 .flex_shrink_0()
                 .px_3()
-                .py_1p5()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -184,36 +186,13 @@ pub fn render_changed_files(
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_color(colors.muted_foreground)
-                        .child(labels.reviewed.clone()),
-                )
-                .child(
-                    Button::new("refresh-changed-files")
-                        .icon(Icon::new(AssetIconName::RefreshCw))
-                        .ghost()
-                        .disabled(busy)
-                        .accessibility_label(labels.refresh.clone())
-                        .tooltip(labels.refresh.clone())
-                        .on_click(move |_, _, cx| on_refresh(cx)),
-                ),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .px_2()
-                .py_1()
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(colors.sidebar_border)
-                .child(
-                    div()
                         .flex()
                         .items_center()
-                        .gap_1()
+                        .gap_0p5()
                         .child(
                             Button::new("toggle-changed-files-view")
                                 .icon(Icon::new(view_icon))
+                                .small()
                                 .ghost()
                                 .accessibility_label(view_label.clone())
                                 .tooltip(view_label)
@@ -222,6 +201,7 @@ pub fn render_changed_files(
                         .child(
                             Button::new("toggle-all-file-items")
                                 .icon(Icon::new(expansion_icon))
+                                .small()
                                 .ghost()
                                 .disabled(busy || total == 0)
                                 .accessibility_label(expansion_label.clone())
@@ -230,7 +210,8 @@ pub fn render_changed_files(
                         )
                         .child(
                             Button::new("discard-all-changes")
-                                .icon(Icon::new(AssetIconName::RotateCcw))
+                                .icon(Icon::new(AssetIconName::Trash))
+                                .small()
                                 .ghost()
                                 .disabled(busy || total == 0)
                                 .accessibility_label(labels.discard_all.clone())
@@ -504,15 +485,13 @@ pub fn render_changed_files(
                                                 menu_labels.stage.clone()
                                             };
                                             let sub_labels = menu_labels.clone();
-                                            menu.item(
-                                                PopupMenuItem::new(stage_label).on_click({
-                                                    let on_stage = on_stage_menu.clone();
-                                                    let path = menu_path.clone();
-                                                    move |_, _, cx| {
-                                                        on_stage(path.clone(), selection_staged, cx)
-                                                    }
-                                                }),
-                                            )
+                                            menu.item(PopupMenuItem::new(stage_label).on_click({
+                                                let on_stage = on_stage_menu.clone();
+                                                let path = menu_path.clone();
+                                                move |_, _, cx| {
+                                                    on_stage(path.clone(), selection_staged, cx)
+                                                }
+                                            }))
                                             .item(
                                                 PopupMenuItem::new(
                                                     menu_labels.discard_changes.clone(),
@@ -527,9 +506,10 @@ pub fn render_changed_files(
                                                 let on_ignore_sub = on_ignore_menu.clone();
                                                 move |sub: PopupMenu, _, _| {
                                                     let mut sub = sub.item(
-                                                        PopupMenuItem::new(
-                                                            (sub_labels.ignore_file)(&file_name),
-                                                        )
+                                                        PopupMenuItem::new((sub_labels
+                                                            .ignore_file)(
+                                                            &file_name
+                                                        ))
                                                         .on_click({
                                                             let on_ignore = on_ignore_sub.clone();
                                                             let pat = exact_pat.clone();
@@ -540,9 +520,10 @@ pub fn render_changed_files(
                                                     );
                                                     if let Some(ext) = ext_pat.clone() {
                                                         sub = sub.item(
-                                                            PopupMenuItem::new(
-                                                                (sub_labels.ignore_ext)(&ext),
-                                                            )
+                                                            PopupMenuItem::new((sub_labels
+                                                                .ignore_ext)(
+                                                                &ext
+                                                            ))
                                                             .on_click({
                                                                 let on_ignore =
                                                                     on_ignore_sub.clone();
@@ -554,9 +535,10 @@ pub fn render_changed_files(
                                                     }
                                                     if let Some(dir) = dir_pat.clone() {
                                                         sub = sub.item(
-                                                            PopupMenuItem::new(
-                                                                (sub_labels.ignore_dir)(&dir),
-                                                            )
+                                                            PopupMenuItem::new((sub_labels
+                                                                .ignore_dir)(
+                                                                &dir
+                                                            ))
                                                             .on_click({
                                                                 let on_ignore =
                                                                     on_ignore_sub.clone();
@@ -579,12 +561,14 @@ pub fn render_changed_files(
                                             )
                                             .separator()
                                             .item(
-                                                PopupMenuItem::new(menu_labels.open_default.clone())
-                                                    .on_click({
-                                                        let on_open = on_open_menu.clone();
-                                                        let path = menu_path.clone();
-                                                        move |_, _, cx| on_open(path.clone(), cx)
-                                                    }),
+                                                PopupMenuItem::new(
+                                                    menu_labels.open_default.clone(),
+                                                )
+                                                .on_click({
+                                                    let on_open = on_open_menu.clone();
+                                                    let path = menu_path.clone();
+                                                    move |_, _, cx| on_open(path.clone(), cx)
+                                                }),
                                             )
                                             .item(
                                                 PopupMenuItem::new(
@@ -606,18 +590,16 @@ pub fn render_changed_files(
                                                     }),
                                             )
                                             .item(
-                                                PopupMenuItem::new(menu_labels.create_patch.clone())
-                                                    .on_click({
-                                                        let on_patch = on_patch_menu.clone();
-                                                        let path = menu_path.clone();
-                                                        move |_, _, cx| {
-                                                            on_patch(
-                                                                path.clone(),
-                                                                selection_staged,
-                                                                cx,
-                                                            )
-                                                        }
-                                                    }),
+                                                PopupMenuItem::new(
+                                                    menu_labels.create_patch.clone(),
+                                                )
+                                                .on_click({
+                                                    let on_patch = on_patch_menu.clone();
+                                                    let path = menu_path.clone();
+                                                    move |_, _, cx| {
+                                                        on_patch(path.clone(), selection_staged, cx)
+                                                    }
+                                                }),
                                             )
                                             .separator()
                                             .item(

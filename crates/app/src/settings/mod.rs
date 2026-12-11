@@ -425,6 +425,8 @@ pub(crate) struct DockSettings {
     pub(crate) bottom_tab: BottomPanelTab,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) commit_box_height: Option<f32>,
+    #[serde(default)]
+    pub(crate) commit_box_collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) file_tree_expanded_items: Option<Vec<String>>,
 }

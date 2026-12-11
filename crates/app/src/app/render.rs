@@ -1429,15 +1429,95 @@ impl GitHunk {
             }
             Some(ActiveDiff::Worktree { .. }) | None => {
                 let rem_size = window.rem_size();
-                let min_height = rems(13.5).to_pixels(rem_size);
-                let max_height = rems(32.).to_pixels(rem_size);
+                let commit_box_collapsed = self.settings_form.settings.dock.commit_box_collapsed;
+                let commit_box_el = if let Some(tab) = self.active_tab() {
+                    let tab_ref = tab.read(cx);
+                    let id = tab_ref.id;
+                    let can_commit = tab_ref.can_commit();
+                    let no_verify = tab_ref.no_verify();
+                    let amend = tab_ref.amend();
+                    let can_amend = tab_ref.can_amend();
+                    let push_after_commit = tab_ref.push_after_commit();
+                    let staged = tab_ref
+                        .changes()
+                        .iter()
+                        .filter(|change| change.is_staged())
+                        .count();
+                    let busy = tab_ref.busy.is_some();
+                    let commit_summary_input = self.search_inputs.commit_summary_input.clone();
+                    let commit_input = self.search_inputs.commit_input.clone();
+                    ui::render_commit_box(
+                        ui::CommitBoxProps {
+                            tab_id: id,
+                            commit_summary_input: &commit_summary_input,
+                            commit_input: &commit_input,
+                            can_commit,
+                            no_verify,
+                            amend,
+                            can_amend,
+                            push_after_commit,
+                            staged,
+                            busy,
+                            collapsed: commit_box_collapsed,
+                        },
+                        cx.listener(|app, _: &ClickEvent, _, cx| {
+                            app.toggle_commit_box_collapsed(cx);
+                        }),
+                        cx.listener(move |app, checked: &bool, _, cx| {
+                            app.update_tab(
+                                id,
+                                |tab, cx| {
+                                    tab.set_no_verify(*checked);
+                                    cx.notify();
+                                },
+                                cx,
+                            );
+                        }),
+                        cx.listener(move |app, checked: &bool, _, cx| {
+                            app.set_amend(id, *checked, cx);
+                            cx.notify();
+                        }),
+                        cx.listener(move |app, checked: &bool, _, cx| {
+                            app.update_tab(
+                                id,
+                                |tab, cx| {
+                                    tab.set_push_after_commit(*checked);
+                                    cx.notify();
+                                },
+                                cx,
+                            );
+                        }),
+                        cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    div().into_any_element()
+                };
+                if commit_box_collapsed {
+                    return div()
+                        .size_full()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .child(self.render_active_file_tree(cx)),
+                        )
+                        .child(commit_box_el)
+                        .into_any_element();
+                }
+                let min_height = rems(16.5).to_pixels(rem_size);
+                let max_height = rems(34.).to_pixels(rem_size);
                 let commit_box_height = self
                     .settings_form
                     .settings
                     .dock
                     .commit_box_height
                     .map(gpui_kit::px)
-                    .unwrap_or_else(|| rems(15.5).to_pixels(rem_size))
+                    .unwrap_or_else(|| rems(17.5).to_pixels(rem_size))
                     .clamp(min_height, max_height);
                 v_resizable("review-inspector")
                     .on_resize(cx.listener(
@@ -1455,67 +1535,7 @@ impl GitHunk {
                         resizable_panel()
                             .size(commit_box_height)
                             .size_range(min_height..max_height)
-                            .child(if let Some(tab) = self.active_tab() {
-                                let tab_ref = tab.read(cx);
-                                let id = tab_ref.id;
-                                let can_commit = tab_ref.can_commit();
-                                let no_verify = tab_ref.no_verify();
-                                let amend = tab_ref.amend();
-                                let can_amend = tab_ref.can_amend();
-                                let push_after_commit = tab_ref.push_after_commit();
-                                let staged = tab_ref
-                                    .changes()
-                                    .iter()
-                                    .filter(|change| change.is_staged())
-                                    .count();
-                                let busy = tab_ref.busy.is_some();
-                                let commit_summary_input =
-                                    self.search_inputs.commit_summary_input.clone();
-                                let commit_input = self.search_inputs.commit_input.clone();
-                                ui::render_commit_box(
-                                    ui::CommitBoxProps {
-                                        tab_id: id,
-                                        commit_summary_input: &commit_summary_input,
-                                        commit_input: &commit_input,
-                                        can_commit,
-                                        no_verify,
-                                        amend,
-                                        can_amend,
-                                        push_after_commit,
-                                        staged,
-                                        busy,
-                                    },
-                                    cx.listener(move |app, checked: &bool, _, cx| {
-                                        app.update_tab(
-                                            id,
-                                            |tab, cx| {
-                                                tab.set_no_verify(*checked);
-                                                cx.notify();
-                                            },
-                                            cx,
-                                        );
-                                    }),
-                                    cx.listener(move |app, checked: &bool, _, cx| {
-                                        app.set_amend(id, *checked, cx);
-                                        cx.notify();
-                                    }),
-                                    cx.listener(move |app, checked: &bool, _, cx| {
-                                        app.update_tab(
-                                            id,
-                                            |tab, cx| {
-                                                tab.set_push_after_commit(*checked);
-                                                cx.notify();
-                                            },
-                                            cx,
-                                        );
-                                    }),
-                                    cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
-                                    cx,
-                                )
-                                .into_any_element()
-                            } else {
-                                div().into_any_element()
-                            }),
+                            .child(commit_box_el),
                     )
                     .into_any_element()
             }
@@ -3230,9 +3250,17 @@ impl Render for GitHunk {
                                         .ok();
                                     }
                                 }),
-                                on_clear_activity_cache: std::rc::Rc::new(move |cx| {
+                                on_clear_activity_cache: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |cx| {
+                                        app.update(cx, |app, cx| app.clear_activity_cache(cx)).ok();
+                                    }
+                                }),
+                                on_reset_defaults: std::rc::Rc::new(move |window, cx| {
                                     app_entity
-                                        .update(cx, |app, cx| app.clear_activity_cache(cx))
+                                        .update(cx, |app, cx| {
+                                            app.reset_settings_to_defaults(window, cx)
+                                        })
                                         .ok();
                                 }),
                             },
