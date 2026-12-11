@@ -1143,7 +1143,10 @@ impl GitHunk {
                 }
             }
             AppTabId::Hub => app_log::info("app", "switch-tab", "hub"),
-            AppTabId::Settings => app_log::info("app", "switch-tab", "settings"),
+            AppTabId::Settings => {
+                app_log::info("app", "switch-tab", "settings");
+                self.refresh_settings_storage_summaries(cx);
+            }
             AppTabId::Activity => app_log::info("app", "switch-tab", "activity"),
         }
         self.graph_ui.commit_graph_offset_y = 0.0;

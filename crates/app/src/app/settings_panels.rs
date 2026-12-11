@@ -370,6 +370,46 @@ impl GitHunk {
         self.sync_author_alias_groups(cx);
     }
 
+    pub(crate) fn refresh_settings_storage_summaries(&mut self, cx: &mut Context<Self>) {
+        self.settings_form.storage_summary_generation = self
+            .settings_form
+            .storage_summary_generation
+            .wrapping_add(1);
+        self.settings_form.storage_summary_loaded = true;
+        let generation = self.settings_form.storage_summary_generation;
+        let cache_dir = self.activity_cache_dir.clone();
+        #[cfg(test)]
+        {
+            let _ = (generation, cx);
+            self.settings_form.activity_cache_summary =
+                githunk_activity::cache::line_stats_cache_summary(&cache_dir);
+            self.settings_form.log_storage_summary = githunk_git_core::oplog::storage_summary();
+        }
+        #[cfg(not(test))]
+        {
+            cx.spawn(async move |app, cx| {
+                let (cache_summary, log_summary) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        (
+                            githunk_activity::cache::line_stats_cache_summary(&cache_dir),
+                            githunk_git_core::oplog::storage_summary(),
+                        )
+                    })
+                    .await;
+                app.update(cx, |app, cx| {
+                    if app.settings_form.storage_summary_generation == generation {
+                        app.settings_form.activity_cache_summary = cache_summary;
+                        app.settings_form.log_storage_summary = log_summary;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
     pub(crate) fn clear_activity_cache(&mut self, cx: &mut Context<Self>) {
         if let Err(error) =
             githunk_activity::cache::clear_line_stats_cache(&self.activity_cache_dir)
@@ -382,6 +422,7 @@ impl GitHunk {
         if let Some(view) = self.activity_view.clone() {
             view.update(cx, |view, cx| view.clear_caches(cx));
         }
+        self.refresh_settings_storage_summaries(cx);
         cx.notify();
     }
 
@@ -690,6 +731,7 @@ impl GitHunk {
         self.sync_commit_file_tree(cx);
         githunk_git_core::oplog::set_retention_days(defaults.log_retention_days);
         self.save_settings();
+        self.refresh_settings_storage_summaries(cx);
         cx.notify();
     }
 
@@ -700,6 +742,7 @@ impl GitHunk {
             self.save_settings();
         }
         githunk_git_core::oplog::set_retention_days(normalized);
+        self.refresh_settings_storage_summaries(cx);
         cx.notify();
     }
 
@@ -712,6 +755,7 @@ impl GitHunk {
         self.bottom_panel.log_panel_cache = None;
         self.bottom_panel.app_log_last_revision = 0;
         self.bottom_panel.app_log_cache = None;
+        self.refresh_settings_storage_summaries(cx);
         cx.notify();
     }
 
