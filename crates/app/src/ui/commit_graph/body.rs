@@ -839,7 +839,9 @@ impl gpui_kit::Render for CommitGraphBodyView {
             .test_support()
             .track_scroll(&self.scroll_handle)
             .overflow_hidden()
-            .cursor_pointer()
+            .when(paint_hovered_wip || paint_hovered.is_some(), |el| {
+                el.cursor_pointer()
+            })
             .on_click(move |event, window, cx| {
                 if (click_host.is_resizing)(cx) {
                     return;
