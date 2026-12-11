@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(unix)]
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -83,6 +85,65 @@ fn configure_background_command(command: &mut Command) {
     {
         let _ = command;
     }
+}
+
+#[cfg(unix)]
+type SpawnRequest = (Command, mpsc::SyncSender<io::Result<Child>>);
+
+#[cfg(unix)]
+static PROCESS_SPAWNER: OnceLock<Option<Mutex<mpsc::Sender<SpawnRequest>>>> = OnceLock::new();
+
+/// Initializes a dedicated OS thread for spawning child processes.
+///
+/// Must be called from the main thread (where the process signal mask is
+/// unmasked) before entering GPUI's macOS GCD background executor. macOS
+/// libdispatch worker threads run with `SIGCHLD` blocked in `pthread_sigmask`;
+/// `posix_spawnp` inherits that signal mask into `git` and credential helpers
+/// such as Git Credential Manager (.NET), which then hang forever in
+/// `Process.WaitForExit()` waiting for `SIGCHLD` from their own `git version`
+/// subprocess. Routing `Command::spawn` through a thread created on the main
+/// thread ensures every child process inherits a clean, unmasked signal mask
+/// without requiring `unsafe` code.
+pub fn init_process_spawner() {
+    #[cfg(unix)]
+    {
+        let _ = PROCESS_SPAWNER.get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<SpawnRequest>();
+            thread::Builder::new()
+                .name("githunk-process-spawner".into())
+                .spawn(move || {
+                    while let Ok((mut command, reply)) = rx.recv() {
+                        let _ = reply.send(command.spawn());
+                    }
+                })
+                .ok()
+                .map(|_| Mutex::new(tx))
+        });
+    }
+}
+
+/// Spawns `command` on the main-thread-initialized spawner thread when
+/// available so child processes never inherit macOS GCD's `SIGCHLD`-blocked
+/// signal mask, falling back to a direct `Command::spawn` in tests or before
+/// `init_process_spawner` is called.
+fn spawn_command(mut command: Command) -> io::Result<Child> {
+    #[cfg(unix)]
+    if let Some(Some(sender)) = PROCESS_SPAWNER.get() {
+        let (reply_tx, reply_rx) = mpsc::sync_channel(1);
+        let send_result = sender
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .send((command, reply_tx));
+        return match send_result {
+            Ok(()) => reply_rx.recv().unwrap_or_else(|_| {
+                Err(io::Error::other(
+                    "process spawner thread exited unexpectedly",
+                ))
+            }),
+            Err(_) => Err(io::Error::other("process spawner channel closed")),
+        };
+    }
+    command.spawn()
 }
 
 #[derive(Clone)]
@@ -415,7 +476,7 @@ impl GitCli {
         };
         let timeout = silence_timeout();
         let output = thread::scope(|scope| {
-            let mut child = command.spawn().map_err(|source| CliError::Spawn {
+            let mut child = spawn_command(command).map_err(|source| CliError::Spawn {
                 program: "git".into(),
                 source,
             })?;
@@ -566,10 +627,31 @@ impl GitCli {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let output = match command.output() {
-            Ok(output) => output,
+        let child = match spawn_command(command) {
+            Ok(child) => child,
             Err(source) => {
                 let err = CliError::Spawn {
+                    program: "git".into(),
+                    source,
+                };
+                crate::oplog::finish_command(
+                    log_id,
+                    dir,
+                    "git",
+                    &rendered_args,
+                    started,
+                    None,
+                    &[],
+                    err.to_string().as_bytes(),
+                    false,
+                );
+                return Err(err);
+            }
+        };
+        let output = match child.wait_with_output() {
+            Ok(output) => output,
+            Err(source) => {
+                let err = CliError::Output {
                     program: "git".into(),
                     source,
                 };
@@ -620,16 +702,15 @@ impl GitCli {
         mut consume: impl FnMut(&[u8]),
     ) -> Result<(), CliError> {
         let started = std::time::Instant::now();
-        let mut child = self
-            .command(dir, args)
+        let mut command = self.command(dir, args);
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|source| CliError::Spawn {
-                program: "git".into(),
-                source,
-            })?;
+            .stderr(Stdio::piped());
+        let mut child = spawn_command(command).map_err(|source| CliError::Spawn {
+            program: "git".into(),
+            source,
+        })?;
         {
             let mut stdout = child.stdout.take().expect("stdout is piped");
             let mut buffer = vec![0u8; STREAM_BUFFER_BYTES];
@@ -682,16 +763,36 @@ impl GitCli {
         let started = std::time::Instant::now();
         let rendered_args = display_args(args);
         let log_id = crate::oplog::begin_command(dir, program, &rendered_args);
-        let output = match self
-            .command_with_program(dir, program, args)
+        let mut command = self.command_with_program(dir, program, args);
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
-        {
-            Ok(output) => output,
+            .stderr(Stdio::piped());
+        let child = match spawn_command(command) {
+            Ok(child) => child,
             Err(source) => {
                 let err = CliError::Spawn {
+                    program: program.to_string(),
+                    source,
+                };
+                crate::oplog::finish_command(
+                    log_id,
+                    dir,
+                    program,
+                    &rendered_args,
+                    started,
+                    None,
+                    &[],
+                    err.to_string().as_bytes(),
+                    false,
+                );
+                return Err(err);
+            }
+        };
+        let output = match child.wait_with_output() {
+            Ok(output) => output,
+            Err(source) => {
+                let err = CliError::Output {
                     program: program.to_string(),
                     source,
                 };
@@ -763,12 +864,16 @@ impl GitCli {
             command.env_remove(name);
         }
         if program == "git" {
-            // Match GitComet: disable `/dev/tty` prompts and inherited IDE
-            // askpass helpers without overriding `credential.interactive` or
-            // `GCM_INTERACTIVE` on user-initiated foreground operations.
+            // Match GitComet's foreground path: `configure_non_interactive_git`
+            // only sets `GIT_TERMINAL_PROMPT=0` and `stdin=null`. GitComet does
+            // NOT set `credential.interactive=false` or `GCM_INTERACTIVE=Never`
+            // for foreground operations (Pull included) — those live in
+            // `credentials_without_prompts`, which only runs for background
+            // git tasks. Askpass is handled by `AskpassGuard` below.
             command.env_remove("GIT_ASKPASS");
             command.env_remove("SSH_ASKPASS");
             command.env("GIT_TERMINAL_PROMPT", "0");
+            command.env("GIT_MERGE_AUTOEDIT", "no");
         }
         command
     }
@@ -858,13 +963,18 @@ fn should_capture_stdout(args: &[impl AsRef<OsStr>]) -> bool {
 pub fn capture_login_shell_environment(shell: &Path) -> Result<ShellEnvironment, CliError> {
     let mut cmd = Command::new(shell);
     configure_background_command(&mut cmd);
-    let output = cmd
-        .args(["-l", "-c", "env -0"])
-        .output()
-        .map_err(|source| CliError::Spawn {
-            program: shell.display().to_string(),
-            source,
-        })?;
+    cmd.args(["-l", "-c", "env -0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = spawn_command(cmd).map_err(|source| CliError::Spawn {
+        program: shell.display().to_string(),
+        source,
+    })?;
+    let output = child.wait_with_output().map_err(|source| CliError::Output {
+        program: shell.display().to_string(),
+        source,
+    })?;
     if !output.status.success() {
         return Err(CliError::Failed {
             program: shell.display().to_string(),
@@ -911,6 +1021,34 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn git_commands_are_non_interactive() {
+        let cli = GitCli::default();
+        let command = cli.command(Path::new("/"), &["pull", "--ff", "--progress"]);
+
+        let env = |name: &str| {
+            command
+                .get_envs()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()))
+        };
+
+        assert_eq!(env("GIT_TERMINAL_PROMPT").as_deref(), Some("0"));
+        assert_eq!(env("GIT_MERGE_AUTOEDIT").as_deref(), Some("no"));
+        assert_eq!(env("GIT_ASKPASS"), None);
+        assert_eq!(env("SSH_ASKPASS"), None);
+        // Foreground operations (Pull included) mirror GitComet: no
+        // `GCM_INTERACTIVE=Never` and no `credential.interactive=false`.
+        // Those belong to GitComet's background-git branch only.
+        assert_eq!(env("GCM_INTERACTIVE"), None);
+
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!args.iter().any(|arg| arg == "credential.interactive=false"));
     }
 
     #[test]
@@ -1098,6 +1236,16 @@ mod tests {
             CliError::Failed { stderr, .. } => assert!(!stderr.is_empty()),
             other => panic!("expected CliError::Failed, got {other:?}"),
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn process_spawner_runs_git_commands_after_init() {
+        init_process_spawner();
+        let root = temp_dir("spawner");
+        let cli = GitCli::default();
+        let output = cli.output(&root, &["--version"], None).unwrap();
+        assert!(String::from_utf8_lossy(&output.stdout).contains("git version"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
