@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const STREAM_BUFFER_BYTES: usize = 64 * 1024;
+const STREAM_LOG_CAPTURE_LIMIT_BYTES: usize = 64 * 1024;
 const GIT_COMMAND_TIMEOUT_ENV: &str = "GITHUNK_GIT_COMMAND_TIMEOUT_SECS";
 const DEFAULT_SILENCE_TIMEOUT_SECS: u64 = 60;
 const ASKPASS_PROMPT_LOG_ENV: &str = "GITHUNK_ASKPASS_PROMPT_LOG";
@@ -730,6 +731,7 @@ impl GitCli {
             }
         };
         let mut captured_stdout = Vec::new();
+        let mut total_stdout_bytes: usize = 0;
         {
             let mut stdout = child.stdout.take().expect("stdout is piped");
             let mut buffer = vec![0u8; STREAM_BUFFER_BYTES];
@@ -743,7 +745,11 @@ impl GitCli {
                 if read == 0 {
                     break;
                 }
-                captured_stdout.extend_from_slice(&buffer[..read]);
+                total_stdout_bytes = total_stdout_bytes.saturating_add(read);
+                if captured_stdout.len() < STREAM_LOG_CAPTURE_LIMIT_BYTES {
+                    let remaining = STREAM_LOG_CAPTURE_LIMIT_BYTES - captured_stdout.len();
+                    captured_stdout.extend_from_slice(&buffer[..read.min(remaining)]);
+                }
                 consume(&buffer[..read]);
             }
         }
@@ -753,7 +759,7 @@ impl GitCli {
                 program: "git".into(),
                 source,
             })?;
-        crate::oplog::finish_command(
+        crate::oplog::finish_command_with_stdout_len(
             log_id,
             dir,
             "git",
@@ -761,6 +767,7 @@ impl GitCli {
             started,
             Some(output.status),
             &captured_stdout,
+            total_stdout_bytes,
             &output.stderr,
             true,
         );

@@ -125,20 +125,78 @@ pub fn scan_repo_headers_or_cached(
     }
 }
 
+pub fn collect_missing_line_stat_oids(
+    commits: &[ActivityCommitRecord],
+    known: &HashMap<[u8; 20], CommitLineStats>,
+    window_start_ts: Option<i64>,
+) -> Vec<[u8; 20]> {
+    let mut missing = Vec::new();
+    for commit in commits {
+        if commit.is_merge {
+            continue;
+        }
+        let in_window = window_start_ts
+            .is_none_or(|min_ts| commit.authored_ts >= min_ts || commit.committed_ts >= min_ts);
+        if in_window && !known.contains_key(&commit.oid) {
+            missing.push(commit.oid);
+        }
+    }
+    missing
+}
+
 pub fn load_or_scan_repo_line_stats(
     cli: &GitCli,
     cache_dir: &Path,
     context: &RepoContext,
     commits: &[ActivityCommitRecord],
-    known_in_memory: Option<&HashMap<[u8; 20], CommitLineStats>>,
+    precomputed_missing_oids: Option<Vec<[u8; 20]>>,
     window_start_ts: Option<i64>,
     scope: &ActivityBranchScope,
 ) -> RepoLineStatsTaskOutcome {
-    let mut stats_map = match known_in_memory {
-        Some(existing) => existing.clone(),
-        None => load_line_stats_cache(cache_dir, &context.common_dir),
-    };
+    if let Some(missing_oids) = precomputed_missing_oids {
+        if missing_oids.is_empty() {
+            return RepoLineStatsTaskOutcome {
+                common_dir: context.common_dir.clone(),
+                stats: HashMap::new(),
+                error: None,
+            };
+        }
+        let fetched = if missing_oids.len() > 2000 && window_start_ts.is_some() {
+            let safe_since = window_start_ts.map(|ts| ts.saturating_sub(86_400));
+            scan_repo_line_stats_since(context, cli, scope, safe_since)
+        } else {
+            scan_repo_line_stats_for_oids(context, cli, &missing_oids)
+        };
+        let mut delta = HashMap::new();
+        let mut scan_error = None;
+        match fetched {
+            Ok(new_stats) => {
+                delta.extend(new_stats);
+                for oid in &missing_oids {
+                    delta.entry(*oid).or_default();
+                }
+                let mut disk_map = load_line_stats_cache(cache_dir, &context.common_dir);
+                disk_map.extend(delta.iter().map(|(&k, &v)| (k, v)));
+                if let Err(error) = save_line_stats_cache(cache_dir, &context.common_dir, &disk_map)
+                {
+                    log::warn!(
+                        "Failed to save activity cache for {}: {error}",
+                        context.common_dir.display()
+                    );
+                }
+            }
+            Err(error) => {
+                scan_error = Some(error.to_string());
+            }
+        }
+        return RepoLineStatsTaskOutcome {
+            common_dir: context.common_dir.clone(),
+            stats: delta,
+            error: scan_error,
+        };
+    }
 
+    let mut stats_map = load_line_stats_cache(cache_dir, &context.common_dir);
     let mut dirty = false;
     let mut missing_oids = Vec::new();
     for commit in commits {
@@ -216,7 +274,7 @@ pub fn load_day_commit_details(
     let mut by_repo: HashMap<PathBuf, Vec<&DayCommitRef>> = HashMap::new();
     for item in refs {
         by_repo
-            .entry(item.repo_common_dir.clone())
+            .entry(item.repo_common_dir.to_path_buf())
             .or_default()
             .push(item);
     }
@@ -244,11 +302,12 @@ pub fn load_day_commit_details(
 
     refs.iter()
         .filter_map(|item| {
-            let detail = details_map.remove(&(item.repo_common_dir.clone(), item.oid))?;
+            let common_dir = item.repo_common_dir.to_path_buf();
+            let detail = details_map.remove(&(common_dir.clone(), item.oid))?;
             Some(LoadedDayCommitDetail {
-                repo_common_dir: item.repo_common_dir.clone(),
-                repo_work_dir: item.repo_work_dir.clone(),
-                repo_name: item.repo_name.clone(),
+                repo_common_dir: common_dir,
+                repo_work_dir: item.repo_work_dir.to_path_buf(),
+                repo_name: item.repo_name.to_string(),
                 detail,
                 insertions: item.insertions,
                 deletions: item.deletions,

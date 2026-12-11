@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use chrono::{Datelike, Days, Local, NaiveDate, TimeZone, Timelike, Weekday};
+use chrono::{DateTime, Datelike, Days, Local, NaiveDate, Timelike, Weekday};
 use githunk_git_core::{CommitLineStats, RepoActivityHeaderScan};
 use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewVerdict};
 
@@ -316,10 +317,14 @@ pub fn quantize_heatmap_level(
     non_zero_sorted: &[u64],
 ) -> (HeatmapLevel, [u64; 3]) {
     let thresholds = compute_thresholds(metric, non_zero_sorted);
+    (level_for_thresholds(value, thresholds), thresholds)
+}
+
+fn level_for_thresholds(value: u64, thresholds: [u64; 3]) -> HeatmapLevel {
     if value == 0 {
-        return (HeatmapLevel::Zero, thresholds);
+        return HeatmapLevel::Zero;
     }
-    let level = if value <= thresholds[0] {
+    if value <= thresholds[0] {
         HeatmapLevel::Low
     } else if value <= thresholds[1] {
         HeatmapLevel::Medium
@@ -327,8 +332,7 @@ pub fn quantize_heatmap_level(
         HeatmapLevel::High
     } else {
         HeatmapLevel::Max
-    };
-    (level, thresholds)
+    }
 }
 
 fn compute_thresholds(metric: ActivityMetric, non_zero_sorted: &[u64]) -> [u64; 3] {
@@ -524,12 +528,12 @@ pub struct HourBucket {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DayCommitRef {
-    pub repo_common_dir: PathBuf,
-    pub repo_work_dir: PathBuf,
-    pub repo_name: String,
+    pub repo_common_dir: Arc<Path>,
+    pub repo_work_dir: Arc<Path>,
+    pub repo_name: Arc<str>,
     pub oid: [u8; 20],
-    pub author_id: String,
-    pub author_name: String,
+    pub author_id: Arc<str>,
+    pub author_name: Arc<str>,
     pub timestamp: i64,
     pub insertions: u32,
     pub deletions: u32,
@@ -566,7 +570,6 @@ struct DayAccumulator {
     commits: u32,
     insertions: u64,
     deletions: u64,
-    breakdown: HashMap<String, u32>,
     commit_refs: Vec<DayCommitRef>,
 }
 
@@ -605,6 +608,7 @@ pub fn aggregate_activity(
     filter: &ActivityFilter,
 ) -> AggregatedActivity {
     let (range_start, range_end) = filter.time_range.resolve_bounds(filter.today);
+    let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
     let mut available_years_set = BTreeSet::new();
 
     // Pre-resolve every raw author entry per repository once.
@@ -672,6 +676,9 @@ pub fn aggregate_activity(
     }
 
     for input in inputs {
+        let repo_common_arc: Arc<Path> = Arc::from(input.common_dir);
+        let repo_work_arc: Arc<Path> = Arc::from(input.work_dir);
+        let repo_name_arc: Arc<str> = Arc::from(input.display_name);
         let resolved_authors = input
             .scan
             .authors
@@ -685,7 +692,15 @@ pub fn aggregate_activity(
                         raw.name.trim().to_owned()
                     }
                 });
-                (key, display_name, raw.email.trim().to_lowercase())
+                let canonical_arc: Arc<str> = Arc::from(key.canonical_id.as_str());
+                let display_arc: Arc<str> = Arc::from(display_name.as_str());
+                (
+                    key,
+                    display_name,
+                    canonical_arc,
+                    display_arc,
+                    raw.email.trim().to_lowercase(),
+                )
             })
             .collect::<Vec<_>>();
 
@@ -702,7 +717,7 @@ pub fn aggregate_activity(
                 ActivityDateBasis::AuthorDate => commit.authored_ts,
                 ActivityDateBasis::CommitterDate => commit.committed_ts,
             };
-            let Some((date, hour)) = local_date_and_hour(ts) else {
+            let Some((date, hour)) = date_and_hour_with_offset(ts, local_offset_secs) else {
                 continue;
             };
             available_years_set.insert(date.year());
@@ -711,7 +726,7 @@ pub fn aggregate_activity(
                 continue;
             }
 
-            let Some((resolved, author_display, normalized_email)) =
+            let Some((resolved, author_display, author_id_arc, author_name_arc, normalized_email)) =
                 resolved_authors.get(commit.author_ix as usize)
             else {
                 continue;
@@ -768,22 +783,17 @@ pub fn aggregate_activity(
             active_dates.insert(date);
 
             // Daily bucket
-            let breakdown_label = match filter.dimension {
-                ActivityDimension::Repository => author_display.clone(),
-                _ => input.display_name.to_owned(),
-            };
             let day_entry = day_map.entry(date).or_default();
             day_entry.commits = day_entry.commits.saturating_add(1);
             day_entry.insertions = day_entry.insertions.saturating_add(ins);
             day_entry.deletions = day_entry.deletions.saturating_add(del);
-            *day_entry.breakdown.entry(breakdown_label).or_insert(0) += 1;
             day_entry.commit_refs.push(DayCommitRef {
-                repo_common_dir: input.common_dir.to_path_buf(),
-                repo_work_dir: input.work_dir.to_path_buf(),
-                repo_name: input.display_name.to_owned(),
+                repo_common_dir: Arc::clone(&repo_common_arc),
+                repo_work_dir: Arc::clone(&repo_work_arc),
+                repo_name: Arc::clone(&repo_name_arc),
                 oid: commit.oid,
-                author_id: resolved.canonical_id.clone(),
-                author_name: author_display.clone(),
+                author_id: Arc::clone(author_id_arc),
+                author_name: Arc::clone(author_name_arc),
                 timestamp: ts,
                 insertions: stats.map(|s| s.insertions).unwrap_or(0),
                 deletions: stats.map(|s| s.deletions).unwrap_or(0),
@@ -1068,7 +1078,7 @@ fn build_heatmap_grid(
         grid_end = next;
     }
 
-    let (_, thresholds) = quantize_heatmap_level(0, metric, non_zero_sorted);
+    let thresholds = compute_thresholds(metric, non_zero_sorted);
     let mut weeks = Vec::new();
     let mut cursor = grid_start;
 
@@ -1112,26 +1122,30 @@ fn build_heatmap_grid(
             let commit_count = commits.len() as u32;
             let mut insertions = 0_u64;
             let mut deletions = 0_u64;
-            let mut counts: HashMap<String, u32> = HashMap::new();
+            let mut counts: HashMap<&str, u32> = HashMap::new();
             for item in commits {
                 insertions = insertions.saturating_add(u64::from(item.insertions));
                 deletions = deletions.saturating_add(u64::from(item.deletions));
-                let key = match dimension {
-                    ActivityDimension::Repository => item.author_name.clone(),
-                    _ => item.repo_name.clone(),
+                let key: &str = match dimension {
+                    ActivityDimension::Repository => &item.author_name,
+                    _ => &item.repo_name,
                 };
                 *counts.entry(key).or_insert(0) += 1;
             }
-            let mut top_breakdown = counts.into_iter().collect::<Vec<_>>();
-            top_breakdown
-                .sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-            top_breakdown.truncate(3);
+            let mut top_refs = counts.into_iter().collect::<Vec<_>>();
+            top_refs
+                .sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
+            top_refs.truncate(3);
+            let top_breakdown = top_refs
+                .into_iter()
+                .map(|(k, v)| (k.to_owned(), v))
+                .collect();
 
             let val = match metric {
                 ActivityMetric::Commits => u64::from(commit_count),
                 ActivityMetric::Lines => insertions.saturating_add(deletions),
             };
-            let (level, _) = quantize_heatmap_level(val, metric, non_zero_sorted);
+            let level = level_for_thresholds(val, thresholds);
 
             HeatmapCell {
                 date,
@@ -1190,8 +1204,8 @@ fn build_heatmap_grid(
     }
 }
 
-fn local_date_and_hour(ts: i64) -> Option<(NaiveDate, u32)> {
-    let dt = Local.timestamp_opt(ts, 0).single()?;
+fn date_and_hour_with_offset(ts: i64, offset_secs: i64) -> Option<(NaiveDate, u32)> {
+    let dt = DateTime::from_timestamp(ts.saturating_add(offset_secs), 0)?;
     Some((dt.date_naive(), dt.hour()))
 }
 
@@ -1328,6 +1342,7 @@ pub fn build_monthly_report(
             rows: Vec::new(),
         };
     };
+    let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
     let days_in_month = (month_end - month_start).num_days() as usize + 1;
     let mut members: HashMap<String, MonthlyMemberAccum> = HashMap::new();
 
@@ -1362,7 +1377,7 @@ pub fn build_monthly_report(
                 ActivityDateBasis::AuthorDate => commit.authored_ts,
                 ActivityDateBasis::CommitterDate => commit.committed_ts,
             };
-            let Some((date, _)) = local_date_and_hour(ts) else {
+            let Some((date, _)) = date_and_hour_with_offset(ts, local_offset_secs) else {
                 continue;
             };
             if date < month_start || date > month_end {
@@ -1448,7 +1463,7 @@ pub fn build_monthly_report(
         {
             continue;
         }
-        let Some((date, _)) = local_date_and_hour(record.created_at) else {
+        let Some((date, _)) = date_and_hour_with_offset(record.created_at, local_offset_secs) else {
             continue;
         };
         if date < month_start || date > month_end {

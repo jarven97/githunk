@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use githunk_git_core::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
@@ -183,7 +184,7 @@ pub fn line_stats_cache_summary(cache_dir: &Path) -> DiskCacheSummary {
 
 #[derive(Default)]
 pub struct ActivityMemoryCache {
-    headers: HashMap<(PathBuf, ActivityBranchScope, bool), RepoActivityHeaderScan>,
+    headers: HashMap<(PathBuf, ActivityBranchScope, bool), Arc<RepoActivityHeaderScan>>,
     line_stats: HashMap<PathBuf, HashMap<[u8; 20], CommitLineStats>>,
 }
 
@@ -199,6 +200,7 @@ impl ActivityMemoryCache {
         self.headers
             .get(&key)
             .filter(|scan| scan.refs_fingerprint == refs_fingerprint)
+            .map(Arc::as_ref)
     }
 
     pub fn get_headers_fingerprint(
@@ -218,7 +220,17 @@ impl ActivityMemoryCache {
         use_mailmap: bool,
     ) -> Option<&RepoActivityHeaderScan> {
         let key = (common_dir.to_path_buf(), scope.clone(), use_mailmap);
-        self.headers.get(&key)
+        self.headers.get(&key).map(Arc::as_ref)
+    }
+
+    pub fn get_headers_any_fp_arc(
+        &self,
+        common_dir: &Path,
+        scope: &ActivityBranchScope,
+        use_mailmap: bool,
+    ) -> Option<Arc<RepoActivityHeaderScan>> {
+        let key = (common_dir.to_path_buf(), scope.clone(), use_mailmap);
+        self.headers.get(&key).cloned()
     }
 
     pub fn put_headers(
@@ -227,8 +239,11 @@ impl ActivityMemoryCache {
         use_mailmap: bool,
         scan: RepoActivityHeaderScan,
     ) {
+        // Evict previous (scope, use_mailmap) snapshots for the same repo so
+        // toggling options doesn't pin multiple full-history commit vectors.
+        self.headers.retain(|(dir, _, _), _| dir != &scan.common_dir);
         let key = (scan.common_dir.clone(), scope, use_mailmap);
-        self.headers.insert(key, scan);
+        self.headers.insert(key, Arc::new(scan));
     }
 
     pub fn line_stats_for(&self, common_dir: &Path) -> Option<&HashMap<[u8; 20], CommitLineStats>> {

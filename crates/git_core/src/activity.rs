@@ -14,7 +14,7 @@ const HEADER_FORMAT_RAW: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%ct%x
 const HEADER_FORMAT_MAILMAP: &str = "--format=%H%x1f%P%x1f%aN%x1f%aE%x1f%at%x1f%ct%x1e";
 const DETAIL_FORMAT_RAW: &str = "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s%x1e";
 const DETAIL_FORMAT_MAILMAP: &str = "--format=%H%x1f%aN%x1f%aE%x1f%at%x1f%s%x1e";
-const OID_BATCH_SIZE: usize = 128;
+const OID_BATCH_SIZE: usize = 512;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ActivityBranchScope {
