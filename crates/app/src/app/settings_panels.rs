@@ -872,7 +872,10 @@ impl GitHunk {
             return;
         }
         if self.active_tab().is_none()
-            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::RepoLog
+            && matches!(
+                self.bottom_panel.bottom_panel_tab,
+                BottomPanelTab::RepoLog | BottomPanelTab::Reflog
+            )
         {
             self.bottom_panel.bottom_panel_tab = BottomPanelTab::AppLog;
         }
@@ -900,6 +903,8 @@ impl GitHunk {
         if self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal {
             let terminal = self.active_terminal_view(cx);
             window.focus(&terminal.read(cx).focus_handle(cx), cx);
+        } else if self.bottom_panel.bottom_panel_tab == BottomPanelTab::Reflog {
+            self.ensure_reflog_loaded(false, cx);
         }
         cx.notify();
     }
@@ -923,6 +928,8 @@ impl GitHunk {
         if !minimized && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal {
             let terminal = self.active_terminal_view(cx);
             window.focus(&terminal.read(cx).focus_handle(cx), cx);
+        } else if !minimized && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Reflog {
+            self.ensure_reflog_loaded(false, cx);
         }
         cx.notify();
     }
@@ -956,6 +963,8 @@ impl GitHunk {
         if tab == BottomPanelTab::Terminal {
             let terminal = self.active_terminal_view(cx);
             window.focus(&terminal.read(cx).focus_handle(cx), cx);
+        } else if tab == BottomPanelTab::Reflog {
+            self.ensure_reflog_loaded(false, cx);
         }
         cx.notify();
     }
@@ -1155,6 +1164,169 @@ impl GitHunk {
         if let Some(view) = view {
             window.focus(&view.read(cx).focus_handle(cx), cx);
         }
+        cx.notify();
+    }
+
+    pub(crate) fn update_terminal_tab_drag_auto_scroll(
+        &mut self,
+        cursor: gpui_kit::Point<gpui_kit::Pixels>,
+        viewport_bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let within_y = cursor.y >= viewport_bounds.top() - gpui_kit::px(24.0)
+            && cursor.y <= viewport_bounds.bottom() + gpui_kit::px(24.0);
+        if !within_y {
+            self.bottom_panel.terminal_tab_drag_cursor_x = None;
+            self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
+            return;
+        }
+        self.bottom_panel.terminal_tab_drag_cursor_x = Some(f32::from(cursor.x));
+        if tabs::auto_scroll_horizontal_tab_bar(&self.bottom_panel.terminal_tabs_scroll, cursor.x) {
+            cx.notify();
+            if self.bottom_panel.terminal_tab_drag_auto_scroll_task.is_none() {
+                let task = cx.spawn(async move |app, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(16))
+                            .await;
+                        let keep_going = app
+                            .update(cx, |app, cx| {
+                                if !cx.has_active_drag() {
+                                    app.bottom_panel.terminal_tab_drag_cursor_x = None;
+                                    app.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
+                                    return false;
+                                }
+                                let Some(cursor_x) = app.bottom_panel.terminal_tab_drag_cursor_x
+                                else {
+                                    app.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
+                                    return false;
+                                };
+                                if tabs::auto_scroll_horizontal_tab_bar(
+                                    &app.bottom_panel.terminal_tabs_scroll,
+                                    gpui_kit::px(cursor_x),
+                                ) {
+                                    cx.notify();
+                                    true
+                                } else {
+                                    app.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
+                                    false
+                                }
+                            })
+                            .unwrap_or(false);
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                });
+                self.bottom_panel.terminal_tab_drag_auto_scroll_task = Some(task);
+            }
+        } else {
+            self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
+        }
+    }
+
+    pub(crate) fn set_terminal_tab_drag_indicator(
+        &mut self,
+        indicator: Option<(u64, DragInsertSide)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.bottom_panel.terminal_tab_drag_indicator != indicator {
+            self.bottom_panel.terminal_tab_drag_indicator = indicator;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn drop_terminal_session(
+        &mut self,
+        dragged_id: u64,
+        target_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.bottom_panel.terminal_tab_drag_cursor_x = None;
+        self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
+        let indicator = self.bottom_panel.terminal_tab_drag_indicator.take();
+        if let Some((indicator_target, side)) = indicator
+            && indicator_target == target_id
+        {
+            self.move_terminal_session_with_side(dragged_id, target_id, side, cx);
+        } else {
+            self.move_terminal_session_with_side(
+                dragged_id,
+                target_id,
+                DragInsertSide::Before,
+                cx,
+            );
+        }
+    }
+
+    pub(crate) fn drop_terminal_session_at_indicator(
+        &mut self,
+        dragged_id: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.bottom_panel.terminal_tab_drag_cursor_x = None;
+        self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
+        if let Some((target_id, side)) = self.bottom_panel.terminal_tab_drag_indicator.take() {
+            self.move_terminal_session_with_side(dragged_id, target_id, side, cx);
+        }
+    }
+
+    pub(crate) fn move_terminal_session_with_side(
+        &mut self,
+        dragged_id: u64,
+        target_id: u64,
+        side: DragInsertSide,
+        cx: &mut Context<Self>,
+    ) {
+        self.bottom_panel.terminal_tab_drag_indicator = None;
+        self.bottom_panel.terminal_tab_drag_cursor_x = None;
+        self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
+        let (scope, _) = self.active_terminal_scope(cx);
+        let group = match scope {
+            Some(key) => self.bottom_panel.terminal_sessions.get_mut(&key),
+            None => Some(&mut self.bottom_panel.fallback_terminal_sessions),
+        };
+        let Some(group) = group else {
+            return;
+        };
+        let (Some(from), Some(target_idx)) = (
+            group.instances.iter().position(|inst| inst.id == dragged_id),
+            group.instances.iter().position(|inst| inst.id == target_id),
+        ) else {
+            return;
+        };
+        if from == target_idx {
+            cx.notify();
+            return;
+        }
+        let desired_slot = match side {
+            DragInsertSide::Before => target_idx,
+            DragInsertSide::After => target_idx + 1,
+        };
+        let to = if from < desired_slot {
+            desired_slot - 1
+        } else {
+            desired_slot
+        };
+        if from == to || to >= group.instances.len() {
+            cx.notify();
+            return;
+        }
+        let moved = group.instances.remove(from);
+        group.instances.insert(to, moved);
+        let active = group.active_index;
+        group.active_index = if active == from {
+            to
+        } else if from < to && active > from && active <= to {
+            active - 1
+        } else if from > to && active >= to && active < from {
+            active + 1
+        } else {
+            active
+        };
+        self.bottom_panel
+            .terminal_tabs_scroll
+            .scroll_to_item(group.active_index);
         cx.notify();
     }
 

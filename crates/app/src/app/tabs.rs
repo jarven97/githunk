@@ -45,6 +45,8 @@ impl GitHunk {
         target: AppTabId,
         cx: &mut Context<Self>,
     ) {
+        self.tab_state.tab_drag_cursor_x = None;
+        self.tab_state.tab_drag_auto_scroll_task = None;
         let indicator = self.tab_state.tab_drag_indicator.take();
         if let Some((indicator_target, side)) = indicator
             && indicator_target == target
@@ -52,6 +54,71 @@ impl GitHunk {
             self.move_app_tab_with_side(dragged, target, side, cx);
         } else {
             self.move_app_tab(dragged, target, cx);
+        }
+    }
+
+    pub(crate) fn drop_app_tab_at_indicator(&mut self, dragged: AppTabId, cx: &mut Context<Self>) {
+        self.tab_state.tab_drag_cursor_x = None;
+        self.tab_state.tab_drag_auto_scroll_task = None;
+        if let Some((target, side)) = self.tab_state.tab_drag_indicator.take() {
+            self.move_app_tab_with_side(dragged, target, side, cx);
+        }
+    }
+
+    pub(crate) fn update_app_tab_drag_auto_scroll(
+        &mut self,
+        cursor: gpui_kit::Point<gpui_kit::Pixels>,
+        viewport_bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let within_y = cursor.y >= viewport_bounds.top() - gpui_kit::px(24.0)
+            && cursor.y <= viewport_bounds.bottom() + gpui_kit::px(24.0);
+        if !within_y {
+            self.tab_state.tab_drag_cursor_x = None;
+            self.tab_state.tab_drag_auto_scroll_task = None;
+            return;
+        }
+        self.tab_state.tab_drag_cursor_x = Some(f32::from(cursor.x));
+        if auto_scroll_horizontal_tab_bar(&self.tab_state.tab_bar_scroll, cursor.x) {
+            cx.notify();
+            if self.tab_state.tab_drag_auto_scroll_task.is_none() {
+                let task = cx.spawn(async move |app, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(16))
+                            .await;
+                        let keep_going = app
+                            .update(cx, |app, cx| {
+                                if !cx.has_active_drag() {
+                                    app.tab_state.tab_drag_cursor_x = None;
+                                    app.tab_state.tab_drag_auto_scroll_task = None;
+                                    return false;
+                                }
+                                let Some(cursor_x) = app.tab_state.tab_drag_cursor_x else {
+                                    app.tab_state.tab_drag_auto_scroll_task = None;
+                                    return false;
+                                };
+                                if auto_scroll_horizontal_tab_bar(
+                                    &app.tab_state.tab_bar_scroll,
+                                    gpui_kit::px(cursor_x),
+                                ) {
+                                    cx.notify();
+                                    true
+                                } else {
+                                    app.tab_state.tab_drag_auto_scroll_task = None;
+                                    false
+                                }
+                            })
+                            .unwrap_or(false);
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                });
+                self.tab_state.tab_drag_auto_scroll_task = Some(task);
+            }
+        } else {
+            self.tab_state.tab_drag_auto_scroll_task = None;
         }
     }
 
@@ -63,6 +130,8 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) {
         self.tab_state.tab_drag_indicator = None;
+        self.tab_state.tab_drag_cursor_x = None;
+        self.tab_state.tab_drag_auto_scroll_task = None;
         let (Some(from), Some(target_idx)) =
             (self.app_tab_index(dragged), self.app_tab_index(target))
         else {
@@ -1874,4 +1943,87 @@ fn try_collect_git_repo(
         found.push(work);
     }
     true
+}
+
+/// Computes the horizontal scroll offset delta for edge auto-scrolling a
+/// horizontally scrollable tab bar while dragging a tab near (or past) its
+/// left or right viewport edges.
+pub(crate) fn horizontal_drag_scroll_delta(
+    cursor_x: f32,
+    viewport_left: f32,
+    viewport_width: f32,
+    content_width: f32,
+) -> f32 {
+    if content_width <= viewport_width || viewport_width <= 0.0 {
+        return 0.0;
+    }
+    let edge_zone = (viewport_width * 0.15).clamp(24.0, 44.0);
+    let left_edge = viewport_left + edge_zone;
+    let right_edge = viewport_left + viewport_width - edge_zone;
+    if cursor_x < left_edge {
+        let depth = (left_edge - cursor_x).max(0.0);
+        let ratio = (depth / edge_zone).clamp(0.15, 2.5);
+        14.0 * ratio
+    } else if cursor_x > right_edge {
+        let depth = (cursor_x - right_edge).max(0.0);
+        let ratio = (depth / edge_zone).clamp(0.15, 2.5);
+        -14.0 * ratio
+    } else {
+        0.0
+    }
+}
+
+/// Advances a horizontal `ScrollHandle` when `cursor_x` is in the left/right
+/// auto-scroll hot-zone of its viewport. Returns `true` if the offset changed.
+pub(crate) fn auto_scroll_horizontal_tab_bar(
+    scroll: &gpui_kit::ScrollHandle,
+    cursor_x: gpui_kit::Pixels,
+) -> bool {
+    let content = gpui_kit::base::ScrollbarHandle::content_size(scroll);
+    let viewport = gpui_kit::base::ScrollbarHandle::viewport_bounds(scroll);
+    let max_offset = (content.width - viewport.size.width).max(gpui_kit::px(0.0));
+    if max_offset <= gpui_kit::px(0.0) || viewport.size.width <= gpui_kit::px(0.0) {
+        return false;
+    }
+    let delta = horizontal_drag_scroll_delta(
+        f32::from(cursor_x),
+        f32::from(viewport.left()),
+        f32::from(viewport.size.width),
+        f32::from(content.width),
+    );
+    if delta == 0.0 {
+        return false;
+    }
+    let current = scroll.offset().x.clamp(-max_offset, gpui_kit::px(0.0));
+    let next = (current + gpui_kit::px(delta)).clamp(-max_offset, gpui_kit::px(0.0));
+    if next != current {
+        scroll.set_offset(gpui_kit::point(next, gpui_kit::px(0.0)));
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+mod drag_scroll_tests {
+    use super::horizontal_drag_scroll_delta;
+
+    #[test]
+    fn no_scroll_when_tabs_fit_or_cursor_in_middle() {
+        assert_eq!(horizontal_drag_scroll_delta(10.0, 0.0, 400.0, 300.0), 0.0);
+        assert_eq!(horizontal_drag_scroll_delta(200.0, 0.0, 400.0, 900.0), 0.0);
+    }
+
+    #[test]
+    fn scrolls_left_and_right_near_or_past_edges() {
+        let left_delta = horizontal_drag_scroll_delta(10.0, 0.0, 400.0, 900.0);
+        assert!(left_delta > 0.0, "expected positive left scroll delta");
+        let past_left = horizontal_drag_scroll_delta(-20.0, 0.0, 400.0, 900.0);
+        assert!(past_left > left_delta, "further past left edge scrolls faster");
+
+        let right_delta = horizontal_drag_scroll_delta(390.0, 0.0, 400.0, 900.0);
+        assert!(right_delta < 0.0, "expected negative right scroll delta");
+        let past_right = horizontal_drag_scroll_delta(430.0, 0.0, 400.0, 900.0);
+        assert!(past_right < right_delta, "further past right edge scrolls faster");
+    }
 }

@@ -9,7 +9,6 @@ mod file_preview;
 mod image_viewer;
 mod log_panel;
 mod rebase_dialog;
-mod reflog_dialog;
 mod remote_dialog;
 mod repo_dialogs;
 mod settings;
@@ -64,10 +63,10 @@ pub(crate) use image_viewer::{
     ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,
 };
 pub(crate) use log_panel::{
-    AppLogFilter, LogPanelCallbacks, LogPanelProps, TerminalTabItem, render as render_log_panel,
+    AppLogFilter, LogPanelCallbacks, LogPanelProps, ReflogRecoveryAction, TerminalTabItem,
+    render as render_log_panel,
 };
 pub(crate) use rebase_dialog::open_interactive_rebase_dialog;
-pub(crate) use reflog_dialog::{ReflogRecoveryAction, open_reflog_dialog};
 pub(crate) use repo_dialogs::{open_clone_repository_dialog, open_init_repository_dialog};
 pub(crate) use settings::{
     AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks,

@@ -1801,6 +1801,9 @@ impl GitHunk {
         let active_tab = self.bottom_panel.bottom_panel_tab;
         let repo_tab = self.active_tab();
         let minimized = self.bottom_panel.log_panel_minimized;
+        if !minimized && active_tab == BottomPanelTab::Reflog {
+            self.ensure_reflog_loaded(false, cx);
+        }
         let (terminal_tabs, active_terminal_index, terminal) =
             if !minimized && active_tab == BottomPanelTab::Terminal {
                 let (tabs, active_index, view) = self.active_terminal_tabs(cx);
@@ -1814,7 +1817,9 @@ impl GitHunk {
             Vec::new()
         };
         let terminal_tabs_scroll = self.bottom_panel.terminal_tabs_scroll.clone();
+        let terminal_tab_drag_indicator = self.bottom_panel.terminal_tab_drag_indicator;
         let repo_log_scroll = self.bottom_panel.log_panel_scroll.clone();
+        let reflog_scroll = self.bottom_panel.reflog_scroll.clone();
         let app_log_scroll = self.bottom_panel.app_log_scroll.clone();
         let app_weak = cx.weak_entity();
         ui::render_log_panel(
@@ -1826,11 +1831,16 @@ impl GitHunk {
                 terminal_tabs,
                 active_terminal_index,
                 terminal_tabs_scroll,
+                terminal_tab_drag_indicator,
                 repo_log_directories,
                 repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
                 repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
                 repo_log_scroll,
                 repo_log_last_revision: &mut self.bottom_panel.log_panel_last_revision,
+                reflog_entries: &self.bottom_panel.reflog_entries,
+                reflog_loading: self.bottom_panel.reflog_loading,
+                reflog_error: self.bottom_panel.reflog_error.as_deref(),
+                reflog_scroll,
                 app_log_filter: self.bottom_panel.app_log_filter,
                 app_log_scroll,
                 app_log_last_revision: &mut self.bottom_panel.app_log_last_revision,
@@ -1878,6 +1888,42 @@ impl GitHunk {
                             .ok();
                     }
                 }),
+                on_terminal_drag_indicator: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |indicator, cx| {
+                        app.update(cx, |app, cx| {
+                            app.set_terminal_tab_drag_indicator(indicator, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_terminal_drag_auto_scroll: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cursor, bounds, cx| {
+                        app.update(cx, |app, cx| {
+                            app.update_terminal_tab_drag_auto_scroll(cursor, bounds, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_terminal_drop: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |dragged_id, target_id, cx| {
+                        app.update(cx, |app, cx| {
+                            app.drop_terminal_session(dragged_id, target_id, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_terminal_drop_indicator: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |dragged_id, cx| {
+                        app.update(cx, |app, cx| {
+                            app.drop_terminal_session_at_indicator(dragged_id, cx)
+                        })
+                        .ok();
+                    }
+                }),
                 on_set_repo_log_errors_only: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |errors_only, cx| {
@@ -1912,6 +1958,20 @@ impl GitHunk {
                         .ok();
                     }
                 }),
+                on_refresh_reflog: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.ensure_reflog_loaded(true, cx))
+                            .ok();
+                    }
+                }),
+                on_reflog_action: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |oid, action, cx| {
+                        app.update(cx, |app, cx| app.recover_reflog_entry(oid, action, cx))
+                            .ok();
+                    }
+                }),
                 on_set_app_log_filter: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |filter, cx| {
@@ -1922,20 +1982,13 @@ impl GitHunk {
                         .ok();
                     }
                 }),
-                on_clear_app_log: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        crate::app_log::clear();
-                        app.update(cx, |app, cx| {
+                on_clear_app_log: std::rc::Rc::new(move |cx| {
+                    crate::app_log::clear();
+                    app_weak
+                        .update(cx, |app, cx| {
                             app.bottom_panel.app_log_last_revision = crate::app_log::revision();
                             cx.notify();
                         })
-                        .ok();
-                    }
-                }),
-                on_open_reflog: std::rc::Rc::new(move |window, cx| {
-                    app_weak
-                        .update(cx, |app, cx| app.open_reflog_browser(window, cx))
                         .ok();
                 }),
             },
@@ -2434,6 +2487,11 @@ impl Render for GitHunk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !cx.has_active_drag() {
             self.tab_state.tab_drag_indicator = None;
+            self.tab_state.tab_drag_cursor_x = None;
+            self.tab_state.tab_drag_auto_scroll_task = None;
+            self.bottom_panel.terminal_tab_drag_indicator = None;
+            self.bottom_panel.terminal_tab_drag_cursor_x = None;
+            self.bottom_panel.terminal_tab_drag_auto_scroll_task = None;
             self.graph_ui.commit_graph_column_drag_indicator = None;
         }
         self.sync_commit_input(window, cx);
@@ -2524,6 +2582,7 @@ impl Render for GitHunk {
             .active(cx.theme().transparent);
         let tab_bar_scroll = self.tab_state.tab_bar_scroll.clone();
         let tab_bar_app = cx.weak_entity();
+        let last_app_tab_id = tab_names.last().map(|(_, id, _, _)| *id);
         let tab_bar = div()
             .debug_selector(|| "app-tab-bar".into())
             .relative()
@@ -2543,6 +2602,15 @@ impl Render for GitHunk {
                     .overflow_x_scroll()
                     .lock_scroll_axis()
                     .track_scroll(&self.tab_state.tab_bar_scroll)
+                    .on_drag_move::<AppTabId>(cx.listener(
+                        |app, event: &DragMoveEvent<AppTabId>, _, cx| {
+                            app.update_app_tab_drag_auto_scroll(
+                                event.event.position,
+                                event.bounds,
+                                cx,
+                            );
+                        },
+                    ))
                     .on_scroll(move |event, window, cx| {
                         let gpui_kit::ScrollDelta::Lines(lines) = event.delta else {
                             return;
@@ -2624,15 +2692,22 @@ impl Render for GitHunk {
                                     .on_drag_move::<AppTabId>(cx.listener(
                                         move |app, event: &DragMoveEvent<AppTabId>, _, cx| {
                                             let pos = event.event.position;
-                                            let hit = pos.y >= event.bounds.top()
-                                                && pos.y <= event.bounds.bottom()
+                                            let hit = pos.y >= event.bounds.top() - px(4.0)
+                                                && pos.y <= event.bounds.bottom() + px(4.0)
                                                 && pos.x >= event.bounds.left() - px(2.0)
                                                 && pos.x <= event.bounds.right() + px(2.0);
                                             if !hit {
-                                                if app
-                                                    .tab_state
-                                                    .tab_drag_indicator
-                                                    .is_some_and(|(target, _)| target == id)
+                                                let handing_to_trailing = index + 1 == total_tabs
+                                                    && app.tab_state.tab_drag_indicator
+                                                        == Some((id, DragInsertSide::After))
+                                                    && pos.x >= event.bounds.right()
+                                                    && pos.y >= event.bounds.top() - px(8.0)
+                                                    && pos.y <= event.bounds.bottom() + px(8.0);
+                                                if !handing_to_trailing
+                                                    && app
+                                                        .tab_state
+                                                        .tab_drag_indicator
+                                                        .is_some_and(|(target, _)| target == id)
                                                 {
                                                     app.tab_state.tab_drag_indicator = None;
                                                     cx.notify();
@@ -2885,6 +2960,43 @@ impl Render for GitHunk {
                                     })
                             })
                             .collect::<Vec<_>>()
+                    })
+                    .when_some(last_app_tab_id, |viewport, last_id| {
+                        viewport.child(
+                            div()
+                                .id("app-tabs-trailing-drop")
+                                .flex_1()
+                                .min_w(px(24.0))
+                                .h_full()
+                                .on_drag_move::<AppTabId>(cx.listener(
+                                    move |app, event: &DragMoveEvent<AppTabId>, _, cx| {
+                                        let pos = event.event.position;
+                                        let in_y = pos.y >= event.bounds.top() - px(8.0)
+                                            && pos.y <= event.bounds.bottom() + px(8.0);
+                                        let in_trailing = in_y
+                                            && pos.x >= event.bounds.left() - px(4.0)
+                                            && pos.x <= event.bounds.right() + px(64.0);
+                                        if in_trailing {
+                                            let dragged = *event.drag(cx);
+                                            let next = (dragged != last_id)
+                                                .then_some((last_id, DragInsertSide::After));
+                                            if app.tab_state.tab_drag_indicator != next {
+                                                app.tab_state.tab_drag_indicator = next;
+                                                cx.notify();
+                                            }
+                                        } else if (!in_y || pos.x > event.bounds.right() + px(64.0))
+                                            && app.tab_state.tab_drag_indicator
+                                                == Some((last_id, DragInsertSide::After))
+                                        {
+                                            app.tab_state.tab_drag_indicator = None;
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
+                                .on_drop(cx.listener(|app, dragged: &AppTabId, _, cx| {
+                                    app.drop_app_tab_at_indicator(*dragged, cx);
+                                })),
+                        )
                     }),
             );
         let titlebar_actions = div()
@@ -2944,6 +3056,9 @@ impl Render for GitHunk {
         let titlebar = div()
             .debug_selector(|| "app-titlebar".into())
             .flex_shrink_0()
+            .on_drop(cx.listener(|app, dragged: &AppTabId, _, cx| {
+                app.drop_app_tab_at_indicator(*dragged, cx);
+            }))
             .child(TitleBar::new().child(tab_bar).child(titlebar_actions));
         let pill_divider = || {
             div()

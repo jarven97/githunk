@@ -22,10 +22,14 @@ impl TestRepo {
         ));
         std::fs::create_dir_all(&path).unwrap();
         let cli = GitCli::default();
-        cli.run(&path, &["init", "-q"]).unwrap();
+        cli.run(&path, &["init", "-q", "-b", "main"]).unwrap();
         cli.run(&path, &["config", "user.name", "GitHunk Test"])
             .unwrap();
         cli.run(&path, &["config", "user.email", "test@example.com"])
+            .unwrap();
+        cli.run(&path, &["config", "commit.gpgsign", "false"])
+            .unwrap();
+        cli.run(&path, &["config", "core.autocrlf", "false"])
             .unwrap();
         if with_head {
             std::fs::write(path.join("tracked.txt"), "original\n").unwrap();
