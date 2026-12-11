@@ -38,7 +38,10 @@ pub use repository::{
     RemoteInfo, RepoSnapshot, SnapshotError, StashInfo, WorktreeInfo, load_snapshot,
     load_snapshot_fast, load_snapshot_with_parents, load_working_tree_snapshot,
 };
-pub use rewrite::{Rewrite, RewriteError, abort_rebase, rebase_in_progress, rewrite};
+pub use rewrite::{
+    RebaseAction, RebasePlanItem, Rewrite, RewriteError, abort_rebase, continue_rebase,
+    execute_interactive_rebase, load_rebase_plan, rebase_in_progress, rewrite, skip_rebase,
+};
 pub use status::{ChangeKind, FileChange, list_changes, list_tracked_changes};
 pub use watcher::{WatchEvent, spawn_watcher};
 

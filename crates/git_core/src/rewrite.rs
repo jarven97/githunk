@@ -25,6 +25,174 @@ pub enum Rewrite {
     MoveDown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RebaseAction {
+    Pick,
+    Reword,
+    Squash,
+    Fixup,
+    Drop,
+}
+
+impl RebaseAction {
+    pub fn todo_verb(self) -> &'static str {
+        match self {
+            Self::Pick => "pick",
+            Self::Reword => "reword",
+            Self::Squash => "squash",
+            Self::Fixup => "fixup",
+            Self::Drop => "drop",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RebasePlanItem {
+    pub oid: String,
+    pub short_oid: String,
+    pub summary: String,
+    pub author: String,
+    pub action: RebaseAction,
+    pub new_message: Option<String>,
+}
+
+/// Loads the chronological commit list for an interactive rebase starting after
+/// `base_oid` (`base_oid..HEAD`).
+pub fn load_rebase_plan(
+    cli: &GitCli,
+    context: &RepoContext,
+    base_oid: &str,
+) -> Result<Vec<RebasePlanItem>, RewriteError> {
+    let resolved_base = resolve(cli, context, base_oid)?;
+    let range = format!("{resolved_base}..HEAD");
+    if has_merges(cli, context, Some(&range))? {
+        return Err(RewriteError::MergeCommit);
+    }
+    let output = cli.output(
+        &context.work_dir,
+        &[
+            "log",
+            "--reverse",
+            "--topo-order",
+            "--format=%H%x1f%h%x1f%an%x1f%s",
+            &range,
+        ],
+        None,
+    )?;
+    let items: Vec<RebasePlanItem> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\x1f');
+            let oid = parts.next()?.trim().to_owned();
+            let short_oid = parts.next()?.trim().to_owned();
+            let author = parts.next()?.trim().to_owned();
+            let summary = parts.next()?.trim().to_owned();
+            if oid.len() != 40 {
+                return None;
+            }
+            Some(RebasePlanItem {
+                oid,
+                short_oid,
+                summary,
+                author,
+                action: RebaseAction::Pick,
+                new_message: None,
+            })
+        })
+        .collect();
+    if items.is_empty() {
+        return Err(RewriteError::Unreachable);
+    }
+    Ok(items)
+}
+
+/// Executes a full interactive rebase plan (supporting reorder, pick, reword,
+/// squash, fixup, and drop) without spawning an external interactive editor.
+pub fn execute_interactive_rebase(
+    cli: &GitCli,
+    context: &RepoContext,
+    base_oid: Option<&str>,
+    plan: &[RebasePlanItem],
+) -> Result<(), RewriteError> {
+    if plan.is_empty() {
+        return Err(RewriteError::Unreachable);
+    }
+    let resolved_base = match base_oid {
+        Some(base) => Some(resolve(cli, context, base)?),
+        None => None,
+    };
+    let range = resolved_base.as_ref().map(|b| format!("{b}..HEAD"));
+    if has_merges(cli, context, range.as_deref())? {
+        return Err(RewriteError::MergeCommit);
+    }
+
+    let todo_lines: Vec<String> = plan
+        .iter()
+        .map(|item| format!("{} {}", item.action.todo_verb(), item.oid))
+        .collect();
+
+    let directory = scratch_dir()?;
+    let todo_path = directory.join("todo");
+    std::fs::write(&todo_path, todo_lines.join("\n") + "\n")?;
+    let sequence_editor = script(&directory, "sequence-editor", &todo_path)?;
+
+    let mut editor_messages: Vec<Option<String>> = Vec::new();
+    let mut i = 0;
+    while i < plan.len() {
+        match plan[i].action {
+            RebaseAction::Reword => {
+                editor_messages.push(plan[i].new_message.clone());
+                i += 1;
+            }
+            RebaseAction::Squash => {
+                let mut group_msg = plan[i].new_message.clone();
+                while i + 1 < plan.len() && plan[i + 1].action == RebaseAction::Squash {
+                    i += 1;
+                    if plan[i].new_message.is_some() {
+                        group_msg = plan[i].new_message.clone();
+                    }
+                }
+                editor_messages.push(group_msg);
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+    let commit_editor = sequential_message_editor(&directory, &editor_messages)?;
+
+    let to_env = |path: &Path| path.to_string_lossy().replace('\\', "/");
+    let mut args = vec!["rebase".to_string(), "-i".into(), "--autostash".into()];
+    match &resolved_base {
+        Some(base) => args.push(base.clone()),
+        None => args.push("--root".into()),
+    }
+    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+    let result = cli.run_with_environment(
+        &context.work_dir,
+        &args,
+        &[
+            ("GIT_SEQUENCE_EDITOR", to_env(&sequence_editor).as_str()),
+            ("GIT_EDITOR", to_env(&commit_editor).as_str()),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+    result.map_err(RewriteError::Cli)
+}
+
+pub fn continue_rebase(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run_with_environment(
+        &context.work_dir,
+        &["rebase", "--continue"],
+        &[("GIT_EDITOR", "true")],
+    )
+}
+
+pub fn skip_rebase(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["rebase", "--skip"])
+}
+
 /// Rewrites the history that contains `oid`, which must be reachable from HEAD.
 pub fn rewrite(
     cli: &GitCli,
@@ -236,6 +404,55 @@ fn script(directory: &Path, name: &str, source: &Path) -> std::io::Result<PathBu
     }
 }
 
+/// Creates a `GIT_EDITOR` helper script that applies each custom commit message
+/// in sequence (keeping Git's generated message when an entry is `None`).
+fn sequential_message_editor(
+    directory: &Path,
+    messages: &[Option<String>],
+) -> std::io::Result<PathBuf> {
+    let counter_path = directory.join("msg_idx");
+    std::fs::write(&counter_path, "0")?;
+    for (idx, msg) in messages.iter().enumerate() {
+        if let Some(text) = msg
+            && !text.trim().is_empty()
+        {
+            std::fs::write(directory.join(format!("msg_{idx}")), text)?;
+        }
+    }
+    let dir_str = directory.to_string_lossy().replace('\\', "/");
+    let counter_str = counter_path.to_string_lossy().replace('\\', "/");
+    #[cfg(target_os = "windows")]
+    {
+        let path = directory.join("seq-editor.cmd");
+        let mut file = std::fs::File::create(&path)?;
+        writeln!(file, "@echo off")?;
+        writeln!(file, "set /p IDX=<\"{counter_str}\"")?;
+        writeln!(file, "set /a NEXT=IDX+1")?;
+        writeln!(file, "echo %NEXT%>\"{counter_str}\"")?;
+        writeln!(
+            file,
+            "if exist \"{dir_str}/msg_%IDX%\" copy /y \"{dir_str}/msg_%IDX%\" \"%~1\" >nul"
+        )?;
+        return Ok(path);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = directory.join("seq-editor");
+        let mut file = std::fs::File::create(&path)?;
+        writeln!(file, "#!/bin/sh")?;
+        writeln!(file, "IDX=$(cat \"{counter_str}\")")?;
+        writeln!(file, "echo $((IDX + 1)) > \"{counter_str}\"")?;
+        writeln!(
+            file,
+            "if [ -f \"{dir_str}/msg_$IDX\" ]; then cat \"{dir_str}/msg_$IDX\" > \"$1\"; fi"
+        )?;
+        drop(file);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        Ok(path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,5 +587,38 @@ mod tests {
             todo_for(&commits, "a", Rewrite::Message),
             ["reword a", "pick b", "pick c"]
         );
+    }
+
+    #[test]
+    fn interactive_rebase_plan_reorders_fixups_rewords_and_drops() {
+        let repo = TestRepo::new();
+        let base = repo.commit("base.txt", "base");
+        repo.commit("a.txt", "commit a");
+        repo.commit("b.txt", "commit b");
+        repo.commit("c.txt", "commit c");
+        repo.commit("d.txt", "commit d");
+
+        let ctx = repo.context();
+        let cli = GitCli::default();
+        let mut plan = load_rebase_plan(&cli, &ctx, &base).unwrap();
+        assert_eq!(plan.len(), 4);
+        assert_eq!(plan[0].summary, "commit a");
+        assert_eq!(plan[3].summary, "commit d");
+
+        plan[0].action = RebaseAction::Reword;
+        plan[0].new_message = Some("feat: combined a and b".to_owned());
+        plan[1].action = RebaseAction::Fixup;
+        plan[2].action = RebaseAction::Drop;
+        plan[3].action = RebaseAction::Pick;
+
+        execute_interactive_rebase(&cli, &ctx, Some(&base), &plan).unwrap();
+
+        assert_eq!(repo.subject("HEAD"), "commit d");
+        assert_eq!(repo.subject("HEAD~1"), "feat: combined a and b");
+        assert_eq!(repo.subject("HEAD~2"), "base");
+        assert!(repo.0.join("a.txt").exists());
+        assert!(repo.0.join("b.txt").exists());
+        assert!(!repo.0.join("c.txt").exists());
+        assert!(repo.0.join("d.txt").exists());
     }
 }

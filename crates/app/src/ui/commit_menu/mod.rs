@@ -227,8 +227,24 @@ pub(super) fn build(
     // of the regular order, so it leads the menu and never leaves a stray rule
     // at the top.
     if facts.mid_rebase {
+        let continue_target = target.clone();
+        let skip_target = target.clone();
         let abort_target = target.clone();
         menu = menu
+            .item(
+                PopupMenuItem::new(crate::t!("rebase.continue_action").to_string())
+                    .icon(Icon::new(IconName::Check))
+                    .on_click(move |_, _, cx| {
+                        (continue_target.host.continue_rebase)(&continue_target.tab, cx);
+                    }),
+            )
+            .item(
+                PopupMenuItem::new(crate::t!("rebase.skip_action").to_string())
+                    .icon(Icon::new(IconName::ArrowRight))
+                    .on_click(move |_, _, cx| {
+                        (skip_target.host.skip_rebase)(&skip_target.tab, cx);
+                    }),
+            )
             .item(
                 PopupMenuItem::new(crate::t!("commit_menu.abort_rebase").to_string())
                     .icon(Icon::new(IconName::TriangleAlert))
@@ -657,8 +673,24 @@ pub(super) fn build(
         ));
     }
     if caps.show_drop_and_move {
+        let rebase_target = target.clone();
         menu = menu
             .separator()
+            .item(
+                PopupMenuItem::new(crate::t!("rebase.menu_action").to_string())
+                    .icon(Icon::new(IconName::GitBranch))
+                    .disabled(disabled || facts.mid_rebase)
+                    .on_click(move |_, window, cx| {
+                        if can_use_action(&rebase_target, cx) {
+                            (rebase_target.host.open_interactive_rebase)(
+                                rebase_target.tab.clone(),
+                                rebase_target.oid,
+                                window,
+                                cx,
+                            );
+                        }
+                    }),
+            )
             .item(menu_action(
                 crate::t!("commit_menu.drop_commit").to_string(),
                 IconName::Trash,
