@@ -1,55 +1,56 @@
+use std::path::PathBuf;
+use std::rc::Rc;
+
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{Diff, DiffMode};
+use gpui_kit::component::diff::{Diff, DiffMode, DiffState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, div};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div};
 
-use crate::GitHunk;
-use crate::state::repo_tab::ActiveDiff;
+pub(crate) struct DiffViewerProps {
+    pub(crate) selected_path: Option<PathBuf>,
+    pub(crate) has_diff: bool,
+    pub(crate) error: Option<String>,
+    pub(crate) is_worktree: bool,
+    pub(crate) has_change: bool,
+    pub(crate) change_is_staged: bool,
+    pub(crate) added: u32,
+    pub(crate) removed: u32,
+    pub(crate) diff_state: Entity<DiffState>,
+    pub(crate) busy: bool,
+    pub(crate) viewed: bool,
+}
+
+pub(crate) type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
+pub(crate) type DiffClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+pub(crate) struct DiffViewerCallbacks {
+    pub(crate) on_set_mode: DiffModeCallback,
+    pub(crate) on_toggle_viewed: DiffClickCallback,
+    pub(crate) on_stage_selected: DiffClickCallback,
+    pub(crate) on_close: DiffClickCallback,
+}
 
 pub(crate) fn render_diff(
-    app: &mut GitHunk,
-    cx: &mut gpui_kit::Context<GitHunk>,
+    props: DiffViewerProps,
+    callbacks: DiffViewerCallbacks,
+    cx: &App,
 ) -> impl IntoElement {
-    let Some(tab) = app.active_tab() else {
-        return div();
-    };
-    let target = tab.read(cx).active_diff_target();
-    let selected_path = target.as_ref().map(|target| target.path().to_path_buf());
-    let has_diff = tab.read(cx).diff().is_some();
-    let error = tab.read(cx).error.clone();
-    let change = match target.as_ref() {
-        Some(ActiveDiff::Worktree { .. }) => tab.read(cx).selected_change().cloned(),
-        _ => None,
-    };
-    let (added, removed, diff_state) = match target.as_ref() {
-        Some(ActiveDiff::Comparison { comparison, path }) => {
-            let stats = tab
-                .read(cx)
-                .comparison_diff()
-                .map(|diff| (diff.added, diff.removed))
-                .unwrap_or((0, 0));
-            (
-                stats.0,
-                stats.1,
-                app.comparison_diff_state(&tab, *comparison, path, cx),
-            )
-        }
-        _ => {
-            let stats = tab
-                .read(cx)
-                .diff()
-                .map(|diff| (diff.added, diff.removed))
-                .unwrap_or((0, 0));
-            (stats.0, stats.1, app.diff_state(&tab, cx))
-        }
-    };
+    let DiffViewerProps {
+        selected_path,
+        has_diff,
+        error,
+        is_worktree,
+        has_change,
+        change_is_staged,
+        added,
+        removed,
+        diff_state,
+        busy,
+        viewed,
+    } = props;
     let mode = diff_state.read(cx).mode();
-    let busy = tab.read(cx).busy.is_some();
-    let viewed = selected_path
-        .as_ref()
-        .is_some_and(|path| tab.read(cx).is_viewed(path));
     let colors = cx.theme().colors;
 
     let path_label = selected_path
@@ -129,6 +130,8 @@ pub(crate) fn render_diff(
                         .child(path_label),
                 )
                 .when(has_diff, |toolbar| {
+                    let on_set_mode_split = callbacks.on_set_mode.clone();
+                    let on_set_mode_unified = callbacks.on_set_mode.clone();
                     toolbar
                         .child(
                             div()
@@ -157,12 +160,11 @@ pub(crate) fn render_diff(
                                         .debug_selector(|| "diff-previous-change".into())
                                         .on_click({
                                             let state = diff_state.clone();
-                                            cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                            move |_: &ClickEvent, _, cx| {
                                                 state.update(cx, |state, cx| {
                                                     state.previous_change(cx)
                                                 });
-                                                cx.notify();
-                                            })
+                                            }
                                         }),
                                 )
                                 .child(
@@ -177,10 +179,9 @@ pub(crate) fn render_diff(
                                         .debug_selector(|| "diff-next-change".into())
                                         .on_click({
                                             let state = diff_state.clone();
-                                            cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                            move |_: &ClickEvent, _, cx| {
                                                 state.update(cx, |state, cx| state.next_change(cx));
-                                                cx.notify();
-                                            })
+                                            }
                                         }),
                                 ),
                         )
@@ -203,9 +204,14 @@ pub(crate) fn render_diff(
                                         .debug_selector(|| "diff-mode-split".into())
                                         .on_click({
                                             let state = diff_state.clone();
-                                            cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                                app.set_diff_mode(&state, DiffMode::Split, cx);
-                                            })
+                                            move |_: &ClickEvent, window, cx| {
+                                                on_set_mode_split(
+                                                    state.clone(),
+                                                    DiffMode::Split,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }
                                         }),
                                 )
                                 .child(
@@ -224,18 +230,23 @@ pub(crate) fn render_diff(
                                         .debug_selector(|| "diff-mode-unified".into())
                                         .on_click({
                                             let state = diff_state.clone();
-                                            cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                                app.set_diff_mode(&state, DiffMode::Unified, cx);
-                                            })
+                                            move |_: &ClickEvent, window, cx| {
+                                                on_set_mode_unified(
+                                                    state.clone(),
+                                                    DiffMode::Unified,
+                                                    window,
+                                                    cx,
+                                                );
+                                            }
                                         }),
                                 ),
                         )
                 })
                 .when(
-                    matches!(target, Some(ActiveDiff::Worktree { .. }))
-                        && selected_path.is_some()
-                        && change.is_some(),
+                    is_worktree && selected_path.is_some() && has_change,
                     |toolbar| {
+                        let on_toggle_viewed = callbacks.on_toggle_viewed.clone();
+                        let on_stage_selected = callbacks.on_stage_selected.clone();
                         toolbar
                             .child(
                                 Button::new(format!("toggle-viewed:{action_id}"))
@@ -247,26 +258,23 @@ pub(crate) fn render_diff(
                                     .small()
                                     .ghost()
                                     .disabled(busy)
-                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                        app.toggle_viewed(cx)
-                                    })),
+                                    .on_click(move |event, window, cx| {
+                                        on_toggle_viewed(event, window, cx)
+                                    }),
                             )
                             .child(
                                 Button::new(format!("stage:{action_id}"))
-                                    .label(
-                                        if change.as_ref().is_some_and(|change| change.is_staged())
-                                        {
-                                            crate::t!("diff.unstage").to_string()
-                                        } else {
-                                            crate::t!("diff.stage").to_string()
-                                        },
-                                    )
+                                    .label(if change_is_staged {
+                                        crate::t!("diff.unstage").to_string()
+                                    } else {
+                                        crate::t!("diff.stage").to_string()
+                                    })
                                     .small()
                                     .primary()
-                                    .disabled(busy || change.is_none())
-                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                        app.stage_selected(cx);
-                                    })),
+                                    .disabled(busy || !has_change)
+                                    .on_click(move |event, window, cx| {
+                                        on_stage_selected(event, window, cx)
+                                    }),
                             )
                     },
                 )
@@ -278,9 +286,10 @@ pub(crate) fn render_diff(
                         .tooltip(crate::t!("diff.close").to_string())
                         .accessibility_label(crate::t!("diff.close").to_string())
                         .debug_selector(|| "diff-close".into())
-                        .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                            app.show_graph(cx);
-                        })),
+                        .on_click({
+                            let on_close = callbacks.on_close.clone();
+                            move |event, window, cx| on_close(event, window, cx)
+                        }),
                 ),
         )
         .child(content)

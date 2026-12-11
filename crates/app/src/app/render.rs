@@ -12,7 +12,88 @@ impl GitHunk {
             .unwrap_or(CenterView::Graph);
         match center_view {
             CenterView::Graph => ui::render_commit_graph(self, cx, window).into_any_element(),
-            CenterView::Diff => ui::render_diff(self, cx).into_any_element(),
+            CenterView::Diff => {
+                let Some(tab) = self.active_tab() else {
+                    return div().into_any_element();
+                };
+                let target = tab.read(cx).active_diff_target();
+                let selected_path = target.as_ref().map(|target| target.path().to_path_buf());
+                let has_diff = tab.read(cx).diff().is_some();
+                let error = tab.read(cx).error.clone();
+                let is_worktree = matches!(target, Some(ActiveDiff::Worktree { .. }));
+                let change = match target.as_ref() {
+                    Some(ActiveDiff::Worktree { .. }) => tab.read(cx).selected_change().cloned(),
+                    _ => None,
+                };
+                let (added, removed, diff_state) = match target.as_ref() {
+                    Some(ActiveDiff::Comparison { comparison, path }) => {
+                        let stats = tab
+                            .read(cx)
+                            .comparison_diff()
+                            .map(|diff| (diff.added, diff.removed))
+                            .unwrap_or((0, 0));
+                        (
+                            stats.0,
+                            stats.1,
+                            self.comparison_diff_state(&tab, *comparison, path, cx),
+                        )
+                    }
+                    _ => {
+                        let stats = tab
+                            .read(cx)
+                            .diff()
+                            .map(|diff| (diff.added, diff.removed))
+                            .unwrap_or((0, 0));
+                        (stats.0, stats.1, self.diff_state(&tab, cx))
+                    }
+                };
+                let busy = tab.read(cx).busy.is_some();
+                let viewed = selected_path
+                    .as_ref()
+                    .is_some_and(|path| tab.read(cx).is_viewed(path));
+                let app_weak = cx.weak_entity();
+                ui::render_diff(
+                    ui::DiffViewerProps {
+                        selected_path,
+                        has_diff,
+                        error,
+                        is_worktree,
+                        has_change: change.is_some(),
+                        change_is_staged: change.as_ref().is_some_and(|c| c.is_staged()),
+                        added,
+                        removed,
+                        diff_state,
+                        busy,
+                        viewed,
+                    },
+                    ui::DiffViewerCallbacks {
+                        on_set_mode: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |state, mode, _, cx| {
+                                app.update(cx, |app, cx| app.set_diff_mode(&state, mode, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_toggle_viewed: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |_, _, cx| {
+                                app.update(cx, |app, cx| app.toggle_viewed(cx)).ok();
+                            }
+                        }),
+                        on_stage_selected: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |_, _, cx| {
+                                app.update(cx, |app, cx| app.stage_selected(cx)).ok();
+                            }
+                        }),
+                        on_close: std::rc::Rc::new(move |_, _, cx| {
+                            app_weak.update(cx, |app, cx| app.show_graph(cx)).ok();
+                        }),
+                    },
+                    cx,
+                )
+                .into_any_element()
+            }
         }
     }
 
@@ -832,7 +913,92 @@ impl Render for GitHunk {
             .child(if !has_repository_tab {
                 let page = match self.active_app_tab().map(|tab| tab.id) {
                     Some(AppTabId::Settings) => {
-                        ui::render_settings(self, cx, window).into_any_element()
+                        let app_entity = cx.weak_entity();
+                        let branch_grouping_rules = self
+                            .settings_form
+                            .branch_grouping_rule_inputs
+                            .iter()
+                            .map(|rule| ui::BranchGroupingRuleRowProps {
+                                id: rule.id(),
+                                pattern: rule.pattern(),
+                                error: self
+                                    .settings_form
+                                    .settings
+                                    .branch_grouping_separator
+                                    .error(rule.id()),
+                            })
+                            .collect();
+                        let custom_commands = self
+                            .settings_form
+                            .custom_command_inputs
+                            .iter()
+                            .map(|row| ui::CustomCommandRowProps {
+                                id: row.id(),
+                                name: row.name(),
+                                program: row.program(),
+                                args: row.args(),
+                            })
+                            .collect();
+                        ui::render_settings(
+                            ui::SettingsProps {
+                                current_theme: self.settings_form.settings.theme,
+                                current_language: self.settings_form.settings.language,
+                                branch_grouping_rules,
+                                custom_commands,
+                            },
+                            ui::SettingsCallbacks {
+                                on_set_theme: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |pref, cx| {
+                                        app.update(cx, |app, cx| app.set_theme(pref, cx)).ok();
+                                    }
+                                }),
+                                on_set_language: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |pref, window, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_language(pref, window, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_add_branch_rule: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |window, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.add_branch_grouping_rule(window, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_remove_branch_rule: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |id, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.remove_branch_grouping_rule(&id, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_add_custom_command: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |window, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.add_custom_command(window, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_remove_custom_command: std::rc::Rc::new(move |id, cx| {
+                                    app_entity
+                                        .update(cx, |app, cx| app.remove_custom_command(&id, cx))
+                                        .ok();
+                                }),
+                            },
+                            window,
+                            cx,
+                        )
+                        .into_any_element()
                     }
                     _ => {
                         let recent = self.tab_state.recent_repositories.paths();
