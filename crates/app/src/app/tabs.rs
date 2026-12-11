@@ -308,9 +308,448 @@ impl GitHunk {
         self.tab_state.tabs.push(match id {
             AppTabId::Welcome => AppTab::welcome(),
             AppTabId::Settings => AppTab::settings(),
+            AppTabId::Activity => AppTab::activity(),
             AppTabId::Repository(_) => return,
         });
         self.activate_app_tab(self.tab_state.tabs.len() - 1, cx);
+    }
+
+    pub(crate) fn open_settings_section(
+        &mut self,
+        section: SettingsSection,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_form.active_section = section;
+        self.open_settings(cx);
+    }
+
+    pub(crate) fn activity_labels() -> githunk_activity::ActivityLabels {
+        githunk_activity::ActivityLabels {
+            tab_title: t!("activity.tab").to_string().into(),
+            nav_all_repos: t!("activity.nav.all_repos").to_string().into(),
+            nav_repository: t!("activity.nav.repository").to_string().into(),
+            nav_author: t!("activity.nav.author").to_string().into(),
+            nav_monthly: t!("activity.nav.monthly").to_string().into(),
+            search_repos: t!("activity.search_repos").to_string().into(),
+            search_authors: t!("activity.search_authors").to_string().into(),
+            select_all: t!("activity.select_all").to_string().into(),
+            select_none: t!("activity.select_none").to_string().into(),
+            open_repos_group: t!("activity.open_repos").to_string().into(),
+            recent_repos_group: t!("activity.recent_repos").to_string().into(),
+            me_chip: t!("activity.me_chip").to_string().into(),
+            merge_alias_action: t!("activity.merge_alias").to_string().into(),
+            clear_selection: t!("activity.clear_selection").to_string().into(),
+            refresh: t!("common.refresh").to_string().into(),
+            options: t!("activity.options").to_string().into(),
+            metric_commits: t!("activity.metric.commits").to_string().into(),
+            metric_lines: t!("activity.metric.lines").to_string().into(),
+            insertions: t!("activity.insertions").to_string().into(),
+            deletions: t!("activity.deletions").to_string().into(),
+            range_last_12_months: t!("activity.range.last_12_months").to_string().into(),
+            range_last_90_days: t!("activity.range.last_90_days").to_string().into(),
+            range_last_30_days: t!("activity.range.last_30_days").to_string().into(),
+            branch_scope_label: t!("activity.branch_scope").to_string().into(),
+            scope_local_and_head: t!("activity.scope_local_and_head").to_string().into(),
+            scope_head_only: t!("activity.scope_head_only").to_string().into(),
+            scope_all_refs: t!("activity.scope_all_refs").to_string().into(),
+            include_merges: t!("activity.include_merges").to_string().into(),
+            use_mailmap: t!("activity.use_mailmap").to_string().into(),
+            week_start_label: t!("activity.week_start").to_string().into(),
+            week_sunday: t!("activity.week_sunday").to_string().into(),
+            week_monday: t!("activity.week_monday").to_string().into(),
+            date_basis_label: t!("activity.date_basis").to_string().into(),
+            date_author: t!("activity.date_author").to_string().into(),
+            date_committer: t!("activity.date_committer").to_string().into(),
+            manage_aliases: t!("activity.manage_aliases").to_string().into(),
+            kpi_total_commits: t!("activity.kpi.total_commits").to_string().into(),
+            kpi_active_days: t!("activity.kpi.active_days").to_string().into(),
+            kpi_current_streak: t!("activity.kpi.current_streak").to_string().into(),
+            kpi_longest_streak: t!("activity.kpi.longest_streak").to_string().into(),
+            kpi_peak_day: t!("activity.kpi.peak_day").to_string().into(),
+            kpi_none: t!("activity.kpi.none").to_string().into(),
+            heatmap_title: t!("activity.heatmap.title").to_string().into(),
+            heatmap_less: t!("activity.heatmap.less").to_string().into(),
+            heatmap_more: t!("activity.heatmap.more").to_string().into(),
+            heatmap_no_commits: t!("activity.heatmap.no_commits").to_string().into(),
+            analytics_title: t!("activity.analytics.title").to_string().into(),
+            chart_trend: t!("activity.chart.trend").to_string().into(),
+            chart_weekday: t!("activity.chart.weekday").to_string().into(),
+            chart_hour: t!("activity.chart.hour").to_string().into(),
+            leaderboard_repos: t!("activity.leaderboard.repos").to_string().into(),
+            leaderboard_authors: t!("activity.leaderboard.authors").to_string().into(),
+            sort_commits: t!("activity.sort.commits").to_string().into(),
+            sort_insertions: t!("activity.sort.insertions").to_string().into(),
+            sort_total_lines: t!("activity.sort.total_lines").to_string().into(),
+            sort_active_days: t!("activity.sort.active_days").to_string().into(),
+            filter_in_graph: t!("activity.filter_in_graph").to_string().into(),
+            day_commits_title: t!("activity.day.title").to_string().into(),
+            day_commits_loading: t!("activity.day.loading").to_string().into(),
+            day_commits_empty: t!("activity.day.empty").to_string().into(),
+            open_repo_action: t!("activity.open_repo").to_string().into(),
+            empty_repos_title: t!("activity.empty.repos_title").to_string().into(),
+            empty_repos_description: t!("activity.empty.repos_description").to_string().into(),
+            empty_commits_title: t!("activity.empty.commits_title").to_string().into(),
+            empty_commits_description: t!("activity.empty.commits_description").to_string().into(),
+            missing_repo_badge: t!("activity.missing_repo").to_string().into(),
+            line_stats_partial_hint: t!("activity.partial_line_stats").to_string().into(),
+            month_names: [
+                t!("graph.month.jan").to_string().into(),
+                t!("graph.month.feb").to_string().into(),
+                t!("graph.month.mar").to_string().into(),
+                t!("graph.month.apr").to_string().into(),
+                t!("graph.month.may").to_string().into(),
+                t!("graph.month.jun").to_string().into(),
+                t!("graph.month.jul").to_string().into(),
+                t!("graph.month.aug").to_string().into(),
+                t!("graph.month.sep").to_string().into(),
+                t!("graph.month.oct").to_string().into(),
+                t!("graph.month.nov").to_string().into(),
+                t!("graph.month.dec").to_string().into(),
+            ],
+            weekday_short: [
+                t!("activity.weekday.mon").to_string().into(),
+                t!("activity.weekday.tue").to_string().into(),
+                t!("activity.weekday.wed").to_string().into(),
+                t!("activity.weekday.thu").to_string().into(),
+                t!("activity.weekday.fri").to_string().into(),
+                t!("activity.weekday.sat").to_string().into(),
+                t!("activity.weekday.sun").to_string().into(),
+            ],
+            monthly_title: t!("activity.monthly.title").to_string().into(),
+            monthly_local_source_hint: t!("activity.monthly.local_source_hint").to_string().into(),
+            monthly_export: t!("activity.monthly.export").to_string().into(),
+            monthly_copy_markdown: t!("activity.monthly.copy_markdown").to_string().into(),
+            monthly_export_markdown: t!("activity.monthly.export_markdown").to_string().into(),
+            monthly_export_csv: t!("activity.monthly.export_csv").to_string().into(),
+            monthly_copied: t!("activity.monthly.copied").to_string().into(),
+            monthly_kpi_members: t!("activity.monthly.kpi_members").to_string().into(),
+            monthly_kpi_output: t!("activity.monthly.kpi_output").to_string().into(),
+            monthly_kpi_reviews: t!("activity.monthly.kpi_reviews").to_string().into(),
+            monthly_kpi_issues: t!("activity.monthly.kpi_issues").to_string().into(),
+            monthly_col_member: t!("activity.monthly.col_member").to_string().into(),
+            monthly_col_commits: t!("activity.monthly.col_commits").to_string().into(),
+            monthly_col_lines: t!("activity.monthly.col_lines").to_string().into(),
+            monthly_col_active_days: t!("activity.monthly.col_active_days").to_string().into(),
+            monthly_col_large_commits: t!("activity.monthly.col_large_commits").to_string().into(),
+            monthly_col_reviewed: t!("activity.monthly.col_reviewed").to_string().into(),
+            monthly_col_approval_rate: t!("activity.monthly.col_approval_rate").to_string().into(),
+            monthly_col_issues: t!("activity.monthly.col_issues").to_string().into(),
+            monthly_col_reviews_given: t!("activity.monthly.col_reviews_given").to_string().into(),
+            monthly_detail_output: t!("activity.monthly.detail_output").to_string().into(),
+            monthly_detail_received: t!("activity.monthly.detail_received").to_string().into(),
+            monthly_detail_given: t!("activity.monthly.detail_given").to_string().into(),
+            monthly_large_commits_title: t!("activity.monthly.large_commits_title")
+                .to_string()
+                .into(),
+            monthly_empty: t!("activity.monthly.empty").to_string().into(),
+            monthly_no_reviews: t!("activity.monthly.no_reviews").to_string().into(),
+            verdict_approved: t!("activity.review.verdict_approved").to_string().into(),
+            verdict_commented: t!("activity.review.verdict_commented").to_string().into(),
+            verdict_changes_requested: t!("activity.review.verdict_changes_requested")
+                .to_string()
+                .into(),
+            severity_blocker: t!("activity.review.severity_blocker").to_string().into(),
+            severity_major: t!("activity.review.severity_major").to_string().into(),
+            severity_suggestion: t!("activity.review.severity_suggestion").to_string().into(),
+            severity_note: t!("activity.review.severity_note").to_string().into(),
+            scan_headers_progress: std::rc::Rc::new(|done, total| {
+                t!("activity.progress.headers", done = done, total = total).to_string()
+            }),
+            scan_stats_progress: std::rc::Rc::new(|done, total| {
+                t!("activity.progress.line_stats", done = done, total = total).to_string()
+            }),
+            format_commits_count: std::rc::Rc::new(|count| {
+                t!("activity.commits_count", count = count).to_string()
+            }),
+            format_streak_days: std::rc::Rc::new(|days| {
+                t!("activity.streak_days", days = days).to_string()
+            }),
+            format_repos_count: std::rc::Rc::new(|count| {
+                t!("activity.repos_count", count = count).to_string()
+            }),
+            format_review_counts: std::rc::Rc::new(|b, m, s| format!("{b} / {m} / {s}")),
+            format_year_label: std::rc::Rc::new(|year| year.to_string()),
+            format_files_reviewed: std::rc::Rc::new(|done, total, ins, del| {
+                t!(
+                    "activity.monthly.files_reviewed",
+                    done = done,
+                    total = total,
+                    ins = ins,
+                    del = del
+                )
+                .to_string()
+            }),
+        }
+    }
+
+    pub(crate) fn ensure_activity_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<githunk_activity::ActivityView> {
+        if let Some(view) = &self.activity_view {
+            return view.clone();
+        }
+        let app_weak = cx.weak_entity();
+        let host = githunk_activity::ActivityHost {
+            repo_sources: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    let Some(app) = app.upgrade() else {
+                        return githunk_activity::ActivityRepoSnapshotInput::default();
+                    };
+                    let app = app.read(cx);
+                    let open_paths = app
+                        .repository_tabs()
+                        .map(|tab| Self::persisted_tab_path(tab.read(cx)))
+                        .collect();
+                    let recent_paths = app.tab_state.recent_repositories.paths();
+                    githunk_activity::ActivityRepoSnapshotInput {
+                        open_paths,
+                        recent_paths,
+                    }
+                }
+            }),
+            git_cli: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.upgrade()
+                        .map(|app| app.read(cx).cli.clone())
+                        .unwrap_or_default()
+                }
+            }),
+            on_open_repo: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |work_dir, _, cx| {
+                    app.update(cx, |app, cx| app.open_repository(work_dir, cx))
+                        .ok();
+                }
+            }),
+            on_reveal_commit: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |work_dir, oid, _, cx| {
+                    app.update(cx, |app, cx| app.open_and_reveal_commit(work_dir, oid, cx))
+                        .ok();
+                }
+            }),
+            on_open_review_target: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |record, _, _, cx| {
+                    app.update(cx, |app, cx| app.open_review_record_target(&record, cx))
+                        .ok();
+                }
+            }),
+            on_filter_author_in_repo: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |work_dir, emails, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.open_repository(work_dir.clone(), cx);
+                        if let Some(tab) = app.active_tab() {
+                            let lower_emails: HashSet<String> =
+                                emails.iter().map(|e| e.trim().to_lowercase()).collect();
+                            let identities: Vec<String> = tab
+                                .read(cx)
+                                .commit_authors()
+                                .iter()
+                                .filter(|author| {
+                                    lower_emails.contains(&author.email.trim().to_lowercase())
+                                })
+                                .map(|author| author.identity.clone())
+                                .collect();
+                            if !identities.is_empty() {
+                                tab.update(cx, |tab, _| tab.set_commit_author_filter(&identities));
+                            }
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                }
+            }),
+            on_open_alias_settings: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        app.open_settings_section(SettingsSection::Activity, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_create_alias_group: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |name, emails, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.add_author_alias_group_with_values(name, emails, window, cx);
+                        app.open_settings_section(SettingsSection::Activity, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_update_preferences: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |prefs, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.settings_form
+                            .settings
+                            .activity
+                            .apply_activity_preferences(&prefs);
+                        app.save_settings();
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_export_file: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |filename, bytes, _, cx| {
+                    let initial_dir = std::env::var_os("HOME")
+                        .or_else(|| std::env::var_os("USERPROFILE"))
+                        .map(PathBuf::from)
+                        .filter(|dir| dir.is_dir())
+                        .unwrap_or_else(std::env::temp_dir);
+                    let receiver = cx.prompt_for_new_path(&initial_dir, Some(&filename));
+                    let app_for_write = app.clone();
+                    cx.spawn(async move |cx| {
+                        let Ok(Ok(Some(dest))) = receiver.await else {
+                            return;
+                        };
+                        let write_path = dest.clone();
+                        let res = cx
+                            .background_executor()
+                            .spawn(async move { std::fs::write(&write_path, bytes) })
+                            .await;
+                        match res {
+                            Ok(()) => {
+                                app_log::info("activity", "export", dest.display().to_string());
+                            }
+                            Err(error) => {
+                                app_log::warn(
+                                    "activity",
+                                    "export-failed",
+                                    format!("{}: {error}", dest.display()),
+                                );
+                            }
+                        }
+                        let _ = app_for_write.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                }
+            }),
+            on_notify_toast: std::rc::Rc::new(move |msg, _, _| {
+                app_log::info("activity", "notice", msg);
+            }),
+        };
+
+        let prefs = self
+            .settings_form
+            .settings
+            .activity
+            .to_activity_preferences();
+        let cache_dir = self.activity_cache_dir.clone();
+        let reviews_dir = self.reviews_dir.clone();
+        let labels = Self::activity_labels();
+        let view = cx.new(|cx| {
+            githunk_activity::ActivityView::new(
+                prefs,
+                cache_dir,
+                reviews_dir,
+                labels,
+                host,
+                window,
+                cx,
+            )
+        });
+        self.activity_view = Some(view.clone());
+        view
+    }
+
+    pub(crate) fn open_activity(
+        &mut self,
+        target: Option<githunk_activity::ActivityLaunchTarget>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.ensure_activity_view(window, cx);
+        self.open_tool_tab(AppTabId::Activity, cx);
+        view.update(cx, |view, cx| {
+            if let Some(target) = target {
+                view.open_target(target, cx);
+            } else {
+                view.refresh(false, cx);
+            }
+        });
+    }
+
+    pub(crate) fn invalidate_activity_repo(&mut self, common_dir: &Path, cx: &mut Context<Self>) {
+        if let Some(view) = self.activity_view.clone() {
+            view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
+        }
+    }
+
+    pub(crate) fn open_and_reveal_commit(
+        &mut self,
+        work_dir: PathBuf,
+        oid: [u8; 20],
+        cx: &mut Context<Self>,
+    ) {
+        self.open_repository(work_dir, cx);
+        if let Some(tab) = self.active_tab() {
+            let (tab_id, has_history) = {
+                let tab = tab.read(cx);
+                (tab.id, tab.history().is_some())
+            };
+            if has_history {
+                self.reveal_sidebar_commit(tab_id, oid, cx);
+            } else {
+                self.graph_ui.pending_reveal = Some((tab_id, oid));
+            }
+        }
+    }
+
+    pub(crate) fn open_review_record_target(
+        &mut self,
+        record: &githunk_review_ledger::ReviewRecord,
+        cx: &mut Context<Self>,
+    ) {
+        let work_dir = self
+            .repository_tabs()
+            .find(|tab| {
+                tab.read(cx)
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.context.common_dir == record.repo_common_dir)
+            })
+            .map(|tab| tab.read(cx).active_worktree.clone())
+            .or_else(|| {
+                self.tab_state
+                    .recent_repositories
+                    .paths()
+                    .into_iter()
+                    .find(|path| {
+                        githunk_git_core::RepoContext::open(path)
+                            .is_ok_and(|ctx| ctx.common_dir == record.repo_common_dir)
+                    })
+            })
+            .or_else(|| record.repo_common_dir.parent().map(Path::to_path_buf));
+
+        let Some(work_dir) = work_dir else {
+            return;
+        };
+
+        let target_oid_hex = match &record.target {
+            githunk_review_ledger::ReviewTarget::Commit { oid } => Some(oid.as_str()),
+            githunk_review_ledger::ReviewTarget::CommitRange { target_oid, .. } => {
+                Some(target_oid.as_str())
+            }
+            githunk_review_ledger::ReviewTarget::PullRequest { head_oid, .. } => {
+                Some(head_oid.as_str())
+            }
+        };
+
+        if let Some(oid) = target_oid_hex.and_then(parse_oid_hex_str) {
+            self.open_and_reveal_commit(work_dir, oid, cx);
+        } else {
+            self.open_repository(work_dir, cx);
+        }
     }
 
     pub(crate) fn set_tool_return_tab(&mut self, id: AppTabId, active: AppTabId) {
@@ -339,6 +778,7 @@ impl GitHunk {
             }
             AppTabId::Welcome => app_log::info("app", "switch-tab", "welcome"),
             AppTabId::Settings => app_log::info("app", "switch-tab", "settings"),
+            AppTabId::Activity => app_log::info("app", "switch-tab", "activity"),
         }
         self.graph_ui.commit_graph_offset_y = 0.0;
         self.graph_ui
@@ -641,4 +1081,17 @@ impl GitHunk {
             self.show_initial_welcome(cx);
         }
     }
+}
+
+fn parse_oid_hex_str(hex: &str) -> Option<[u8; 20]> {
+    let trimmed = hex.trim();
+    if trimmed.len() != 40 || !trimmed.is_ascii() {
+        return None;
+    }
+    let mut oid = [0_u8; 20];
+    for (idx, chunk) in trimmed.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+        let pair = std::str::from_utf8(chunk).ok()?;
+        oid[idx] = u8::from_str_radix(pair, 16).ok()?;
+    }
+    Some(oid)
 }

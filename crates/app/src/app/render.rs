@@ -194,9 +194,31 @@ impl GitHunk {
                         .ok();
                 }
             }),
-            on_toggle_solo: std::rc::Rc::new(move |tab, target, cx| {
-                app.update(cx, |app, cx| app.toggle_solo(tab, target, cx))
-                    .ok();
+            on_toggle_solo: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, target, cx| {
+                    app.update(cx, |app, cx| app.toggle_solo(tab, target, cx))
+                        .ok();
+                }
+            }),
+            on_start_branch_review: std::rc::Rc::new({
+                let app = app.clone();
+                move |branch, compare_base, cx| {
+                    let mode = if compare_base {
+                        crate::app::review::BranchReviewMode::Base
+                    } else {
+                        crate::app::review::BranchReviewMode::Incremental
+                    };
+                    app.update(cx, |app, cx| app.start_branch_review(branch, mode, cx))
+                        .ok();
+                }
+            }),
+            on_clear_branch_bookmark: std::rc::Rc::new({
+                let app = app.clone();
+                move |branch, cx| {
+                    app.update(cx, |app, cx| app.clear_branch_bookmark(branch, cx))
+                        .ok();
+                }
             }),
             commit_menu_host,
         }
@@ -364,19 +386,15 @@ impl GitHunk {
                 on_step: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |side, forward, _, cx| {
-                        app.update(cx, |app, cx| {
-                            app.step_diff_search_side(side, forward, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.step_diff_search_side(side, forward, cx))
+                            .ok();
                     }
                 }),
                 on_close: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |side, window, cx| {
-                        app.update(cx, |app, cx| {
-                            app.close_diff_search_side(side, window, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.close_diff_search_side(side, window, cx))
+                            .ok();
                     }
                 }),
                 on_select_next_occurrence: std::rc::Rc::new({
@@ -659,13 +677,7 @@ impl GitHunk {
                     Some(ActiveDiff::Worktree { .. }) => tab.read(cx).selected_change().cloned(),
                     _ => None,
                 };
-                let (
-                    tab_id,
-                    active_diff,
-                    submodule_exists,
-                    busy,
-                    viewed,
-                ) = {
+                let (tab_id, active_diff, submodule_exists, busy, viewed) = {
                     let tab_ref = tab.read(cx);
                     let active_diff = match target.as_ref() {
                         Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
@@ -755,6 +767,7 @@ impl GitHunk {
                         decorations,
                         search_overlays,
                         image_view,
+                        review: self.review_diff_layer(cx),
                     },
                     ui::DiffViewerCallbacks {
                         on_set_mode: std::rc::Rc::new({
@@ -974,6 +987,7 @@ impl GitHunk {
                 comparison_file_tree: self.file_tree_diff.comparison_file_tree.clone(),
                 file_tree_view: self.file_tree_diff.commit_file_tree_view,
                 expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
+                review_bar: self.render_review_bar(cx),
             },
             ui::CommitDetailCallbacks {
                 on_select_commit_path: std::rc::Rc::new({
@@ -1021,6 +1035,159 @@ impl GitHunk {
             cx,
         )
         .into_any_element()
+    }
+
+    fn review_diff_layer(&self, cx: &mut Context<Self>) -> Option<ui::ReviewDiffLayer> {
+        use gpui_kit::component::diff::DiffSide;
+        let context = self.review_context(cx)?;
+        let comments = self
+            .review
+            .drafts
+            .get(&context.key)
+            .map(|draft| draft.comments.clone())
+            .unwrap_or_default();
+        let app_weak = cx.weak_entity();
+        let annotations = comments
+            .iter()
+            .filter_map(|comment| {
+                let line = comment.start_line? as usize;
+                let side = match comment.side.as_deref() {
+                    Some("original") => DiffSide::Original,
+                    _ => DiffSide::Modified,
+                };
+                Some(ui::ReviewAnnotationData {
+                    id: comment.id.clone(),
+                    path: comment.path.clone(),
+                    side,
+                    line,
+                    severity: comment.severity,
+                    category: comment.category,
+                    body: comment.body.clone(),
+                })
+            })
+            .collect();
+        let on_add: ui::AddAnnotationCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |range, window, cx| {
+                let side = match range.side() {
+                    DiffSide::Original => "original",
+                    DiffSide::Modified => "modified",
+                };
+                let selection = crate::app::review::CommentSelection {
+                    path: range.path().to_string(),
+                    side: Some(side.to_string()),
+                    start_line: Some(range.start() as u32),
+                    end_line: Some(range.end() as u32),
+                };
+                app.update(cx, |app, cx| {
+                    app.begin_review_comment(selection, window, cx)
+                })
+                .ok();
+            }
+        });
+        let on_delete: ui::DeleteAnnotationCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |id, _window, cx| {
+                app.update(cx, |app, cx| app.delete_review_comment(id, cx))
+                    .ok();
+            }
+        });
+        Some(ui::ReviewDiffLayer {
+            annotations,
+            on_add,
+            on_delete,
+        })
+    }
+
+    fn render_review_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = self.review_panel_state(cx)?;
+        let app_weak = cx.weak_entity();
+        let on_set_verdict: ui::ReviewVerdictCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |verdict, cx| {
+                app.update(cx, |app, cx| app.set_review_verdict(verdict, cx))
+                    .ok();
+            }
+        });
+        let on_set_severity: ui::ReviewSeverityCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |severity, cx| {
+                app.update(cx, |app, cx| app.set_pending_severity(severity, cx))
+                    .ok();
+            }
+        });
+        let on_set_category: ui::ReviewCategoryCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |category, cx| {
+                app.update(cx, |app, cx| app.set_pending_category(category, cx))
+                    .ok();
+            }
+        });
+        let on_save_comment: ui::ReviewWindowActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |window, cx| {
+                app.update(cx, |app, cx| app.save_review_comment(window, cx))
+                    .ok();
+            }
+        });
+        let on_cancel_comment: ui::ReviewActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |cx| {
+                app.update(cx, |app, cx| app.cancel_review_comment(cx)).ok();
+            }
+        });
+        let on_toggle_bookmark: ui::ReviewActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |cx| {
+                app.update(cx, |app, cx| app.toggle_bookmark_advance(cx))
+                    .ok();
+            }
+        });
+        let on_copy: ui::ReviewActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |cx| {
+                app.update(cx, |app, cx| app.copy_review_markdown(cx)).ok();
+            }
+        });
+        let on_save: ui::ReviewWindowActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |window, cx| {
+                app.update(cx, |app, cx| app.save_review(window, cx)).ok();
+            }
+        });
+        let props = ui::ReviewBarProps {
+            verdict: state.verdict,
+            summary_input: state.summary_input,
+            comment_input: state.comment_input,
+            pending_label: state.pending_label,
+            pending_severity: state.pending_severity,
+            pending_category: state.pending_category,
+            blockers: state.blockers,
+            majors: state.majors,
+            suggestions: state.suggestions,
+            notes: state.notes,
+            reviewed_files: state.reviewed_files,
+            total_files: state.total_files,
+            can_advance_bookmark: state.can_advance_bookmark,
+            bookmark_advance: state.bookmark_advance,
+            bookmark_label: state.bookmark_label,
+            context_label: state.context_label,
+            has_content: state.has_content,
+        };
+        Some(ui::render_review_bar(
+            props,
+            ui::ReviewBarCallbacks {
+                on_set_verdict,
+                on_set_severity,
+                on_set_category,
+                on_save_comment,
+                on_cancel_comment,
+                on_toggle_bookmark,
+                on_copy,
+                on_save,
+            },
+            cx,
+        ))
     }
 
     fn render_active_file_tree(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1167,8 +1334,10 @@ impl GitHunk {
                 on_open_default: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |path, cx| {
-                        app.update(cx, |app, cx| app.open_worktree_path_default(path, false, cx))
-                            .ok();
+                        app.update(cx, |app, cx| {
+                            app.open_worktree_path_default(path, false, cx)
+                        })
+                        .ok();
                     }
                 }),
                 on_show_in_finder: std::rc::Rc::new({
@@ -1231,78 +1400,84 @@ impl GitHunk {
                     .unwrap_or_else(|| rems(11.).to_pixels(rem_size))
                     .clamp(min_height, max_height);
                 v_resizable("review-inspector")
-                    .on_resize(cx.listener(|app, state: &Entity<gpui_kit::component::resizable::ResizableState>, _, cx| {
-                        if let Some(&height) = state.read(cx).sizes().get(1) {
-                            app.save_commit_box_height(height);
-                        }
-                    }))
+                    .on_resize(cx.listener(
+                        |app,
+                         state: &Entity<gpui_kit::component::resizable::ResizableState>,
+                         _,
+                         cx| {
+                            if let Some(&height) = state.read(cx).sizes().get(1) {
+                                app.save_commit_box_height(height);
+                            }
+                        },
+                    ))
                     .child(resizable_panel().child(self.render_active_file_tree(cx)))
                     .child(
                         resizable_panel()
                             .size(commit_box_height)
                             .size_range(min_height..max_height)
-                        .child(if let Some(tab) = self.active_tab() {
-                            let tab_ref = tab.read(cx);
-                            let id = tab_ref.id;
-                            let can_commit = tab_ref.can_commit();
-                            let no_verify = tab_ref.no_verify();
-                            let amend = tab_ref.amend();
-                            let can_amend = tab_ref.can_amend();
-                            let push_after_commit = tab_ref.push_after_commit();
-                            let staged = tab_ref
-                                .changes()
-                                .iter()
-                                .filter(|change| change.is_staged())
-                                .count();
-                            let busy = tab_ref.busy.clone();
-                            let commit_summary_input = self.search_inputs.commit_summary_input.clone();
-                            let commit_input = self.search_inputs.commit_input.clone();
-                            ui::render_commit_box(
-                                ui::CommitBoxProps {
-                                    tab_id: id,
-                                    commit_summary_input: &commit_summary_input,
-                                    commit_input: &commit_input,
-                                    can_commit,
-                                    no_verify,
-                                    amend,
-                                    can_amend,
-                                    push_after_commit,
-                                    staged,
-                                    busy: busy.as_deref(),
-                                },
-                                cx.listener(move |app, checked: &bool, _, cx| {
-                                    app.update_tab(
-                                        id,
-                                        |tab, cx| {
-                                            tab.set_no_verify(*checked);
-                                            cx.notify();
-                                        },
-                                        cx,
-                                    );
-                                }),
-                                cx.listener(move |app, checked: &bool, _, cx| {
-                                    app.set_amend(id, *checked, cx);
-                                    cx.notify();
-                                }),
-                                cx.listener(move |app, checked: &bool, _, cx| {
-                                    app.update_tab(
-                                        id,
-                                        |tab, cx| {
-                                            tab.set_push_after_commit(*checked);
-                                            cx.notify();
-                                        },
-                                        cx,
-                                    );
-                                }),
-                                cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
-                                cx,
-                            )
-                            .into_any_element()
-                        } else {
-                            div().into_any_element()
-                        }),
-                )
-                .into_any_element()
+                            .child(if let Some(tab) = self.active_tab() {
+                                let tab_ref = tab.read(cx);
+                                let id = tab_ref.id;
+                                let can_commit = tab_ref.can_commit();
+                                let no_verify = tab_ref.no_verify();
+                                let amend = tab_ref.amend();
+                                let can_amend = tab_ref.can_amend();
+                                let push_after_commit = tab_ref.push_after_commit();
+                                let staged = tab_ref
+                                    .changes()
+                                    .iter()
+                                    .filter(|change| change.is_staged())
+                                    .count();
+                                let busy = tab_ref.busy.clone();
+                                let commit_summary_input =
+                                    self.search_inputs.commit_summary_input.clone();
+                                let commit_input = self.search_inputs.commit_input.clone();
+                                ui::render_commit_box(
+                                    ui::CommitBoxProps {
+                                        tab_id: id,
+                                        commit_summary_input: &commit_summary_input,
+                                        commit_input: &commit_input,
+                                        can_commit,
+                                        no_verify,
+                                        amend,
+                                        can_amend,
+                                        push_after_commit,
+                                        staged,
+                                        busy: busy.as_deref(),
+                                    },
+                                    cx.listener(move |app, checked: &bool, _, cx| {
+                                        app.update_tab(
+                                            id,
+                                            |tab, cx| {
+                                                tab.set_no_verify(*checked);
+                                                cx.notify();
+                                            },
+                                            cx,
+                                        );
+                                    }),
+                                    cx.listener(move |app, checked: &bool, _, cx| {
+                                        app.set_amend(id, *checked, cx);
+                                        cx.notify();
+                                    }),
+                                    cx.listener(move |app, checked: &bool, _, cx| {
+                                        app.update_tab(
+                                            id,
+                                            |tab, cx| {
+                                                tab.set_push_after_commit(*checked);
+                                                cx.notify();
+                                            },
+                                            cx,
+                                        );
+                                    }),
+                                    cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
+                                    cx,
+                                )
+                                .into_any_element()
+                            } else {
+                                div().into_any_element()
+                            }),
+                    )
+                    .into_any_element()
             }
             Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
                 self.render_active_commit_detail(cx)
@@ -1759,6 +1934,7 @@ impl Render for GitHunk {
         self.sync_commit_input(window, cx);
         self.sync_commit_search_input(window, cx);
         self.sync_sidebar_search_input(window, cx);
+        self.sync_review_summary(window, cx);
         let sidebar_host = Self::sidebar_host(cx.weak_entity());
         ui::sidebar::sync(
             &self.sidebar_view,
@@ -1782,9 +1958,7 @@ impl Render for GitHunk {
         let busy = self
             .active_tab()
             .is_some_and(|tab| tab.read(cx).busy.is_some());
-        let refreshing = self
-            .active_tab()
-            .is_some_and(|tab| tab.read(cx).refreshing);
+        let refreshing = self.active_tab().is_some_and(|tab| tab.read(cx).refreshing);
         let active = self.active_app_tab().map(|tab| tab.id);
         let repository_names = self
             .tab_state
@@ -1817,6 +1991,7 @@ impl Render for GitHunk {
                     || match tab.id {
                         AppTabId::Welcome => t!("welcome.tab").to_string(),
                         AppTabId::Settings => t!("settings.title").to_string(),
+                        AppTabId::Activity => t!("activity.tab").to_string(),
                         AppTabId::Repository(_) => unreachable!(),
                     },
                     |repository| {
@@ -1977,6 +2152,18 @@ impl Render for GitHunk {
                     .tooltip(t!("welcome.open").to_string())
                     .accessibility_label(t!("welcome.open").to_string())
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_welcome(cx))),
+            )
+            .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
+            .child(
+                Button::new("titlebar-activity")
+                    .icon(Icon::new(AssetIconName::Activity))
+                    .ghost()
+                    .p_0()
+                    .tooltip(t!("activity.tab").to_string())
+                    .accessibility_label(t!("activity.tab").to_string())
+                    .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
+                        app.open_activity(None, window, cx);
+                    })),
             )
             .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
             .child(
@@ -2206,9 +2393,9 @@ impl Render for GitHunk {
                                     button.icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
                                 })
                                 .when(refreshing, |button| {
-                                    button
-                                        .loading(true)
-                                        .loading_icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                    button.loading(true).loading_icon(
+                                        Icon::new(AssetIconName::RefreshCw).size_3p5(),
+                                    )
                                 })
                                 .tooltip(t!("common.refresh").to_string())
                                 .accessibility_label(t!("common.refresh").to_string())
@@ -2278,6 +2465,11 @@ impl Render for GitHunk {
             .key_context("GitHunk")
             .on_action(
                 cx.listener(|app, _: &OpenRepository, window, cx| app.open_picker(window, cx)),
+            )
+            .on_action(
+                cx.listener(|app, _: &OpenActivity, window, cx| {
+                    app.open_activity(None, window, cx)
+                }),
             )
             .on_action(cx.listener(|app, _: &Refresh, _, cx| {
                 if let Some(tab) = app.active_tab() {
@@ -2353,6 +2545,9 @@ impl Render for GitHunk {
             })
             .child(if !has_repository_tab {
                 let page = match self.active_app_tab().map(|tab| tab.id) {
+                    Some(AppTabId::Activity) => {
+                        self.ensure_activity_view(window, cx).into_any_element()
+                    }
                     Some(AppTabId::Settings) => {
                         let app_entity = cx.weak_entity();
                         let branch_grouping_rules = self
@@ -2380,14 +2575,75 @@ impl Render for GitHunk {
                                 args: row.args(),
                             })
                             .collect();
+                        let alias_configs: Vec<githunk_activity::AuthorAliasGroupConfig> = self
+                            .settings_form
+                            .settings
+                            .activity
+                            .author_alias_groups
+                            .iter()
+                            .map(|group| githunk_activity::AuthorAliasGroupConfig {
+                                id: group.id.clone(),
+                                display_name: group.display_name.clone(),
+                                emails: group.emails.clone(),
+                            })
+                            .collect();
+                        let alias_conflicts =
+                            githunk_activity::validate_alias_groups(&alias_configs);
+                        let author_alias_groups = self
+                            .settings_form
+                            .author_alias_group_inputs
+                            .iter()
+                            .enumerate()
+                            .map(|(ix, row)| {
+                                let parsed_emails = alias_configs
+                                    .get(ix)
+                                    .map(|cfg| cfg.emails.clone())
+                                    .unwrap_or_default();
+                                let conflicts = alias_conflicts
+                                    .iter()
+                                    .filter(|conflict| conflict.group_id == row.id())
+                                    .map(|conflict| {
+                                        t!(
+                                            "settings.activity.alias_conflict",
+                                            email = conflict.email,
+                                            group = conflict.winning_group_name
+                                        )
+                                        .to_string()
+                                    })
+                                    .collect();
+                                ui::AuthorAliasGroupRowProps {
+                                    id: row.id(),
+                                    display_name: row.display_name(),
+                                    emails: row.emails(),
+                                    parsed_emails,
+                                    conflicts,
+                                }
+                            })
+                            .collect();
+                        let cache_summary = githunk_activity::cache::line_stats_cache_summary(
+                            &self.activity_cache_dir,
+                        );
                         ui::render_settings(
                             ui::SettingsProps {
+                                active_section: self.settings_form.active_section,
                                 current_theme: self.settings_form.settings.theme,
                                 current_language: self.settings_form.settings.language,
                                 branch_grouping_rules,
                                 custom_commands,
+                                activity_settings: &self.settings_form.settings.activity,
+                                author_alias_groups,
+                                cache_summary,
                             },
                             ui::SettingsCallbacks {
+                                on_set_section: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |section, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_settings_section(section, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
                                 on_set_theme: std::rc::Rc::new({
                                     let app = app_entity.clone();
                                     move |pref, cx| {
@@ -2430,9 +2686,90 @@ impl Render for GitHunk {
                                         .ok();
                                     }
                                 }),
-                                on_remove_custom_command: std::rc::Rc::new(move |id, cx| {
+                                on_remove_custom_command: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |id, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.remove_custom_command(&id, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_set_activity_branch_scope: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |scope, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_activity_branch_scope(scope, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_set_activity_include_merges: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |include, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_activity_include_merges(include, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_set_activity_use_mailmap: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |use_mailmap, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_activity_use_mailmap(use_mailmap, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_set_activity_week_start: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |week_start, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_activity_week_start(week_start, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_set_activity_date_basis: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |basis, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_activity_date_basis(basis, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_set_activity_threshold: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |threshold, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_activity_large_commit_threshold(threshold, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_add_alias_group: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |window, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.add_author_alias_group(window, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_remove_alias_group: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |id, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.remove_author_alias_group(&id, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_clear_activity_cache: std::rc::Rc::new(move |cx| {
                                     app_entity
-                                        .update(cx, |app, cx| app.remove_custom_command(&id, cx))
+                                        .update(cx, |app, cx| app.clear_activity_cache(cx))
                                         .ok();
                                 }),
                             },
@@ -2452,6 +2789,9 @@ impl Render for GitHunk {
                             },
                             cx.listener(|app, _: &ClickEvent, window, cx| {
                                 app.open_picker(window, cx)
+                            }),
+                            cx.listener(|app, _: &ClickEvent, window, cx| {
+                                app.open_activity(None, window, cx)
                             }),
                             move |path, _, cx| {
                                 app_handle

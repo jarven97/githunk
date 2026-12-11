@@ -2,6 +2,7 @@ mod diff_trees;
 mod git_ops;
 mod history;
 mod render;
+pub(crate) mod review;
 mod settings_panels;
 mod snapshot;
 mod tabs;
@@ -53,7 +54,10 @@ use githunk_git_core::{
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};
 use crate::recent_repositories::RecentRepositories;
-use crate::settings::{AppSettings, LanguagePreference, ThemePreference};
+use crate::settings::{
+    ActivityBranchScopePreference, ActivityDateBasisPreference, ActivityWeekStartPreference,
+    AppSettings, AuthorAliasGroup, LanguagePreference, ThemePreference,
+};
 use crate::state::repo_tab::{
     ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup,
 };
@@ -62,8 +66,9 @@ use githunk_review_model::layout_graph_with_head_and_colors;
 use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CommitActive,
     DiffSelectNextMatch, FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch,
-    OpenRepository, PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh, app_log,
-    custom_commands, i18n, recent_repositories, settings, shell_environment, state, tray, ui,
+    OpenActivity, OpenRepository, PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh,
+    app_log, custom_commands, i18n, recent_repositories, settings, shell_environment, state, tray,
+    ui,
 };
 
 #[cfg(test)]
@@ -288,14 +293,17 @@ impl FileTreeDiffState {
             }
         });
         let repo_file_tree = cx.new(|cx| TreeState::new(cx));
-        let _repo_tree_subscription = cx.subscribe(&repo_file_tree, |app, _, event, _| match event {
-            TreeEvent::Expanded(id) => {
-                app.file_tree_diff.repo_file_expanded_items.insert(id.clone());
-            }
-            TreeEvent::Collapsed(id) => {
-                app.file_tree_diff.repo_file_expanded_items.remove(id);
-            }
-        });
+        let _repo_tree_subscription =
+            cx.subscribe(&repo_file_tree, |app, _, event, _| match event {
+                TreeEvent::Expanded(id) => {
+                    app.file_tree_diff
+                        .repo_file_expanded_items
+                        .insert(id.clone());
+                }
+                TreeEvent::Collapsed(id) => {
+                    app.file_tree_diff.repo_file_expanded_items.remove(id);
+                }
+            });
         let file_preview_diff_state =
             cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(DiffMode::Unified));
         cx.observe(&file_preview_diff_state, |_, _, cx| cx.notify())
@@ -453,7 +461,11 @@ impl SearchInputState {
             cx.subscribe(&diff_search_left_input, |app, input, event, cx| {
                 if let InputEvent::Change = event {
                     let query = input.read(cx).value().to_string();
-                    app.set_diff_search_query(gpui_kit::component::diff::DiffSide::Original, query, cx);
+                    app.set_diff_search_query(
+                        gpui_kit::component::diff::DiffSide::Original,
+                        query,
+                        cx,
+                    );
                 }
             });
         let diff_search_right_input = cx.new(|cx| {
@@ -463,7 +475,11 @@ impl SearchInputState {
             cx.subscribe(&diff_search_right_input, |app, input, event, cx| {
                 if let InputEvent::Change = event {
                     let query = input.read(cx).value().to_string();
-                    app.set_diff_search_query(gpui_kit::component::diff::DiffSide::Modified, query, cx);
+                    app.set_diff_search_query(
+                        gpui_kit::component::diff::DiffSide::Modified,
+                        query,
+                        cx,
+                    );
                 }
             });
         Self {
@@ -541,8 +557,11 @@ impl Default for BottomPanelState {
 }
 
 pub(crate) struct SettingsFormState {
+    pub(crate) active_section: SettingsSection,
     pub(crate) branch_grouping_rule_inputs: Vec<BranchGroupingRuleInput>,
     pub(crate) branch_grouping_rule_subscriptions: Vec<(String, Subscription)>,
+    pub(crate) author_alias_group_inputs: Vec<AuthorAliasGroupInput>,
+    pub(crate) author_alias_group_subscriptions: Vec<(String, Subscription)>,
     pub(crate) settings: AppSettings,
     pub(crate) settings_path: Option<PathBuf>,
     pub(crate) custom_command_inputs: Vec<CustomCommandInput>,
@@ -568,6 +587,13 @@ impl SettingsFormState {
             branch_grouping_rule_inputs.push(input);
             branch_grouping_rule_subscriptions.push(subscription);
         }
+        let mut author_alias_group_inputs = Vec::new();
+        let mut author_alias_group_subscriptions = Vec::new();
+        for group in &settings.activity.author_alias_groups {
+            let (input, subscriptions) = GitHunk::new_author_alias_group_input(group, window, cx);
+            author_alias_group_inputs.push(input);
+            author_alias_group_subscriptions.extend(subscriptions);
+        }
         let mut custom_command_inputs = Vec::new();
         let mut custom_command_subscriptions = Vec::new();
         for command in &settings.custom_commands {
@@ -576,8 +602,11 @@ impl SettingsFormState {
             custom_command_subscriptions.extend(subscriptions);
         }
         Self {
+            active_section: SettingsSection::General,
             branch_grouping_rule_inputs,
             branch_grouping_rule_subscriptions,
+            author_alias_group_inputs,
+            author_alias_group_subscriptions,
             settings,
             settings_path: (!cfg!(test)).then(settings::default_path),
             custom_command_inputs,
@@ -602,6 +631,10 @@ pub(crate) struct GitHunk {
     pub(crate) focus_handle: FocusHandle,
     pub(crate) _appearance_subscription: Subscription,
     pub(crate) inspector_collapsed: bool,
+    pub(crate) activity_view: Option<Entity<githunk_activity::ActivityView>>,
+    pub(crate) activity_cache_dir: PathBuf,
+    pub(crate) reviews_dir: PathBuf,
+    pub(crate) review: review::ReviewWorkspace,
 }
 
 pub(crate) fn bounded_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {
@@ -737,17 +770,20 @@ impl GitHunk {
         cx.bind_keys([
             KeyBinding::new("cmd-f", FocusCommitSearch, Some("GitHunk")),
             KeyBinding::new("cmd-d", DiffSelectNextMatch, Some("GitHunk")),
+            KeyBinding::new("cmd-shift-a", OpenActivity, Some("GitHunk")),
         ]);
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([
             KeyBinding::new("ctrl-f", FocusCommitSearch, Some("GitHunk")),
             KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
+            KeyBinding::new("ctrl-shift-a", OpenActivity, Some("GitHunk")),
         ]);
 
         let settings_form = SettingsFormState::new(window, cx);
         let file_tree_diff = FileTreeDiffState::new(settings_form.settings.diff_mode, cx);
         let search_inputs = SearchInputState::new(window, cx);
-        let graph_ui = CommitGraphUiState::new(cx, settings_form.settings.commit_graph_column_widths);
+        let graph_ui =
+            CommitGraphUiState::new(cx, settings_form.settings.commit_graph_column_widths);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let _appearance_subscription = window.observe_window_appearance(|window, cx| {
@@ -846,6 +882,19 @@ impl GitHunk {
             bottom_panel_tab: dock_settings.bottom_tab,
             ..BottomPanelState::default()
         };
+        let (activity_cache_dir, reviews_dir) = if cfg!(test) {
+            static NEXT_TEST_DIR: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let id = NEXT_TEST_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let base =
+                std::env::temp_dir().join(format!("githunk-app-test-{}-{id}", std::process::id()));
+            (base.join("activity-cache"), base.join("reviews"))
+        } else {
+            (
+                githunk_activity::cache::default_activity_cache_dir(),
+                githunk_review_ledger::default_reviews_dir(),
+            )
+        };
         Self {
             tab_state: TabState::new(),
             graph_ui,
@@ -862,6 +911,10 @@ impl GitHunk {
             focus_handle,
             _appearance_subscription,
             inspector_collapsed: dock_settings.right_collapsed,
+            activity_view: None,
+            activity_cache_dir,
+            review: review::ReviewWorkspace::new(reviews_dir.clone()),
+            reviews_dir,
         }
     }
 }

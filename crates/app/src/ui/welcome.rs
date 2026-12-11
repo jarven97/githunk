@@ -18,6 +18,7 @@ pub(crate) struct WelcomeProps<'a> {
 pub(crate) fn render(
     props: WelcomeProps<'_>,
     on_open_picker: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_open_activity: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_open_repo: impl Fn(PathBuf, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
 ) -> impl IntoElement {
@@ -75,13 +76,27 @@ pub(crate) fn render(
                                         .child(crate::t!("welcome.subtitle").to_string()),
                                 )
                                 .child(
-                                    Button::new("welcome-open")
-                                        .icon(Icon::new(IconName::FolderOpen))
-                                        .label(crate::t!("welcome.open").to_string())
-                                        .primary()
-                                        .large()
+                                    h_flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap(rems(1.0))
                                         .mt(rems(1.0))
-                                        .on_click(on_open_picker),
+                                        .child(
+                                            Button::new("welcome-open")
+                                                .icon(Icon::new(IconName::FolderOpen))
+                                                .label(crate::t!("welcome.open").to_string())
+                                                .primary()
+                                                .large()
+                                                .on_click(on_open_picker),
+                                        )
+                                        .child(
+                                            Button::new("welcome-activity")
+                                                .icon(Icon::new(IconName::Activity))
+                                                .label(crate::t!("welcome.activity").to_string())
+                                                .outline()
+                                                .large()
+                                                .on_click(on_open_activity),
+                                        ),
                                 )
                                 .child(
                                     h_flex()

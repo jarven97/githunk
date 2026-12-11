@@ -1,14 +1,16 @@
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use githunk_git_core::{ImageDiff, SubmoduleDiff};
+use githunk_review_ledger::{ReviewCategory, ReviewSeverity};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffFile, DiffLinePosition, DiffMode, DiffSide, DiffSpanHighlight,
-    DiffState, DiffTextPosition,
+    Diff, DiffAnnotation, DiffDecoration, DiffFile, DiffGutterMarker, DiffLinePosition,
+    DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState, DiffTextPosition,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
@@ -18,8 +20,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Element, ElementId, Entity, GlobalElementId,
     InputEvent as _, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Position, ScrollDelta, ScrollEvent, SharedString,
-    Style, Window, div, point, px, relative, size,
+    MouseUpEvent, Pixels, Point, Position, ScrollDelta, ScrollEvent, SharedString, Style, Window,
+    div, point, px, relative, size,
 };
 
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
@@ -51,7 +53,36 @@ pub(crate) struct DiffViewerProps {
     pub(crate) decorations: Vec<DiffDecoration>,
     pub(crate) search_overlays: Vec<AnyElement>,
     pub(crate) image_view: ImageViewState,
+    pub(crate) review: Option<ReviewDiffLayer>,
 }
+
+/// A saved review comment projected onto a diff line.
+#[derive(Clone)]
+pub(crate) struct ReviewAnnotationData {
+    pub(crate) id: String,
+    pub(crate) path: String,
+    pub(crate) side: DiffSide,
+    pub(crate) line: usize,
+    pub(crate) severity: ReviewSeverity,
+    pub(crate) category: ReviewCategory,
+    pub(crate) body: String,
+}
+
+pub(crate) type AddAnnotationCallback = Rc<dyn Fn(&DiffLineRange, &mut Window, &mut App)>;
+pub(crate) type DeleteAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
+pub(crate) struct ReviewDiffLayer {
+    pub(crate) annotations: Vec<ReviewAnnotationData>,
+    pub(crate) on_add: AddAnnotationCallback,
+    pub(crate) on_delete: DeleteAnnotationCallback,
+}
+
+type ReviewAnnotationParts = (
+    Vec<DiffAnnotation>,
+    Vec<DiffGutterMarker>,
+    HashMap<ElementId, ReviewAnnotationData>,
+    HashMap<ElementId, ReviewSeverity>,
+);
 
 pub(crate) type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
 pub(crate) type DiffStateCallback = Rc<dyn Fn(Entity<DiffState>, &mut Window, &mut App)>;
@@ -109,6 +140,7 @@ pub(crate) fn render_diff(
         decorations,
         search_overlays,
         image_view,
+        review,
     } = props;
     let mode = diff_state.read(cx).mode();
     let colors = cx.theme().colors;
@@ -127,7 +159,8 @@ pub(crate) fn render_diff(
     let is_submodule = submodule.is_some();
     let showing_markdown_preview = has_diff && has_markdown && markdown_preview_active;
     let showing_image_visual = has_diff && has_image;
-    let showing_text_diff = has_diff && !is_submodule && !showing_markdown_preview && !showing_image_visual;
+    let showing_text_diff =
+        has_diff && !is_submodule && !showing_markdown_preview && !showing_image_visual;
 
     let content: AnyElement = if let Some(sub) = submodule {
         render_submodule_diff(
@@ -153,17 +186,41 @@ pub(crate) fn render_diff(
             .as_deref()
             .or(patch.as_deref())
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
+        let mut diff_element = Diff::new(&diff_state)
+            .size_full()
+            .header_visible(show_file_headers)
+            .span_highlights(span_highlights)
+            .decorations(decorations);
+        if let Some(layer) = review {
+            let (annotations, markers, annotation_meta, marker_meta) =
+                build_review_annotations(layer.annotations);
+            let on_delete = layer.on_delete.clone();
+            let on_add = layer.on_add.clone();
+            diff_element = diff_element
+                .annotations(annotations)
+                .render_annotation(move |annotation, _, cx| {
+                    let data = annotation_meta.get(annotation.id());
+                    render_review_annotation(annotation, data, &on_delete, cx)
+                })
+                .gutter_markers(markers)
+                .render_gutter_marker(move |marker, _, cx| {
+                    let severity = marker_meta
+                        .get(marker.id())
+                        .copied()
+                        .unwrap_or(ReviewSeverity::Suggestion);
+                    render_review_gutter_marker(marker, severity, cx)
+                })
+                .on_add_annotation(move |range, window, cx| {
+                    on_add(range, window, cx);
+                });
+        }
         div()
             .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .child(
-                Diff::new(&diff_state)
-                    .size_full()
-                    .header_visible(show_file_headers)
-                    .span_highlights(span_highlights)
-                    .decorations(decorations)
+                diff_element
                     .on_text_hover(move |pos, _, window, cx| {
                         if let Some(pos) = pos {
                             on_text_hover(pos, window, cx);
@@ -327,8 +384,10 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-previous-change")
                                                 .icon(Icon::new(AssetIconName::ArrowUp))
-                                                            .ghost()
-                                                .tooltip(crate::t!("diff.previous_change").to_string())
+                                                .ghost()
+                                                .tooltip(
+                                                    crate::t!("diff.previous_change").to_string(),
+                                                )
                                                 .accessibility_label(
                                                     crate::t!("diff.previous_change").to_string(),
                                                 )
@@ -345,7 +404,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-next-change")
                                                 .icon(Icon::new(AssetIconName::ArrowDown))
-                                                            .ghost()
+                                                .ghost()
                                                 .tooltip(crate::t!("diff.next_change").to_string())
                                                 .accessibility_label(
                                                     crate::t!("diff.next_change").to_string(),
@@ -369,7 +428,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-toggle-context")
                                                 .icon(Icon::new(AssetIconName::ChevronsUpDown))
-                                                            .when(full_context, |b| b.secondary())
+                                                .when(full_context, |b| b.secondary())
                                                 .when(!full_context, |b| b.ghost())
                                                 .toggled(full_context)
                                                 .tooltip(if full_context {
@@ -392,7 +451,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-toggle-inline-unit")
                                                 .label(if char_inline { "Aa" } else { "W" })
-                                                            .when(char_inline, |b| b.secondary())
+                                                .when(char_inline, |b| b.secondary())
                                                 .when(!char_inline, |b| b.ghost())
                                                 .toggled(char_inline)
                                                 .tooltip(if char_inline {
@@ -421,7 +480,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-mode-split")
                                                 .icon(Icon::new(AssetIconName::Columns2))
-                                                            .when(mode == DiffMode::Split, |button| {
+                                                .when(mode == DiffMode::Split, |button| {
                                                     button.secondary()
                                                 })
                                                 .when(mode != DiffMode::Split, |button| {
@@ -448,7 +507,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-mode-unified")
                                                 .icon(Icon::new(AssetIconName::Rows3))
-                                                            .when(mode == DiffMode::Unified, |button| {
+                                                .when(mode == DiffMode::Unified, |button| {
                                                     button.secondary()
                                                 })
                                                 .when(mode != DiffMode::Unified, |button| {
@@ -474,19 +533,24 @@ pub(crate) fn render_diff(
                                         ),
                                 )
                         })
-                        .when_some((!has_image).then(|| patch.clone()).flatten(), |toolbar, patch| {
-                            toolbar.child(
-                                Button::new("diff-copy-patch")
-                                    .icon(Icon::new(AssetIconName::Copy))
-                                    .ghost()
-                                    .tooltip(crate::t!("diff.copy_patch").to_string())
-                                    .accessibility_label(crate::t!("diff.copy_patch").to_string())
-                                    .debug_selector(|| "diff-copy-patch".into())
-                                    .on_click(move |_: &ClickEvent, window, cx| {
-                                        on_copy_patch(patch.clone(), window, cx);
-                                    }),
-                            )
-                        })
+                        .when_some(
+                            (!has_image).then(|| patch.clone()).flatten(),
+                            |toolbar, patch| {
+                                toolbar.child(
+                                    Button::new("diff-copy-patch")
+                                        .icon(Icon::new(AssetIconName::Copy))
+                                        .ghost()
+                                        .tooltip(crate::t!("diff.copy_patch").to_string())
+                                        .accessibility_label(
+                                            crate::t!("diff.copy_patch").to_string(),
+                                        )
+                                        .debug_selector(|| "diff-copy-patch".into())
+                                        .on_click(move |_: &ClickEvent, window, cx| {
+                                            on_copy_patch(patch.clone(), window, cx);
+                                        }),
+                                )
+                            },
+                        )
                 })
                 .when(
                     is_worktree && selected_path.is_some() && has_change,
@@ -536,6 +600,110 @@ pub(crate) fn render_diff(
                 ),
         )
         .child(content)
+}
+
+fn build_review_annotations(data: Vec<ReviewAnnotationData>) -> ReviewAnnotationParts {
+    let mut annotations = Vec::with_capacity(data.len());
+    let mut markers = Vec::with_capacity(data.len());
+    let mut annotation_meta = HashMap::new();
+    let mut marker_meta = HashMap::new();
+    for item in data {
+        let ann_id = ElementId::Name(format!("review-comment:{}", item.id).into());
+        let position = DiffLinePosition::new(item.path.clone(), item.side, item.line);
+        annotations.push(DiffAnnotation::line(ann_id.clone(), position));
+        annotation_meta.insert(ann_id, item.clone());
+
+        let marker_id = ElementId::Name(format!("review-marker:{}", item.id).into());
+        let marker_position = DiffLinePosition::new(item.path.clone(), item.side, item.line);
+        let label = item.body.lines().next().unwrap_or("").to_string();
+        markers.push(DiffGutterMarker::new(marker_id.clone(), marker_position).with_label(label));
+        marker_meta.insert(marker_id, item.severity);
+    }
+    (annotations, markers, annotation_meta, marker_meta)
+}
+
+fn review_severity_color(severity: ReviewSeverity, colors: ThemeColor) -> gpui_kit::Hsla {
+    match severity {
+        ReviewSeverity::Blocker => colors.danger,
+        ReviewSeverity::Major => colors.warning,
+        ReviewSeverity::Suggestion => colors.info,
+        ReviewSeverity::Note => colors.muted_foreground,
+    }
+}
+
+fn render_review_annotation(
+    annotation: &DiffAnnotation,
+    data: Option<&ReviewAnnotationData>,
+    on_delete: &DeleteAnnotationCallback,
+    cx: &App,
+) -> AnyElement {
+    let _ = annotation;
+    let colors = cx.theme().colors;
+    let Some(data) = data else {
+        return div().into_any_element();
+    };
+    let accent = review_severity_color(data.severity, colors);
+    let on_delete = on_delete.clone();
+    let id = data.id.clone();
+    let delete_id = id.clone();
+    div()
+        .mx_2()
+        .my_1()
+        .p_2()
+        .rounded_md()
+        .border_1()
+        .border_color(accent.opacity(0.5))
+        .bg(colors.sidebar)
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Tag::new()
+                        .text_color(accent)
+                        .child(crate::app::review::severity_label(data.severity)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(crate::app::review::category_label(data.category)),
+                )
+                .child(div().flex_1())
+                .child(
+                    Button::new(format!("review-delete:{delete_id}"))
+                        .icon(Icon::new(AssetIconName::X))
+                        .ghost()
+                        .compact()
+                        .tooltip(crate::t!("review.comment_delete").to_string())
+                        .on_click(move |_, window, cx| on_delete(id.clone(), window, cx)),
+                ),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(colors.foreground)
+                .whitespace_normal()
+                .child(data.body.clone()),
+        )
+        .into_any_element()
+}
+
+fn render_review_gutter_marker(
+    _marker: &DiffGutterMarker,
+    severity: ReviewSeverity,
+    cx: &App,
+) -> AnyElement {
+    let accent = review_severity_color(severity, cx.theme().colors);
+    div()
+        .size(px(8.0))
+        .rounded_full()
+        .bg(accent)
+        .into_any_element()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -717,10 +885,7 @@ fn extract_diff_overview_markers(
     (total_rows, markers)
 }
 
-fn cached_diff_overview(
-    patch: &str,
-    files: &[DiffFile],
-) -> (usize, Arc<Vec<DiffOverviewMarker>>) {
+fn cached_diff_overview(patch: &str, files: &[DiffFile]) -> (usize, Arc<Vec<DiffOverviewMarker>>) {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     patch.hash(&mut hasher);
@@ -780,9 +945,9 @@ fn render_diff_overview_strip(
             .w(px(12.0))
             .children(markers.iter().map(|marker| {
                 let top_frac = (marker.start_row as f32 / denom).clamp(0.0, 0.99);
-                let height_frac =
-                    ((marker.end_row.saturating_sub(marker.start_row)) as f32 / denom)
-                        .clamp(0.0, 1.0 - top_frac);
+                let height_frac = ((marker.end_row.saturating_sub(marker.start_row)) as f32
+                    / denom)
+                    .clamp(0.0, 1.0 - top_frac);
                 let color = match marker.kind {
                     DiffOverviewKind::Added => colors.success,
                     DiffOverviewKind::Removed => colors.danger,
@@ -1130,25 +1295,24 @@ fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<Markd
     let mut pending_removed: Vec<String> = Vec::new();
     let mut pending_added: Vec<String> = Vec::new();
 
-    let flush_pending = |rows: &mut Vec<MarkdownDiffRow>,
-                         removed: &mut Vec<String>,
-                         added: &mut Vec<String>| {
-        let pairs = removed.len().min(added.len());
-        let mut rem_iter = removed.drain(..);
-        let mut add_iter = added.drain(..);
-        for _ in 0..pairs {
-            rows.push(MarkdownDiffRow::Modified {
-                before: SharedString::from(rem_iter.next().unwrap()),
-                after: SharedString::from(add_iter.next().unwrap()),
-            });
-        }
-        for b in rem_iter {
-            rows.push(MarkdownDiffRow::Removed(SharedString::from(b)));
-        }
-        for a in add_iter {
-            rows.push(MarkdownDiffRow::Added(SharedString::from(a)));
-        }
-    };
+    let flush_pending =
+        |rows: &mut Vec<MarkdownDiffRow>, removed: &mut Vec<String>, added: &mut Vec<String>| {
+            let pairs = removed.len().min(added.len());
+            let mut rem_iter = removed.drain(..);
+            let mut add_iter = added.drain(..);
+            for _ in 0..pairs {
+                rows.push(MarkdownDiffRow::Modified {
+                    before: SharedString::from(rem_iter.next().unwrap()),
+                    after: SharedString::from(add_iter.next().unwrap()),
+                });
+            }
+            for b in rem_iter {
+                rows.push(MarkdownDiffRow::Removed(SharedString::from(b)));
+            }
+            for a in add_iter {
+                rows.push(MarkdownDiffRow::Added(SharedString::from(a)));
+            }
+        };
 
     let (mut i, mut j) = (0, 0);
     while i < n || j < m {
@@ -1463,6 +1627,7 @@ impl Element for SelectionAutoScroll {
         None
     }
 
+    #[allow(clippy::field_reassign_with_default)]
     fn request_layout(
         &mut self,
         _: Option<&GlobalElementId>,
@@ -1562,12 +1727,8 @@ impl Element for SelectionAutoScroll {
                     return;
                 }
 
-                let dx = compute_horizontal_auto_scroll_delta(
-                    event.position.x,
-                    pane_x.0,
-                    pane_x.1,
-                )
-                .unwrap_or(px(0.));
+                let dx = compute_horizontal_auto_scroll_delta(event.position.x, pane_x.0, pane_x.1)
+                    .unwrap_or(px(0.));
                 let dy = compute_vertical_auto_scroll_delta(
                     event.position.y,
                     bounds.top(),
@@ -1670,8 +1831,8 @@ mod tests {
             diff.patch.as_str()
         };
         let files = DiffFile::parse(source).unwrap();
-        let pos = super::first_diff_change_position(source, &files)
-            .expect("should locate first change");
+        let pos =
+            super::first_diff_change_position(source, &files).expect("should locate first change");
         assert_eq!(pos.path(), "src/demo.rs");
         assert_eq!(pos.line(), 20);
     }
@@ -1861,7 +2022,11 @@ mod tests {
                         super::render_markdown_preview(Some(&before), Some(&after), colors)
                     }
                 };
-                div().w(super::px(900.0)).h(super::px(500.0)).flex().child(body)
+                div()
+                    .w(super::px(900.0))
+                    .h(super::px(500.0))
+                    .flex()
+                    .child(body)
             }
         }
 

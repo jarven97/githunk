@@ -273,7 +273,10 @@ impl GitHunk {
             self.tab_state.open_error = Some(format!("{}: {error}", path.display()));
         }
         if self.repository_tabs().next().is_none()
-            && self.active_app_tab().map(|tab| tab.id) != Some(AppTabId::Settings)
+            && !matches!(
+                self.active_app_tab().map(|tab| tab.id),
+                Some(AppTabId::Settings | AppTabId::Activity)
+            )
         {
             self.show_initial_welcome(cx);
         }
@@ -362,6 +365,7 @@ impl GitHunk {
                     return;
                 };
                 let mut applied = false;
+                let mut refreshed_common_dir = None;
                 current.update(cx, |tab, cx| {
                     if tab.generation != generation {
                         cx.notify();
@@ -384,6 +388,7 @@ impl GitHunk {
                                 ),
                                 started,
                             );
+                            refreshed_common_dir = Some(snapshot.context.common_dir.clone());
                             tab.apply_snapshot(snapshot);
                         }
                         Err(error) => {
@@ -400,6 +405,9 @@ impl GitHunk {
                     }
                     cx.notify();
                 });
+                if let Some(common_dir) = refreshed_common_dir {
+                    app.invalidate_activity_repo(&common_dir, cx);
+                }
                 if applied {
                     app.watch_active(cx);
                     app.sync_file_tree(cx);

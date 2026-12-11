@@ -2,6 +2,7 @@ gpui_kit::actions!(
     githunk,
     [
         OpenRepository,
+        OpenActivity,
         Refresh,
         CommitActive,
         FocusCommitSearch,

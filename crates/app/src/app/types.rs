@@ -54,6 +54,14 @@ pub(crate) enum AppTabId {
     Repository(u64),
     Welcome,
     Settings,
+    Activity,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SettingsSection {
+    #[default]
+    General,
+    Activity,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -199,6 +207,7 @@ impl AppTabId {
             Self::Repository(id) => id,
             Self::Welcome => u64::MAX,
             Self::Settings => u64::MAX - 1,
+            Self::Activity => u64::MAX - 2,
         }
     }
 }
@@ -283,6 +292,13 @@ impl AppTab {
         }
     }
 
+    pub(crate) fn activity() -> Self {
+        Self {
+            id: AppTabId::Activity,
+            repository: None,
+        }
+    }
+
     pub(crate) fn repository(id: u64, repository: Entity<RepoTab>) -> Self {
         Self {
             id: AppTabId::Repository(id),
@@ -328,6 +344,26 @@ impl BranchGroupingRuleInput {
 
     pub(crate) fn pattern(&self) -> &Entity<InputState> {
         &self.pattern
+    }
+}
+
+pub(crate) struct AuthorAliasGroupInput {
+    pub(crate) id: String,
+    pub(crate) display_name: Entity<InputState>,
+    pub(crate) emails: Entity<InputState>,
+}
+
+impl AuthorAliasGroupInput {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn display_name(&self) -> &Entity<InputState> {
+        &self.display_name
+    }
+
+    pub(crate) fn emails(&self) -> &Entity<InputState> {
+        &self.emails
     }
 }
 

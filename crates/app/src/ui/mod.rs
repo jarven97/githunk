@@ -18,7 +18,9 @@ pub(crate) use commit_box::{
     CommitBoxProps, join_commit_message, render as render_commit_box, split_commit_message,
 };
 pub(crate) use commit_detail::{
-    CommitDetailCallbacks, CommitDetailProps, render as render_commit_detail,
+    CommitDetailCallbacks, CommitDetailProps, ReviewActionCallback, ReviewBarCallbacks,
+    ReviewBarProps, ReviewCategoryCallback, ReviewSeverityCallback, ReviewVerdictCallback,
+    ReviewWindowActionCallback, render as render_commit_detail, render_review_bar,
 };
 pub(crate) use commit_graph::{
     AuthorFilterComboboxState, AuthorFilterStore, CommitGraphBodyHost, CommitGraphBodyView,
@@ -33,12 +35,10 @@ pub(crate) use diff_search::{
     files_fingerprint, normalize_selection_term, render_diff_search_overlays,
 };
 pub(crate) use diff_viewer::{
-    DiffViewerCallbacks, DiffViewerProps, first_diff_change_position, render_diff,
+    AddAnnotationCallback, DeleteAnnotationCallback, DiffViewerCallbacks, DiffViewerProps,
+    ReviewAnnotationData, ReviewDiffLayer, first_diff_change_position, render_diff,
 };
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
-pub(crate) use image_viewer::{
-    ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,
-};
 pub(crate) use githunk_file_tree::{
     FileTreeCallbacks, FileTreeLabels, FileTreeProps, FileTreeView, build_change_items,
     build_commit_items, change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
@@ -46,10 +46,13 @@ pub(crate) use githunk_file_tree::{
     selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
 };
 pub(crate) use githunk_terminal::{TerminalLabels, TerminalView};
+pub(crate) use image_viewer::{
+    ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,
+};
 pub(crate) use log_panel::{LogPanelCallbacks, LogPanelProps, render as render_log_panel};
 pub(crate) use settings::{
-    BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks, SettingsProps,
-    render as render_settings,
+    AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks,
+    SettingsProps, render as render_settings,
 };
 pub(crate) use welcome::{WelcomeProps, render as render_welcome};
 pub(crate) use workspace_dock::{

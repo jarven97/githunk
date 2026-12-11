@@ -1,5 +1,6 @@
 mod comparison;
 mod files_section;
+mod review_bar;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -29,6 +30,7 @@ pub(crate) struct CommitDetailProps<'a> {
     pub(crate) comparison_file_tree: Entity<TreeState>,
     pub(crate) file_tree_view: FileTreeView,
     pub(crate) expanded_tree_items: &'a HashSet<SharedString>,
+    pub(crate) review_bar: Option<AnyElement>,
 }
 
 pub(crate) struct CommitDetailCallbacks {
@@ -116,6 +118,7 @@ pub(crate) fn render(
                     )
                 }),
         )
+        .children(props.review_bar)
         .child(content)
 }
 
@@ -167,6 +170,7 @@ fn render_single_commit(
 
 use comparison::*;
 use files_section::*;
+pub(crate) use review_bar::*;
 
 fn centered_message(message: &str, colors: ThemeColor) -> AnyElement {
     div()

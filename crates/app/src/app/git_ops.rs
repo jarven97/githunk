@@ -187,15 +187,33 @@ impl GitHunk {
             );
         }
 
-        let app = app.clone();
-        let scope = scope.clone();
+        let app_for_compare = app.clone();
+        let scope_for_compare = scope.clone();
+        let author_email = commit.author_email.to_string();
+        let author_name = commit.author_name.to_string();
         menu.item(
             PopupMenuItem::new(t!("commit_menu.compare_worktree").to_string())
                 .icon(AssetIconName::GitCompareArrows)
                 .on_click(move |_, _, cx| {
-                    let scope = scope.clone();
+                    let scope = scope_for_compare.clone();
+                    app_for_compare
+                        .update(cx, |app, cx| {
+                            app.compare_commit_with_worktree(&tab, commit.oid, scope, cx)
+                        })
+                        .ok();
+                }),
+        )
+        .separator()
+        .item(
+            PopupMenuItem::new(t!("commit_menu.view_author_activity").to_string())
+                .icon(AssetIconName::Activity)
+                .on_click(move |_, window, cx| {
+                    let target = githunk_activity::ActivityLaunchTarget::Author {
+                        email: author_email.clone(),
+                        name: author_name.clone(),
+                    };
                     app.update(cx, |app, cx| {
-                        app.compare_commit_with_worktree(&tab, commit.oid, scope, cx)
+                        app.open_activity(Some(target), window, cx);
                     })
                     .ok();
                 }),
@@ -309,7 +327,7 @@ impl GitHunk {
             tab.clone(),
             t!("commit_menu.aborting_rebase").to_string(),
             "rebase --abort".to_owned(),
-            |cli, context| git_abort_rebase(cli, context),
+            git_abort_rebase,
             Some(t!("commit_menu.rebase_aborted").to_string()),
             cx,
         );
@@ -584,20 +602,22 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let Some((id, context, message, no_verify, amend, push_after_commit, worktree)) = tab.update(cx, |tab, _| {
-            if tab.busy.is_some() || !tab.can_commit() {
-                return None;
-            }
-            Some((
-                tab.id,
-                tab.snapshot.as_ref()?.context.clone(),
-                tab.commit_message().to_string(),
-                tab.no_verify(),
-                tab.amend(),
-                tab.push_after_commit(),
-                tab.active_worktree.clone(),
-            ))
-        }) else {
+        let Some((id, context, message, no_verify, amend, push_after_commit, worktree)) = tab
+            .update(cx, |tab, _| {
+                if tab.busy.is_some() || !tab.can_commit() {
+                    return None;
+                }
+                Some((
+                    tab.id,
+                    tab.snapshot.as_ref()?.context.clone(),
+                    tab.commit_message().to_string(),
+                    tab.no_verify(),
+                    tab.amend(),
+                    tab.push_after_commit(),
+                    tab.active_worktree.clone(),
+                ))
+            })
+        else {
             return;
         };
         let operation_generation = tab.update(cx, |tab, cx| {
@@ -669,7 +689,7 @@ impl GitHunk {
                             current.clone(),
                             t!("commit.pushing").to_string(),
                             "push".to_owned(),
-                            |cli, context| push(cli, context),
+                            push,
                             Some(t!("commit.push_complete").to_string()),
                             cx,
                         );
@@ -739,7 +759,12 @@ impl GitHunk {
                     }
                     match result {
                         Ok(()) => {
-                            app_log::timed("git", "discard-file", path.display().to_string(), started);
+                            app_log::timed(
+                                "git",
+                                "discard-file",
+                                path.display().to_string(),
+                                started,
+                            );
                             tab.notice = Some(t!("files.discarded").to_string());
                             cx.notify();
                             true
@@ -813,7 +838,12 @@ impl GitHunk {
                     }
                     match result {
                         Ok(()) => {
-                            app_log::timed("git", "discard-all", worktree.display().to_string(), started);
+                            app_log::timed(
+                                "git",
+                                "discard-all",
+                                worktree.display().to_string(),
+                                started,
+                            );
                             tab.notice = Some(t!("files.discarded").to_string());
                             cx.notify();
                             true
@@ -890,7 +920,12 @@ impl GitHunk {
                     }
                     match result {
                         Ok(()) => {
-                            app_log::timed("git", "stash-file", path.display().to_string(), started);
+                            app_log::timed(
+                                "git",
+                                "stash-file",
+                                path.display().to_string(),
+                                started,
+                            );
                             tab.notice = Some(t!("files.stashed_file").to_string());
                             cx.notify();
                             true
@@ -994,7 +1029,9 @@ impl GitHunk {
     }
 
     pub(crate) fn copy_worktree_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(path.display().to_string()));
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+            path.display().to_string(),
+        ));
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 tab.notice = Some(t!("files.copied_path").to_string());
@@ -1441,7 +1478,7 @@ impl GitHunk {
             tab,
             t!("commit.pushing").to_string(),
             "push".to_owned(),
-            |cli, context| push(cli, context),
+            push,
             Some(t!("commit.push_complete").to_string()),
             cx,
         );
@@ -1634,7 +1671,14 @@ impl GitHunk {
             ui::sidebar::RemoteBranchDoubleClickPlan::CreateTracking {
                 local_branch,
                 remote_branch,
-            } => self.execute_remote_branch_checkout(tab, remote_branch, local_branch, true, false, cx),
+            } => self.execute_remote_branch_checkout(
+                tab,
+                remote_branch,
+                local_branch,
+                true,
+                false,
+                cx,
+            ),
             ui::sidebar::RemoteBranchDoubleClickPlan::SwitchExisting {
                 local_branch,
                 already_checked_out,

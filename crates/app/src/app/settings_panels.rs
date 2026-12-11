@@ -92,8 +92,221 @@ impl GitHunk {
                 );
             });
         }
+        for group in &self.settings_form.author_alias_group_inputs {
+            group.display_name().update(cx, |input, cx| {
+                input.set_placeholder(
+                    t!("settings.activity.alias_name_placeholder").to_string(),
+                    window,
+                    cx,
+                );
+            });
+            group.emails().update(cx, |input, cx| {
+                input.set_placeholder(
+                    t!("settings.activity.alias_emails_placeholder").to_string(),
+                    window,
+                    cx,
+                );
+            });
+        }
+        if let Some(view) = self.activity_view.clone() {
+            let labels = Self::activity_labels();
+            view.update(cx, |view, cx| view.set_labels(labels, window, cx));
+        }
         self.save_settings();
         cx.notify();
+    }
+
+    pub(crate) fn set_settings_section(
+        &mut self,
+        section: SettingsSection,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_form.active_section != section {
+            self.settings_form.active_section = section;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_activity_branch_scope(
+        &mut self,
+        scope: ActivityBranchScopePreference,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_form.settings.activity.branch_scope != scope {
+            self.settings_form.settings.activity.branch_scope = scope;
+            self.sync_activity_view_preferences(cx);
+            self.save_settings();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_activity_include_merges(&mut self, include: bool, cx: &mut Context<Self>) {
+        if self.settings_form.settings.activity.include_merges != include {
+            self.settings_form.settings.activity.include_merges = include;
+            self.sync_activity_view_preferences(cx);
+            self.save_settings();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_activity_use_mailmap(&mut self, use_mailmap: bool, cx: &mut Context<Self>) {
+        if self.settings_form.settings.activity.use_mailmap != use_mailmap {
+            self.settings_form.settings.activity.use_mailmap = use_mailmap;
+            self.sync_activity_view_preferences(cx);
+            self.save_settings();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_activity_week_start(
+        &mut self,
+        week_start: ActivityWeekStartPreference,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_form.settings.activity.week_start != week_start {
+            self.settings_form.settings.activity.week_start = week_start;
+            self.sync_activity_view_preferences(cx);
+            self.save_settings();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_activity_date_basis(
+        &mut self,
+        date_basis: ActivityDateBasisPreference,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_form.settings.activity.date_basis != date_basis {
+            self.settings_form.settings.activity.date_basis = date_basis;
+            self.sync_activity_view_preferences(cx);
+            self.save_settings();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_activity_large_commit_threshold(
+        &mut self,
+        threshold: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let clamped = threshold.max(1);
+        if self.settings_form.settings.activity.large_commit_threshold != clamped {
+            self.settings_form.settings.activity.large_commit_threshold = clamped;
+            self.sync_activity_view_preferences(cx);
+            self.save_settings();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn new_author_alias_group_input(
+        group: &AuthorAliasGroup,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AuthorAliasGroupInput, Vec<(String, Subscription)>) {
+        let display_name = cx.new(|cx| {
+            let mut input = InputState::new(window, cx)
+                .placeholder(t!("settings.activity.alias_name_placeholder").to_string());
+            input.set_value(group.display_name.clone(), window, cx);
+            input
+        });
+        let emails = cx.new(|cx| {
+            let mut input = InputState::new(window, cx)
+                .placeholder(t!("settings.activity.alias_emails_placeholder").to_string());
+            input.set_value(group.emails.join(", "), window, cx);
+            input
+        });
+        let subscribe = |input: &Entity<InputState>, cx: &mut Context<Self>| {
+            cx.subscribe(input, |app, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    app.sync_author_alias_groups(cx);
+                }
+            })
+        };
+        let subscriptions = [&display_name, &emails]
+            .into_iter()
+            .map(|input| (group.id.clone(), subscribe(input, cx)))
+            .collect();
+        (
+            AuthorAliasGroupInput {
+                id: group.id.clone(),
+                display_name,
+                emails,
+            },
+            subscriptions,
+        )
+    }
+
+    pub(crate) fn sync_author_alias_groups(&mut self, cx: &mut Context<Self>) {
+        let groups = self
+            .settings_form
+            .author_alias_group_inputs
+            .iter()
+            .map(|row| AuthorAliasGroup {
+                id: row.id.clone(),
+                display_name: row.display_name.read(cx).value().to_string(),
+                emails: githunk_activity::parse_alias_emails(row.emails.read(cx).value().as_ref()),
+            })
+            .collect();
+        self.settings_form.settings.activity.author_alias_groups = groups;
+        self.sync_activity_view_preferences(cx);
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn add_author_alias_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_author_alias_group_with_values(String::new(), Vec::new(), window, cx);
+    }
+
+    pub(crate) fn add_author_alias_group_with_values(
+        &mut self,
+        display_name: String,
+        emails: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let group = AuthorAliasGroup::new(display_name, emails);
+        let (input, subscriptions) = Self::new_author_alias_group_input(&group, window, cx);
+        self.settings_form.author_alias_group_inputs.push(input);
+        self.settings_form
+            .author_alias_group_subscriptions
+            .extend(subscriptions);
+        self.sync_author_alias_groups(cx);
+    }
+
+    pub(crate) fn remove_author_alias_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.settings_form
+            .author_alias_group_inputs
+            .retain(|row| row.id != id);
+        self.settings_form
+            .author_alias_group_subscriptions
+            .retain(|(row_id, _)| row_id != id);
+        self.sync_author_alias_groups(cx);
+    }
+
+    pub(crate) fn clear_activity_cache(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) =
+            githunk_activity::cache::clear_line_stats_cache(&self.activity_cache_dir)
+        {
+            log::warn!(
+                "Failed to clear activity cache {}: {error}",
+                self.activity_cache_dir.display()
+            );
+        }
+        if let Some(view) = self.activity_view.clone() {
+            view.update(cx, |view, cx| view.clear_caches(cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn sync_activity_view_preferences(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.activity_view.clone() {
+            let prefs = self
+                .settings_form
+                .settings
+                .activity
+                .to_activity_preferences();
+            view.update(cx, |view, cx| view.update_preferences(prefs, cx));
+        }
     }
 
     pub(crate) fn save_settings(&self) {

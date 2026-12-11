@@ -186,7 +186,10 @@ pub(crate) enum SidebarGitAction {
     },
     RemoveWorktree(PathBuf),
     UpdateSubmodule(PathBuf),
-    AddSubmodule { url: String, path: Option<String> },
+    AddSubmodule {
+        url: String,
+        path: Option<String>,
+    },
 }
 
 /// Resolves double-clicking or checking out a remote branch like `origin/feat`
@@ -250,8 +253,7 @@ pub(crate) fn resolve_remote_branch_double_click(
     snapshot: &githunk_git_core::RepoSnapshot,
     remote_branch: &str,
 ) -> Option<RemoteBranchDoubleClickPlan> {
-    let (local_branch, create_tracking) =
-        resolve_remote_branch_checkout(snapshot, remote_branch)?;
+    let (local_branch, create_tracking) = resolve_remote_branch_checkout(snapshot, remote_branch)?;
     if create_tracking {
         return Some(RemoteBranchDoubleClickPlan::CreateTracking {
             local_branch,
@@ -399,6 +401,8 @@ pub(crate) type SidebarEditRemoteFn =
 pub(crate) type SidebarRemoveRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub(crate) type SidebarFetchRemoteFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub(crate) type SidebarVisibilityFn = Rc<dyn Fn(&Entity<RepoTab>, VisibilityTarget, &mut App)>;
+pub(crate) type SidebarBranchReviewFn = Rc<dyn Fn(String, bool, &mut App)>;
+pub(crate) type SidebarClearBookmarkFn = Rc<dyn Fn(String, &mut App)>;
 
 #[derive(Clone)]
 pub(crate) struct SidebarHost {
@@ -416,6 +420,8 @@ pub(crate) struct SidebarHost {
     pub(crate) on_fetch_remote: SidebarFetchRemoteFn,
     pub(crate) on_toggle_hide: SidebarVisibilityFn,
     pub(crate) on_toggle_solo: SidebarVisibilityFn,
+    pub(crate) on_start_branch_review: SidebarBranchReviewFn,
+    pub(crate) on_clear_branch_bookmark: SidebarClearBookmarkFn,
     pub(crate) commit_menu_host: crate::ui::CommitMenuHost,
 }
 
