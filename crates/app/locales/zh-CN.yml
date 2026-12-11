@@ -1,6 +1,6 @@
 _version: 1
-welcome.title: 欢迎使用 GitHunk
-welcome.subtitle: 在快速、专注的工作区中审阅 Git 历史和改动。
+welcome.title: GitHunk 工作台
+welcome.subtitle: 按工作区管理你的 Git 仓库，快速切换与审阅改动。
 welcome.open: 打开仓库
 welcome.open_workspace: 打开工作区
 welcome.workspace_empty: "在 %{path} 中未找到有效的 Git 仓库"
@@ -392,12 +392,50 @@ update.no_release_notes: 未提供发布说明。
 update.no_asset: 此发布版本没有适用于你平台的已验证安装包。请打开发布页面手动下载。
 update.not_configured: 此构建未配置更新仓库。请在构建时设置 GITHUNK_UPDATE_REPO。
 tray.open_repository: 打开仓库
+tray.recent_repositories: 最近打开
+tray.no_recent_repositories: 暂无最近仓库
 tray.refresh: 刷新
+tray.settings: 设置…
 tray.check_updates: 检查更新
 tray.quit: 退出
+menu.file: 文件
 common.open_repository: 打开 Git 仓库
 common.refresh: 刷新
-welcome.tab: 欢迎
+welcome.tab: 工作台
+workspace.new: 新建工作区
+workspace.edit: 编辑工作区
+workspace.delete: 删除工作区
+workspace.open_all: 全部打开
+workspace.ungrouped: 未分组仓库
+workspace.empty_group: 该工作区暂无仓库
+workspace.repo_count: "%{count} 个仓库"
+workspace.reused_notice: "已打开现有工作区 %{name}"
+workspace.created_notice: "已创建工作区 %{name}"
+workspace.name_label: 工作区名称
+workspace.name_placeholder: 例如：前端项目、个人项目
+workspace.name_required: 请输入工作区名称。
+workspace.color_label: 颜色标识
+workspace.repos_label: 包含的仓库
+workspace.repos_empty: 打开任意仓库后即可在此勾选归属。
+workspace.create_title: 新建工作区
+workspace.edit_title: 编辑工作区
+workspace.save: 保存
+workspace.create_submit: 创建
+workspace.move_to: 移动到工作区
+workspace.remove_from_group: 移出工作区
+workspace.collapse_group: 折叠工作区标签
+workspace.expand_group: 展开工作区标签
+workspace.close_group_tabs: 关闭组内全部标签
+workspace.tab_mode_grouped: 标签栏：按工作区分组（点击切换默认列表）
+workspace.tab_mode_flat: 标签栏：默认仓库列表（点击按工作区分组）
+workspace.color.blue: 蓝色
+workspace.color.red: 红色
+workspace.color.yellow: 黄色
+workspace.color.green: 绿色
+workspace.color.pink: 粉色
+workspace.color.purple: 紫色
+workspace.color.cyan: 青色
+workspace.color.orange: 橙色
 navigation.switch_worktree: 切换工作树
 navigation.switch_branch: 切换分支
 navigation.search_branch: 搜索分支

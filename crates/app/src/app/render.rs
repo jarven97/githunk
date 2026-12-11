@@ -2352,27 +2352,52 @@ impl GitHunk {
         };
 
         let mut seen = HashSet::new();
-        let mut items = Vec::new();
-        let mut push_path = |path: PathBuf| {
-            if !seen.insert(path.clone()) {
-                return;
+        let mut raw_paths = Vec::new();
+        for tab in self.repository_tabs() {
+            let p = Self::persisted_tab_path(tab.read(cx));
+            if seen.insert(p.clone()) {
+                raw_paths.push(p);
             }
+        }
+        for path in self.tab_state.recent_repositories.paths() {
+            if seen.insert(path.clone()) {
+                raw_paths.push(path);
+            }
+        }
+
+        let make_item = |path: PathBuf, ws_prefix: Option<&str>| -> RepoSwitcherItem {
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| path.display().to_string());
-            let detail = format_detail(&path);
-            items.push(RepoSwitcherItem { path, name, detail });
+            let base_detail = format_detail(&path);
+            let detail = match ws_prefix {
+                Some(ws) => format!("[{ws}] · {base_detail}"),
+                None => base_detail,
+            };
+            RepoSwitcherItem { path, name, detail }
         };
 
-        for tab in self.repository_tabs() {
-            push_path(Self::persisted_tab_path(tab.read(cx)));
+        if self.tab_state.workspaces.should_group() {
+            let grouped = self.tab_state.workspaces.group_repositories(&raw_paths);
+            let mut items = Vec::with_capacity(raw_paths.len());
+            for group in grouped.groups {
+                for path in group.repositories {
+                    items.push(make_item(path, Some(&group.workspace.name)));
+                }
+            }
+            let ungrouped_label = t!("workspace.ungrouped").to_string();
+            for path in grouped.ungrouped {
+                items.push(make_item(path, Some(&ungrouped_label)));
+            }
+            items
+        } else {
+            raw_paths
+                .into_iter()
+                .map(|path| make_item(path, None))
+                .collect()
         }
-        for path in self.tab_state.recent_repositories.paths() {
-            push_path(path);
-        }
-        items
     }
 
     pub(crate) fn repo_switcher_state(
@@ -2737,22 +2762,65 @@ impl Render for GitHunk {
             .active(cx.theme().transparent);
         let tab_bar_scroll = self.tab_state.tab_bar_scroll.clone();
         let tab_bar_app = cx.weak_entity();
-        let last_app_tab_id = tab_names.last().map(|(_, id, _, _)| *id);
+        let is_dark = cx.theme().is_dark();
+        let hub_selected = active == Some(AppTabId::Welcome);
+        let workspaces_snapshot = self.tab_state.workspaces.workspaces().to_vec();
+        let should_group_tabs = self.tab_state.workspaces.should_group()
+            && self.settings_form.settings.tab_bar_display_mode
+                == TabBarDisplayMode::WorkspaceGroups;
+        let scrollable_tabs: Vec<(usize, AppTabId, String, Option<PathBuf>)> = tab_names
+            .into_iter()
+            .filter(|(_, id, _, _)| !matches!(id, AppTabId::Welcome | AppTabId::Activity))
+            .collect();
+        let last_app_tab_id = scrollable_tabs.last().map(|(_, id, _, _)| *id);
+        let pinned_hub_tab = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h_full()
+            .pr_1()
+            .child(
+                Button::new("titlebar-add-repository")
+                    .icon(Icon::new(AssetIconName::LayoutDashboard))
+                    .custom(tab_button_variant)
+                    .px_2()
+                    .rounded_t_md()
+                    .when(hub_selected, |btn| {
+                        btn.bg(colors.accent).text_color(colors.accent_foreground)
+                    })
+                    .when(!hub_selected, |btn| {
+                        btn.text_color(colors.muted_foreground)
+                    })
+                    .tooltip(t!("welcome.tab").to_string())
+                    .accessibility_label(t!("welcome.tab").to_string())
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_welcome(cx))),
+            )
+            .child(div().h_3p5().w_px().ml_1().flex_shrink_0().bg(colors.border));
         let tab_bar = div()
             .debug_selector(|| "app-tab-bar".into())
-            .relative()
+            .flex()
+            .flex_row()
+            .items_center()
             .flex_1()
             .min_w_0()
             .h_full()
             .overflow_hidden()
+            .child(pinned_hub_tab)
             .child(
                 div()
-                    .id("app-tabs-viewport")
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .flex_row()
-                    .items_center()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("app-tabs-viewport")
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
                     .gap_1()
                     .overflow_x_scroll()
                     .lock_scroll_axis()
@@ -2793,7 +2861,7 @@ impl Render for GitHunk {
                         }
                     })
                     .children({
-                        let total_tabs = tab_names.len();
+                        let total_tabs = scrollable_tabs.len();
                         let tab_drag_indicator = self.tab_state.tab_drag_indicator;
                         let tab_max_w = rems(15.).to_pixels(window.rem_size());
                         let selected_open_in_app = open_in::resolve_selected_app(
@@ -2802,9 +2870,177 @@ impl Render for GitHunk {
                         let open_in_app_id = selected_open_in_app.id;
                         let open_in_app_label = open_in::display_label(&selected_open_in_app);
                         let menu_app = cx.weak_entity();
-                        tab_names
-                            .into_iter()
-                            .map(|(index, id, name, path)| {
+                        let ws_list_for_tabs = workspaces_snapshot.clone();
+
+                        let mut ordered_entries: Vec<(Option<crate::workspaces::Workspace>, Vec<(usize, AppTabId, String, Option<PathBuf>)>)> = Vec::new();
+                        if should_group_tabs {
+                            let mut remaining = scrollable_tabs;
+                            for ws in &workspaces_snapshot {
+                                let mut grouped_for_ws = Vec::new();
+                                let mut next_remaining = Vec::new();
+                                for entry in remaining {
+                                    let belongs = entry.3.as_deref().is_some_and(|p| {
+                                        self.tab_state
+                                            .workspaces
+                                            .workspace_for_repo(p)
+                                            .is_some_and(|found| found.id == ws.id)
+                                    });
+                                    if belongs {
+                                        grouped_for_ws.push(entry);
+                                    } else {
+                                        next_remaining.push(entry);
+                                    }
+                                }
+                                remaining = next_remaining;
+                                if !grouped_for_ws.is_empty() {
+                                    ordered_entries.push((Some(ws.clone()), grouped_for_ws));
+                                }
+                            }
+                            if !remaining.is_empty() {
+                                ordered_entries.push((None, remaining));
+                            }
+                        } else {
+                            ordered_entries.push((None, scrollable_tabs));
+                        }
+
+                        let mut rendered_elements: Vec<AnyElement> = Vec::new();
+                        for (group_ws, entries) in ordered_entries {
+                            let group_accent = group_ws.as_ref().map(|ws| ws.color.accent(is_dark));
+                            if let Some(ws) = &group_ws {
+                                let ws_id = ws.id.clone();
+                                let ws_name = ws.name.clone();
+                                let ws_color = ws.color;
+                                let collapsed = ws.collapsed_in_tabbar;
+                                let member_count = entries.len();
+                                let accent = ws_color.accent(is_dark);
+                                let pill_fg = ws_color.pill_fg(is_dark);
+                                let toggle_id = ws_id.clone();
+                                let menu_ws_id = ws_id.clone();
+                                let pill_menu_app = menu_app.clone();
+                                let pill_label = if collapsed {
+                                    format!("{ws_name} ({member_count})")
+                                } else {
+                                    ws_name.clone()
+                                };
+                                let pill = div()
+                                    .id(SharedString::from(format!("tabbar-ws-group:{ws_id}")))
+                                    .flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_1()
+                                    .h(px(22.0))
+                                    .px_2()
+                                    .rounded_md()
+                                    .bg(accent)
+                                    .text_color(pill_fg)
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .cursor_pointer()
+                                    .child(pill_label)
+                                    .on_mouse_down(
+                                        gpui_kit::MouseButton::Left,
+                                        cx.listener(move |app, _, _, cx| {
+                                            app.toggle_workspace_tabbar_collapsed(&toggle_id, cx);
+                                        }),
+                                    )
+                                    .context_menu(move |mut menu, _window, _cx| {
+                                        let app_edit = pill_menu_app.clone();
+                                        let id_edit = menu_ws_id.clone();
+                                        let app_toggle = pill_menu_app.clone();
+                                        let id_toggle = menu_ws_id.clone();
+                                        let app_close = pill_menu_app.clone();
+                                        let id_close = menu_ws_id.clone();
+                                        let app_delete = pill_menu_app.clone();
+                                        let id_delete = menu_ws_id.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(t!("workspace.edit").to_string())
+                                                .icon(AssetIconName::Settings)
+                                                .on_click(move |_, window, cx| {
+                                                    app_edit
+                                                        .update(cx, |app, cx| {
+                                                            app.open_edit_workspace_dialog(
+                                                                id_edit.clone(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        })
+                                                        .ok();
+                                                }),
+                                        );
+                                        menu = menu.separator();
+                                        for color in WorkspaceColor::ALL {
+                                            let app_color = pill_menu_app.clone();
+                                            let id_color = menu_ws_id.clone();
+                                            menu = menu.item(
+                                                PopupMenuItem::new(color.label())
+                                                    .checked(color == ws_color)
+                                                    .on_click(move |_, _, cx| {
+                                                        app_color
+                                                            .update(cx, |app, cx| {
+                                                                app.set_workspace_color(
+                                                                    &id_color,
+                                                                    color,
+                                                                    cx,
+                                                                );
+                                                            })
+                                                            .ok();
+                                                    }),
+                                            );
+                                        }
+                                        menu = menu
+                                            .separator()
+                                            .item(
+                                                PopupMenuItem::new(
+                                                    if collapsed {
+                                                        t!("workspace.expand_group")
+                                                    } else {
+                                                        t!("workspace.collapse_group")
+                                                    }
+                                                    .to_string(),
+                                                )
+                                                .on_click(move |_, _, cx| {
+                                                    app_toggle
+                                                        .update(cx, |app, cx| {
+                                                            app.toggle_workspace_tabbar_collapsed(
+                                                                &id_toggle,
+                                                                cx,
+                                                            );
+                                                        })
+                                                        .ok();
+                                                }),
+                                            )
+                                            .item(
+                                                PopupMenuItem::new(
+                                                    t!("workspace.close_group_tabs").to_string(),
+                                                )
+                                                .on_click(move |_, _, cx| {
+                                                    app_close
+                                                        .update(cx, |app, cx| {
+                                                            app.close_workspace_tabs(&id_close, cx);
+                                                        })
+                                                        .ok();
+                                                }),
+                                            )
+                                            .item(
+                                                PopupMenuItem::new(
+                                                    t!("workspace.delete").to_string(),
+                                                )
+                                                .on_click(move |_, _, cx| {
+                                                    app_delete
+                                                        .update(cx, |app, cx| {
+                                                            app.delete_workspace(&id_delete, cx);
+                                                        })
+                                                        .ok();
+                                                }),
+                                            );
+                                        menu
+                                    });
+                                rendered_elements.push(pill.into_any_element());
+                                if collapsed {
+                                    continue;
+                                }
+                            }
+                            for (index, id, name, path) in entries {
                                 let selected = active == Some(id);
                                 let key = id.key();
                                 let element_kind = match id {
@@ -2824,8 +3060,15 @@ impl Render for GitHunk {
                                 let menu_app = menu_app.clone();
                                 let menu_path = path.clone();
                                 let menu_open_in_label = open_in_app_label.clone();
+                                let menu_ws_list = ws_list_for_tabs.clone();
+                                let current_repo_ws_id = path.as_deref().and_then(|p| {
+                                    self.tab_state
+                                        .workspaces
+                                        .workspace_for_repo(p)
+                                        .map(|ws| ws.id.clone())
+                                });
                                 let only_welcome_tab = total_tabs == 1 && id == AppTabId::Welcome;
-                                div()
+                                let tab_el = div()
                                     .id((container_kind, key))
                                     .group(hover_group.clone())
                                     .relative()
@@ -2834,12 +3077,23 @@ impl Render for GitHunk {
                                     .flex_shrink_0()
                                     .max_w(tab_max_w)
                                     .items_center()
-                                    .rounded_sm()
+                                    .rounded_t_md()
                                     .when(selected, |tab| tab.bg(colors.accent))
                                     .when(!selected, |tab| {
                                         tab.group_hover(hover_group.clone(), |tab| {
                                             tab.bg(hover_background)
                                         })
+                                    })
+                                    .when_some(group_accent, |tab, accent| {
+                                        tab.child(
+                                            div()
+                                                .absolute()
+                                                .left_0()
+                                                .right_0()
+                                                .bottom_0()
+                                                .h(px(2.0))
+                                                .bg(accent),
+                                        )
                                     })
                                     .on_drag(id, move |_, _, _, cx| {
                                         cx.new(|_| DraggedAppTabLabel(drag_label.clone()))
@@ -3044,6 +3298,58 @@ impl Render for GitHunk {
                                                             .ok();
                                                     }),
                                                 );
+                                            if !menu_ws_list.is_empty()
+                                                && let Some(ws_repo_path) = menu_path.clone()
+                                            {
+                                                menu = menu.separator();
+                                                for ws in &menu_ws_list {
+                                                    let app_assign = menu_app.clone();
+                                                    let assign_path = ws_repo_path.clone();
+                                                    let target_ws_id = ws.id.clone();
+                                                    let is_member = current_repo_ws_id.as_deref()
+                                                        == Some(ws.id.as_str());
+                                                    menu = menu.item(
+                                                        PopupMenuItem::new(format!(
+                                                            "{}: {}",
+                                                            t!("workspace.move_to"),
+                                                            ws.name
+                                                        ))
+                                                        .checked(is_member)
+                                                        .on_click(move |_, _, cx| {
+                                                            app_assign
+                                                                .update(cx, |app, cx| {
+                                                                    app.assign_repo_to_workspace(
+                                                                        &assign_path,
+                                                                        Some(&target_ws_id),
+                                                                        cx,
+                                                                    );
+                                                                })
+                                                                .ok();
+                                                        }),
+                                                    );
+                                                }
+                                                if current_repo_ws_id.is_some() {
+                                                    let app_unassign = menu_app.clone();
+                                                    let unassign_path = ws_repo_path;
+                                                    menu = menu.item(
+                                                        PopupMenuItem::new(
+                                                            t!("workspace.remove_from_group")
+                                                                .to_string(),
+                                                        )
+                                                        .on_click(move |_, _, cx| {
+                                                            app_unassign
+                                                                .update(cx, |app, cx| {
+                                                                    app.assign_repo_to_workspace(
+                                                                        &unassign_path,
+                                                                        None,
+                                                                        cx,
+                                                                    );
+                                                                })
+                                                                .ok();
+                                                        }),
+                                                    );
+                                                }
+                                            }
                                         }
                                         menu
                                     })
@@ -3112,9 +3418,11 @@ impl Render for GitHunk {
                                                         )),
                                                 ),
                                         )
-                                    })
-                            })
-                            .collect::<Vec<_>>()
+                                    });
+                                rendered_elements.push(tab_el.into_any_element());
+                            }
+                        }
+                        rendered_elements
                     })
                     .when_some(last_app_tab_id, |viewport, last_id| {
                         viewport.child(
@@ -3153,7 +3461,11 @@ impl Render for GitHunk {
                                 })),
                         )
                     }),
+                ),
             );
+        let show_tab_mode_toggle = self.tab_state.workspaces.should_group();
+        let tab_mode_grouped =
+            self.settings_form.settings.tab_bar_display_mode == TabBarDisplayMode::WorkspaceGroups;
         let titlebar_actions = div()
             .flex()
             .flex_shrink_0()
@@ -3164,6 +3476,39 @@ impl Render for GitHunk {
             .when(cfg!(target_os = "windows"), |actions| {
                 actions.pr(rems(10.5).to_pixels(window.rem_size()))
             })
+            .when(show_tab_mode_toggle, |actions| {
+                actions
+                    .child(
+                        Button::new("titlebar-tab-bar-mode")
+                            .icon(Icon::new(if tab_mode_grouped {
+                                AssetIconName::Layers
+                            } else {
+                                AssetIconName::PanelTop
+                            }))
+                            .ghost()
+                            .p_0()
+                            .tooltip(
+                                if tab_mode_grouped {
+                                    t!("workspace.tab_mode_grouped")
+                                } else {
+                                    t!("workspace.tab_mode_flat")
+                                }
+                                .to_string(),
+                            )
+                            .accessibility_label(
+                                if tab_mode_grouped {
+                                    t!("workspace.tab_mode_grouped")
+                                } else {
+                                    t!("workspace.tab_mode_flat")
+                                }
+                                .to_string(),
+                            )
+                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                app.toggle_tab_bar_display_mode(cx);
+                            })),
+                    )
+                    .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
+            })
             .child(
                 Button::new("titlebar-command-palette")
                     .icon(Icon::new(AssetIconName::Search))
@@ -3173,28 +3518,6 @@ impl Render for GitHunk {
                     .accessibility_label(t!("command_palette.title").to_string())
                     .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
                         app.open_command_palette(window, cx);
-                    })),
-            )
-            .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
-            .child(
-                Button::new("titlebar-add-repository")
-                    .icon(Icon::new(AssetIconName::Plus))
-                    .ghost()
-                    .p_0()
-                    .tooltip(t!("welcome.open").to_string())
-                    .accessibility_label(t!("welcome.open").to_string())
-                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_welcome(cx))),
-            )
-            .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
-            .child(
-                Button::new("titlebar-activity")
-                    .icon(Icon::new(AssetIconName::Activity))
-                    .ghost()
-                    .p_0()
-                    .tooltip(t!("activity.tab").to_string())
-                    .accessibility_label(t!("activity.tab").to_string())
-                    .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
-                        app.open_activity(None, window, cx);
                     })),
             )
             .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
@@ -3214,7 +3537,14 @@ impl Render for GitHunk {
             .on_drop(cx.listener(|app, dragged: &AppTabId, _, cx| {
                 app.drop_app_tab_at_indicator(*dragged, cx);
             }))
-            .child(TitleBar::new().child(tab_bar).child(titlebar_actions));
+            .child(
+                TitleBar::new()
+                    .when(cfg!(target_os = "macos") && window.is_fullscreen(), |bar| {
+                        bar.pl_0()
+                    })
+                    .child(tab_bar)
+                    .child(titlebar_actions),
+            );
         let pill_divider = || {
             div()
                 .h_3p5()
@@ -3958,38 +4288,114 @@ impl Render for GitHunk {
                     }
                     _ => {
                         let recent = self.tab_state.recent_repositories.paths();
+                        let workspaces_list = self.tab_state.workspaces.workspaces().to_vec();
+                        let should_group = self.tab_state.workspaces.should_group();
+                        let grouped = self.tab_state.workspaces.group_repositories(&recent);
                         let open_error = self.tab_state.open_error.clone();
                         let open_busy = self.tab_state.open_busy.clone();
+                        let active_section = self.tab_state.hub_section;
+                        let activity_content = (active_section == HubSection::Activity).then(|| {
+                            self.ensure_activity_view(window, cx).into_any_element()
+                        });
                         let app_handle = cx.weak_entity();
+                        let app_select_section = app_handle.clone();
+                        let app_open_picker = app_handle.clone();
+                        let app_clone_repo = app_handle.clone();
+                        let app_init_repo = app_handle.clone();
+                        let app_open_workspace = app_handle.clone();
+                        let app_create_workspace = app_handle.clone();
+                        let app_open_repo = app_handle.clone();
+                        let app_toggle_ws = app_handle.clone();
+                        let app_open_ws_all = app_handle.clone();
+                        let app_edit_ws = app_handle.clone();
+                        let app_delete_ws = app_handle.clone();
                         ui::render_welcome(
                             ui::WelcomeProps {
+                                active_section,
+                                activity_content,
                                 recent,
+                                workspaces: workspaces_list,
+                                should_group,
+                                grouped,
                                 open_error: open_error.as_deref(),
                                 busy_message: open_busy.as_deref(),
                             },
-                            cx.listener(|app, _: &ClickEvent, window, cx| {
-                                app.open_picker(window, cx)
-                            }),
-                            cx.listener(|app, _: &ClickEvent, window, cx| {
-                                app.open_clone_dialog(window, cx)
-                            }),
-                            cx.listener(|app, _: &ClickEvent, window, cx| {
-                                app.open_init_dialog(window, cx)
-                            }),
-                            cx.listener(|app, _: &ClickEvent, window, cx| {
-                                app.open_workspace_picker(window, cx)
-                            }),
-                            cx.listener(|app, _: &ClickEvent, window, cx| {
-                                app.open_activity(None, window, cx)
-                            }),
-                            move |path, _, cx| {
-                                app_handle
-                                    .update(cx, |app, cx| app.open_repository(path, cx))
-                                    .ok();
+                            ui::WelcomeCallbacks {
+                                on_select_section: std::rc::Rc::new(move |section, window, cx| {
+                                    app_select_section
+                                        .update(cx, |app, cx| {
+                                            app.tab_state.hub_section = section;
+                                            if section == HubSection::Activity {
+                                                let view = app.ensure_activity_view(window, cx);
+                                                view.update(cx, |view, cx| view.refresh(false, cx));
+                                            }
+                                            cx.notify();
+                                        })
+                                        .ok();
+                                }),
+                                on_open_picker: std::rc::Rc::new(move |_, window, cx| {
+                                    app_open_picker
+                                        .update(cx, |app, cx| app.open_picker(window, cx))
+                                        .ok();
+                                }),
+                                on_clone_repo: std::rc::Rc::new(move |_, window, cx| {
+                                    app_clone_repo
+                                        .update(cx, |app, cx| app.open_clone_dialog(window, cx))
+                                        .ok();
+                                }),
+                                on_init_repo: std::rc::Rc::new(move |_, window, cx| {
+                                    app_init_repo
+                                        .update(cx, |app, cx| app.open_init_dialog(window, cx))
+                                        .ok();
+                                }),
+                                on_open_workspace: std::rc::Rc::new(move |_, window, cx| {
+                                    app_open_workspace
+                                        .update(cx, |app, cx| {
+                                            app.open_workspace_picker(window, cx)
+                                        })
+                                        .ok();
+                                }),
+                                on_create_workspace: std::rc::Rc::new(move |_, window, cx| {
+                                    app_create_workspace
+                                        .update(cx, |app, cx| {
+                                            app.open_create_workspace_dialog(window, cx)
+                                        })
+                                        .ok();
+                                }),
+                                on_open_repo: std::rc::Rc::new(move |path, _, cx| {
+                                    app_open_repo
+                                        .update(cx, |app, cx| app.open_repository(path, cx))
+                                        .ok();
+                                }),
+                                on_toggle_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
+                                    app_toggle_ws
+                                        .update(cx, |app, cx| {
+                                            app.toggle_workspace_home_collapsed(&ws_id, cx)
+                                        })
+                                        .ok();
+                                }),
+                                on_open_workspace_all: std::rc::Rc::new(move |ws_id, _, cx| {
+                                    app_open_ws_all
+                                        .update(cx, |app, cx| {
+                                            app.open_workspace_repositories(&ws_id, cx)
+                                        })
+                                        .ok();
+                                }),
+                                on_edit_workspace: std::rc::Rc::new(move |ws_id, window, cx| {
+                                    app_edit_ws
+                                        .update(cx, |app, cx| {
+                                            app.open_edit_workspace_dialog(ws_id, window, cx)
+                                        })
+                                        .ok();
+                                }),
+                                on_delete_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
+                                    app_delete_ws
+                                        .update(cx, |app, cx| app.delete_workspace(&ws_id, cx))
+                                        .ok();
+                                }),
                             },
                             cx,
                         )
-                        .into_any_element()
                     }
                 };
                 div()

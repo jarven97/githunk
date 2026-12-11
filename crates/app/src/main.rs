@@ -7,6 +7,7 @@ pub(crate) use t;
 
 pub(crate) use githunk_logger::app_log;
 mod custom_commands;
+mod dock;
 mod drag_drop;
 mod events;
 mod i18n;
@@ -21,10 +22,12 @@ mod themes;
 mod tray;
 mod ui;
 mod update_view;
+mod workspaces;
 
 mod actions;
 mod app;
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui_kit::component::TitleBar;
@@ -39,6 +42,14 @@ use recent_repositories::RecentRepositories;
 use settings::AppSettings;
 #[cfg(test)]
 use state::repo_tab::{ActiveDiff, RepoTab};
+
+#[derive(Default)]
+struct MainWindowState {
+    window: Option<WindowHandle<gpui_kit::base::Root>>,
+    app: Option<Entity<GitHunk>>,
+}
+
+impl Global for MainWindowState {}
 
 #[cfg(target_os = "macos")]
 fn register_system_fonts(cx: &mut App) {
@@ -81,6 +92,94 @@ fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Siz
     }
 }
 
+fn create_main_window(cx: &mut App) -> (WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>) {
+    let initial_size = default_window_size(
+        cx.primary_display()
+            .map(|display| display.visible_bounds().size),
+    );
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            initial_size,
+            cx,
+        ))),
+        window_min_size: Some(size(px(960.), px(640.))),
+        ..TitleBar::window_options()
+    };
+    let mut app_view = None;
+    let handle = cx
+        .open_window(options, |window, cx| {
+            let app = cx.new(|cx| GitHunk::new(window, cx));
+            let app_for_drop = app.downgrade();
+            let drop_target = drag_drop::install(app.clone(), window, cx, move |paths, cx| {
+                if let Some(app) = app_for_drop.upgrade() {
+                    app.update(cx, |app, cx| app.open_repositories(paths.to_vec(), cx));
+                }
+            });
+            app_view = Some(app);
+            let root = cx.new(|cx| gpui_kit::base::Root::new(drop_target, window, cx));
+            window.activate_window();
+            root
+        })
+        .expect("failed to open GitHunk window");
+    let app = app_view.expect("GitHunk window content was created");
+    cx.set_global(MainWindowState {
+        window: Some(handle),
+        app: Some(app.clone()),
+    });
+    (handle, app)
+}
+
+/// Returns the live main window (bringing it to the foreground) or creates a
+/// new one if all windows were closed, ensuring tray and Dock actions always
+/// have a window to operate on.
+fn ensure_main_window(cx: &mut App) -> (WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>) {
+    let existing = cx.try_global::<MainWindowState>().and_then(|state| {
+        let handle = state.window?;
+        let app = state.app.clone()?;
+        let is_open = cx
+            .windows()
+            .iter()
+            .any(|window| window.window_id() == handle.window_id());
+        is_open.then_some((handle, app))
+    });
+    cx.activate(true);
+    if let Some((handle, app)) = existing {
+        let _ = handle.update(cx, |_, window, _| window.activate_window());
+        return (handle, app);
+    }
+    let (handle, app) = create_main_window(cx);
+    app.update(cx, |app, cx| app.start_session(cx));
+    (handle, app)
+}
+
+fn open_repository_picker_in_main_window(cx: &mut App) {
+    let (handle, app) = ensure_main_window(cx);
+    let _ = handle.update(cx, |_, window, cx| {
+        app.update(cx, |app, cx| app.open_picker(window, cx));
+    });
+}
+
+fn open_paths_in_main_window(paths: Vec<PathBuf>, cx: &mut App) {
+    if paths.is_empty() {
+        return;
+    }
+    let (_, app) = ensure_main_window(cx);
+    app.update(cx, |app, cx| app.open_repositories(paths, cx));
+}
+
+fn open_settings_in_main_window(cx: &mut App) {
+    let (_, app) = ensure_main_window(cx);
+    app.update(cx, |app, cx| app.open_settings(cx));
+}
+
+fn refresh_in_main_window(cx: &mut App) {
+    let (handle, _) = ensure_main_window(cx);
+    let _ = handle.update(cx, |_, window, cx| {
+        window.dispatch_action(Box::new(Refresh), cx);
+    });
+}
+
 fn main() {
     // Raise the soft file-descriptor limit before worker pools or child Git
     // processes start so multi-repository sessions do not exhaust macOS's
@@ -93,94 +192,105 @@ fn main() {
     githunk_git_core::init_process_spawner();
     githunk_executor::init_git_executor();
     let app_started = Instant::now();
+    let cli_paths = dock::paths_from_cli_args(std::env::args_os().skip(1));
     let (events, receiver) = events::install();
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::AllAssets)
-        .run(move |cx| {
-            let _events = events;
-            gpui_kit::init(cx);
-            #[cfg(target_os = "macos")]
+    let events_for_urls = events.clone();
+
+    let application = gpui_kit::application().with_assets(gpui_kit::assets::AllAssets);
+    application.on_open_urls(move |urls| {
+        let paths = dock::parse_open_urls(&urls);
+        if !paths.is_empty() {
+            events_for_urls.send(events::AppEvent::OpenPaths(paths));
+        }
+    });
+    application.on_reopen(|cx| {
+        ensure_main_window(cx);
+    });
+
+    application.run(move |cx| {
+        let _events = events;
+        gpui_kit::init(cx);
+        #[cfg(target_os = "macos")]
+        {
             cx.set_activation_policy(gpui_kit::ActivationPolicy::Regular);
-            let startup_settings = AppSettings::load(&settings::default_path());
-            i18n::apply(startup_settings.language);
-            if let Some(directory) = settings::default_path().parent() {
-                let _ = githunk_git_core::oplog::enable_with_retention(
-                    directory.join("logs"),
-                    startup_settings.log_retention_days,
-                );
-            }
-            app_log::install_logger();
-            match &fd_headroom {
-                Ok(report) => {
-                    if report.previous_soft != report.current_soft {
-                        app_log::info(
-                            "app",
-                            "rlimit-nofile",
-                            format!(
-                                "soft={:?} -> {:?} (hard={:?})",
-                                report.previous_soft, report.current_soft, report.hard
-                            ),
-                        );
-                    }
-                }
-                Err(error) => {
-                    app_log::warn("app", "rlimit-nofile", format!("failed to raise: {error}"));
+            dock::apply_runtime_app_icon();
+        }
+        let startup_settings = AppSettings::load(&settings::default_path());
+        i18n::apply(startup_settings.language);
+        if let Some(directory) = settings::default_path().parent() {
+            let _ = githunk_git_core::oplog::enable_with_retention(
+                directory.join("logs"),
+                startup_settings.log_retention_days,
+            );
+        }
+        app_log::install_logger();
+        match &fd_headroom {
+            Ok(report) => {
+                if report.previous_soft != report.current_soft {
+                    app_log::info(
+                        "app",
+                        "rlimit-nofile",
+                        format!(
+                            "soft={:?} -> {:?} (hard={:?})",
+                            report.previous_soft, report.current_soft, report.hard
+                        ),
+                    );
                 }
             }
-            #[cfg(target_os = "macos")]
-            register_system_fonts(cx);
-            apply_theme(startup_settings.theme, None, cx);
-            events::set_action_handler(cx, |action, cx| match action {
-                events::AppAction::OpenRepository => cx.dispatch_action(&OpenRepository),
-                events::AppAction::Refresh => cx.dispatch_action(&Refresh),
-            });
-            events::set_tray_menu_handler(cx, tray::dispatch_menu);
-            events::listen(receiver, cx);
-            tray::init(cx);
-            githunk_updater::init(cx, githunk_updater::default_check_path());
-            githunk_updater::set_open_window_handler(cx, update_view::open_first);
-            let initial_size = default_window_size(
-                cx.primary_display()
-                    .map(|display| display.visible_bounds().size),
-            );
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    initial_size,
-                    cx,
-                ))),
-                window_min_size: Some(size(px(960.), px(640.))),
-                ..TitleBar::window_options()
-            };
-            let mut app_view = None;
-            cx.open_window(options, |window, cx| {
-                let app = cx.new(|cx| GitHunk::new(window, cx));
-                let app_for_drop = app.downgrade();
-                let drop_target = drag_drop::install(app.clone(), window, cx, move |paths, cx| {
-                    if let Some(app) = app_for_drop.upgrade() {
-                        app.update(cx, |app, cx| app.open_repositories(paths.to_vec(), cx));
-                    }
-                });
-                app_view = Some(app);
-                let root = cx.new(|cx| gpui_kit::base::Root::new(drop_target, window, cx));
-                window.activate_window();
-                root
-            })
-            .expect("failed to open GitHunk window");
-            githunk_updater::schedule_automatic_check(cx);
-            let app = app_view.expect("GitHunk window content was created");
-            app_log::timed(
-                "app",
-                "startup",
-                format!(
-                    "locale={}, theme={:?}",
-                    i18n::current(),
-                    startup_settings.theme
-                ),
-                app_started,
-            );
-            app.update(cx, |app, cx| app.start_session(cx));
+            Err(error) => {
+                app_log::warn("app", "rlimit-nofile", format!("failed to raise: {error}"));
+            }
+        }
+        #[cfg(target_os = "macos")]
+        register_system_fonts(cx);
+        apply_theme(startup_settings.theme, None, cx);
+
+        // Global action handlers keep Dock menu and menu bar items functional
+        // even when all windows are closed.
+        cx.on_action(|_: &OpenRepository, cx| open_repository_picker_in_main_window(cx));
+        cx.on_action(|action: &OpenRecentRepository, cx| {
+            open_paths_in_main_window(vec![action.path.clone()], cx);
         });
+        cx.on_action(|_: &OpenSettings, cx| open_settings_in_main_window(cx));
+        cx.on_action(|_: &CheckUpdates, cx| githunk_updater::check(true, cx));
+        cx.on_action(|_: &QuitApp, cx| cx.quit());
+
+        events::set_action_handler(cx, |action, cx| match action {
+            events::AppAction::OpenRepository => open_repository_picker_in_main_window(cx),
+            events::AppAction::OpenRecentRepository(path) => {
+                open_paths_in_main_window(vec![path.clone()], cx);
+            }
+            events::AppAction::OpenSettings => open_settings_in_main_window(cx),
+            events::AppAction::Refresh => refresh_in_main_window(cx),
+        });
+        events::set_open_paths_handler(cx, open_paths_in_main_window);
+        events::set_tray_menu_handler(cx, tray::dispatch_menu);
+        events::listen(receiver, cx);
+
+        dock::refresh(cx);
+        tray::init(cx);
+        githunk_updater::init(cx, githunk_updater::default_check_path());
+        githunk_updater::set_open_window_handler(cx, update_view::open_first);
+
+        let (_, app) = create_main_window(cx);
+        githunk_updater::schedule_automatic_check(cx);
+        app_log::timed(
+            "app",
+            "startup",
+            format!(
+                "locale={}, theme={:?}",
+                i18n::current(),
+                startup_settings.theme
+            ),
+            app_started,
+        );
+        app.update(cx, |app, cx| {
+            app.start_session(cx);
+            if !cli_paths.is_empty() {
+                app.open_repositories(cli_paths, cx);
+            }
+        });
+    });
 }
 
 #[cfg(test)]

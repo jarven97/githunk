@@ -510,7 +510,7 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn sync_recent_repositories(&mut self, cx: &Context<Self>) {
+    pub(crate) fn sync_recent_repositories(&mut self, cx: &mut Context<Self>) {
         let paths = self
             .repository_tabs()
             .filter(|tab| {
@@ -557,6 +557,18 @@ impl GitHunk {
             }
         }
         self.save_recent_repositories();
+        if self.tab_state.recent_repositories_path.is_some() {
+            let recent_paths = self.tab_state.recent_repositories.paths();
+            let active_repo = self.tab_state.last_active_repository.clone();
+            cx.defer(move |cx| {
+                crate::tray::refresh_with_recent(&recent_paths, cx);
+                crate::dock::refresh_with_recent(&recent_paths, cx);
+                #[cfg(target_os = "macos")]
+                if let Some(path) = active_repo {
+                    cx.add_recent_document(&path);
+                }
+            });
+        }
     }
 
     pub(crate) fn save_recent_repositories(&self) {
@@ -968,7 +980,8 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) {
         let view = self.ensure_activity_view(window, cx);
-        self.open_tool_tab(AppTabId::Activity, cx);
+        self.tab_state.hub_section = HubSection::Activity;
+        self.open_tool_tab(AppTabId::Welcome, cx);
         view.update(cx, |view, cx| {
             if let Some(target) = target {
                 view.open_target(target, cx);
@@ -1664,6 +1677,11 @@ impl GitHunk {
                     "open-workspace",
                     format!("{} ({} repos)", workspace_dir.display(), repos.len()),
                 );
+                let (_ws_id, _created) = app
+                    .tab_state
+                    .workspaces
+                    .open_or_create_for_folder(&workspace_dir, &repos);
+                app.save_workspaces();
                 for (index, repo) in repos.into_iter().enumerate() {
                     if index == 0 {
                         app.open_repository_with_activation(repo, true, cx);
@@ -1677,6 +1695,233 @@ impl GitHunk {
         })
         .detach();
         let _ = window;
+    }
+
+    pub(crate) fn save_workspaces(&self) {
+        let Some(path) = &self.tab_state.workspaces_path else {
+            return;
+        };
+        if let Err(error) = workspaces::save(path, &self.tab_state.workspaces) {
+            log::warn!("Could not save workspaces in {}: {error}", path.display());
+        }
+    }
+
+    pub(crate) fn all_known_repositories(&self, cx: &Context<Self>) -> Vec<PathBuf> {
+        let mut paths = Vec::new();
+        let mut push_unique = |path: PathBuf| {
+            let canonical = std::fs::canonicalize(&path).unwrap_or(path);
+            if !paths.contains(&canonical) {
+                paths.push(canonical);
+            }
+        };
+        for tab in self.repository_tabs() {
+            push_unique(Self::persisted_tab_path(tab.read(cx)));
+        }
+        for path in self.tab_state.recent_repositories.paths() {
+            push_unique(path);
+        }
+        for ws in self.tab_state.workspaces.workspaces() {
+            for path in &ws.repositories {
+                push_unique(path.clone());
+            }
+        }
+        paths
+    }
+
+    pub(crate) fn open_create_workspace_dialog(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let default_color = self.tab_state.workspaces.next_unused_color();
+        let candidates = self.all_known_repositories(cx);
+        let app_weak = cx.weak_entity();
+        ui::open_workspace_dialog(
+            None,
+            default_color,
+            candidates,
+            std::rc::Rc::new(move |name, color, repos, cx| {
+                app_weak
+                    .update(cx, |app, cx| {
+                        app.tab_state
+                            .workspaces
+                            .create_workspace(name, color, None, repos);
+                        app.save_workspaces();
+                        cx.notify();
+                    })
+                    .ok();
+            }),
+            None,
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn open_edit_workspace_dialog(
+        &mut self,
+        workspace_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(existing) = self.tab_state.workspaces.get(&workspace_id).cloned() else {
+            return;
+        };
+        let default_color = existing.color;
+        let candidates = self.all_known_repositories(cx);
+        let app_save = cx.weak_entity();
+        let save_id = workspace_id.clone();
+        let app_delete = cx.weak_entity();
+        let delete_id = workspace_id;
+        ui::open_workspace_dialog(
+            Some(existing),
+            default_color,
+            candidates,
+            std::rc::Rc::new(move |name, color, repos, cx| {
+                app_save
+                    .update(cx, |app, cx| {
+                        app.tab_state
+                            .workspaces
+                            .update_workspace(&save_id, name, color, repos);
+                        app.save_workspaces();
+                        cx.notify();
+                    })
+                    .ok();
+            }),
+            Some(std::rc::Rc::new(move |cx| {
+                app_delete
+                    .update(cx, |app, cx| {
+                        app.delete_workspace(&delete_id, cx);
+                    })
+                    .ok();
+            })),
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn delete_workspace(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
+        if self.tab_state.workspaces.delete_workspace(workspace_id) {
+            self.save_workspaces();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_workspace_color(
+        &mut self,
+        workspace_id: &str,
+        color: WorkspaceColor,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .tab_state
+            .workspaces
+            .set_workspace_color(workspace_id, color)
+        {
+            self.save_workspaces();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn assign_repo_to_workspace(
+        &mut self,
+        repo_path: &Path,
+        workspace_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .tab_state
+            .workspaces
+            .assign_repo(repo_path, workspace_id)
+        {
+            self.save_workspaces();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_workspace_home_collapsed(
+        &mut self,
+        workspace_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .tab_state
+            .workspaces
+            .toggle_home_collapsed(workspace_id)
+        {
+            self.save_workspaces();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_workspace_tabbar_collapsed(
+        &mut self,
+        workspace_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .tab_state
+            .workspaces
+            .toggle_tabbar_collapsed(workspace_id)
+        {
+            self.save_workspaces();
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn open_workspace_repositories(
+        &mut self,
+        workspace_id: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(repos) = self
+            .tab_state
+            .workspaces
+            .get(workspace_id)
+            .map(|ws| ws.repositories.clone())
+        else {
+            return;
+        };
+        for (index, repo) in repos.into_iter().enumerate() {
+            if index == 0 {
+                self.open_repository_with_activation(repo, true, cx);
+            } else {
+                self.open_repository_lazy(repo, cx);
+            }
+        }
+        self.sync_recent_repositories(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn close_workspace_tabs(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
+        let indices: Vec<usize> = self
+            .tab_state
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, tab)| {
+                let repo = tab.repository.as_ref()?;
+                let path = Self::persisted_tab_path(repo.read(cx));
+                self.tab_state
+                    .workspaces
+                    .workspace_for_repo(&path)
+                    .is_some_and(|ws| ws.id == workspace_id)
+                    .then_some(idx)
+            })
+            .rev()
+            .collect();
+        for idx in indices {
+            self.close_tab(idx, cx);
+        }
+    }
+
+    pub(crate) fn toggle_tab_bar_display_mode(&mut self, cx: &mut Context<Self>) {
+        self.settings_form.settings.tab_bar_display_mode =
+            match self.settings_form.settings.tab_bar_display_mode {
+                TabBarDisplayMode::WorkspaceGroups => TabBarDisplayMode::Flat,
+                TabBarDisplayMode::Flat => TabBarDisplayMode::WorkspaceGroups,
+            };
+        self.save_settings();
+        cx.notify();
     }
 
     pub(crate) fn open_path_in_app(&mut self, worktree: &Path, app_id: &'static str) {

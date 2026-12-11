@@ -180,6 +180,25 @@ impl GitHunk {
             terminal_session_count,
             diff_mode: self.file_tree_diff.diff_mode,
             recent_repositories: self.tab_state.recent_repositories.paths().to_vec(),
+            recent_workspace_groups: if self.tab_state.workspaces.should_group() {
+                let all_repos = self.tab_state.recent_repositories.paths();
+                let grouped = self.tab_state.workspaces.group_repositories(&all_repos);
+                let mut out: Vec<(String, Vec<PathBuf>)> = grouped
+                    .groups
+                    .into_iter()
+                    .filter(|g| !g.repositories.is_empty())
+                    .map(|g| (g.workspace.name, g.repositories))
+                    .collect();
+                if !grouped.ungrouped.is_empty() {
+                    out.push((
+                        crate::t!("workspace.ungrouped").to_string(),
+                        grouped.ungrouped,
+                    ));
+                }
+                out
+            } else {
+                Vec::new()
+            },
             current_theme: self.settings_form.settings.theme,
             mru_keys: self.settings_form.settings.command_palette_mru.clone(),
         }

@@ -169,6 +169,7 @@ pub(crate) struct CommandPaletteSnapshot {
     pub(crate) terminal_session_count: usize,
     pub(crate) diff_mode: DiffMode,
     pub(crate) recent_repositories: Vec<PathBuf>,
+    pub(crate) recent_workspace_groups: Vec<(String, Vec<PathBuf>)>,
     pub(crate) current_theme: ThemePreference,
     pub(crate) mru_keys: Vec<String>,
 }
@@ -1180,47 +1181,67 @@ impl CommandPaletteCatalog {
 
         // 5. Recent Repositories
         let active_worktree = snapshot.repo.as_ref().map(|repo| &repo.active_worktree);
-        let recent_items: Vec<PaletteEntry> = snapshot
-            .recent_repositories
-            .iter()
-            .take(10)
-            .map(|path| {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| path.display().to_string());
-                let is_active = active_worktree.is_some_and(|active| active == path);
-                let action = CommandPaletteAction::OpenRecentRepository(path.clone());
-                PaletteEntry {
-                    mru_key: action.mru_key(),
-                    kind: PaletteEntryKind::RecentRepository,
-                    category: cat_repo.clone(),
-                    label: name.clone().into(),
-                    detail: Some(shorten_path_for_display(path).into()),
-                    shortcut: None,
-                    icon: AssetIconName::FolderGit2,
-                    keywords: vec![
-                        SharedString::from("open"),
-                        SharedString::from("recent"),
-                        SharedString::from("repo"),
-                        SharedString::from("repository"),
-                        SharedString::from("打开"),
-                        SharedString::from("最近仓库"),
-                        SharedString::from(name),
-                        SharedString::from(path.display().to_string()),
-                    ],
-                    checked: is_active,
-                    disabled: false,
-                    priority_bonus: 0,
-                    action,
+        let build_recent_entry = |path: &PathBuf, ws_label: Option<&str>| -> PaletteEntry {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            let is_active = active_worktree.is_some_and(|active| active == path);
+            let action = CommandPaletteAction::OpenRecentRepository(path.clone());
+            let mut keywords = vec![
+                SharedString::from("open"),
+                SharedString::from("recent"),
+                SharedString::from("repo"),
+                SharedString::from("repository"),
+                SharedString::from("打开"),
+                SharedString::from("最近仓库"),
+                SharedString::from(name.clone()),
+                SharedString::from(path.display().to_string()),
+            ];
+            if let Some(ws) = ws_label {
+                keywords.push(SharedString::from(ws.to_owned()));
+            }
+            PaletteEntry {
+                mru_key: action.mru_key(),
+                kind: PaletteEntryKind::RecentRepository,
+                category: cat_repo.clone(),
+                label: name.into(),
+                detail: Some(shorten_path_for_display(path).into()),
+                shortcut: None,
+                icon: AssetIconName::FolderGit2,
+                keywords,
+                checked: is_active,
+                disabled: false,
+                priority_bonus: 0,
+                action,
+            }
+        };
+        if !snapshot.recent_workspace_groups.is_empty() {
+            for (ws_name, paths) in &snapshot.recent_workspace_groups {
+                let items: Vec<PaletteEntry> = paths
+                    .iter()
+                    .map(|path| build_recent_entry(path, Some(ws_name.as_str())))
+                    .collect();
+                if !items.is_empty() {
+                    groups.push(PaletteGroup {
+                        label: SharedString::from(ws_name.clone()),
+                        items,
+                    });
                 }
-            })
-            .collect();
-        if !recent_items.is_empty() {
-            groups.push(PaletteGroup {
-                label: crate::t!("welcome.recent").to_string().into(),
-                items: recent_items,
-            });
+            }
+        } else {
+            let recent_items: Vec<PaletteEntry> = snapshot
+                .recent_repositories
+                .iter()
+                .take(10)
+                .map(|path| build_recent_entry(path, None))
+                .collect();
+            if !recent_items.is_empty() {
+                groups.push(PaletteGroup {
+                    label: crate::t!("welcome.recent").to_string().into(),
+                    items: recent_items,
+                });
+            }
         }
 
         // 6. Themes / Appearance
