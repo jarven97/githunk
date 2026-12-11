@@ -28,6 +28,9 @@ regex.workspace = true
 rust-i18n = "4.2"
 sys-locale = "0.3"
 image.workspace = true
+tree-sitter.workspace = true
+arborium-vue.workspace = true
+arborium-scss.workspace = true
 tray-icon = { version = "0.27", default-features = false }
 
 [target.'cfg(unix)'.dependencies]

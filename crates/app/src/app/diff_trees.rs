@@ -3624,61 +3624,183 @@ pub(crate) fn combine_change_diffs(
     ))
 }
 
-pub(crate) fn apply_extra_language_override(file: DiffFile) -> DiffFile {
-    if Path::new(file.path().as_str())
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("vue"))
-    {
-        file.with_language("vue")
+pub(crate) fn extra_language_for_path(path: &str) -> Option<&'static str> {
+    let ext = Path::new(path).extension().and_then(|ext| ext.to_str())?;
+    if ext.eq_ignore_ascii_case("vue") {
+        Some("vue")
+    } else if ext.eq_ignore_ascii_case("scss") || ext.eq_ignore_ascii_case("sass") {
+        Some("scss")
     } else {
-        file
+        None
     }
 }
 
-/// Registers Vue SFC (`.vue`) syntax highlighting in `LanguageRegistry`
-/// using the built-in HTML tree-sitter grammar with TypeScript/JavaScript and
-/// CSS injections so `<template>`, `<script lang="ts">`, and `<style>` blocks
-/// highlight cleanly in Diff and File Preview.
-pub(crate) fn register_extra_languages() {
-    static REGISTERED: std::sync::Once = std::sync::Once::new();
-    REGISTERED.call_once(|| {
-        let registry = gpui_kit::component::highlighter::LanguageRegistry::singleton();
-        if registry.language("vue").is_some() {
-            return;
-        }
-        let Some(html) = registry.language("html") else {
-            return;
-        };
-        let Some(language) = html.language else {
-            return;
-        };
-        let vue_injections = r#"
-((script_element
-  (start_tag
-    (attribute
-      (attribute_name) @_attr
-      (quoted_attribute_value (attribute_value) @_lang)))
-  (raw_text) @injection.content)
- (#eq? @_attr "lang")
- (#match? @_lang "^(ts|tsx|typescript)$")
- (#set! injection.language "typescript"))
+pub(crate) fn apply_extra_language_override(file: DiffFile) -> DiffFile {
+    match extra_language_for_path(file.path().as_str()) {
+        Some(language) => file.with_language(language),
+        None => file,
+    }
+}
 
+const VUE_INJECTIONS_QUERY: &str = r#"
+; Default CSS in <style> tags
+((style_element
+  (raw_text) @injection.content)
+ (#set! injection.language "css"))
+
+; Default JavaScript in <script> tags
 ((script_element
   (raw_text) @injection.content)
  (#set! injection.language "javascript"))
 
+; <style lang="scss"> or <style lang="sass">
 ((style_element
+  (start_tag
+    (attribute
+      (attribute_name) @_attr
+      (quoted_attribute_value
+        (attribute_value) @_lang)))
   (raw_text) @injection.content)
+ (#eq? @_attr "lang")
+ (#any-of? @_lang "scss" "sass")
+ (#set! injection.language "scss"))
+
+; <style lang="css"> or <style lang="postcss">
+((style_element
+  (start_tag
+    (attribute
+      (attribute_name) @_attr
+      (quoted_attribute_value
+        (attribute_value) @_lang)))
+  (raw_text) @injection.content)
+ (#eq? @_attr "lang")
+ (#any-of? @_lang "css" "postcss")
  (#set! injection.language "css"))
+
+; <script lang="ts"> or <script lang="typescript">
+((script_element
+  (start_tag
+    (attribute
+      (attribute_name) @_attr
+      (quoted_attribute_value
+        (attribute_value) @_lang)))
+  (raw_text) @injection.content)
+ (#eq? @_attr "lang")
+ (#any-of? @_lang "ts" "typescript")
+ (#set! injection.language "typescript"))
+
+; <script lang="tsx">
+((script_element
+  (start_tag
+    (attribute
+      (attribute_name) @_attr
+      (quoted_attribute_value
+        (attribute_value) @_lang)))
+  (raw_text) @injection.content)
+ (#eq? @_attr "lang")
+ (#eq? @_lang "tsx")
+ (#set! injection.language "tsx"))
+
+; <script lang="js"> or <script lang="jsx">
+((script_element
+  (start_tag
+    (attribute
+      (attribute_name) @_attr
+      (quoted_attribute_value
+        (attribute_value) @_lang)))
+  (raw_text) @injection.content)
+ (#eq? @_attr "lang")
+ (#any-of? @_lang "js" "jsx")
+ (#set! injection.language "javascript"))
+
+; Template interpolations {{ expr }}
+((interpolation
+  (raw_text) @injection.content)
+ (#set! injection.language "typescript"))
+
+; Directive expressions (v-if="...", :prop="...", @click="...")
+((directive_attribute
+  (quoted_attribute_value
+    (attribute_value) @injection.content))
+ (#set! injection.language "typescript"))
 "#;
-        let config = gpui_kit::component::highlighter::LanguageConfig::new(
-            "vue",
-            language,
-            vec!["typescript".into(), "javascript".into(), "css".into()],
-            html.highlights.as_ref(),
-            vue_injections,
-            html.locals.as_ref(),
-        );
-        registry.register("vue", &config);
+
+/// Registers native Tree-sitter SCSS (`.scss`/`.sass`) and Vue SFC (`.vue`)
+/// grammars in `LanguageRegistry`, with full `<script lang>` (`ts`/`tsx`/`js`/`jsx`),
+/// `<style lang>` (`scss`/`sass`/`css`/`postcss`), and `<template>` interpolation
+/// & directive expression injections.
+pub(crate) fn register_extra_languages() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        let registry = gpui_kit::component::highlighter::LanguageRegistry::singleton();
+
+        if registry.language("scss").is_none() {
+            let scss_lang = tree_sitter::Language::new(arborium_scss::language());
+            let scss_config = gpui_kit::component::highlighter::LanguageConfig::new(
+                "scss",
+                scss_lang,
+                Vec::new(),
+                arborium_scss::HIGHLIGHTS_QUERY.as_str(),
+                arborium_scss::INJECTIONS_QUERY,
+                arborium_scss::LOCALS_QUERY,
+            );
+            registry.register("scss", &scss_config);
+        }
+
+        if registry.language("vue").is_none() {
+            let vue_lang = tree_sitter::Language::new(arborium_vue::language());
+            let vue_config = gpui_kit::component::highlighter::LanguageConfig::new(
+                "vue",
+                vue_lang,
+                vec![
+                    "typescript".into(),
+                    "tsx".into(),
+                    "javascript".into(),
+                    "scss".into(),
+                    "css".into(),
+                ],
+                arborium_vue::HIGHLIGHTS_QUERY.as_str(),
+                VUE_INJECTIONS_QUERY,
+                arborium_vue::LOCALS_QUERY,
+            );
+            registry.register("vue", &vue_config);
+        }
     });
+}
+
+#[cfg(test)]
+mod extra_language_tests {
+    use super::{extra_language_for_path, register_extra_languages};
+
+    #[test]
+    fn registers_vue_and_scss_grammars_with_valid_queries() {
+        register_extra_languages();
+        let registry = gpui_kit::component::highlighter::LanguageRegistry::singleton();
+
+        let scss = registry.language("scss").expect("scss registered");
+        let scss_lang = scss.language.expect("scss grammar");
+        tree_sitter::Query::new(&scss_lang, scss.highlights.as_ref())
+            .expect("scss highlights query compiles");
+
+        let vue = registry.language("vue").expect("vue registered");
+        let vue_lang = vue.language.expect("vue grammar");
+        tree_sitter::Query::new(&vue_lang, vue.highlights.as_ref())
+            .expect("vue highlights query compiles");
+        tree_sitter::Query::new(&vue_lang, vue.injections.as_ref())
+            .expect("vue injections query compiles");
+
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&vue_lang).expect("set vue language");
+        let sfc = "<template><div v-if=\"ok\">{{ count }}</div></template>\n<script lang=\"ts\">const count: number = 1;</script>\n<style lang=\"scss\">$primary: #fff; .box { color: $primary; }</style>";
+        let tree = parser.parse(sfc, None).expect("parse vue sfc");
+        assert!(!tree.root_node().has_error());
+    }
+
+    #[test]
+    fn maps_vue_and_scss_paths_while_leaving_less_unchanged() {
+        assert_eq!(extra_language_for_path("src/App.vue"), Some("vue"));
+        assert_eq!(extra_language_for_path("src/theme.scss"), Some("scss"));
+        assert_eq!(extra_language_for_path("src/theme.sass"), Some("scss"));
+        assert_eq!(extra_language_for_path("src/theme.less"), None);
+    }
 }
