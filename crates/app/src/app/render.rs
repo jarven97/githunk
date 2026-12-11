@@ -211,7 +211,215 @@ impl GitHunk {
             .map(|tab| tab.read(cx).center_view())
             .unwrap_or(CenterView::Graph);
         match center_view {
-            CenterView::Graph => ui::render_commit_graph(self, cx, window).into_any_element(),
+            CenterView::Graph => {
+                let Some(tab) = self.active_tab() else {
+                    return div().into_any_element();
+                };
+                let author_filter = ui::author_filter_control(
+                    ui::AuthorFilterStore {
+                        comboboxes: &mut self.search_inputs.commit_author_filter_comboboxes,
+                        subscriptions: &mut self.search_inputs.commit_author_filter_subscriptions,
+                        authors: &mut self.search_inputs.commit_author_filter_authors,
+                    },
+                    cx,
+                    window,
+                    tab.clone(),
+                    |app, scope, values, cx| {
+                        app.set_commit_author_filter_for_scope(scope, values, cx);
+                    },
+                );
+                let app_weak = cx.weak_entity();
+                let sidebar_host = Self::sidebar_host(app_weak.clone());
+                let body_host = ui::CommitGraphBodyHost {
+                    is_resizing: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |cx| {
+                            app.upgrade().is_some_and(|app| {
+                                app.read(cx).graph_ui.commit_graph_resize_origin.is_some()
+                            })
+                        }
+                    }),
+                    on_select_working_tree: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |cx| {
+                            app.update(cx, |app, cx| app.select_working_tree(cx)).ok();
+                        }
+                    }),
+                    on_checkout_local_branch: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |branch, cx| {
+                            app.update(cx, |app, cx| app.checkout_local_branch_ref(branch, cx))
+                                .ok();
+                        }
+                    }),
+                    on_checkout_remote_branch: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |remote_branch, cx| {
+                            app.update(cx, |app, cx| {
+                                app.checkout_remote_branch_ref(remote_branch, cx);
+                            })
+                            .ok();
+                        }
+                    }),
+                    on_toggle_commit_selection: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |oid, cx| {
+                            app.update(cx, |app, cx| app.toggle_commit_selection(oid, cx))
+                                .ok();
+                        }
+                    }),
+                    on_select_commit: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |oid, cx| {
+                            app.update(cx, |app, cx| app.select_commit(oid, cx)).ok();
+                        }
+                    }),
+                    on_scroll_offset_y: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |offset_y, cx| {
+                            app.update(cx, |app, _| {
+                                app.graph_ui.commit_graph_offset_y = offset_y;
+                            })
+                            .ok();
+                        }
+                    }),
+                    on_stash_changes: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |cx| {
+                            app.update(cx, |app, cx| app.stash_changes(false, cx)).ok();
+                        }
+                    }),
+                    on_stage_all: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |cx| {
+                            app.update(cx, |app, cx| app.stage_all(cx)).ok();
+                        }
+                    }),
+                    on_unstage_all: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |cx| {
+                            app.update(cx, |app, cx| app.unstage_all(cx)).ok();
+                        }
+                    }),
+                    sidebar_host,
+                };
+                let body_view = self.graph_ui.commit_graph_view.clone();
+                let scroll_handle = self.graph_ui.commit_graph_scroll.clone();
+                let horizontal_scroll = self.graph_ui.commit_graph_horizontal_scroll.clone();
+                let column_widths = self.graph_ui.commit_graph_column_widths;
+                let is_resizing = self.graph_ui.commit_graph_resize_origin.is_some();
+                let commit_search_input = self.search_inputs.commit_search_input.clone();
+                let commit_search_open = self.search_inputs.commit_search_open;
+                ui::render_commit_graph(
+                    ui::CommitGraphProps {
+                        tab,
+                        body_view,
+                        scroll_handle,
+                        horizontal_scroll,
+                        column_widths,
+                        is_resizing,
+                        row_height: &mut self.graph_ui.commit_graph_row_height,
+                        lane_step: &mut self.graph_ui.commit_graph_lane_step,
+                        offset_y: &mut self.graph_ui.commit_graph_offset_y,
+                        commit_search_input: &commit_search_input,
+                        commit_search_open,
+                        author_filter,
+                    },
+                    ui::CommitGraphCallbacks {
+                        body_host,
+                        on_start_resize: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |x, column, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.graph_ui.commit_graph_resize_origin =
+                                        Some((x, column, app.graph_ui.commit_graph_column_widths));
+                                    cx.notify();
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_drag_resize: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |position_x, cx| {
+                                app.update(cx, |app, cx| {
+                                    let Some((start_x, column, start_widths)) =
+                                        app.graph_ui.commit_graph_resize_origin
+                                    else {
+                                        return;
+                                    };
+                                    let available_width = ui::available_table_width(f32::from(
+                                        app.graph_ui.commit_graph_scroll.bounds().size.width,
+                                    ));
+                                    app.graph_ui.commit_graph_column_widths =
+                                        ui::resize_column_widths(
+                                            start_widths,
+                                            column,
+                                            f32::from(position_x - px(start_x)),
+                                            available_width,
+                                        );
+                                    cx.notify();
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_end_resize: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |cx| {
+                                app.update(cx, |app, cx| {
+                                    if app.graph_ui.commit_graph_resize_origin.take().is_some() {
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_reset_column_width: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |column, cx| {
+                                app.update(cx, |app, cx| {
+                                    let available_width = ui::available_table_width(f32::from(
+                                        app.graph_ui.commit_graph_scroll.bounds().size.width,
+                                    ));
+                                    app.graph_ui.commit_graph_column_widths =
+                                        ui::reset_column_widths(
+                                            app.graph_ui.commit_graph_column_widths,
+                                            column,
+                                            available_width,
+                                        );
+                                    cx.notify();
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_step_search: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |forward, cx| {
+                                app.update(cx, |app, cx| app.step_commit_search(forward, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_clear_search: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |window, cx| {
+                                app.update(cx, |app, cx| app.clear_commit_search(window, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_clear_visibility: std::rc::Rc::new(move |cx| {
+                            app_weak
+                                .update(cx, |app, cx| {
+                                    if let Some(tab) = app.active_tab() {
+                                        app.clear_history_visibility(&tab, cx);
+                                    }
+                                })
+                                .ok();
+                        }),
+                    },
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            }
             CenterView::Diff => {
                 let Some(tab) = self.active_tab() else {
                     return div().into_any_element();

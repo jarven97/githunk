@@ -4,7 +4,7 @@ pub(super) fn table_right_from_widths(widths: [f32; 6]) -> gpui_kit::Pixels {
     px(widths.iter().sum::<f32>() + COLUMN_GAP * COLUMN_GAP_COUNT as f32)
 }
 
-pub(super) fn available_table_width(viewport_width: f32) -> f32 {
+pub(crate) fn available_table_width(viewport_width: f32) -> f32 {
     viewport_width - COLUMN_GAP * COLUMN_GAP_COUNT as f32
 }
 
@@ -26,7 +26,7 @@ pub(super) fn resolved_column_widths(mut widths: [f32; 6], available_width: f32)
     widths
 }
 
-pub(super) fn resize_column_widths(
+pub(crate) fn resize_column_widths(
     mut widths: [f32; 6],
     column: CommitGraphColumn,
     delta: f32,
@@ -70,7 +70,7 @@ pub(super) fn resize_column_widths(
     widths
 }
 
-pub(super) fn reset_column_widths(
+pub(crate) fn reset_column_widths(
     widths: [f32; 6],
     column: CommitGraphColumn,
     available_width: f32,

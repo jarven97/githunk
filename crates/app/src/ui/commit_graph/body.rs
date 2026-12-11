@@ -1,5 +1,26 @@
 use super::*;
 
+pub(crate) type GraphBoolQueryFn = Rc<dyn Fn(&gpui_kit::App) -> bool>;
+pub(crate) type GraphActionFn = Rc<dyn Fn(&mut gpui_kit::App)>;
+pub(crate) type GraphBranchFn = Rc<dyn Fn(String, &mut gpui_kit::App)>;
+pub(crate) type GraphOidFn = Rc<dyn Fn([u8; 20], &mut gpui_kit::App)>;
+pub(crate) type GraphOffsetYFn = Rc<dyn Fn(f32, &mut gpui_kit::App)>;
+
+#[derive(Clone)]
+pub(crate) struct CommitGraphBodyHost {
+    pub(crate) is_resizing: GraphBoolQueryFn,
+    pub(crate) on_select_working_tree: GraphActionFn,
+    pub(crate) on_checkout_local_branch: GraphBranchFn,
+    pub(crate) on_checkout_remote_branch: GraphBranchFn,
+    pub(crate) on_toggle_commit_selection: GraphOidFn,
+    pub(crate) on_select_commit: GraphOidFn,
+    pub(crate) on_scroll_offset_y: GraphOffsetYFn,
+    pub(crate) on_stash_changes: GraphActionFn,
+    pub(crate) on_stage_all: GraphActionFn,
+    pub(crate) on_unstage_all: GraphActionFn,
+    pub(crate) sidebar_host: crate::ui::sidebar::SidebarHost,
+}
+
 pub(super) const SCROLL_GESTURE_TIMEOUT: Duration = Duration::from_millis(120);
 pub(super) const SCROLL_AXIS_UNLOCK_RATIO: f32 = 1.9;
 pub(super) const SCROLL_AXIS_UNLOCK_MIN_DELTA: f32 = 6.0;
@@ -199,7 +220,7 @@ impl CommitGraphBodyState {
 }
 
 pub(crate) struct CommitGraphBodyView {
-    pub(super) app: Option<WeakEntity<GitHunk>>,
+    pub(super) host: Option<CommitGraphBodyHost>,
     pub(super) tab: Option<Entity<RepoTab>>,
     pub(super) state: Option<CommitGraphBodyState>,
     pub(super) scroll_handle: ScrollHandle,
@@ -220,7 +241,7 @@ pub(crate) struct CommitGraphBodyView {
 impl CommitGraphBodyView {
     pub(crate) fn new(scroll_handle: ScrollHandle, horizontal_scroll: ScrollHandle) -> Self {
         Self {
-            app: None,
+            host: None,
             tab: None,
             state: None,
             scroll_handle,
@@ -250,17 +271,22 @@ pub(super) fn snapped_row_height(window: &gpui_kit::Window) -> Pixels {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn sync_body(
     view: &Entity<CommitGraphBodyView>,
-    app: &mut GitHunk,
+    scroll_handle: &ScrollHandle,
+    horizontal_scroll: &ScrollHandle,
+    row_height_out: &mut f32,
+    lane_step_out: &mut f32,
+    offset_y_out: &mut f32,
+    host: CommitGraphBodyHost,
     tab: &Entity<RepoTab>,
     next_state: CommitGraphBodyState,
     window: &mut gpui_kit::Window,
-    cx: &mut Context<GitHunk>,
+    cx: &mut gpui_kit::App,
 ) -> bool {
     let rem_size = window.rem_size();
     let scale_factor = window.scale_factor();
     let theme_key = CommitGraphThemeKey::from_app(cx);
-    let scroll_offset = app.graph_ui.commit_graph_scroll.offset();
-    let horizontal_offset = app.graph_ui.commit_graph_horizontal_scroll.offset().x;
+    let scroll_offset = scroll_handle.offset();
+    let horizontal_offset = horizontal_scroll.offset().x;
     let locale = crate::i18n::current();
 
     let unchanged = {
@@ -270,6 +296,7 @@ pub(super) fn sync_body(
             .as_ref()
             .is_some_and(|state| state.matches(&next_state));
         state_matches
+            && current.host.is_some()
             && current.tab.as_ref().is_some_and(|t| t == tab)
             && current.last_scroll_offset == scroll_offset
             && current.last_horizontal_offset == horizontal_offset
@@ -279,16 +306,14 @@ pub(super) fn sync_body(
             && current.last_locale == locale
     };
 
-    app.graph_ui.commit_graph_row_height = f32::from(snapped_row_height(window));
-    app.graph_ui.commit_graph_lane_step =
-        f32::from(px(snap_physical_pixels(BASE_LANE_STEP, scale_factor)));
-    app.graph_ui.commit_graph_offset_y = f32::from((-scroll_offset.y).max(px(0.0)));
+    *row_height_out = f32::from(snapped_row_height(window));
+    *lane_step_out = f32::from(px(snap_physical_pixels(BASE_LANE_STEP, scale_factor)));
+    *offset_y_out = f32::from((-scroll_offset.y).max(px(0.0)));
 
     if unchanged {
         return false;
     }
 
-    let app_weak = cx.weak_entity();
     let tab_entity = tab.clone();
     view.update(cx, |view, _| {
         let context_changed = view.state.as_ref().is_none_or(|prev| {
@@ -298,7 +323,7 @@ pub(super) fn sync_body(
             view.hover = CommitGraphHover::default();
             view.scroll_gesture = GraphScrollGesture::default();
         }
-        view.app = Some(app_weak);
+        view.host = Some(host);
         view.tab = Some(tab_entity);
         view.state = Some(next_state);
         view.last_scroll_offset = scroll_offset;
@@ -335,17 +360,24 @@ pub(super) fn graph_content_width(
 /// many lanes as fit, and the rest need the horizontal scrollbar. The node is
 /// centered when it is outside and left alone when it is already visible,
 /// mirroring what the vertical reveal does.
-pub(crate) fn reveal_commit_lane(app: &mut GitHunk, lane: LaneIndex, lane_count: usize) -> bool {
-    let graph_col_width = app.graph_ui.commit_graph_column_widths[CommitGraphColumn::Graph.index()];
-    let ref_width = app.graph_ui.commit_graph_column_widths[CommitGraphColumn::Ref.index()];
-    let scroll_width = f32::from(app.graph_ui.commit_graph_scroll.bounds().size.width);
+pub(crate) fn reveal_commit_lane(
+    column_widths: [f32; 6],
+    scroll_handle: &ScrollHandle,
+    horizontal_scroll: &ScrollHandle,
+    lane_step: f32,
+    lane: LaneIndex,
+    lane_count: usize,
+) -> bool {
+    let graph_col_width = column_widths[CommitGraphColumn::Graph.index()];
+    let ref_width = column_widths[CommitGraphColumn::Ref.index()];
+    let scroll_width = f32::from(scroll_handle.bounds().size.width);
     let visible_graph_width = if scroll_width > 0.0 {
         graph_col_width.min((scroll_width - ref_width - COLUMN_GAP).max(0.0))
     } else {
         graph_col_width
     };
-    let lane_step = if app.graph_ui.commit_graph_lane_step > 0.0 {
-        app.graph_ui.commit_graph_lane_step
+    let lane_step = if lane_step > 0.0 {
+        lane_step
     } else {
         BASE_LANE_STEP
     };
@@ -365,7 +397,7 @@ pub(crate) fn reveal_commit_lane(app: &mut GitHunk, lane: LaneIndex, lane_count:
     let graph_column_width = visible_graph_width + COLUMN_GAP;
     let lane_x_unscrolled =
         COLUMN_GAP + LANE_INSET_LEFT + LANE_INSET_RIGHT + lane_step * f32::from(lane);
-    let offset = f32::from(app.graph_ui.commit_graph_horizontal_scroll.offset().x);
+    let offset = f32::from(horizontal_scroll.offset().x);
     let safe_margin = f32::from(commit_node_radius(px(lane_step))) + GRAPH_NODE_EDGE_GAP + 4.0;
     let on_screen = lane_x_unscrolled + offset;
     if on_screen >= safe_margin && on_screen <= graph_column_width - safe_margin {
@@ -375,12 +407,7 @@ pub(crate) fn reveal_commit_lane(app: &mut GitHunk, lane: LaneIndex, lane_count:
     if (target - offset).abs() < 0.5 {
         return false;
     }
-    app.graph_ui
-        .commit_graph_horizontal_scroll
-        .set_offset(point(
-            px(target),
-            app.graph_ui.commit_graph_horizontal_scroll.offset().y,
-        ));
+    horizontal_scroll.set_offset(point(px(target), horizontal_scroll.offset().y));
     true
 }
 
@@ -400,7 +427,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         if state.commits.commits.is_empty() {
             return div().size_full().into_any_element();
         }
-        let Some(app_weak) = self.app.clone() else {
+        let Some(host) = self.host.clone() else {
             return div().size_full().into_any_element();
         };
         let Some(tab) = self.tab.clone() else {
@@ -590,17 +617,18 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let click_commits = commits.clone();
         let click_ref_metadata = state.ref_metadata.clone();
         let click_column_widths = column_widths;
-        let click_app = app_weak.clone();
+        let click_scroll = self.scroll_handle.clone();
+        let click_host = host.clone();
         let hover_commits = commits.clone();
         let hover_rem_size = window.rem_size();
         let move_commits = commits.clone();
         let context_commits = commits.clone();
-        let context_app = app_weak.clone();
+        let context_host = host.clone();
         let context_tab = tab.clone();
         let context_scope = crate::ui::commit_menu::CommitMenuScope::new(tab.read(cx));
         let context_text_cache = self.text_cache.clone();
         let context_view = cx.entity();
-        let scroll_app = app_weak;
+        let on_scroll_offset_y = host.on_scroll_offset_y;
 
         let history_scroll = div()
             .relative()
@@ -613,66 +641,59 @@ impl gpui_kit::Render for CommitGraphBodyView {
             .overflow_hidden()
             .cursor_pointer()
             .on_click(move |event, _, cx| {
-                let Some(app_entity) = click_app.upgrade() else {
+                if (click_host.is_resizing)(cx) {
+                    return;
+                }
+                let viewport = click_scroll.bounds();
+                let offset_y = f32::from((-click_scroll.offset().y).max(px(0.0)));
+                let Some(visual_index) = commit_at_position(
+                    event.position(),
+                    viewport,
+                    offset_y,
+                    row_height,
+                    click_commits.commits.len() + wip_offset,
+                ) else {
                     return;
                 };
-                app_entity.update(cx, |app, cx| {
-                    if app.graph_ui.commit_graph_resize_origin.is_some() {
-                        return;
-                    }
-                    let viewport = app.graph_ui.commit_graph_scroll.bounds();
-                    let offset_y =
-                        f32::from((-app.graph_ui.commit_graph_scroll.offset().y).max(px(0.0)));
-                    let Some(visual_index) = commit_at_position(
-                        event.position(),
-                        viewport,
-                        offset_y,
-                        row_height,
-                        click_commits.commits.len() + wip_offset,
-                    ) else {
-                        return;
-                    };
-                    if wip_offset > 0 && visual_index == 0 {
-                        app.select_working_tree(cx);
-                        return;
-                    }
-                    let commit = &click_commits.commits[visual_index - wip_offset];
-                    let oid = commit.oid;
-                    let modifiers = event.modifiers();
-                    let in_ref_column = event.position().x >= viewport.left()
-                        && event.position().x
-                            < viewport.left()
-                                + px(click_column_widths[CommitGraphColumn::Ref.index()])
-                                + px(COLUMN_GAP);
-                    if event.click_count() == 2
-                        && in_ref_column
-                        && !modifiers.secondary(cx)
-                        && !modifiers.control
-                        && !modifiers.shift
-                        && let Some(target) =
-                            build_ref_slot_badges(&commit.refs, &click_ref_metadata)
-                                .into_iter()
-                                .next()
-                                .and_then(|badge| badge.checkout_target)
-                    {
-                        match target {
-                            GraphBranchCheckout::Local(branch) => {
-                                app.checkout_local_branch_ref(branch, cx);
-                            }
-                            GraphBranchCheckout::Remote(remote_branch) => {
-                                app.checkout_remote_branch_ref(remote_branch, cx);
-                            }
+                if wip_offset > 0 && visual_index == 0 {
+                    (click_host.on_select_working_tree)(cx);
+                    return;
+                }
+                let commit = &click_commits.commits[visual_index - wip_offset];
+                let oid = commit.oid;
+                let modifiers = event.modifiers();
+                let in_ref_column = event.position().x >= viewport.left()
+                    && event.position().x
+                        < viewport.left()
+                            + px(click_column_widths[CommitGraphColumn::Ref.index()])
+                            + px(COLUMN_GAP);
+                if event.click_count() == 2
+                    && in_ref_column
+                    && !modifiers.secondary(cx)
+                    && !modifiers.control
+                    && !modifiers.shift
+                    && let Some(target) = build_ref_slot_badges(&commit.refs, &click_ref_metadata)
+                        .into_iter()
+                        .next()
+                        .and_then(|badge| badge.checkout_target)
+                {
+                    match target {
+                        GraphBranchCheckout::Local(branch) => {
+                            (click_host.on_checkout_local_branch)(branch, cx);
                         }
-                        return;
+                        GraphBranchCheckout::Remote(remote_branch) => {
+                            (click_host.on_checkout_remote_branch)(remote_branch, cx);
+                        }
                     }
-                    // On macOS `secondary` is Command; also accept the
-                    // physical Control key for additive selection.
-                    if modifiers.secondary(cx) || modifiers.control {
-                        app.toggle_commit_selection(oid, cx);
-                    } else {
-                        app.select_commit(oid, cx);
-                    }
-                });
+                    return;
+                }
+                // On macOS `secondary` is Command; also accept the
+                // physical Control key for additive selection.
+                if modifiers.secondary(cx) || modifiers.control {
+                    (click_host.on_toggle_commit_selection)(oid, cx);
+                } else {
+                    (click_host.on_select_commit)(oid, cx);
+                }
             })
             .on_mouse_move(
                 cx.listener(move |view, event: &gpui_kit::MouseMoveEvent, _, cx| {
@@ -740,11 +761,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                             view.scroll_handle.set_offset(point(current.x, next_y));
                             view.last_scroll_offset = view.scroll_handle.offset();
                             let offset_y = f32::from((-next_y).max(px(0.0)));
-                            scroll_app
-                                .update(cx, |app, _| {
-                                    app.graph_ui.commit_graph_offset_y = offset_y;
-                                })
-                                .ok();
+                            on_scroll_offset_y(offset_y, cx);
                             cx.notify();
                         }
                     } else {
@@ -772,11 +789,15 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     row_height,
                     context_commits.commits.len() + wip_offset,
                 );
-                let Some(context_app) = context_app.upgrade() else {
-                    return menu;
-                };
                 if wip_offset > 0 && visual_index == Some(0) {
-                    return working_tree_context_menu(menu, context_app, context_tab.clone(), cx);
+                    return working_tree_context_menu(
+                        menu,
+                        context_host.on_stash_changes.clone(),
+                        context_host.on_stage_all.clone(),
+                        context_host.on_unstage_all.clone(),
+                        context_tab.clone(),
+                        cx,
+                    );
                 }
                 let commit = visual_index.and_then(|index| {
                     context_commits
@@ -788,10 +809,9 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         stash_reference_for_commit(commit, context_tab.read(cx))
                 {
                     let worktree = context_tab.read(cx).active_worktree.clone();
-                    let host = GitHunk::sidebar_host(context_app.downgrade());
                     return crate::ui::sidebar::build_stash_context_menu(
                         menu,
-                        host,
+                        context_host.sidebar_host.clone(),
                         context_tab.clone(),
                         worktree,
                         stash_reference,
@@ -804,10 +824,9 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 let fallback_owner_oid = commit_index.and_then(|index| {
                     context_text_cache.owner_oid_for_commit(index, &context_commits)
                 });
-                let host = GitHunk::commit_menu_host(context_app.downgrade());
                 crate::ui::commit_menu::build(
                     menu,
-                    host,
+                    context_host.sidebar_host.commit_menu_host.clone(),
                     context_tab.clone(),
                     context_scope.clone(),
                     oid,

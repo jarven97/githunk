@@ -26,7 +26,7 @@ use gpui_kit::base::{
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::resizable::resize_handle;
 use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMode};
@@ -36,21 +36,56 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Bounds, Context, Corners, DragMoveEvent, Empty, Entity, Focusable, Hsla, Pixels,
-    Point, ScrollHandle, SharedString, StyleRefinement, TextAlign, TextRun, TouchPhase, WeakEntity,
-    canvas, deferred, div, fill, linear_color_stop, linear_gradient, point, px, relative, rems,
-    size,
+    AnyElement, App, Bounds, Context, Corners, DragMoveEvent, Empty, Entity, Focusable, Hsla,
+    Pixels, Point, ScrollHandle, SharedString, StyleRefinement, TextAlign, TextRun, TouchPhase,
+    Window, canvas, deferred, div, fill, linear_color_stop, linear_gradient, point, px, relative,
+    rems, size,
 };
 use review_model::{GraphLayout, GraphRow, LaneIndex};
 
-use crate::{CommitGraphColumn, GitHunk, state::RepoTab, state::repo_tab::CommitAuthor};
+use crate::{CommitGraphColumn, state::RepoTab, state::repo_tab::CommitAuthor};
 
-use author_filter::*;
-pub(crate) use author_filter::{AuthorFilterComboboxState, author_filter_scope_is_active};
+pub(crate) use author_filter::{
+    AuthorFilterComboboxState, AuthorFilterStore, author_filter_control,
+    author_filter_scope_is_active,
+};
 use geometry::*;
+pub(crate) use geometry::{available_table_width, reset_column_widths, resize_column_widths};
 use ref_badges::*;
 use text_cache::*;
 use tooltip::*;
+
+pub(crate) type GraphStartResizeFn = Rc<dyn Fn(f32, CommitGraphColumn, &mut App)>;
+pub(crate) type GraphDragResizeFn = Rc<dyn Fn(Pixels, &mut App)>;
+pub(crate) type GraphColumnFn = Rc<dyn Fn(CommitGraphColumn, &mut App)>;
+pub(crate) type GraphBoolActionFn = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type GraphWindowActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
+
+pub(crate) struct CommitGraphProps<'a> {
+    pub(crate) tab: Entity<RepoTab>,
+    pub(crate) body_view: Entity<CommitGraphBodyView>,
+    pub(crate) scroll_handle: ScrollHandle,
+    pub(crate) horizontal_scroll: ScrollHandle,
+    pub(crate) column_widths: [f32; 6],
+    pub(crate) is_resizing: bool,
+    pub(crate) row_height: &'a mut f32,
+    pub(crate) lane_step: &'a mut f32,
+    pub(crate) offset_y: &'a mut f32,
+    pub(crate) commit_search_input: &'a Entity<InputState>,
+    pub(crate) commit_search_open: bool,
+    pub(crate) author_filter: AnyElement,
+}
+
+pub(crate) struct CommitGraphCallbacks {
+    pub(crate) body_host: CommitGraphBodyHost,
+    pub(crate) on_start_resize: GraphStartResizeFn,
+    pub(crate) on_drag_resize: GraphDragResizeFn,
+    pub(crate) on_end_resize: GraphActionFn,
+    pub(crate) on_reset_column_width: GraphColumnFn,
+    pub(crate) on_step_search: GraphBoolActionFn,
+    pub(crate) on_clear_search: GraphWindowActionFn,
+    pub(crate) on_clear_visibility: GraphActionFn,
+}
 
 const COLUMN_GAP: f32 = 12.0;
 const COLUMN_COUNT: usize = 6;
@@ -149,17 +184,16 @@ impl SelectedCommits {
 }
 
 use body::*;
-pub(crate) use body::{CommitGraphBodyView, reveal_commit_lane};
+pub(crate) use body::{CommitGraphBodyHost, CommitGraphBodyView, reveal_commit_lane};
 use paint::*;
 
 pub(crate) fn render(
-    app: &mut GitHunk,
-    cx: &mut gpui_kit::Context<GitHunk>,
-    window: &mut gpui_kit::Window,
+    props: CommitGraphProps<'_>,
+    callbacks: CommitGraphCallbacks,
+    window: &mut Window,
+    cx: &mut App,
 ) -> impl IntoElement {
-    let Some(tab) = app.active_tab() else {
-        return div();
-    };
+    let tab = props.tab;
     let history = tab.read(cx).history().cloned();
     let layout = tab.read(cx).graph_layout().cloned();
     let selected_commits = SelectedCommits::new(
@@ -177,7 +211,7 @@ pub(crate) fn render(
     let loading = tab.read(cx).history_loading();
     let tab_loading = tab.read(cx).loading && tab.read(cx).snapshot.is_none() && history.is_none();
     let colors = cx.theme().colors;
-    let author_filter = author_filter_control(app, cx, window, tab.clone());
+    let author_filter = props.author_filter;
 
     let content: AnyElement = if tab_loading {
         loading_skeleton()
@@ -186,8 +220,8 @@ pub(crate) fn render(
             empty_state(&crate::t!("graph.no_commits"), colors)
         } else {
             let commits = history;
-            let mut column_widths = app.graph_ui.commit_graph_column_widths;
-            let viewport_width = f32::from(app.graph_ui.commit_graph_scroll.bounds().size.width);
+            let mut column_widths = props.column_widths;
+            let viewport_width = f32::from(props.scroll_handle.bounds().size.width);
             let available_width = if viewport_width > 0.0 {
                 available_table_width(viewport_width)
             } else {
@@ -224,10 +258,15 @@ pub(crate) fn render(
                     tab.selected_commit().is_none() && tab.comparison_target().is_none(),
                 )
             };
-            let body_view = app.graph_ui.commit_graph_view.clone();
+            let body_view = props.body_view;
             let body_updated = sync_body(
                 &body_view,
-                app,
+                &props.scroll_handle,
+                &props.horizontal_scroll,
+                props.row_height,
+                props.lane_step,
+                props.offset_y,
+                callbacks.body_host,
                 &tab,
                 CommitGraphBodyState {
                     tab_id,
@@ -284,18 +323,24 @@ pub(crate) fn render(
             let mut body_resize_handles = Vec::new();
             for index in 0..columns.len() {
                 header_resize_handles.push(column_resize_handle(
-                    cx,
                     resize_positions[index],
                     header_ids[index],
                     columns[index],
+                    callbacks.on_start_resize.clone(),
+                    callbacks.on_end_resize.clone(),
+                    callbacks.on_reset_column_width.clone(),
                 ));
                 body_resize_handles.push(column_resize_handle(
-                    cx,
                     resize_positions[index],
                     body_ids[index],
                     columns[index],
+                    callbacks.on_start_resize.clone(),
+                    callbacks.on_end_resize.clone(),
+                    callbacks.on_reset_column_width.clone(),
                 ));
             }
+            let on_drag_resize = callbacks.on_drag_resize;
+            let on_end_resize = callbacks.on_end_resize;
 
             div()
                 .flex_1()
@@ -331,21 +376,15 @@ pub(crate) fn render(
                         .child(body_element)
                         .children(body_resize_handles),
                 )
-                .on_drag_move::<DraggedColumn>(cx.listener(
-                    |app, event: &DragMoveEvent<DraggedColumn>, _, cx| {
-                        if app.graph_ui.commit_graph_resize_origin.is_some() {
-                            resize_commit_graph_columns(app, event.event.position.x, cx);
-                        }
+                .on_drag_move::<DraggedColumn>(
+                    move |event: &DragMoveEvent<DraggedColumn>, _, cx| {
+                        on_drag_resize(event.event.position.x, cx);
                     },
-                ))
-                .on_drop::<DraggedColumn>(cx.listener(|app, _, _, cx| {
-                    if app.graph_ui.commit_graph_resize_origin.take().is_some() {
-                        cx.notify();
-                    }
-                }))
-                .when(app.graph_ui.commit_graph_resize_origin.is_some(), |this| {
-                    this.cursor_col_resize()
+                )
+                .on_drop::<DraggedColumn>(move |_, _, cx| {
+                    on_end_resize(cx);
                 })
+                .when(props.is_resizing, |this| this.cursor_col_resize())
                 .into_any_element()
         }
     } else if loading {
@@ -354,11 +393,12 @@ pub(crate) fn render(
         empty_state(&crate::t!("graph.history_not_loaded"), colors)
     };
 
-    let search_focus_handle = app
-        .search_inputs
-        .commit_search_input
-        .read(cx)
-        .focus_handle(cx);
+    let search_focus_handle = props.commit_search_input.read(cx).focus_handle(cx);
+    let on_next_action = callbacks.on_step_search.clone();
+    let on_prev_action = callbacks.on_step_search.clone();
+    let on_prev_click = callbacks.on_step_search.clone();
+    let on_next_click = callbacks.on_step_search;
+    let on_clear_search = callbacks.on_clear_search;
     let search_overlay = div()
         .absolute()
         .top_2()
@@ -378,26 +418,22 @@ pub(crate) fn render(
         .shadow_lg()
         .track_focus(&search_focus_handle)
         .key_context("CommitSearch")
+        .on_action(move |_: &crate::actions::NextCommitSearchMatch, _, cx| {
+            on_next_action(true, cx);
+        })
         .on_action(
-            cx.listener(|app, _: &crate::actions::NextCommitSearchMatch, _, cx| {
-                app.step_commit_search(true, cx);
-            }),
-        )
-        .on_action(cx.listener(
-            |app, _: &crate::actions::PreviousCommitSearchMatch, _, cx| {
-                app.step_commit_search(false, cx);
+            move |_: &crate::actions::PreviousCommitSearchMatch, _, cx| {
+                on_prev_action(false, cx);
             },
-        ))
-        .on_action(
-            cx.listener(|app, _: &crate::actions::ClearCommitSearch, window, cx| {
-                app.clear_commit_search(window, cx);
-            }),
         )
+        .on_action(move |_: &crate::actions::ClearCommitSearch, window, cx| {
+            on_clear_search(window, cx);
+        })
         .child(
             div()
                 .debug_selector(|| "commit-search-control".into())
                 .child(
-                    Input::new(&app.search_inputs.commit_search_input)
+                    Input::new(props.commit_search_input)
                         .id("commit-search-input")
                         .aria_label(crate::t!("graph.search_commits").to_string())
                         .prefix(Icon::new(AssetIconName::Search))
@@ -440,9 +476,9 @@ pub(crate) fn render(
                         .disabled(search_count == 0)
                         .accessibility_label(crate::t!("graph.previous_match").to_string())
                         .tooltip(crate::t!("graph.previous_match_tooltip").to_string())
-                        .on_click(cx.listener(|app, _: &gpui_kit::ClickEvent, _, cx| {
-                            app.step_commit_search(false, cx);
-                        })),
+                        .on_click(move |_: &gpui_kit::ClickEvent, _, cx| {
+                            on_prev_click(false, cx);
+                        }),
                 ),
         )
         .child(
@@ -457,13 +493,14 @@ pub(crate) fn render(
                     .disabled(search_count == 0)
                     .accessibility_label(crate::t!("graph.next_match").to_string())
                     .tooltip(crate::t!("graph.next_match_tooltip").to_string())
-                    .on_click(cx.listener(|app, _: &gpui_kit::ClickEvent, _, cx| {
-                        app.step_commit_search(true, cx);
-                    })),
+                    .on_click(move |_: &gpui_kit::ClickEvent, _, cx| {
+                        on_next_click(true, cx);
+                    }),
             ),
         );
 
     let visibility = tab.read(cx).history_visibility().clone();
+    let on_clear_visibility = callbacks.on_clear_visibility;
     let solo_banner = visibility_banner_content(&visibility).map(|(icon, text)| {
         let exit = Button::new("graph-solo-exit")
             .icon(Icon::new(AssetIconName::Close))
@@ -474,11 +511,9 @@ pub(crate) fn render(
             .p_0()
             .accessibility_label(crate::t!("commit_menu.solo_exit").to_string())
             .tooltip(crate::t!("commit_menu.solo_exit").to_string())
-            .on_click(cx.listener(|app, _: &gpui_kit::ClickEvent, _, cx| {
-                if let Some(tab) = app.active_tab() {
-                    app.clear_history_visibility(&tab, cx);
-                }
-            }));
+            .on_click(move |_: &gpui_kit::ClickEvent, _, cx| {
+                on_clear_visibility(cx);
+            });
         div()
             .flex_none()
             .flex()
@@ -518,9 +553,7 @@ pub(crate) fn render(
         .debug_selector(|| "commit-history-view".into())
         .children(solo_banner)
         .child(content)
-        .when(app.search_inputs.commit_search_open, |this| {
-            this.child(search_overlay)
-        })
+        .when(props.commit_search_open, |this| this.child(search_overlay))
 }
 
 fn format_visibility_names(targets: &[git_core::VisibilityTarget]) -> String {
@@ -578,7 +611,9 @@ fn stash_reference_for_commit(commit: &git_core::CommitInfo, tab: &RepoTab) -> O
 
 fn working_tree_context_menu(
     menu: gpui_kit::component::menu::PopupMenu,
-    app: Entity<GitHunk>,
+    on_stash_changes: GraphActionFn,
+    on_stage_all: GraphActionFn,
+    on_unstage_all: GraphActionFn,
     tab: Entity<RepoTab>,
     cx: &gpui_kit::App,
 ) -> gpui_kit::component::menu::PopupMenu {
@@ -593,32 +628,23 @@ fn working_tree_context_menu(
             changes.iter().any(|change| change.staged.is_some()),
         )
     };
-    let stash_app = app.clone();
-    let stage_app = app.clone();
-    let unstage_app = app;
     menu.item(
         PopupMenuItem::new(crate::t!("toolbar.stash").to_string())
             .icon(AssetIconName::ArchiveRestore)
             .disabled(busy || (!has_unstaged && !has_staged))
-            .on_click(move |_, _, cx| {
-                stash_app.update(cx, |app, cx| app.stash_changes(false, cx));
-            }),
+            .on_click(move |_, _, cx| on_stash_changes(cx)),
     )
     .item(
         PopupMenuItem::new(crate::t!("files.stage_all").to_string())
             .icon(AssetIconName::Plus)
             .disabled(busy || !has_unstaged)
-            .on_click(move |_, _, cx| {
-                stage_app.update(cx, |app, cx| app.stage_all(cx));
-            }),
+            .on_click(move |_, _, cx| on_stage_all(cx)),
     )
     .item(
         PopupMenuItem::new(crate::t!("files.unstage_all").to_string())
             .icon(AssetIconName::Minus)
             .disabled(busy || !has_staged)
-            .on_click(move |_, _, cx| {
-                unstage_app.update(cx, |app, cx| app.unstage_all(cx));
-            }),
+            .on_click(move |_, _, cx| on_unstage_all(cx)),
     )
 }
 
@@ -709,10 +735,12 @@ fn empty_state(message: &str, colors: ThemeColor) -> AnyElement {
 }
 
 fn column_resize_handle(
-    cx: &mut gpui_kit::Context<GitHunk>,
     left: gpui_kit::Pixels,
     id: &'static str,
     column: CommitGraphColumn,
+    on_start_resize: GraphStartResizeFn,
+    on_end_resize: GraphActionFn,
+    on_reset_column_width: GraphColumnFn,
 ) -> AnyElement {
     let appearance: ResizeHandleRenderer = Rc::new(|handle, _, cx| {
         let colors = cx.theme().colors;
@@ -743,60 +771,22 @@ fn column_resize_handle(
                 .with_appearance(appearance)
                 .on_mouse_down(
                     gpui_kit::MouseButton::Left,
-                    cx.listener(move |app, event: &gpui_kit::MouseDownEvent, _, cx| {
-                        app.graph_ui.commit_graph_resize_origin = Some((
-                            f32::from(event.position.x),
-                            column,
-                            app.graph_ui.commit_graph_column_widths,
-                        ));
-                        cx.notify();
+                    move |event: &gpui_kit::MouseDownEvent, _, cx| {
+                        on_start_resize(f32::from(event.position.x), column, cx);
                         cx.stop_propagation();
-                    }),
+                    },
                 )
                 .on_drag(DraggedColumn, |_, _, _, cx| cx.new(|_| Empty))
-                .on_mouse_up(
-                    gpui_kit::MouseButton::Left,
-                    cx.listener(|app, _, _, cx| {
-                        if app.graph_ui.commit_graph_resize_origin.take().is_some() {
-                            cx.notify();
-                        }
-                    }),
-                )
-                .on_double_click(cx.listener(move |app, _, _, cx| {
-                    let available_width = available_table_width(f32::from(
-                        app.graph_ui.commit_graph_scroll.bounds().size.width,
-                    ));
-                    app.graph_ui.commit_graph_column_widths = reset_column_widths(
-                        app.graph_ui.commit_graph_column_widths,
-                        column,
-                        available_width,
-                    );
-                    cx.notify();
+                .on_mouse_up(gpui_kit::MouseButton::Left, move |_, _, cx| {
+                    on_end_resize(cx);
+                })
+                .on_double_click(move |_, _, cx| {
+                    on_reset_column_width(column, cx);
                     cx.stop_propagation();
-                }))
+                })
                 .on_click(|_, _, cx| cx.stop_propagation()),
         )
         .into_any_element()
-}
-
-fn resize_commit_graph_columns(
-    app: &mut GitHunk,
-    position_x: gpui_kit::Pixels,
-    cx: &mut gpui_kit::Context<GitHunk>,
-) {
-    let Some((start_x, column, start_widths)) = app.graph_ui.commit_graph_resize_origin else {
-        return;
-    };
-    let available_width = available_table_width(f32::from(
-        app.graph_ui.commit_graph_scroll.bounds().size.width,
-    ));
-    app.graph_ui.commit_graph_column_widths = resize_column_widths(
-        start_widths,
-        column,
-        f32::from(position_x - px(start_x)),
-        available_width,
-    );
-    cx.notify();
 }
 
 fn column_header(

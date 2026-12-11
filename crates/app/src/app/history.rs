@@ -7,7 +7,8 @@ impl GitHunk {
         identities: &[String],
         cx: &mut Context<Self>,
     ) {
-        if !ui::author_filter_scope_is_active(self, cx, scope) {
+        let active_tab = self.active_tab();
+        if !ui::author_filter_scope_is_active(active_tab.as_ref(), cx, scope) {
             return;
         }
         let Some(tab) = self.repository_tabs().find(|tab| {
@@ -150,7 +151,14 @@ impl GitHunk {
         }) else {
             return false;
         };
-        ui::reveal_commit_lane(self, lane, lane_count)
+        ui::reveal_commit_lane(
+            self.graph_ui.commit_graph_column_widths,
+            &self.graph_ui.commit_graph_scroll,
+            &self.graph_ui.commit_graph_horizontal_scroll,
+            self.graph_ui.commit_graph_lane_step,
+            lane,
+            lane_count,
+        )
     }
 
     /// Scrolls the row of `oid` to the vertical middle of the graph view,
