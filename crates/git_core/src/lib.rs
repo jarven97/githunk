@@ -49,7 +49,7 @@ pub use rewrite::{
     execute_interactive_rebase, load_rebase_plan, rebase_in_progress, rewrite, skip_rebase,
 };
 pub use status::{ChangeKind, FileChange, list_changes, list_tracked_changes};
-pub use watcher::{WatchEvent, spawn_watcher};
+pub use watcher::{WatchEvent, WatchScope, spawn_watcher};
 
 pub use activity::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
