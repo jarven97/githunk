@@ -267,6 +267,7 @@ impl FileTreeDiffState {
                     app.file_tree_diff.tree_expansion_generation += 1;
                 }
             }
+            app.save_file_tree_expanded_items();
             cx.notify();
         });
         let _commit_tree_observer = cx.observe(&commit_file_tree, |app, tree, cx| {
@@ -297,6 +298,7 @@ impl FileTreeDiffState {
                         app.file_tree_diff.tree_expansion_generation += 1;
                     }
                 }
+                app.save_file_tree_expanded_items();
                 cx.notify();
             });
         let _comparison_tree_observer = cx.observe(&comparison_file_tree, |app, tree, cx| {
@@ -722,19 +724,10 @@ pub(crate) struct CurrentThemePreference(ThemePreference);
 
 impl Global for CurrentThemePreference {}
 
-fn apply_scrollbar_motion(cx: &mut App) {
-    if cx.has_global::<gpui_kit::base::Theme>() {
-        cx.update_global::<gpui_kit::base::Theme, _>(|theme, _| {
-            let motion = theme
-                .scrollbar
-                .motion()
-                .with_idle(Duration::from_millis(300))
-                .with_enter(Duration::from_millis(120))
-                .with_exit(Duration::from_millis(180))
-                .with_expand(Duration::from_millis(120));
-            theme.scrollbar = theme.scrollbar.clone().with_motion(motion);
-        });
-    }
+fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme) {
+    theme.mono_font_size = theme.font_size;
+    theme.focus_ring = false;
+    theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
 }
 
 pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
@@ -749,11 +742,8 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         let config = spec.to_theme_config();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.apply_config(&config);
-            theme.mono_font_size = theme.font_size;
-            theme.focus_ring = false;
-            theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
+            apply_app_theme_defaults(theme);
         });
-        apply_scrollbar_motion(cx);
         let _ = window;
         return;
     }
@@ -769,9 +759,6 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
     gpui_kit::component::Theme::update(cx, |theme| {
         theme.light_theme = default_light;
         theme.dark_theme = default_dark;
-        theme.mono_font_size = theme.font_size;
-        theme.focus_ring = false;
-        theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
     });
 
     cx.set_window_appearance(match preference {
@@ -790,12 +777,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         }
         _ => unreachable!(),
     }
-    gpui_kit::component::Theme::update(cx, |theme| {
-        theme.mono_font_size = theme.font_size;
-        theme.focus_ring = false;
-        theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
-    });
-    apply_scrollbar_motion(cx);
+    gpui_kit::component::Theme::update(cx, apply_app_theme_defaults);
 }
 
 #[cfg(test)]
@@ -877,12 +859,7 @@ impl GitHunk {
                 .is_some_and(|preference| preference.0 == ThemePreference::System)
             {
                 gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
-                gpui_kit::component::Theme::update(cx, |theme| {
-                    theme.mono_font_size = theme.font_size;
-                    theme.focus_ring = false;
-                    theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
-                });
-                apply_scrollbar_motion(cx);
+                gpui_kit::component::Theme::update(cx, apply_app_theme_defaults);
             }
         });
         let sidebar_view = cx.new(|_| ui::sidebar::SidebarView::new());

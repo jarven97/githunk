@@ -926,7 +926,6 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     .child(
                         Scrollbar::horizontal(&self.horizontal_scroll)
                             .id("commit-graph-horizontal-scrollbar")
-                            .mode(ScrollbarMode::Hover)
                             .scroll_size(size(scrollbar_content_width, px(0.0)))
                             .viewport_from_layout(),
                     )

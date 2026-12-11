@@ -2898,6 +2898,10 @@ fn mount_wide_graph(
     cx.update(|cx| {
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        gpui_kit::component::Theme::set_scrollbar_mode(
+            gpui_kit::component::scroll::ScrollbarMode::Hover,
+            cx,
+        );
     });
     let make_oid = |index: usize| {
         let mut oid = [0u8; 20];
