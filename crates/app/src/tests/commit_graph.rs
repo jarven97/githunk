@@ -532,10 +532,25 @@ fn solo_narrows_the_history_to_one_branch() {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
 
+        // Simulate being scrolled down before entering Solo, then verify Solo
+        // scrolls the commit graph back to the top.
+        app.update(cx, |app, cx| {
+            app.graph_ui.commit_graph_offset_y = 120.0;
+            app.graph_ui
+                .commit_graph_scroll
+                .set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-120.0)));
+            cx.notify();
+        });
+
         right_click_graph_row(cx, 1);
         enter_solo(cx, "feature/solo");
 
         with_app(cx, |cx| {
+            assert_eq!(
+                app.read(cx).graph_ui.commit_graph_offset_y,
+                0.0,
+                "entering solo should scroll the commit graph to the top"
+            );
             let tab = app.read(cx).active_tab().unwrap().read(cx);
             assert_eq!(tab.solo(), Some("feature/solo"));
             let history = tab.history().expect("history loaded");
@@ -546,10 +561,11 @@ fn solo_narrows_the_history_to_one_branch() {
             );
         });
 
-        // While already in Solo mode, right-clicking exposes a direct top-level
-        // Solo toggle item that exits Solo in one click without a submenu.
+        // Solo state in the context menu is per-branch: right-clicking the
+        // already-soloed branch offers stopping solo for that branch.
         right_click_graph_row(cx, 0);
-        click_label(cx, crate::t!("commit_menu.solo").as_ref());
+        let stop_side = crate::t!("commit_menu.solo_stop_named", name = "feature/solo").to_string();
+        click_label(cx, &stop_side);
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -845,7 +861,7 @@ fn run_graph_column_resize_and_reset_through_the_ui(cx: &mut gpui_kit::TestAppCo
         assert_eq!(widths[0], 200.0);
         assert_eq!(widths[1], 200.0);
         assert_eq!(widths[2], 0.0);
-        assert_eq!(widths[3], 112.0);
+        assert_eq!(widths[3], 164.0);
         assert_eq!(widths[4], 120.0);
         assert_eq!(widths[5], 76.0);
     });
