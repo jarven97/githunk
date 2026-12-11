@@ -1,0 +1,375 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use git_core::{CommitHistory, CommitInfo, HistoryVisibility, VisibilityTarget};
+use review_model::GraphLayout;
+
+use super::*;
+
+impl RepoTab {
+    pub(crate) fn history(&self) -> Option<&Arc<CommitHistory>> {
+        self.review().history.as_ref()
+    }
+
+    pub(crate) fn history_visibility(&self) -> &HistoryVisibility {
+        &self.review().history_visibility
+    }
+
+    /// The single branch the graph is narrowed to, when exactly one solo
+    /// target is active and nothing is hidden.
+    #[cfg(test)]
+    pub(crate) fn solo(&self) -> Option<&str> {
+        let visibility = &self.review().history_visibility;
+        if visibility.hidden.is_empty() && visibility.solo.len() == 1 {
+            Some(visibility.solo[0].label())
+        } else {
+            None
+        }
+    }
+
+    fn retire_history_load_for_visibility(&mut self) {
+        // A load already in flight was started for the previous filter, so its
+        // result must not be applied: bumping the generation retires it and
+        // lets the reload for the new filter start right away.
+        let review = self.review_mut();
+        review.history_loading = false;
+        review.history_generation += 1;
+    }
+
+    pub(crate) fn toggle_solo(&mut self, target: VisibilityTarget) -> bool {
+        let changed = self.review_mut().history_visibility.toggle_solo(target);
+        if changed {
+            self.retire_history_load_for_visibility();
+        }
+        changed
+    }
+
+    pub(crate) fn add_solo_targets(&mut self, targets: Vec<VisibilityTarget>) -> bool {
+        let changed = self
+            .review_mut()
+            .history_visibility
+            .add_solo_targets(targets);
+        if changed {
+            self.retire_history_load_for_visibility();
+        }
+        changed
+    }
+
+    pub(crate) fn toggle_hide(&mut self, target: VisibilityTarget) -> bool {
+        let changed = self.review_mut().history_visibility.toggle_hide(target);
+        if changed {
+            self.retire_history_load_for_visibility();
+        }
+        changed
+    }
+
+    pub(crate) fn clear_history_visibility(&mut self) -> bool {
+        let changed = self.review_mut().history_visibility.clear();
+        if changed {
+            self.retire_history_load_for_visibility();
+        }
+        changed
+    }
+
+    pub(crate) fn rename_remote_visibility(&mut self, old: &str, new: &str) {
+        if self.review_mut().history_visibility.rename_remote(old, new) {
+            self.retire_history_load_for_visibility();
+        }
+    }
+
+    pub(crate) fn commit_index_by_oid(&self, oid: [u8; 20]) -> Option<usize> {
+        self.review().commit_index(oid)
+    }
+
+    pub(crate) fn commit_by_oid(&self, oid: [u8; 20]) -> Option<&CommitInfo> {
+        let index = self.commit_index_by_oid(oid)?;
+        self.review().history.as_ref()?.commits.get(index)
+    }
+
+    pub(crate) fn graph_layout(&self) -> Option<&Arc<GraphLayout>> {
+        self.review().graph_layout.as_ref()
+    }
+
+    pub(crate) fn history_needs_load(&self) -> bool {
+        let review = self.review();
+        let snapshot = self.snapshot.as_ref();
+        !review.history_loading
+            && (!review.history_loaded
+                || review.history_head != snapshot.and_then(|snapshot| snapshot.head)
+                || review.history_refs != snapshot.map(|snapshot| snapshot.refs_fingerprint)
+                || review.loaded_history_visibility.as_ref() != Some(&review.history_visibility))
+    }
+
+    pub(crate) fn history_loading(&self) -> bool {
+        self.review().history_loading
+    }
+
+    pub(crate) fn begin_history_load(&mut self) -> Option<u64> {
+        if self.snapshot.is_none() || !self.history_needs_load() {
+            return None;
+        }
+        let review = self.review_mut();
+        review.history_loading = true;
+        review.history_generation += 1;
+        Some(review.history_generation)
+    }
+
+    pub(crate) fn accepts_history_result(&self, generation: u64) -> bool {
+        self.review().history_loading && self.review().history_generation == generation
+    }
+
+    pub(crate) fn finish_history_load(&mut self) {
+        let review = self.review_mut();
+        review.history_loading = false;
+        review.history_generation += 1;
+    }
+
+    /// Apply a complete history result and end the load session.
+    #[cfg(test)]
+    pub(crate) fn apply_history(&mut self, history: CommitHistory, graph_layout: GraphLayout) {
+        self.apply_history_inner(history, graph_layout, None);
+        let review = self.review_mut();
+        review.history_loading = false;
+        review.history_generation += 1;
+    }
+
+    pub(crate) fn apply_history_with_authors(
+        &mut self,
+        history: CommitHistory,
+        graph_layout: GraphLayout,
+        authors: Arc<Vec<CommitAuthor>>,
+    ) {
+        self.apply_history_inner(history, graph_layout, Some(authors));
+        let review = self.review_mut();
+        review.history_loading = false;
+        review.history_generation += 1;
+    }
+
+    /// Apply a fast first page without ending the load session. The full
+    /// history is still loading in the background and will be applied on the
+    /// same generation guard.
+    #[cfg(test)]
+    pub(crate) fn apply_history_page(&mut self, history: CommitHistory, graph_layout: GraphLayout) {
+        self.apply_history_inner(history, graph_layout, None);
+    }
+
+    pub(crate) fn apply_history_page_with_authors(
+        &mut self,
+        history: CommitHistory,
+        graph_layout: GraphLayout,
+        authors: Arc<Vec<CommitAuthor>>,
+    ) {
+        self.apply_history_inner(history, graph_layout, Some(authors));
+    }
+
+    /// Recomputes graph layout when working-tree dirtiness flips while `HEAD`
+    /// has a stash above it, so the first stash switches between straight lane 0
+    /// (clean) and a side lane leaving room for `// WIP` (dirty).
+    pub(crate) fn sync_graph_layout_wip_reservation(&mut self) {
+        let reserve_wip_lane = !self.changes().is_empty();
+        let Some(history) = self.review().history.clone() else {
+            return;
+        };
+        let has_stash = review_model::head_has_stash_above(
+            history
+                .commits
+                .iter()
+                .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+            history.head,
+        );
+        if !has_stash {
+            return;
+        }
+        let pinned_colors = {
+            let review = self.review();
+            (!review.base_commit_colors.is_empty()).then_some(review.base_commit_colors.clone())
+        };
+        let layout = review_model::layout_graph_with_head_and_colors(
+            history
+                .commits
+                .iter()
+                .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+            history.head,
+            !history.is_complete(),
+            reserve_wip_lane,
+            pinned_colors.as_deref(),
+        );
+        self.review_mut().graph_layout = Some(Arc::new(layout));
+    }
+
+    pub(crate) fn base_commit_colors(&self) -> Arc<HashMap<[u8; 20], usize>> {
+        self.review().base_commit_colors.clone()
+    }
+
+    fn apply_history_inner(
+        &mut self,
+        history: CommitHistory,
+        graph_layout: GraphLayout,
+        precomputed_authors: Option<Arc<Vec<CommitAuthor>>>,
+    ) {
+        let preferred_search_oid = self.commit_search_match_oid();
+        let refs_fingerprint = self
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.refs_fingerprint);
+        if matches!(
+            self.review().active_diff,
+            Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. })
+        ) {
+            self.diff_generation += 1;
+        }
+        let review = self.review_mut();
+        review.history_loaded = true;
+        review.history_head = history.head;
+        review.history_refs = refs_fingerprint;
+        review.loaded_history_visibility = Some(review.history_visibility.clone());
+
+        // Only check the small set of active/selected OIDs instead of allocating
+        // a full HashSet over every commit on the main thread.
+        let mut needed_oids: Vec<[u8; 20]> = Vec::new();
+        let mut push_needed = |oid: [u8; 20]| {
+            if !needed_oids.contains(&oid) {
+                needed_oids.push(oid);
+            }
+        };
+        for &oid in &review.selected_commits {
+            push_needed(oid);
+        }
+        if let Some(oid) = review.active_commit {
+            push_needed(oid);
+        }
+        if let Some(oid) = review.comparison_worktree_oid {
+            push_needed(oid);
+        }
+        match &review.active_diff {
+            Some(ActiveDiff::Commit { oid, .. }) => push_needed(*oid),
+            Some(ActiveDiff::Comparison {
+                comparison: Comparison::Commits(pair),
+                ..
+            }) => {
+                push_needed(pair.base);
+                push_needed(pair.target);
+            }
+            Some(ActiveDiff::Comparison {
+                comparison: Comparison::Worktree { oid },
+                ..
+            }) => push_needed(*oid),
+            _ => {}
+        }
+        let mut found_oids: Vec<[u8; 20]> = Vec::with_capacity(needed_oids.len());
+        if !needed_oids.is_empty() {
+            for commit in &history.commits {
+                if needed_oids.contains(&commit.oid) && !found_oids.contains(&commit.oid) {
+                    found_oids.push(commit.oid);
+                    if found_oids.len() == needed_oids.len() {
+                        break;
+                    }
+                }
+            }
+        }
+        let oid_exists = |oid: &[u8; 20]| found_oids.contains(oid);
+
+        review.selected_commits.retain(|oid| oid_exists(oid));
+        if review.active_commit.is_some_and(|oid| !oid_exists(&oid)) {
+            review.active_commit = None;
+        }
+        let selected_commit = review
+            .selected_commits
+            .last()
+            .copied()
+            .or(review.active_commit);
+        if review
+            .selected_commit_path
+            .as_ref()
+            .is_some_and(|selected| {
+                selected_commit.is_none_or(|oid| {
+                    review.commit_files.peek(&oid).is_none_or(|files| {
+                        !files
+                            .iter()
+                            .any(|file| file.path == *selected || file.path.starts_with(selected))
+                    })
+                })
+            })
+        {
+            review.selected_commit_path = None;
+        }
+        if review.history_visibility.is_empty() && !history.commits.is_empty() {
+            let colors: HashMap<[u8; 20], usize> = history
+                .commits
+                .iter()
+                .zip(graph_layout.rows.iter())
+                .map(|(commit, row)| (commit.oid, usize::from(row.color)))
+                .collect();
+            review.base_commit_colors = Arc::new(colors);
+        }
+        review.graph_layout = Some(Arc::new(graph_layout));
+        review.history = Some(Arc::new(history));
+        review.commit_index_by_oid = OnceLock::new();
+        review.comparison_pair = review.comparison_for_selection();
+        if review.comparison_pair.is_some() {
+            review.comparison_worktree_oid = None;
+        }
+        if review
+            .comparison_worktree_oid
+            .is_some_and(|oid| !oid_exists(&oid))
+        {
+            review.comparison_worktree_oid = None;
+            review.comparison_selected_path = None;
+        }
+        if let Some(ActiveDiff::Comparison { comparison, path }) = &review.active_diff {
+            let path = path.clone();
+            review.active_diff = match comparison {
+                Comparison::Commits(_) => {
+                    review.comparison_pair.map(|pair| ActiveDiff::Comparison {
+                        comparison: pair.into(),
+                        path: path.clone(),
+                    })
+                }
+                Comparison::Worktree { oid } => review
+                    .comparison_worktree_oid
+                    .filter(|current| current == oid)
+                    .map(|oid| ActiveDiff::Comparison {
+                        comparison: Comparison::Worktree { oid },
+                        path: path.clone(),
+                    }),
+            };
+        }
+        if !(review.comparison_pair.is_some() || review.comparison_worktree_oid.is_some()) {
+            review.comparison_selected_path = None;
+        }
+        review.commit_authors = match precomputed_authors {
+            Some(authors) => {
+                let cell = OnceLock::new();
+                let _ = cell.set(authors);
+                cell
+            }
+            None => OnceLock::new(),
+        };
+        review.commit_author_oids = OnceLock::new();
+        let diff_invalidated = matches!(
+            review.active_diff,
+            Some(ActiveDiff::Commit { oid, .. }) if !oid_exists(&oid)
+        ) || matches!(
+            review.active_diff,
+            Some(ActiveDiff::Comparison { comparison: Comparison::Commits(pair), .. })
+                if !oid_exists(&pair.base) || !oid_exists(&pair.target)
+        ) || matches!(
+            review.active_diff,
+            Some(ActiveDiff::Comparison { comparison: Comparison::Worktree { oid }, .. })
+                if !oid_exists(&oid)
+        );
+        if matches!(
+            review.active_diff,
+            Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. })
+        ) {
+            review.diff = None;
+            review.diff_target = None;
+            review.diff_request = None;
+        }
+        if diff_invalidated {
+            review.clear_active_diff();
+        }
+        review.refresh_commit_search(preferred_search_oid);
+        review.refresh_commit_author_filter();
+    }
+}

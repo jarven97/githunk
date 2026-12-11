@@ -1,0 +1,183 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use git_core::{CommitHistory, CommitPair};
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct SidebarFolderId {
+    group: SidebarGroup,
+    path: Vec<String>,
+}
+
+impl SidebarFolderId {
+    pub(crate) fn new(group: SidebarGroup, path: Vec<String>) -> Self {
+        Self { group, path }
+    }
+
+    pub(crate) fn path(&self) -> &[String] {
+        &self.path
+    }
+
+    pub(crate) fn identity(&self) -> String {
+        let mut identity = format!("folder:{:?}:", self.group);
+        for segment in self.path() {
+            identity.push_str(&format!("{}:{segment}", segment.len()));
+        }
+        identity
+    }
+
+    pub(crate) fn accessibility_label(&self) -> String {
+        self.path().join("/")
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CenterView {
+    #[default]
+    Graph,
+    Diff,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Comparison {
+    Commits(CommitPair),
+    Worktree { oid: [u8; 20] },
+}
+
+impl From<CommitPair> for Comparison {
+    fn from(pair: CommitPair) -> Self {
+        Self::Commits(pair)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ActiveDiff {
+    Worktree {
+        path: PathBuf,
+    },
+    Commit {
+        oid: [u8; 20],
+        path: PathBuf,
+    },
+    Comparison {
+        comparison: Comparison,
+        path: PathBuf,
+    },
+}
+
+impl ActiveDiff {
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            Self::Worktree { path } | Self::Commit { path, .. } | Self::Comparison { path, .. } => {
+                path
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SidebarGroup {
+    Local,
+    Remote,
+    Stashes,
+    Tags,
+    Worktrees,
+    Submodules,
+}
+
+impl SidebarGroup {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Local,
+        Self::Remote,
+        Self::Stashes,
+        Self::Tags,
+        Self::Worktrees,
+        Self::Submodules,
+    ];
+
+    pub(crate) const fn collapsed_by_default(self) -> bool {
+        !matches!(self, Self::Local)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CommitAuthor {
+    pub(crate) identity: String,
+    pub(crate) name: String,
+    pub(crate) email: String,
+    pub(crate) commit_count: usize,
+    name_search: String,
+    email_search: String,
+}
+
+impl CommitAuthor {
+    pub(crate) fn matches_query(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        query.is_empty() || self.name_search.contains(&query) || self.email_search.contains(&query)
+    }
+}
+
+pub(super) fn commit_author_identity(name: &str, email: &str) -> String {
+    let email = email.trim().to_lowercase();
+    if email.is_empty() {
+        format!("name:{}", name.trim().to_lowercase())
+    } else {
+        format!("email:{email}")
+    }
+}
+
+pub(crate) fn compute_commit_authors(history: &CommitHistory) -> Vec<CommitAuthor> {
+    let mut authors = Vec::<CommitAuthor>::new();
+    let mut identity_map = HashMap::<String, usize>::new();
+    let mut raw_cache = HashMap::<(&str, &str), usize>::new();
+
+    for commit in &history.commits {
+        let raw_key = (commit.author_name.as_ref(), commit.author_email.as_ref());
+        if let Some(&idx) = raw_cache.get(&raw_key) {
+            authors[idx].commit_count += 1;
+            continue;
+        }
+        let identity = commit_author_identity(raw_key.0, raw_key.1);
+        let idx = match identity_map.get(&identity).copied() {
+            Some(idx) => {
+                let author = &mut authors[idx];
+                author.commit_count += 1;
+                if author.name.is_empty() && !raw_key.0.trim().is_empty() {
+                    author.name = raw_key.0.trim().to_owned();
+                    author.name_search = author.name.to_lowercase();
+                }
+                if author.email.is_empty() && !raw_key.1.trim().is_empty() {
+                    author.email = raw_key.1.trim().to_owned();
+                    author.email_search = author.email.to_lowercase();
+                }
+                idx
+            }
+            None => {
+                let name = raw_key.0.trim().to_owned();
+                let email = raw_key.1.trim().to_owned();
+                let idx = authors.len();
+                identity_map.insert(identity.clone(), idx);
+                authors.push(CommitAuthor {
+                    identity,
+                    name_search: name.to_lowercase(),
+                    email_search: email.to_lowercase(),
+                    name,
+                    email,
+                    commit_count: 1,
+                });
+                idx
+            }
+        };
+        raw_cache.insert(raw_key, idx);
+    }
+
+    authors.sort_by(|left, right| {
+        right
+            .commit_count
+            .cmp(&left.commit_count)
+            .then_with(|| left.name_search.cmp(&right.name_search))
+            .then_with(|| left.email_search.cmp(&right.email_search))
+            .then_with(|| left.identity.cmp(&right.identity))
+    });
+    authors
+}
