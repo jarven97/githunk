@@ -324,6 +324,9 @@ impl ActivityLabels {
             ActivityTimeRange::Last30Days => self.range_last_30_days.to_string(),
             ActivityTimeRange::Year(year) => (self.format_year_label)(year),
             ActivityTimeRange::Month { year, month } => format!("{year:04}-{month:02}"),
+            ActivityTimeRange::Custom { start, end } => {
+                format!("{} - {}", start.format("%Y-%m-%d"), end.format("%Y-%m-%d"))
+            }
         }
     }
 

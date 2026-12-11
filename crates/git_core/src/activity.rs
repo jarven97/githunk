@@ -508,6 +508,8 @@ impl ActivityHeaderParser {
                 return Err(error);
             }
         }
+        self.authors.shrink_to_fit();
+        self.commits.shrink_to_fit();
         Ok((self.authors, self.commits))
     }
 }
