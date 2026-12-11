@@ -1110,13 +1110,13 @@ impl GitHunk {
 
         let target_input = match target_side {
             gpui_kit::component::diff::DiffSide::Original => {
-                &self.search_inputs.diff_search_left_input
+                self.search_inputs.diff_search_left_input.clone()
             }
             gpui_kit::component::diff::DiffSide::Modified => {
-                &self.search_inputs.diff_search_right_input
+                self.search_inputs.diff_search_right_input.clone()
             }
         };
-        target_input.read(cx).focus_handle(cx).focus(window, cx);
+        Self::focus_and_select_all_input(target_input, window, cx);
         cx.notify();
     }
 

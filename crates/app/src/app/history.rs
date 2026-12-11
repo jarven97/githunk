@@ -733,6 +733,58 @@ impl GitHunk {
         self.center_commit_row(oid, cx);
     }
 
+    pub(crate) fn focus_and_select_all_input(
+        input: Entity<InputState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let has_text = !input.read(cx).value().is_empty();
+        input.update(cx, |input, cx| input.focus(window, cx));
+        if has_text {
+            let input_for_select = input.clone();
+            cx.defer_in(window, move |_, window, cx| {
+                input_for_select.update(cx, |input, cx| input.focus(window, cx));
+                window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
+            });
+        }
+    }
+
+    pub(crate) fn is_left_sidebar_search_context(&self, window: &Window, cx: &App) -> bool {
+        let sidebar_visible = self
+            .active_tab()
+            .is_some_and(|tab| !tab.read(cx).is_sidebar_collapsed());
+        if !sidebar_visible {
+            return false;
+        }
+        self.search_inputs.pointer_in_left_sidebar
+            || self
+                .search_inputs
+                .sidebar_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+            || self
+                .search_inputs
+                .repo_files_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+    }
+
+    pub(crate) fn focus_left_sidebar_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = if self.active_sidebar_panel == settings::SidebarPanel::FileTree {
+            self.search_inputs.repo_files_search_input.clone()
+        } else {
+            self.search_inputs.sidebar_search_input.clone()
+        };
+        Self::focus_and_select_all_input(input, window, cx);
+        cx.notify();
+    }
+
     pub(crate) fn focus_commit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.active_tab().is_none() {
             return;
@@ -746,8 +798,12 @@ impl GitHunk {
         self.search_inputs.commit_search_open = true;
         cx.notify();
         let input = self.search_inputs.commit_search_input.clone();
+        let has_text = !input.read(cx).value().is_empty();
         cx.defer_in(window, move |_, window, cx| {
             input.update(cx, |input, cx| input.focus(window, cx));
+            if has_text {
+                window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx);
+            }
         });
     }
 

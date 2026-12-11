@@ -443,6 +443,8 @@ pub(crate) fn render(
         })
         .child(
             div()
+                .w(px(200.0))
+                .flex_shrink_0()
                 .debug_selector(|| "commit-search-control".into())
                 .child(
                     Input::new(props.commit_search_input)
@@ -450,16 +452,18 @@ pub(crate) fn render(
                         .aria_label(crate::t!("graph.search_commits").to_string())
                         .prefix(Icon::new(AssetIconName::Search))
                         .cleanable(true)
-                        .w(rems(12.).to_pixels(window.rem_size())),
+                        .w_full(),
                 ),
         )
-        .when(search_query_active, |controls| {
-            controls.child(
-                div()
-                    .w_10()
-                    .text_right()
-                    .text_color(colors.muted_foreground)
-                    .child(search_position.map_or_else(
+        .child(
+            div()
+                .w(px(52.0))
+                .flex_shrink_0()
+                .text_right()
+                .truncate()
+                .text_color(colors.muted_foreground)
+                .child(if search_query_active {
+                    search_position.map_or_else(
                         || crate::t!("graph.search_empty", count = 0).to_string(),
                         |position| {
                             crate::t!(
@@ -469,9 +473,11 @@ pub(crate) fn render(
                             )
                             .to_string()
                         },
-                    )),
-            )
-        })
+                    )
+                } else {
+                    String::new()
+                }),
+        )
         .child(
             div()
                 .debug_selector(|| "commit-search-previous".into())

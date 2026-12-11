@@ -2264,7 +2264,9 @@ impl Render for GitHunk {
                 }
             }))
             .on_action(cx.listener(|app, _: &FocusCommitSearch, window, cx| {
-                if app.is_showing_text_diff(cx) {
+                if app.is_left_sidebar_search_context(window, cx) {
+                    app.focus_left_sidebar_search(window, cx);
+                } else if app.is_showing_text_diff(cx) {
                     app.open_diff_search(window, cx);
                 } else {
                     app.focus_commit_search(window, cx);
@@ -2502,6 +2504,15 @@ impl Render for GitHunk {
                             move |panel, window, cx| {
                                 app.update(cx, |app, cx| {
                                     app.select_sidebar_panel(panel, window, cx);
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_sidebar_hover: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |hovered, cx| {
+                                app.update(cx, |app, _| {
+                                    app.search_inputs.pointer_in_left_sidebar = hovered;
                                 })
                                 .ok();
                             }

@@ -965,7 +965,8 @@ fn render_single_search_bar(
         .child(
             div()
                 .w(px(200.0))
-                .child(Input::new(&pane.input).small().cleanable(true)),
+                .flex_shrink_0()
+                .child(Input::new(&pane.input).small().w_full().cleanable(true)),
         )
         .child(
             Button::new(format!("diff-search-case-{suffix}"))
@@ -1003,9 +1004,10 @@ fn render_single_search_bar(
         .child(
             div()
                 .debug_selector(move || format!("diff-search-count-{suffix}"))
-                .min_w(px(52.0))
-                .max_w(px(120.0))
-                .px_1p5()
+                .w(px(64.0))
+                .flex_shrink_0()
+                .px_1()
+                .text_right()
                 .truncate()
                 .text_sm()
                 .text_color(if has_error {

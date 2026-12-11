@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, Axis, Context, Div, Element, Empty, Entity, EventEmitter,
     FocusHandle, Focusable, GlobalElementId, InspectorElementId, InteractiveElement as _,
     IntoElement, LayoutId, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Render,
-    Stateful, Style, Styled as _, Subscription, Window,
+    Stateful, StatefulInteractiveElement as _, Style, Styled as _, Subscription, Window,
     base::{ElementExt as _, HandleEdge, PANEL_MIN_SIZE, ResizeHandleContext},
     component::{
         ActiveTheme as _,
@@ -66,6 +66,7 @@ pub(crate) struct WorkspaceDockCallbacks {
 
 pub(crate) type DockSidebarPanelCallback =
     Rc<dyn Fn(crate::settings::SidebarPanel, &mut Window, &mut App)>;
+pub(crate) type DockSidebarHoverCallback = Rc<dyn Fn(bool, &mut App)>;
 
 pub(crate) struct WorkspaceDockRenderProps {
     pub(crate) sidebar_collapsed: bool,
@@ -77,6 +78,7 @@ pub(crate) struct WorkspaceDockRenderProps {
     pub(crate) on_notify: DockNotifyCallback,
     pub(crate) on_commit_sidebar_width: DockSidebarWidthCallback,
     pub(crate) on_select_sidebar_panel: DockSidebarPanelCallback,
+    pub(crate) on_sidebar_hover: DockSidebarHoverCallback,
 }
 
 use panels::*;
@@ -337,6 +339,7 @@ impl WorkspaceDock {
                 }
                 _ => self.sidebar_view.clone().into_any_element(),
             };
+            let on_sidebar_hover = props.on_sidebar_hover;
             div()
                 .id("workspace-sidebar-slot")
                 .relative()
@@ -344,6 +347,9 @@ impl WorkspaceDock {
                 .h_full()
                 .w(sidebar_width)
                 .overflow_hidden()
+                .on_hover(move |hovered, _, cx| {
+                    on_sidebar_hover(*hovered, cx);
+                })
                 .on_prepaint(move |bounds, _, _| {
                     drag_prepaint.borrow_mut().origin_x = bounds.left();
                 })
