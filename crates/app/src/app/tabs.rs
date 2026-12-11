@@ -1759,7 +1759,6 @@ impl GitHunk {
         #[cfg(windows)]
         {
             self.finish_startup(cx);
-            return;
         }
         #[cfg(not(windows))]
         {
