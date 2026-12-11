@@ -655,7 +655,7 @@ pub(super) fn paint_history(
                                         palette_color(usize::from(color)),
                                         top,
                                         bottom,
-                                        row.dashed_lanes.contains(&lane),
+                                        row.dashed_lanes().contains(&lane),
                                     );
                                 }
                             }
@@ -669,7 +669,7 @@ pub(super) fn paint_history(
                                         palette_color(layout.incoming_lane_color(row, lane)),
                                         top,
                                         center,
-                                        row.dashed_incoming_lanes.contains(&lane),
+                                        row.dashed_incoming_lanes().contains(&lane),
                                     );
                                 }
                             }
@@ -683,7 +683,7 @@ pub(super) fn paint_history(
                                         palette_color(layout.outgoing_lane_color(row, lane)),
                                         center,
                                         bottom,
-                                        row.dashed_outgoing_lanes.contains(&lane),
+                                        row.dashed_outgoing_lanes().contains(&lane),
                                     );
                                 }
                             }
@@ -712,7 +712,7 @@ pub(super) fn paint_history(
                             continue;
                         }
                         let color = layout.incoming_lane_color(row, lane);
-                        let dashed = row.dashed_incoming_lanes.contains(&lane);
+                        let dashed = row.dashed_incoming_lanes().contains(&lane);
                         let from = point(clamped_lane_x(lane), row_top);
                         let to = point(to_row_x, center_y);
                         let touches_edge = row_clamped || !lane_in_interior(lane);
@@ -766,7 +766,7 @@ pub(super) fn paint_history(
                             continue;
                         }
                         let color = layout.outgoing_lane_color(row, lane);
-                        let dashed = row.dashed_outgoing_lanes.contains(&lane);
+                        let dashed = row.dashed_outgoing_lanes().contains(&lane);
                         let from = point(to_row_x, center_y);
                         let to = point(clamped_lane_x(lane), bottom_y);
                         let touches_edge = row_clamped || !lane_in_interior(lane);

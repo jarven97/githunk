@@ -30,16 +30,16 @@ fn marks_only_the_stash_line_as_dashed() {
     );
 
     assert_eq!(layout.rows[1].lane, 1, "the stash gets a lane of its own");
-    assert_eq!(layout.rows[0].dashed_lanes, lanes(&[]));
-    assert_eq!(layout.rows[1].dashed_lanes, lanes(&[1]));
+    assert_eq!(layout.rows[0].dashed_lanes(), lanes(&[]).as_slice());
+    assert_eq!(layout.rows[1].dashed_lanes(), lanes(&[1]).as_slice());
     assert_eq!(
-        layout.rows[2].dashed_lanes,
-        lanes(&[1]),
+        layout.rows[2].dashed_lanes(),
+        lanes(&[1]).as_slice(),
         "the dash follows the stash line into the commit it rejoins"
     );
     assert_eq!(
-        layout.rows[3].dashed_lanes,
-        lanes(&[]),
+        layout.rows[3].dashed_lanes(),
+        lanes(&[]).as_slice(),
         "below the merge the history is ordinary again"
     );
 }
@@ -442,24 +442,24 @@ fn multi_row_stash_keeps_through_lanes_dashed_and_stops_at_base_commit_on_same_l
 
     assert!(layout.rows[0].is_stash);
     assert_eq!(layout.rows[0].lane, 0);
-    assert_eq!(layout.rows[0].dashed_outgoing_lanes, lanes(&[0]));
+    assert_eq!(layout.rows[0].dashed_outgoing_lanes(), lanes(&[0]).as_slice());
     assert_eq!(
-        layout.rows[1].dashed_lanes,
-        lanes(&[0]),
+        layout.rows[1].dashed_lanes(),
+        lanes(&[0]).as_slice(),
         "through-lane below stash must stay dashed on intermediate rows"
     );
     assert_eq!(layout.rows[2].lane, 0);
     assert_eq!(
-        layout.rows[2].dashed_incoming_lanes,
-        lanes(&[0]),
+        layout.rows[2].dashed_incoming_lanes(),
+        lanes(&[0]).as_slice(),
         "edge entering the base commit from the stash stays dashed"
     );
     assert!(
-        layout.rows[2].dashed_outgoing_lanes.is_empty(),
+        layout.rows[2].dashed_outgoing_lanes().is_empty(),
         "rejoining a non-stash commit on the same lane must NOT keep the outgoing edge dashed"
     );
-    assert!(layout.rows[3].dashed_lanes.is_empty());
-    assert!(layout.rows[4].dashed_lanes.is_empty());
+    assert!(layout.rows[3].dashed_lanes().is_empty());
+    assert!(layout.rows[4].dashed_lanes().is_empty());
 }
 
 #[test]
@@ -503,10 +503,10 @@ fn first_stash_on_head_drops_straight_down_lane_zero_only_when_clean() {
 
     let clean = layout_graph_with_head(iter.clone(), Some(oid(3)), false, false);
     assert_eq!(clean.rows[0].lane, 0);
-    assert_eq!(clean.rows[0].dashed_outgoing_lanes, lanes(&[0]));
+    assert_eq!(clean.rows[0].dashed_outgoing_lanes(), lanes(&[0]).as_slice());
     assert_ne!(clean.rows[1].lane, 0);
     assert_eq!(clean.rows[2].lane, 0);
-    assert_eq!(clean.rows[2].dashed_incoming_lanes, lanes(&[0, 1]));
+    assert_eq!(clean.rows[2].dashed_incoming_lanes(), lanes(&[0, 1]).as_slice());
 
     let dirty = layout_graph_with_head(iter, Some(oid(3)), false, true);
     assert_ne!(dirty.rows[0].lane, 0);

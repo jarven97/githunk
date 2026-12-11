@@ -475,7 +475,7 @@ fn stash_lines_are_painted_with_dashes() {
             let tab = app.read(cx).active_tab().unwrap().read(cx);
             let layout = tab.graph_layout().expect("graph is laid out");
             assert!(
-                layout.rows.iter().any(|row| !row.dashed_lanes.is_empty()),
+                layout.rows.iter().any(|row| !row.dashed_lanes().is_empty()),
                 "the stash line is marked as a dashed lane"
             );
         });
