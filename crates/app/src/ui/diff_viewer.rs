@@ -6,7 +6,7 @@ use std::sync::Arc;
 use githunk_git_core::{DiffImageFormat, ImageDiff, ImageDiffSide, SubmoduleDiff};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{Diff, DiffMode, DiffState};
+use gpui_kit::component::diff::{Diff, DiffDecoration, DiffMode, DiffSpanHighlight, DiffState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
@@ -39,6 +39,10 @@ pub(crate) struct DiffViewerProps {
     pub(crate) visual_mode_active: bool,
     pub(crate) full_context: bool,
     pub(crate) char_inline: bool,
+    pub(crate) search_open: bool,
+    pub(crate) span_highlights: Vec<DiffSpanHighlight>,
+    pub(crate) decorations: Vec<DiffDecoration>,
+    pub(crate) search_overlay: Option<AnyElement>,
 }
 
 pub(crate) type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
@@ -53,6 +57,7 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_toggle_visual_mode: DiffClickCallback,
     pub(crate) on_toggle_full_context: DiffStateCallback,
     pub(crate) on_toggle_inline_unit: DiffStateCallback,
+    pub(crate) on_toggle_search: DiffClickCallback,
     pub(crate) on_copy_patch: DiffPatchCallback,
     pub(crate) on_enter_submodule: DiffSubmoduleCallback,
     pub(crate) on_toggle_viewed: DiffClickCallback,
@@ -87,6 +92,10 @@ pub(crate) fn render_diff(
         visual_mode_active,
         full_context,
         char_inline,
+        search_open,
+        span_highlights,
+        decorations,
+        search_overlay,
     } = props;
     let mode = diff_state.read(cx).mode();
     let colors = cx.theme().colors;
@@ -125,10 +134,17 @@ pub(crate) fn render_diff(
         render_markdown_preview(markdown_before.as_ref(), markdown_preview.as_ref(), colors)
     } else if has_diff {
         div()
+            .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(Diff::new(&diff_state).size_full())
+            .child(
+                Diff::new(&diff_state)
+                    .size_full()
+                    .span_highlights(span_highlights)
+                    .decorations(decorations),
+            )
+            .children(search_overlay)
             .into_any_element()
     } else if selected_path.is_some()
         && let Some(error) = error
@@ -267,6 +283,7 @@ pub(crate) fn render_diff(
                     let on_set_mode_unified = callbacks.on_set_mode.clone();
                     let on_toggle_full_context = callbacks.on_toggle_full_context.clone();
                     let on_toggle_inline_unit = callbacks.on_toggle_inline_unit.clone();
+                    let on_toggle_search = callbacks.on_toggle_search.clone();
                     let on_copy_patch = callbacks.on_copy_patch.clone();
                     toolbar
                         .child(
@@ -280,6 +297,19 @@ pub(crate) fn render_diff(
                         )
                         .when(showing_text_diff, |toolbar| {
                             toolbar
+                                .child(
+                                    Button::new("diff-toggle-search")
+                                        .icon(Icon::new(AssetIconName::Search))
+                                        .when(search_open, |b| b.secondary())
+                                        .when(!search_open, |b| b.ghost())
+                                        .toggled(search_open)
+                                        .tooltip(crate::t!("diff.search").to_string())
+                                        .accessibility_label(crate::t!("diff.search").to_string())
+                                        .debug_selector(|| "diff-toggle-search".into())
+                                        .on_click(move |event, window, cx| {
+                                            on_toggle_search(event, window, cx);
+                                        }),
+                                )
                                 .child(
                                     div()
                                         .flex()

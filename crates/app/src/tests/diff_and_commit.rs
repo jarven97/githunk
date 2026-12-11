@@ -600,6 +600,25 @@ fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
 
     focus_commit_search_shortcut(cx);
     with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
+        assert!(app.read(cx).search_inputs.diff_search.open);
+    });
+    assert!(cx.debug_bounds("diff-search-bar").is_some());
+
+    // First Escape closes diff search; second Escape returns to Graph.
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
+        assert!(!app.read(cx).search_inputs.diff_search.open);
+    });
+    assert!(cx.debug_bounds("diff-search-bar").is_none());
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    with_app(cx, |cx| {
         assert_eq!(tab.read(cx).center_view(), CenterView::Graph);
     });
     assert!(cx.debug_bounds("commit-history-view").is_some());

@@ -2,6 +2,7 @@ mod commit_box;
 mod commit_detail;
 mod commit_graph;
 mod commit_menu;
+mod diff_search;
 mod diff_viewer;
 mod file_preview;
 mod log_panel;
@@ -26,6 +27,10 @@ pub(crate) use commit_graph::{
     render as render_commit_graph, reset_column_widths, resize_column_widths, reveal_commit_lane,
 };
 pub(crate) use commit_menu::CommitMenuHost;
+pub(crate) use diff_search::{
+    DiffSearchBarCallbacks, DiffSearchBarProps, DiffSearchState, files_fingerprint,
+    normalize_selection_term, render_diff_search_overlay,
+};
 pub(crate) use diff_viewer::{DiffViewerCallbacks, DiffViewerProps, render_diff};
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{

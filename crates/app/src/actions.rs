@@ -10,5 +10,9 @@ gpui_kit::actions!(
         ClearCommitSearch,
         ClearSidebarSearch,
         CloseDiff,
+        NextDiffSearchMatch,
+        PreviousDiffSearchMatch,
+        CloseDiffSearch,
+        DiffSelectNextMatch,
     ]
 );
