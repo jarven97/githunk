@@ -1434,3 +1434,53 @@ fn active_toolbar_operation_tracks_pull_and_push_and_clears_on_lifecycle_transit
     tab.park();
     assert!(!tab.is_pulling());
 }
+
+#[test]
+fn diff_auto_collapses_expanded_sidebar_and_restores_on_exit() {
+    let mut tab = RepoTab::new(1, "/tmp/repo".into());
+    let oid = [3; 20];
+    tab.select_commit(oid);
+    tab.apply_commit_files(
+        oid,
+        vec![FileChange {
+            path: "a.rs".into(),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        }],
+    );
+
+    // 1. Expanded before Diff -> auto-collapses on enter, restores on exit.
+    assert!(!tab.is_sidebar_collapsed());
+    tab.select_commit_path("a.rs".into());
+    assert_eq!(tab.center_view(), CenterView::Diff);
+    assert!(tab.is_sidebar_collapsed());
+
+    tab.show_graph();
+    assert_eq!(tab.center_view(), CenterView::Graph);
+    assert!(!tab.is_sidebar_collapsed());
+
+    // 2. Already collapsed before Diff -> stays collapsed on enter and exit.
+    tab.set_sidebar_collapsed(true);
+    tab.select_commit_path("a.rs".into());
+    assert!(tab.is_sidebar_collapsed());
+    tab.show_graph();
+    assert!(tab.is_sidebar_collapsed());
+
+    // 3. Expanded before Diff, manually expanded during Diff -> stays expanded on exit.
+    tab.set_sidebar_collapsed(false);
+    tab.select_commit_path("a.rs".into());
+    assert!(tab.is_sidebar_collapsed());
+    tab.set_sidebar_collapsed(false);
+    assert!(!tab.is_sidebar_collapsed());
+    tab.show_graph();
+    assert!(!tab.is_sidebar_collapsed());
+
+    // 4. Expanded before Diff, manually expanded then collapsed during Diff -> stays collapsed on exit.
+    tab.select_commit_path("a.rs".into());
+    assert!(tab.is_sidebar_collapsed());
+    tab.set_sidebar_collapsed(false);
+    tab.set_sidebar_collapsed(true);
+    tab.show_graph();
+    assert!(tab.is_sidebar_collapsed());
+}

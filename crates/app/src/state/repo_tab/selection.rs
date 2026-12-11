@@ -26,7 +26,7 @@ impl RepoTab {
         review.active_commit = Some(oid);
         review.selected_commit_path = None;
         review.clear_comparison();
-        review.clear_active_diff();
+        self.clear_active_diff();
     }
 
     pub(crate) fn select_commit_single(&mut self, oid: [u8; 20]) {
@@ -41,14 +41,14 @@ impl RepoTab {
         review.active_commit = None;
         review.selected_commit_path = None;
         review.clear_comparison();
-        review.clear_active_diff();
+        self.clear_active_diff();
     }
 
     pub(crate) fn toggle_commit_selection(&mut self, oid: [u8; 20]) -> Option<CommitPair> {
         self.diff_generation += 1;
+        self.clear_active_diff();
         let review = self.review_mut();
         review.selected_commit_path = None;
-        review.clear_active_diff();
 
         // A plain click keeps its selection in `active_commit` only. Seed the
         // comparison selection with it so Ctrl/Cmd-clicking another commit
@@ -107,7 +107,7 @@ impl RepoTab {
         review.comparison_pair = None;
         review.comparison_worktree_oid = Some(oid);
         review.comparison_selected_path = None;
-        review.clear_active_diff();
+        self.clear_active_diff();
     }
 
     pub(crate) fn compare_commit_pair(&mut self, base: [u8; 20], target: [u8; 20]) {
@@ -119,7 +119,7 @@ impl RepoTab {
         review.comparison_pair = Some(CommitPair::new(base, target));
         review.comparison_worktree_oid = None;
         review.comparison_selected_path = None;
-        review.clear_active_diff();
+        self.clear_active_diff();
     }
 
     pub(crate) fn swap_comparison(&mut self) {
@@ -127,7 +127,7 @@ impl RepoTab {
         let review = self.review_mut();
         if let Some(pair) = review.comparison_pair {
             review.comparison_pair = Some(pair.reversed());
-            review.clear_active_diff();
+            self.clear_active_diff();
         }
     }
 
@@ -188,6 +188,9 @@ impl RepoTab {
             review.clear_active_diff();
         }
         review.comparison_files.put(target, files);
+        if selection_removed {
+            self.restore_sidebar_after_diff();
+        }
     }
 
     pub(crate) fn select_comparison_preview_path(&mut self) {
@@ -408,10 +411,17 @@ impl RepoTab {
         review.commit_files_loading.remove(&oid);
         if selection_removed {
             review.selected_commit_path = None;
+            let mut cleared = false;
             if matches!(review.active_diff, Some(ActiveDiff::Commit { oid: active, .. }) if active == oid)
             {
                 review.clear_active_diff();
+                cleared = true;
             }
+            review.commit_files.put(oid, files);
+            if cleared {
+                self.restore_sidebar_after_diff();
+            }
+            return;
         }
         review.commit_files.put(oid, files);
     }

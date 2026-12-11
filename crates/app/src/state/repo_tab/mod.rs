@@ -49,6 +49,7 @@ pub(crate) struct RepoTab {
     operation_generation: u64,
     diff_generation: u64,
     sidebar_collapsed: bool,
+    auto_collapsed_sidebar_for_diff: bool,
     sidebar_revision: u64,
     collapsed_sidebar_groups: HashSet<SidebarGroup>,
     collapsed_sidebar_folders: HashSet<SidebarFolderId>,
@@ -229,6 +230,9 @@ impl RepoTab {
     }
 
     pub(crate) fn open_file_preview(&mut self, path: PathBuf) -> u64 {
+        if self.center_view() == CenterView::Diff {
+            self.restore_sidebar_after_diff();
+        }
         let review = self.review_mut();
         review.file_preview_generation += 1;
         review.center_view = CenterView::FilePreview;
@@ -467,6 +471,7 @@ impl RepoTab {
             operation_generation: 0,
             diff_generation: 0,
             sidebar_collapsed: false,
+            auto_collapsed_sidebar_for_diff: false,
             sidebar_revision: 0,
             collapsed_sidebar_groups: SidebarGroup::ALL
                 .into_iter()
@@ -539,6 +544,21 @@ impl RepoTab {
 
     pub(crate) fn set_sidebar_collapsed(&mut self, collapsed: bool) {
         self.sidebar_collapsed = collapsed;
+        self.auto_collapsed_sidebar_for_diff = false;
+    }
+
+    fn restore_sidebar_after_diff(&mut self) {
+        if self.auto_collapsed_sidebar_for_diff {
+            self.sidebar_collapsed = false;
+            self.auto_collapsed_sidebar_for_diff = false;
+        }
+    }
+
+    pub(super) fn clear_active_diff(&mut self) {
+        if self.center_view() == CenterView::Diff {
+            self.restore_sidebar_after_diff();
+        }
+        self.review_mut().clear_active_diff();
     }
 
     #[cfg(test)]
@@ -650,11 +670,15 @@ impl RepoTab {
 
     pub(crate) fn show_graph(&mut self) {
         self.diff_generation += 1;
-        self.review_mut().clear_active_diff();
+        self.clear_active_diff();
     }
 
     fn set_active_diff(&mut self, target: ActiveDiff) {
         self.diff_generation += 1;
+        if self.center_view() != CenterView::Diff && !self.sidebar_collapsed {
+            self.sidebar_collapsed = true;
+            self.auto_collapsed_sidebar_for_diff = true;
+        }
         let review = self.review_mut();
         review.center_view = CenterView::Diff;
         review.active_diff = Some(target);
@@ -889,7 +913,7 @@ impl RepoTab {
                 review.selected_path = None;
                 review.selected_change_staged = false;
                 if matches!(review.active_diff, Some(ActiveDiff::Worktree { .. })) {
-                    review.clear_active_diff();
+                    self.clear_active_diff();
                 }
             }
             Some(_) => {
