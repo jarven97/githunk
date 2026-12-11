@@ -755,6 +755,7 @@ impl GitHunk {
                 let preview = tab_ref.file_preview();
                 let error = tab_ref.error.as_deref();
                 let markdown_rendered = self.file_tree_diff.diff_markdown_preview;
+                let scroll_handle = self.file_tree_diff.file_preview_scroll.clone();
                 let app_weak = cx.weak_entity();
                 ui::render_file_preview(
                     ui::FilePreviewProps {
@@ -762,6 +763,7 @@ impl GitHunk {
                         preview,
                         error,
                         markdown_rendered,
+                        scroll_handle: &scroll_handle,
                     },
                     ui::FilePreviewCallbacks {
                         on_toggle_markdown_rendered: std::rc::Rc::new({
