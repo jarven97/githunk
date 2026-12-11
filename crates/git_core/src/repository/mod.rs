@@ -131,7 +131,6 @@ pub fn load_working_tree_snapshot(
 ) -> Result<RepoSnapshot, SnapshotError> {
     let work_dir = snapshot.context.work_dir.clone();
     let repo = gix::open(&work_dir)?;
-    let context_ref = &snapshot.context;
     let branch_tips = &snapshot.branch_tips;
     let branch_upstreams = &snapshot.branch_upstreams;
     // Every read is independent, so they all run at once: the status walk is
@@ -140,44 +139,32 @@ pub fn load_working_tree_snapshot(
     // a repository wait for two full disk sweeps instead of one. The repository
     // handle is not `Sync`, so each thread opens its own; that costs a few
     // milliseconds and buys back the whole second scan.
-    let (changes, remote_url, stash_list, submodule_list, mut worktree_list) =
-        std::thread::scope(|scope| {
-            let status_dir = work_dir.clone();
-            let status = scope.spawn(move || {
-                let repo = gix::open(&status_dir)?;
-                crate::status::list_changes(&repo)
-            });
-            let remote = scope.spawn(|| crate::remote::load_remote_url(context_ref, cli));
-            let submodule_list = scope.spawn(|| submodules(cli, &work_dir));
-            let worktree_dir = work_dir.clone();
-            let worktree_list =
-                scope.spawn(move || worktrees(&worktree_dir, cli, branch_tips, branch_upstreams));
-            let stash_list = stashes(&repo, cli, &work_dir);
-            let changes = match status.join() {
-                Ok(result) => result?,
-                Err(_) => return Err(SnapshotError::StatusTaskPanicked),
-            };
-            let remote_url = match remote.join() {
-                Ok(result) => result?,
-                Err(_) => return Err(SnapshotError::StatusTaskPanicked),
-            };
-            let stash_list = stash_list?;
-            let submodule_list = match submodule_list.join() {
-                Ok(result) => result?,
-                Err(_) => return Err(SnapshotError::StatusTaskPanicked),
-            };
-            let worktree_list = match worktree_list.join() {
-                Ok(result) => result?,
-                Err(_) => return Err(SnapshotError::StatusTaskPanicked),
-            };
-            Ok::<_, SnapshotError>((
-                changes,
-                remote_url,
-                stash_list,
-                submodule_list,
-                worktree_list,
-            ))
-        })?;
+    let (changes, stash_list, submodule_list, mut worktree_list) = std::thread::scope(|scope| {
+        let status_dir = work_dir.clone();
+        let status = scope.spawn(move || {
+            let repo = gix::open(&status_dir)?;
+            crate::status::list_changes(&repo)
+        });
+        let submodule_list = scope.spawn(|| submodules(&work_dir));
+        let worktree_dir = work_dir.clone();
+        let worktree_list =
+            scope.spawn(move || worktrees(&worktree_dir, cli, branch_tips, branch_upstreams));
+        let stash_list = stashes(&repo, cli, &work_dir);
+        let changes = match status.join() {
+            Ok(result) => result?,
+            Err(_) => return Err(SnapshotError::StatusTaskPanicked),
+        };
+        let stash_list = stash_list?;
+        let submodule_list = match submodule_list.join() {
+            Ok(result) => result?,
+            Err(_) => return Err(SnapshotError::StatusTaskPanicked),
+        };
+        let worktree_list = match worktree_list.join() {
+            Ok(result) => result?,
+            Err(_) => return Err(SnapshotError::StatusTaskPanicked),
+        };
+        Ok::<_, SnapshotError>((changes, stash_list, submodule_list, worktree_list))
+    })?;
     // The worktree scan counted the other checkouts; the one on screen is
     // counted by the status above, which knows the list rather than just its
     // length.
@@ -190,7 +177,9 @@ pub fn load_working_tree_snapshot(
     }
     snapshot.merge_head = read_merge_head(&snapshot.context.git_dir);
     snapshot.changes = changes;
-    snapshot.remote_url = remote_url;
+    if snapshot.remote_url.is_none() {
+        snapshot.remote_url = crate::remote::remote_url_from_remotes(&snapshot.remotes);
+    }
     snapshot.stashes = stash_list;
     snapshot.worktrees = worktree_list;
     snapshot.submodules = submodule_list;
@@ -211,6 +200,7 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
         sidebar_refs.branches.insert(0, branch.clone());
     }
     let remotes = remotes(&repo);
+    let remote_url = crate::remote::remote_url_from_remotes(&remotes);
     let refs_fingerprint = sidebar_refs.fingerprint;
     let merge_head = read_merge_head(&context.git_dir);
     let mut snapshot = RepoSnapshot {
@@ -225,7 +215,7 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
         tag_tips: sidebar_refs.tag_tips,
         branch_upstreams: sidebar_refs.branch_upstreams,
         remotes,
-        remote_url: None,
+        remote_url,
         refs_fingerprint,
         sidebar_fingerprint: 0,
         stashes: Vec::new(),
