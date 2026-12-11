@@ -224,6 +224,17 @@ pub(crate) enum BlameCacheEntry {
 
 const BLAME_CACHE_CAPACITY: usize = 64;
 
+pub(crate) type FileHistoryCacheKey = (u64, PathBuf, PathBuf, Option<(usize, usize)>);
+
+#[derive(Clone)]
+pub(crate) enum FileHistoryCacheEntry {
+    Loading,
+    Loaded(Arc<Vec<githunk_git_core::FileHistoryEntry>>),
+    Failed(String),
+}
+
+const FILE_HISTORY_CACHE_CAPACITY: usize = 32;
+
 pub(crate) struct FileTreeDiffState {
     pub(crate) file_tree: Entity<TreeState>,
     pub(crate) commit_file_tree: Entity<TreeState>,
@@ -242,6 +253,10 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) blame_rev_override: Option<(PathBuf, String)>,
     pub(crate) blame_rev_stack: Vec<(PathBuf, Option<String>)>,
     pub(crate) blame_scroll: gpui_kit::UniformListScrollHandle,
+    pub(crate) file_history_open: bool,
+    pub(crate) file_history_range: Option<(usize, usize)>,
+    pub(crate) file_history_cache: LruCache<FileHistoryCacheKey, FileHistoryCacheEntry>,
+    pub(crate) file_history_expanded_oid: Option<[u8; 20]>,
     pub(crate) empty_diff_state: Entity<DiffState>,
     pub(crate) file_preview_diff_state: Entity<DiffState>,
     pub(crate) image_view: ui::ImageViewState,
@@ -400,6 +415,10 @@ impl FileTreeDiffState {
             blame_rev_override: None,
             blame_rev_stack: Vec::new(),
             blame_scroll: gpui_kit::UniformListScrollHandle::new(),
+            file_history_open: false,
+            file_history_range: None,
+            file_history_cache: bounded_cache(FILE_HISTORY_CACHE_CAPACITY),
+            file_history_expanded_oid: None,
             empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode)),
             file_preview_diff_state,
             image_view: ui::ImageViewState::default(),

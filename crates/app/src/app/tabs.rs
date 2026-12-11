@@ -996,6 +996,7 @@ impl GitHunk {
         if index >= self.tab_state.tabs.len() {
             return;
         }
+        self.reset_blame_view();
         self.tab_state.active_tab = Some(index);
         self.graph_ui.pending_reveal = None;
         self.tab_state.tab_bar_scroll.scroll_to_item(index);
@@ -1083,6 +1084,10 @@ impl GitHunk {
         retain_cached(&mut self.file_tree_diff.blame_cache, |(id, _, _, _)| {
             *id != tab_id
         });
+        retain_cached(
+            &mut self.file_tree_diff.file_history_cache,
+            |(id, _, _, _)| *id != tab_id,
+        );
         self.file_tree_diff
             .comparison_file_requests
             .retain(|key| key.0 != tab_id);
@@ -1240,6 +1245,10 @@ impl GitHunk {
             retain_cached(&mut self.file_tree_diff.blame_cache, |(id, _, _, _)| {
                 open_tab_ids.contains(id)
             });
+            retain_cached(
+                &mut self.file_tree_diff.file_history_cache,
+                |(id, _, _, _)| open_tab_ids.contains(id),
+            );
             self.file_tree_diff
                 .comparison_file_requests
                 .retain(|key| open_tab_ids.contains(&key.0));

@@ -936,3 +936,15 @@ diff.discard_lines: "丢弃选中行 (L%{start}–L%{end})"
 diff.stage_hunk_busy: 正在暂存变更块...
 diff.unstage_hunk_busy: 正在取消暂存变更块...
 diff.discard_hunk_busy: 正在丢弃变更块...
+history.toggle: 历史
+history.tooltip: 显示/隐藏文件历史（git log --follow）
+history.title: 文件历史
+history.selection_title: "选区历史 (L%{start}–L%{end})"
+history.selection_button: "行历史 (L%{start}–L%{end})"
+history.full_file: 完整文件
+history.loading: 正在加载文件历史…
+history.empty: 未找到该文件的提交历史。
+history.failed: "加载文件历史失败：%{error}"
+history.show_patch: 补丁
+history.hide_patch: 收起补丁
+history.renamed_from: "当时路径：%{path}"

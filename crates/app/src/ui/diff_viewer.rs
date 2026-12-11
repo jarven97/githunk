@@ -81,12 +81,31 @@ pub(crate) struct DiffViewerProps {
     pub(crate) image_view: ImageViewState,
     pub(crate) review: Option<ReviewDiffLayer>,
     pub(crate) blame: Option<BlameViewLayer>,
+    pub(crate) file_history: Option<FileHistoryViewLayer>,
 }
 
 pub(crate) type BlameOpenCommitCallback = Rc<dyn Fn([u8; 20], &mut Window, &mut App)>;
 pub(crate) type BlameToggleLineCallback = Rc<dyn Fn(DiffLinePosition, &mut Window, &mut App)>;
 pub(crate) type BlameCloseDetailCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type BlameAnnotatePreviousCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
+pub(crate) type FileHistorySelectionCallback = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct FileHistoryViewLayer {
+    pub(crate) open: bool,
+    pub(crate) loading: bool,
+    pub(crate) error: Option<String>,
+    pub(crate) current_path: Option<PathBuf>,
+    pub(crate) line_range: Option<(usize, usize)>,
+    pub(crate) entries: Option<Arc<Vec<githunk_git_core::FileHistoryEntry>>>,
+    pub(crate) expanded_oid: Option<[u8; 20]>,
+    pub(crate) on_toggle: DiffClickCallback,
+    pub(crate) on_open_selection: FileHistorySelectionCallback,
+    pub(crate) on_clear_range: BlameCloseDetailCallback,
+    pub(crate) on_close: BlameCloseDetailCallback,
+    pub(crate) on_open_commit: BlameOpenCommitCallback,
+    pub(crate) on_toggle_patch: BlameOpenCommitCallback,
+}
 
 #[derive(Clone)]
 pub(crate) struct BlameViewLayer {
@@ -205,6 +224,7 @@ pub(crate) fn render_diff(
         image_view,
         review,
         blame,
+        file_history,
     } = props;
     let mode = diff_state.read(cx).mode();
     let colors = cx.theme().colors;
@@ -662,7 +682,61 @@ pub(crate) fn render_diff(
                         .when(showing_text_diff, |toolbar| {
                             let blame_toggle =
                                 blame.as_ref().map(|b| (b.enabled, b.on_toggle.clone()));
+                            let history_toggle =
+                                file_history.as_ref().map(|h| (h.open, h.on_toggle.clone()));
+                            let selection_history = (!showing_blame_view)
+                                .then(|| diff_state.read(cx).selected_lines())
+                                .flatten()
+                                .and_then(|range| {
+                                    let lo = range.start().min(range.end());
+                                    let hi = range.start().max(range.end());
+                                    file_history
+                                        .as_ref()
+                                        .map(|h| (lo, hi, h.on_open_selection.clone()))
+                                });
                             toolbar
+                                .when_some(
+                                    selection_history,
+                                    |toolbar, (lo, hi, on_open_selection)| {
+                                        toolbar.child(
+                                            Button::new("diff-selection-history")
+                                                .label(
+                                                    crate::t!(
+                                                        "history.selection_button",
+                                                        start = lo,
+                                                        end = hi
+                                                    )
+                                                    .to_string(),
+                                                )
+                                                .ghost()
+                                                .compact()
+                                                .debug_selector(|| "diff-selection-history".into())
+                                                .on_click(move |_, window, cx| {
+                                                    on_open_selection(lo, hi, window, cx);
+                                                }),
+                                        )
+                                    },
+                                )
+                                .when_some(
+                                    history_toggle,
+                                    |toolbar, (history_open, on_toggle_history)| {
+                                        toolbar.child(
+                                            Button::new("diff-toggle-history")
+                                                .label(crate::t!("history.toggle").to_string())
+                                                .when(history_open, |b| b.secondary())
+                                                .when(!history_open, |b| b.ghost())
+                                                .toggled(history_open)
+                                                .tooltip(crate::t!("history.tooltip").to_string())
+                                                .accessibility_label(
+                                                    crate::t!("history.tooltip").to_string(),
+                                                )
+                                                .debug_selector(|| "diff-toggle-history".into())
+                                                .on_click(move |event, window, cx| {
+                                                    on_toggle_history(event, window, cx);
+                                                }),
+                                        )
+                                    },
+                                )
                                 .when_some(
                                     blame_toggle,
                                     |toolbar, (blame_enabled, on_toggle_blame)| {
@@ -981,7 +1055,21 @@ pub(crate) fn render_diff(
                 })
                 .flatten(),
         )
-        .child(content)
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .child(content)
+                .children(
+                    file_history
+                        .as_ref()
+                        .filter(|h| h.open)
+                        .map(|h| render_file_history_panel(h, colors)),
+                ),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1287,6 +1375,230 @@ fn active_blame_highlight_oid(blame: &BlameViewLayer) -> Option<[u8; 20]> {
     source.line(pos.line())?.oid
 }
 
+/// Renders the collapsible right-hand File History / Selection History panel.
+pub(crate) fn render_file_history_panel(
+    history: &FileHistoryViewLayer,
+    colors: ThemeColor,
+) -> AnyElement {
+    let title = match history.line_range {
+        Some((lo, hi)) => crate::t!("history.selection_title", start = lo, end = hi).to_string(),
+        None => crate::t!("history.title").to_string(),
+    };
+    let on_close = history.on_close.clone();
+    let on_clear_range = history.on_clear_range.clone();
+    let in_selection_mode = history.line_range.is_some();
+
+    let body: AnyElement = if history.loading {
+        div()
+            .flex_1()
+            .p_4()
+            .text_xs()
+            .text_color(colors.muted_foreground)
+            .child(crate::t!("history.loading").to_string())
+            .into_any_element()
+    } else if let Some(err) = history.error.as_deref() {
+        div()
+            .flex_1()
+            .p_4()
+            .text_xs()
+            .text_color(colors.danger)
+            .child(crate::t!("history.failed", error = err).to_string())
+            .into_any_element()
+    } else if let Some(entries) = history.entries.as_ref() {
+        if entries.is_empty() {
+            div()
+                .flex_1()
+                .p_4()
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(crate::t!("history.empty").to_string())
+                .into_any_element()
+        } else {
+            let current_path = history.current_path.as_deref();
+            let expanded_oid = history.expanded_oid;
+            let on_open_commit = history.on_open_commit.clone();
+            let on_toggle_patch = history.on_toggle_patch.clone();
+            div()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .flex()
+                .flex_col()
+                .children(entries.iter().enumerate().map(|(ix, entry)| {
+                    let oid = entry.oid;
+                    let on_open = on_open_commit.clone();
+                    let on_patch = on_toggle_patch.clone();
+                    let date = format_blame_date(entry.author_time);
+                    let renamed = current_path.is_some_and(|p| p != entry.path.as_path());
+                    let patch_text = entry.patch.clone();
+                    let is_expanded = expanded_oid == Some(oid);
+                    div()
+                        .id(("file-history-row", ix))
+                        .px_3()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(colors.border.opacity(0.6))
+                        .hover(|row| row.bg(colors.sidebar.opacity(0.55)))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    Button::new(("file-history-oid", ix))
+                                        .label(entry.short_oid.clone())
+                                        .secondary()
+                                        .compact()
+                                        .tooltip(crate::t!("blame.open_commit").to_string())
+                                        .on_click(move |_, window, cx| {
+                                            on_open(oid, window, cx);
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .text_color(colors.foreground)
+                                        .child(entry.author.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(date),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.foreground)
+                                .truncate()
+                                .child(entry.summary.clone()),
+                        )
+                        .when(renamed, |row| {
+                            row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.info)
+                                    .truncate()
+                                    .child(
+                                        crate::t!(
+                                            "history.renamed_from",
+                                            path = entry.path.display().to_string()
+                                        )
+                                        .to_string(),
+                                    ),
+                            )
+                        })
+                        .when_some(patch_text, |row, patch| {
+                            row.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        Button::new(("file-history-patch-toggle", ix))
+                                            .label(if is_expanded {
+                                                crate::t!("history.hide_patch").to_string()
+                                            } else {
+                                                crate::t!("history.show_patch").to_string()
+                                            })
+                                            .ghost()
+                                            .compact()
+                                            .on_click(move |_, window, cx| {
+                                                on_patch(oid, window, cx);
+                                            }),
+                                    ),
+                            )
+                            .when(is_expanded, |row| {
+                                row.child(
+                                    div()
+                                        .mt_1()
+                                        .p_2()
+                                        .rounded_sm()
+                                        .border_1()
+                                        .border_color(colors.border)
+                                        .bg(colors.background)
+                                        .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
+                                        .text_xs()
+                                        .text_color(colors.foreground)
+                                        .overflow_hidden()
+                                        .child(patch),
+                                )
+                            })
+                        })
+                }))
+                .into_any_element()
+        }
+    } else {
+        div()
+            .flex_1()
+            .p_4()
+            .text_xs()
+            .text_color(colors.muted_foreground)
+            .child(crate::t!("history.loading").to_string())
+            .into_any_element()
+    };
+
+    div()
+        .debug_selector(|| "file-history-panel".into())
+        .w(px(320.0))
+        .flex_shrink_0()
+        .h_full()
+        .min_h_0()
+        .border_l_1()
+        .border_color(colors.border)
+        .bg(colors.sidebar.opacity(0.45))
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .h_9()
+                .flex_shrink_0()
+                .px_3()
+                .border_b_1()
+                .border_color(colors.border)
+                .bg(colors.sidebar)
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(colors.foreground)
+                        .child(title),
+                )
+                .when(in_selection_mode, |hdr| {
+                    hdr.child(
+                        Button::new("file-history-full-file")
+                            .label(crate::t!("history.full_file").to_string())
+                            .ghost()
+                            .compact()
+                            .on_click(move |_, window, cx| on_clear_range(window, cx)),
+                    )
+                })
+                .child(
+                    Button::new("file-history-close")
+                        .icon(Icon::new(AssetIconName::X).size_3())
+                        .ghost()
+                        .compact()
+                        .on_click(move |_, window, cx| on_close(window, cx)),
+                ),
+        )
+        .child(body)
+        .into_any_element()
+}
+
 pub(crate) fn render_blame_annotation(
     line: &githunk_git_core::BlameLine,
     blame: &BlameViewLayer,
@@ -1300,18 +1612,12 @@ pub(crate) fn render_blame_annotation(
     let prev_target = line.previous_oid.clone().zip(line.previous_filename.clone());
     div()
         .debug_selector(|| "blame-detail-card".into())
-        .mx_2()
-        .my_0p5()
-        .px_2p5()
-        .py_1p5()
-        .rounded_md()
-        .border_1()
-        .border_color(colors.border)
-        .bg(colors.sidebar)
+        .flex_1()
+        .min_w_0()
+        .h_full()
         .flex()
         .items_center()
         .gap_2()
-        .min_w_0()
         .child(
             div()
                 .flex_shrink_0()
@@ -1626,7 +1932,7 @@ pub(crate) fn render_idea_blame_view(
             .push((h.span().clone(), h.background()));
     }
     let matched_spans = Arc::new(spans_by_line);
-    let rev_bar = blame.rev_override.as_ref().map(|(rev_path, rev)| {
+    let rev_controls = blame.rev_override.as_ref().map(|(_, rev)| {
         let short_rev = if rev.len() > 7 { &rev[..7] } else { rev.as_str() };
         let on_back = blame.on_blame_back.clone();
         let on_reset = blame.on_blame_reset.clone();
@@ -1634,28 +1940,18 @@ pub(crate) fn render_idea_blame_view(
         div()
             .debug_selector(|| "blame-revision-bar".into())
             .flex_shrink_0()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(colors.border)
-            .bg(colors.info.opacity(0.08))
             .flex()
             .items_center()
-            .gap_2()
+            .gap_1p5()
+            .pr_2()
+            .border_r_1()
+            .border_color(colors.border)
             .text_xs()
             .child(
                 div()
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .text_color(colors.info)
                     .child(crate::t!("blame.revision_label", rev = short_rev).to_string()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(colors.muted_foreground)
-                    .child(rev_path.display().to_string()),
             )
             .when(can_go_back, |bar| {
                 bar.child(
@@ -1677,9 +1973,37 @@ pub(crate) fn render_idea_blame_view(
             )
     });
 
-    let detail_bar = selected_line
-        .as_ref()
-        .map(|line| render_blame_annotation(line, blame, colors));
+    // Always reserve a constant fixed-height header bar so clicking a line or
+    // time-traveling revisions never shifts the code list vertically (zero jitter).
+    let top_bar = div()
+        .debug_selector(|| "blame-top-bar".into())
+        .h_9()
+        .flex_shrink_0()
+        .px_3()
+        .border_b_1()
+        .border_color(colors.border)
+        .bg(if blame.rev_override.is_some() {
+            colors.info.opacity(0.08)
+        } else {
+            colors.sidebar.opacity(0.65)
+        })
+        .flex()
+        .items_center()
+        .gap_2()
+        .overflow_hidden()
+        .children(rev_controls)
+        .child(if let Some(line) = selected_line.as_ref() {
+            render_blame_annotation(line, blame, colors)
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(crate::t!("blame.hover_hint").to_string())
+                .into_any_element()
+        });
 
     let (prepared_rows, syntax_highlighter) = cached_blame_render(path, file_blame);
     let lines_arc = Arc::clone(file_blame);
@@ -1701,10 +2025,10 @@ pub(crate) fn render_idea_blame_view(
         .flex()
         .flex_col()
         .bg(colors.background)
-        .children(rev_bar)
-        .children(detail_bar)
+        .child(top_bar)
         .child(
             div()
+                .debug_selector(|| "idea-blame-list-container".into())
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
@@ -3707,6 +4031,7 @@ mod tests {
                             image_view: super::ImageViewState::default(),
                             review: None,
                             blame: None,
+                            file_history: None,
                         },
                         super::DiffViewerCallbacks {
                             on_set_mode: super::Rc::new(|_, _, _, _| {}),
@@ -3936,6 +4261,7 @@ mod tests {
                             image_view: super::ImageViewState::default(),
                             review: None,
                             blame: Some(blame),
+                            file_history: None,
                         },
                         super::DiffViewerCallbacks {
                             on_set_mode: super::Rc::new(|_, _, _, _| {}),

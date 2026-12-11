@@ -46,6 +46,7 @@ pub(crate) use diff_search::{
 };
 pub(crate) use diff_viewer::{
     AddAnnotationCallback, BlameViewLayer, DeleteAnnotationCallback, DiffViewerCallbacks,
+    FileHistoryViewLayer,
     DiffViewerProps, ReviewAnnotationData, ReviewDiffLayer, first_diff_change_position,
     render_diff,
 };

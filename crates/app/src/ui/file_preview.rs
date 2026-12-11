@@ -29,6 +29,7 @@ pub(crate) struct FilePreviewProps<'a> {
     pub(crate) search_overlays: Vec<AnyElement>,
     pub(crate) image_view: &'a ImageViewState,
     pub(crate) blame: Option<crate::ui::diff_viewer::BlameViewLayer>,
+    pub(crate) file_history: Option<crate::ui::diff_viewer::FileHistoryViewLayer>,
 }
 
 pub(crate) type PreviewClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -294,7 +295,49 @@ pub(crate) fn render_file_preview(
                         .blame
                         .as_ref()
                         .map(|b| (b.enabled, b.on_toggle.clone()));
+                    let history_toggle = props
+                        .file_history
+                        .as_ref()
+                        .map(|h| (h.open, h.on_toggle.clone()));
+                    let selection_history = props.diff_state.read(cx).selected_lines().and_then(|range| {
+                        let lo = range.start().min(range.end());
+                        let hi = range.start().max(range.end());
+                        props
+                            .file_history
+                            .as_ref()
+                            .map(|h| (lo, hi, h.on_open_selection.clone()))
+                    });
                     header
+                        .when_some(selection_history, |header, (lo, hi, on_open_selection)| {
+                            header.child(
+                                Button::new("file-preview-selection-history")
+                                    .label(
+                                        crate::t!("history.selection_button", start = lo, end = hi)
+                                            .to_string(),
+                                    )
+                                    .ghost()
+                                    .compact()
+                                    .debug_selector(|| "file-preview-selection-history".into())
+                                    .on_click(move |_, window, cx| {
+                                        on_open_selection(lo, hi, window, cx);
+                                    }),
+                            )
+                        })
+                        .when_some(history_toggle, |header, (history_open, on_toggle_history)| {
+                            header.child(
+                                Button::new("file-preview-toggle-history")
+                                    .label(crate::t!("history.toggle").to_string())
+                                    .when(history_open, |b| b.secondary())
+                                    .when(!history_open, |b| b.ghost())
+                                    .toggled(history_open)
+                                    .tooltip(crate::t!("history.tooltip").to_string())
+                                    .accessibility_label(crate::t!("history.tooltip").to_string())
+                                    .debug_selector(|| "file-preview-toggle-history".into())
+                                    .on_click(move |event, window, cx| {
+                                        on_toggle_history(event, window, cx);
+                                    }),
+                            )
+                        })
                         .when_some(blame_toggle, |header, (blame_enabled, on_toggle_blame)| {
                             header.child(
                                 Button::new("file-preview-toggle-blame")
@@ -395,7 +438,22 @@ pub(crate) fn render_file_preview(
                         .on_click(move |event, window, cx| (callbacks.on_close)(event, window, cx)),
                 ),
         )
-        .child(body)
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .child(body)
+                .children(
+                    props
+                        .file_history
+                        .as_ref()
+                        .filter(|h| h.open)
+                        .map(|h| crate::ui::diff_viewer::render_file_history_panel(h, colors)),
+                ),
+        )
 }
 
 fn render_notice_card(

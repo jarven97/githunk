@@ -936,3 +936,15 @@ diff.discard_lines: "Discard Lines (L%{start}–L%{end})"
 diff.stage_hunk_busy: Staging hunk...
 diff.unstage_hunk_busy: Unstaging hunk...
 diff.discard_hunk_busy: Discarding hunk...
+history.toggle: History
+history.tooltip: Toggle File History (git log --follow)
+history.title: File History
+history.selection_title: "Selection History (L%{start}–L%{end})"
+history.selection_button: "Line History (L%{start}–L%{end})"
+history.full_file: Full File
+history.loading: Loading file history…
+history.empty: No commit history found for this file.
+history.failed: "Failed to load file history: %{error}"
+history.show_patch: Patch
+history.hide_patch: Hide Patch
+history.renamed_from: "at %{path}"
