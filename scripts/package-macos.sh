@@ -137,8 +137,18 @@ ditto -c -k --zlibCompressionLevel 9 --keepParent "$STAGED" "$ZIP_TMP"
 mkdir -p "$WORK/dmg"
 ditto "$STAGED" "$WORK/dmg/GitHunk.app"
 ln -s /Applications "$WORK/dmg/Applications"
+DMG_SIZE_MB="$(python3 -c '
+import os, sys
+total = 0
+for root, _, files in os.walk(sys.argv[1]):
+    for name in files:
+        path = os.path.join(root, name)
+        if not os.path.islink(path):
+            total += os.path.getsize(path)
+print((total + 1024 * 1024 - 1) // (1024 * 1024) + 64)
+' "$WORK/dmg")"
 for attempt in 1 2 3 4 5; do
-  if hdiutil create -volname GitHunk -srcfolder "$WORK/dmg" -ov -format ULMO "$DMG_TMP"; then
+  if hdiutil create -size "${DMG_SIZE_MB}m" -volname GitHunk -srcfolder "$WORK/dmg" -fs HFS+ -ov -format ULMO "$DMG_TMP"; then
     break
   fi
   if [[ "$attempt" -eq 5 ]]; then echo "hdiutil failed after five attempts" >&2; exit 1; fi
