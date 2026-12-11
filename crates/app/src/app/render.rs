@@ -1037,9 +1037,7 @@ impl GitHunk {
                 comparison_file_tree: self.file_tree_diff.comparison_file_tree.clone(),
                 file_tree_view: self.file_tree_diff.commit_file_tree_view,
                 expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
-                commit_message_expanded: &self.file_tree_diff.commit_message_expanded,
                 files_collapsed: self.file_tree_diff.commit_files_collapsed,
-                review_bar: self.render_review_bar(cx),
             },
             ui::CommitDetailCallbacks {
                 on_select_commit_path: std::rc::Rc::new({
@@ -1074,18 +1072,6 @@ impl GitHunk {
                     move |expanded, cx| {
                         app.update(cx, |app, cx| {
                             app.set_all_commit_file_items_expanded(expanded, cx)
-                        })
-                        .ok();
-                    }
-                }),
-                on_toggle_commit_message: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |oid, cx| {
-                        app.update(cx, |app, cx| {
-                            if !app.file_tree_diff.commit_message_expanded.remove(&oid) {
-                                app.file_tree_diff.commit_message_expanded.insert(oid);
-                            }
-                            cx.notify();
                         })
                         .ok();
                     }
@@ -1233,12 +1219,12 @@ impl GitHunk {
         let on_toggle_collapsed: ui::ReviewActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |cx| {
-                app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx))
+                app.update(cx, |app, cx| app.toggle_commit_box_collapsed(cx))
                     .ok();
             }
         });
         let props = ui::ReviewBarProps {
-            collapsed: state.collapsed,
+            collapsed: self.settings_form.settings.dock.commit_box_collapsed,
             verdict: state.verdict,
             summary_input: state.summary_input,
             comment_input: state.comment_input,
@@ -1308,6 +1294,8 @@ impl GitHunk {
                     discard_all: t!("files.discard_all").to_string(),
                     unstaged: t!("files.unstaged").to_string(),
                     staged: t!("files.staged").to_string(),
+                    empty_unstaged: t!("files.empty_unstaged").to_string(),
+                    empty_staged: t!("files.empty_staged").to_string(),
                     stage_all: t!("files.stage_all").to_string(),
                     unstage_all: t!("files.unstage_all").to_string(),
                     open_file: t!("files.open_file").to_string(),
@@ -1535,6 +1523,56 @@ impl GitHunk {
         )
     }
 
+    fn render_inspector_with_bottom_panel(
+        &self,
+        top: AnyElement,
+        bottom: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(bottom_el) = bottom else {
+            return top;
+        };
+        let collapsed = self.settings_form.settings.dock.commit_box_collapsed;
+        if collapsed {
+            return div()
+                .size_full()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h_0().child(top))
+                .child(bottom_el)
+                .into_any_element();
+        }
+        let rem_size = window.rem_size();
+        let min_height = rems(16.5).to_pixels(rem_size);
+        let max_height = rems(34.).to_pixels(rem_size);
+        let bottom_height = self
+            .settings_form
+            .settings
+            .dock
+            .commit_box_height
+            .map(gpui_kit::px)
+            .unwrap_or_else(|| rems(17.5).to_pixels(rem_size))
+            .clamp(min_height, max_height);
+        v_resizable("review-inspector")
+            .on_resize(cx.listener(
+                |app, state: &Entity<gpui_kit::component::resizable::ResizableState>, _, cx| {
+                    if let Some(&height) = state.read(cx).sizes().get(1) {
+                        app.save_commit_box_height(height);
+                    }
+                },
+            ))
+            .child(resizable_panel().child(top))
+            .child(
+                resizable_panel()
+                    .size(bottom_height)
+                    .size_range(min_height..max_height)
+                    .child(bottom_el),
+            )
+            .into_any_element()
+    }
+
     pub(crate) fn render_workspace_inspector(
         &mut self,
         window: &mut Window,
@@ -1548,12 +1586,13 @@ impl GitHunk {
                 .active_tab()
                 .is_some_and(|tab| tab.read(cx).selected_commit().is_some()) =>
             {
-                self.render_active_commit_detail(cx)
+                let top = self.render_active_commit_detail(cx);
+                let bottom = self.render_review_bar(cx);
+                self.render_inspector_with_bottom_panel(top, bottom, window, cx)
             }
             Some(ActiveDiff::Worktree { .. }) | None => {
-                let rem_size = window.rem_size();
                 let commit_box_collapsed = self.settings_form.settings.dock.commit_box_collapsed;
-                let commit_box_el = if let Some(tab) = self.active_tab() {
+                let commit_box_el = self.active_tab().map(|tab| {
                     let tab_ref = tab.read(cx);
                     let id = tab_ref.id;
                     let can_commit = tab_ref.can_commit();
@@ -1614,9 +1653,7 @@ impl GitHunk {
                         cx,
                     )
                     .into_any_element()
-                } else {
-                    div().into_any_element()
-                };
+                });
                 let merge_banner = self.render_merge_status_banner(cx);
                 let file_tree_area = div()
                     .size_full()
@@ -1629,49 +1666,14 @@ impl GitHunk {
                             .flex_1()
                             .min_h_0()
                             .child(self.render_active_file_tree(cx)),
-                    );
-                if commit_box_collapsed {
-                    return div()
-                        .size_full()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().flex_1().min_h_0().child(file_tree_area))
-                        .child(commit_box_el)
-                        .into_any_element();
-                }
-                let min_height = rems(16.5).to_pixels(rem_size);
-                let max_height = rems(34.).to_pixels(rem_size);
-                let commit_box_height = self
-                    .settings_form
-                    .settings
-                    .dock
-                    .commit_box_height
-                    .map(gpui_kit::px)
-                    .unwrap_or_else(|| rems(17.5).to_pixels(rem_size))
-                    .clamp(min_height, max_height);
-                v_resizable("review-inspector")
-                    .on_resize(cx.listener(
-                        |app,
-                         state: &Entity<gpui_kit::component::resizable::ResizableState>,
-                         _,
-                         cx| {
-                            if let Some(&height) = state.read(cx).sizes().get(1) {
-                                app.save_commit_box_height(height);
-                            }
-                        },
-                    ))
-                    .child(resizable_panel().child(file_tree_area))
-                    .child(
-                        resizable_panel()
-                            .size(commit_box_height)
-                            .size_range(min_height..max_height)
-                            .child(commit_box_el),
                     )
-                    .into_any_element()
+                    .into_any_element();
+                self.render_inspector_with_bottom_panel(file_tree_area, commit_box_el, window, cx)
             }
             Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
-                self.render_active_commit_detail(cx)
+                let top = self.render_active_commit_detail(cx);
+                let bottom = self.render_review_bar(cx);
+                self.render_inspector_with_bottom_panel(top, bottom, window, cx)
             }
         }
     }

@@ -52,6 +52,8 @@ files.view_list: List
 files.view_tree: Tree
 files.unstaged: Unstaged Files
 files.staged: Staged Files
+files.empty_unstaged: No unstaged changes
+files.empty_staged: No staged changes
 files.expand_all: Expand All
 files.collapse_all: Collapse All
 files.stage_all: Stage all

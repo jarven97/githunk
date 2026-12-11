@@ -45,10 +45,11 @@ pub(super) fn render_comparison(
     let cards = if let (Some(_pair), Some(base), Some(target)) =
         (pair, base_commit.clone(), target_commit.clone())
     {
-        let base_expanded = props.commit_message_expanded.contains(&base.oid);
-        let target_expanded = props.commit_message_expanded.contains(&target.oid);
         div()
+            .id("commit-comparison-cards-scroll")
             .flex_shrink_0()
+            .max_h(rems(18.0))
+            .overflow_y_scroll()
             .p_3()
             .flex()
             .flex_col()
@@ -59,8 +60,6 @@ pub(super) fn render_comparison(
                 Some("A"),
                 &base,
                 &ref_metadata,
-                base_expanded,
-                callbacks.on_toggle_commit_message.clone(),
                 colors.info,
                 colors,
             ))
@@ -89,8 +88,6 @@ pub(super) fn render_comparison(
                 Some("B"),
                 &target,
                 &ref_metadata,
-                target_expanded,
-                callbacks.on_toggle_commit_message.clone(),
                 colors.success,
                 colors,
             ))
@@ -98,7 +95,6 @@ pub(super) fn render_comparison(
     } else if let Some(commit) =
         base_commit.filter(|_| matches!(target, Some(Comparison::Worktree { .. })))
     {
-        let expanded = props.commit_message_expanded.contains(&commit.oid);
         div()
             .flex_shrink_0()
             .p_3()
@@ -111,8 +107,6 @@ pub(super) fn render_comparison(
                 Some("A"),
                 &commit,
                 &ref_metadata,
-                expanded,
-                callbacks.on_toggle_commit_message.clone(),
                 colors.info,
                 colors,
             ))
@@ -124,7 +118,6 @@ pub(super) fn render_comparison(
             .child(working_tree_card(colors.success, colors))
             .into_any_element()
     } else if let Some(commit) = anchor.and_then(find_commit) {
-        let expanded = props.commit_message_expanded.contains(&commit.oid);
         div()
             .flex_shrink_0()
             .p_3()
@@ -137,8 +130,6 @@ pub(super) fn render_comparison(
                 Some("A"),
                 &commit,
                 &ref_metadata,
-                expanded,
-                callbacks.on_toggle_commit_message.clone(),
                 colors.info,
                 colors,
             ))
@@ -153,14 +144,12 @@ pub(super) fn render_comparison(
     };
 
     div()
-        .w_full()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
         .child(cards)
         .child(files_tree)
-        .when(props.files_collapsed, |col| col.child(div().flex_1()))
         .into_any_element()
 }
 
@@ -199,8 +188,6 @@ pub(super) fn commit_card(
     label: Option<&str>,
     commit: &CommitInfo,
     ref_metadata: &RefSlotMetadata,
-    message_expanded: bool,
-    on_toggle_message: CommitOidCallback,
     accent: gpui_kit::Hsla,
     colors: ThemeColor,
 ) -> AnyElement {
@@ -213,6 +200,9 @@ pub(super) fn commit_card(
     let oid_key = u64::from_le_bytes([
         oid[0], oid[1], oid[2], oid[3], oid[4], oid[5], oid[6], oid[7],
     ]);
+    let full_oid = githunk_git_core::oid_hex(&oid);
+    let copy_oid = full_oid.clone();
+    let hash_tooltip = format!("{} ({})", crate::t!("commit_menu.copy_sha"), full_oid);
     let formatted_date = crate::ui::format_commit_date(&commit.authored_at);
     let author_label = if commit.author_email.trim().is_empty() {
         commit.author_name.to_string()
@@ -292,9 +282,6 @@ pub(super) fn commit_card(
             .into_any_element()
     });
 
-    let toggle_message = on_toggle_message.clone();
-    let tooltip_message = full_message.clone();
-
     div()
         .debug_selector(move || selector.to_owned())
         .flex_shrink_0()
@@ -336,16 +323,37 @@ pub(super) fn commit_card(
                         })
                         .child(
                             div()
+                                .id(("commit-card-copy-sha", oid_key))
+                                .debug_selector(|| "commit-card-copy-sha".into())
                                 .px_1p5()
                                 .py_0p5()
                                 .rounded_xs()
                                 .bg(colors.muted.opacity(0.65))
+                                .hover(|style| style.bg(colors.accent.opacity(0.85)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_1()
                                 .text_xs()
                                 .font_family(
                                     "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
                                 )
                                 .text_color(colors.muted_foreground)
-                                .child(commit.short_oid()),
+                                .tooltip(move |window, cx| {
+                                    Tooltip::new(hash_tooltip.clone()).build(window, cx)
+                                })
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        copy_oid.clone(),
+                                    ));
+                                })
+                                .child(commit.short_oid())
+                                .child(
+                                    Icon::new(AssetIconName::Copy)
+                                        .size_2p5()
+                                        .flex_shrink_0()
+                                        .text_color(colors.muted_foreground),
+                                ),
                         ),
                 )
                 .child(
@@ -358,61 +366,17 @@ pub(super) fn commit_card(
         )
         .child(
             div()
-                .id(("commit-card-message-toggle", oid_key))
-                .debug_selector(|| "commit-card-message-toggle".into())
+                .id(("commit-card-message", oid_key))
+                .debug_selector(|| "commit-card-message".into())
                 .w_full()
-                .flex()
-                .items_start()
-                .gap_1()
-                .cursor_pointer()
-                .rounded_xs()
-                .hover(|style| style.bg(colors.list_hover.opacity(0.35)))
-                .on_click(move |_, _, cx| toggle_message(oid, cx))
-                .tooltip(move |window, cx| Tooltip::new(tooltip_message.clone()).build(window, cx))
-                .child(
-                    div()
-                        .pt_0p5()
-                        .flex_shrink_0()
-                        .child(
-                            Icon::new(if message_expanded {
-                                AssetIconName::ChevronDown
-                            } else {
-                                AssetIconName::ChevronRight
-                            })
-                            .size_3p5()
-                            .text_color(colors.muted_foreground),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .text_color(colors.foreground)
-                        .when(!message_expanded, |el| el.truncate().whitespace_nowrap())
-                        .when(message_expanded, |el| el.whitespace_normal())
-                        .child(commit.subject.clone()),
-                ),
+                .min_w_0()
+                .truncate()
+                .whitespace_nowrap()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(colors.foreground)
+                .tooltip(move |window, cx| Tooltip::new(full_message.clone()).build(window, cx))
+                .child(commit.subject.clone()),
         )
-        .when(message_expanded && !trimmed_body.is_empty(), |card| {
-            card.child(
-                div()
-                    .id(("commit-card-body-scroll", oid_key))
-                    .debug_selector(|| "commit-card-body".into())
-                    .ml_4()
-                    .p_2()
-                    .max_h(gpui_kit::rems(7.5))
-                    .overflow_y_scroll()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(colors.border.opacity(0.6))
-                    .bg(colors.background.opacity(0.5))
-                    .text_xs()
-                    .text_color(colors.sidebar_foreground.opacity(0.85))
-                    .whitespace_normal()
-                    .child(trimmed_body.to_owned()),
-            )
-        })
         .child(
             div()
                 .flex()
@@ -422,13 +386,7 @@ pub(super) fn commit_card(
                 .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(Icon::new(AssetIconName::User).size_3().flex_shrink_0())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(author_label),
-                ),
+                .child(div().flex_1().min_w_0().truncate().child(author_label)),
         )
         .when_some(primary_ref_badge, |card, badge| {
             card.child(div().flex().items_center().min_w_0().child(badge))

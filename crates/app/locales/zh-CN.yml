@@ -52,6 +52,8 @@ files.view_list: 列表
 files.view_tree: 树
 files.unstaged: 未暂存文件
 files.staged: 已暂存文件
+files.empty_unstaged: 暂无未暂存改动
+files.empty_staged: 暂无已暂存改动
 files.expand_all: 全部展开
 files.collapse_all: 全部折叠
 files.stage_all: 全部暂存

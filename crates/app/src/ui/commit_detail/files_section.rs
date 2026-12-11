@@ -65,7 +65,7 @@ pub(super) fn file_tree_section(
     let header = div()
         .id("commit-files-header")
         .debug_selector(|| "commit-files-header".into())
-        .py_1p5()
+        .h_9()
         .flex_shrink_0()
         .px_3()
         .flex()
@@ -155,9 +155,8 @@ pub(super) fn file_tree_section(
     }
 
     div()
-        .w_full()
         .flex_1()
-        .min_h(px(180.0))
+        .min_h_0()
         .min_w_0()
         .flex()
         .flex_col()
@@ -169,7 +168,7 @@ pub(super) fn file_tree_section(
         } else {
             div()
                 .flex_1()
-                .min_h(px(140.0))
+                .min_h_0()
                 .min_w_0()
                 .child(Tree::new(&tree.clone(), {
                     let on_file_click = on_file_click.clone();

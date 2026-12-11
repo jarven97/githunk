@@ -6,7 +6,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Window, div, rems};
+use gpui_kit::{AnyElement, App, Entity, Window, div, relative, rems};
 
 use crate::app::review::{category_label, severity_label, verdict_label};
 
@@ -157,24 +157,30 @@ pub(crate) fn render_review_bar(
             .into_any_element();
     }
 
-    let verdict_grid = div().w_full().grid().grid_cols(3).gap_1().children(
-        [
-            ReviewVerdict::Approved,
-            ReviewVerdict::Commented,
-            ReviewVerdict::ChangesRequested,
-        ]
-        .into_iter()
-        .map(|verdict| {
-            let selected = props.verdict == verdict;
-            let callback = callbacks.on_set_verdict.clone();
-            Button::new(format!("review-verdict-{verdict:?}"))
-                .compact()
-                .w_full()
-                .label(verdict_label(verdict))
-                .selected(selected)
-                .on_click(move |_, _, cx| callback(verdict, cx))
-        }),
-    );
+    let verdict_grid = div()
+        .flex_shrink_0()
+        .w_full()
+        .grid()
+        .grid_cols(3)
+        .gap_1()
+        .children(
+            [
+                ReviewVerdict::Approved,
+                ReviewVerdict::Commented,
+                ReviewVerdict::ChangesRequested,
+            ]
+            .into_iter()
+            .map(|verdict| {
+                let selected = props.verdict == verdict;
+                let callback = callbacks.on_set_verdict.clone();
+                Button::new(format!("review-verdict-{verdict:?}"))
+                    .compact()
+                    .w_full()
+                    .label(verdict_label(verdict))
+                    .selected(selected)
+                    .on_click(move |_, _, cx| callback(verdict, cx))
+            }),
+        );
 
     let active_issues = [
         (
@@ -200,6 +206,7 @@ pub(crate) fn render_review_bar(
     ];
     let issues_row = (total_issues > 0).then(|| {
         div()
+            .flex_shrink_0()
             .flex()
             .items_center()
             .flex_wrap()
@@ -216,13 +223,13 @@ pub(crate) fn render_review_bar(
 
     let summary = div()
         .id("review-summary-input")
-        .flex_shrink_0()
-        .h(rems(3.75))
+        .flex_1()
+        .min_h(rems(2.5))
         .w_full()
         .child(
             Textarea::new(&props.summary_input)
                 .aria_label(crate::t!("review.summary_label").to_string())
-                .h_full()
+                .h(relative(1.))
                 .w_full(),
         );
 
@@ -324,6 +331,7 @@ pub(crate) fn render_review_bar(
     let on_copy = callbacks.on_copy.clone();
     let on_save = callbacks.on_save.clone();
     let footer = div()
+        .flex_shrink_0()
         .flex()
         .items_center()
         .gap_2()
@@ -349,6 +357,7 @@ pub(crate) fn render_review_bar(
 
     let context_row = props.context_label.clone().map(|label| {
         div()
+            .flex_shrink_0()
             .text_xs()
             .text_color(colors.muted_foreground)
             .truncate()
@@ -357,7 +366,8 @@ pub(crate) fn render_review_bar(
 
     div()
         .debug_selector(|| "review-bar".into())
-        .w_full()
+        .size_full()
+        .min_h_0()
         .flex_shrink_0()
         .flex()
         .flex_col()
@@ -367,23 +377,22 @@ pub(crate) fn render_review_bar(
         .border_color(colors.sidebar_border)
         .child(header)
         .child(
-            div().flex().flex_col().pl_4().pr_2p5().py_2().child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_2p5()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(colors.border.opacity(0.75))
-                    .bg(colors.background.opacity(0.5))
-                    .children(context_row)
-                    .child(verdict_grid)
-                    .children(issues_row)
-                    .child(summary)
-                    .children(composer)
-                    .child(footer),
-            ),
+            div()
+                .id("review-bar-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .children(context_row)
+                .child(verdict_grid)
+                .children(issues_row)
+                .child(summary)
+                .children(composer)
+                .child(footer),
         )
         .into_any_element()
 }

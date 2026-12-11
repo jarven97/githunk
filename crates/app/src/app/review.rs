@@ -53,7 +53,6 @@ pub(crate) struct BranchReviewContext {
 
 /// Snapshot the inspector review bar renders from.
 pub(crate) struct ReviewPanelState {
-    pub(crate) collapsed: bool,
     pub(crate) verdict: ReviewVerdict,
     pub(crate) summary_input: Entity<TextareaState>,
     pub(crate) comment_input: Entity<TextareaState>,
@@ -85,7 +84,6 @@ pub(crate) struct ReviewWorkspace {
     pub(crate) pending_category: ReviewCategory,
     pub(crate) bookmark_advance: bool,
     pub(crate) branch_context: Option<BranchReviewContext>,
-    pub(crate) panel_collapsed: bool,
 }
 
 impl ReviewWorkspace {
@@ -102,7 +100,6 @@ impl ReviewWorkspace {
             pending_category: ReviewCategory::General,
             bookmark_advance: true,
             branch_context: None,
-            panel_collapsed: false,
         }
     }
 }
@@ -243,7 +240,6 @@ impl GitHunk {
             }
         });
         Some(ReviewPanelState {
-            collapsed: self.review.panel_collapsed,
             verdict: draft
                 .and_then(|draft| draft.verdict)
                 .unwrap_or(ReviewVerdict::Commented),
@@ -312,11 +308,6 @@ impl GitHunk {
         )
         .to_string();
         (true, Some(label))
-    }
-
-    pub(crate) fn toggle_review_panel_collapsed(&mut self, cx: &mut Context<Self>) {
-        self.review.panel_collapsed = !self.review.panel_collapsed;
-        cx.notify();
     }
 
     fn ensure_review_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
