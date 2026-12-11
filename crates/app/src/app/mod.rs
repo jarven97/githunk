@@ -37,21 +37,22 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use lru::LruCache;
 
+#[cfg(not(windows))]
+use githunk_git_core::capture_login_shell_environment;
 use githunk_git_core::{
     CliError, CommitPatchKind, FileChange, FileDiff, GitCli, HISTORY_FIRST_PAGE_SIZE, RepoSnapshot,
     ResetMode, Rewrite, VisibilityTarget, WatchEvent, abort_rebase as git_abort_rebase, add_remote,
-    add_submodule, add_worktree, apply_patch, capture_login_shell_environment, checkout_branch,
-    checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit, commit,
-    commit_branch_name, commit_url_from_remote, create_branch, create_tag, delete_branch,
-    delete_remote_branch, delete_tag, edit_remote, fetch_remote, head_commit_message,
-    load_commit_file_diff, load_commit_files, load_commit_pair_file_diff, load_commit_pair_files,
-    load_commit_patch, load_file_diff, load_history_at_head_with_visibility,
-    load_history_page_at_head, load_history_page_with_visibility, load_history_with_visibility,
-    load_snapshot_fast, load_snapshot_with_parents, load_staged_file_diff,
-    load_working_tree_snapshot, merge_branch, pull, pull_branch, pull_with_mode, push, push_branch,
-    remove_remote, remove_worktree, rename_branch, reset_commit, revert_commit, rewrite,
-    set_upstream, spawn_watcher, stage_file, stash_apply, stash_drop, stash_pop, stash_push,
-    unstage_file, update_submodule,
+    add_submodule, add_worktree, apply_patch, checkout_branch, checkout_commit,
+    checkout_remote_branch, checkout_tag, cherry_pick_commit, commit, commit_branch_name,
+    commit_url_from_remote, create_branch, create_tag, delete_branch, delete_remote_branch,
+    delete_tag, edit_remote, fetch_remote, head_commit_message, load_commit_file_diff,
+    load_commit_files, load_commit_pair_file_diff, load_commit_pair_files, load_commit_patch,
+    load_file_diff, load_history_at_head_with_visibility, load_history_page_at_head,
+    load_history_page_with_visibility, load_history_with_visibility, load_snapshot_fast,
+    load_snapshot_with_parents, load_staged_file_diff, load_working_tree_snapshot, merge_branch,
+    pull, pull_branch, pull_with_mode, push, push_branch, remove_remote, remove_worktree,
+    rename_branch, reset_commit, revert_commit, rewrite, set_upstream, spawn_watcher, stage_file,
+    stash_apply, stash_drop, stash_pop, stash_push, unstage_file, update_submodule,
 };
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};
@@ -99,6 +100,7 @@ pub(crate) struct TabState {
     pub(crate) tab_drag_auto_scroll_task: Option<Task<()>>,
     pub(crate) recent_repositories: RecentRepositories,
     pub(crate) recent_repositories_path: Option<PathBuf>,
+    #[cfg_attr(windows, allow(dead_code))]
     pub(crate) shell_environment_path: Option<PathBuf>,
     /// Tabs brought back from the previous session (or parked while inactive)
     /// whose repository has not been read yet. Their snapshot is loaded the
