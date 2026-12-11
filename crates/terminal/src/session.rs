@@ -73,6 +73,7 @@ impl EventListener for TerminalEventProxy {
 pub(super) struct TerminalSession {
     pub(super) term: Arc<FairMutex<Term<TerminalEventProxy>>>,
     pub(super) tx: EventLoopSender,
+    pub(super) shell_pid: Option<u32>,
     pub(super) io_thread:
         Option<JoinHandle<(EventLoop<tty::Pty, TerminalEventProxy>, EventLoopState)>>,
 }
@@ -103,6 +104,10 @@ impl TerminalSession {
             cell_height: 16,
         };
         let pty = tty::new(&options, window_size, 0)?;
+        #[cfg(unix)]
+        let shell_pid = Some(pty.child().id());
+        #[cfg(not(unix))]
+        let shell_pid = None;
         let event_loop = EventLoop::new(term.clone(), proxy, pty, false, false)?;
         let tx = event_loop.channel();
         let io_thread = Some(event_loop.spawn());
@@ -117,10 +122,27 @@ impl TerminalSession {
             Self {
                 term,
                 tx,
+                shell_pid,
                 io_thread,
             },
             event_rx,
         ))
+    }
+
+    /// Returns command names of active child processes spawned by this shell.
+    pub(super) fn running_child_commands(&self) -> Vec<String> {
+        let Some(shell_pid) = self.shell_pid else {
+            return Vec::new();
+        };
+        #[cfg(unix)]
+        {
+            child_commands_for_ppid(shell_pid)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = shell_pid;
+            Vec::new()
+        }
     }
 
     pub(super) fn write_bytes(&self, bytes: Vec<u8>) {
@@ -243,4 +265,50 @@ pub(super) fn pty_options(working_dir: &Path) -> PtyOptions {
         env,
         ..Default::default()
     }
+}
+
+#[cfg(unix)]
+fn child_commands_for_ppid(parent_pid: u32) -> Vec<String> {
+    let Ok(output) = std::process::Command::new("ps")
+        .args(["-axo", "ppid=,stat=,comm="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut commands = Vec::new();
+    for line in stdout.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(ppid_str) = parts.next() else {
+            continue;
+        };
+        let Ok(ppid) = ppid_str.parse::<u32>() else {
+            continue;
+        };
+        if ppid != parent_pid {
+            continue;
+        }
+        let Some(stat) = parts.next() else {
+            continue;
+        };
+        if stat.starts_with('Z') {
+            continue;
+        }
+        let rest: Vec<&str> = parts.collect();
+        if rest.is_empty() {
+            continue;
+        }
+        let comm = rest.join(" ");
+        let name = Path::new(comm.trim())
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| comm.trim().to_owned());
+        if !name.is_empty() && !commands.contains(&name) {
+            commands.push(name);
+        }
+    }
+    commands
 }

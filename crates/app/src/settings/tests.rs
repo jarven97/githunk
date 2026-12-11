@@ -441,6 +441,7 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
             right_collapsed: true,
             bottom_height: Some(680.0),
             bottom_open: true,
+            bottom_minimized: false,
             bottom_tab: BottomPanelTab::Terminal,
             commit_box_height: Some(220.0),
             commit_box_collapsed: false,

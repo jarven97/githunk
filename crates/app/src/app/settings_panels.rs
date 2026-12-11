@@ -464,7 +464,9 @@ impl GitHunk {
             self.inspector_collapsed = snapshot.right_collapsed;
             changed = true;
         }
-        if let Some(height) = snapshot.bottom_height {
+        if snapshot.bottom_open
+            && let Some(height) = snapshot.bottom_height
+        {
             let height = f32::from(height);
             if height.is_finite()
                 && height > 0.0
@@ -476,13 +478,16 @@ impl GitHunk {
                 changed = true;
             }
         }
-        if dock.bottom_open != snapshot.bottom_open {
-            dock.bottom_open = snapshot.bottom_open;
-            changed = true;
-        }
-        if self.bottom_panel.log_panel_open != snapshot.bottom_open {
-            self.bottom_panel.log_panel_open = snapshot.bottom_open;
-            changed = true;
+        if self.bottom_panel.log_panel_open {
+            let minimized = !snapshot.bottom_open;
+            if self.bottom_panel.log_panel_minimized != minimized {
+                self.bottom_panel.log_panel_minimized = minimized;
+                changed = true;
+            }
+            if dock.bottom_minimized != minimized {
+                dock.bottom_minimized = minimized;
+                changed = true;
+            }
         }
         if changed {
             self.save_settings();
@@ -596,6 +601,7 @@ impl GitHunk {
         self.sidebar_expanded_width = rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size());
         self.inspector_collapsed = defaults.dock.right_collapsed;
         self.bottom_panel.log_panel_open = defaults.dock.bottom_open;
+        self.bottom_panel.log_panel_minimized = defaults.dock.bottom_minimized;
         self.bottom_panel.bottom_panel_tab = defaults.dock.bottom_tab;
         self.workspace_dock.set_sidebar_width(
             defaults.dock.left_collapsed,
@@ -605,8 +611,12 @@ impl GitHunk {
         );
         self.workspace_dock
             .set_inspector_collapsed(defaults.dock.right_collapsed, window, cx);
-        self.workspace_dock
-            .set_bottom_open(defaults.dock.bottom_open, window, cx);
+        self.workspace_dock.set_bottom_state(
+            defaults.dock.bottom_open,
+            defaults.dock.bottom_minimized,
+            window,
+            cx,
+        );
         self.sync_activity_view_preferences(cx);
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
@@ -634,25 +644,115 @@ impl GitHunk {
         self.set_sidebar_collapsed(collapsed, window, cx);
     }
 
+    pub(crate) fn running_terminal_commands(&self, cx: &App) -> Vec<String> {
+        let mut commands = Vec::new();
+        let mut collect = |group: &TerminalSessionGroup| {
+            for instance in &group.instances {
+                for cmd in instance.view.read(cx).running_child_commands() {
+                    if !commands.contains(&cmd) {
+                        commands.push(cmd);
+                    }
+                }
+            }
+        };
+        for group in self.bottom_panel.terminal_sessions.values() {
+            collect(group);
+        }
+        collect(&self.bottom_panel.fallback_terminal_sessions);
+        commands
+    }
+
+    pub(crate) fn close_all_terminal_sessions(&mut self) {
+        self.bottom_panel.terminal_sessions.clear();
+        self.bottom_panel
+            .fallback_terminal_sessions
+            .instances
+            .clear();
+        self.bottom_panel.fallback_terminal_sessions.active_index = 0;
+    }
+
+    pub(crate) fn force_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_all_terminal_sessions();
+        self.bottom_panel.log_panel_open = false;
+        self.bottom_panel.log_panel_minimized = false;
+        let dock = &mut self.settings_form.settings.dock;
+        let mut save = false;
+        if dock.bottom_open {
+            dock.bottom_open = false;
+            save = true;
+        }
+        if dock.bottom_minimized {
+            dock.bottom_minimized = false;
+            save = true;
+        }
+        if save {
+            self.save_settings();
+        }
+        self.workspace_dock
+            .set_bottom_state(false, false, window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn request_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let running = self.running_terminal_commands(cx);
+        if running.is_empty() {
+            self.force_close_log_panel(window, cx);
+            return;
+        }
+        let count = running.len();
+        let commands = running.join(", ");
+        let app_weak = cx.weak_entity();
+        let danger = cx.theme().colors.danger;
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let app = app_weak.clone();
+            alert
+                .title(t!("terminal.close_running_title").to_string())
+                .description(
+                    t!(
+                        "terminal.close_running_description",
+                        count = count,
+                        commands = commands.as_str()
+                    )
+                    .to_string(),
+                )
+                .icon(Icon::new(AssetIconName::TriangleAlert).text_color(danger))
+                .confirm()
+                .ok_text(t!("terminal.close_running_confirm").to_string())
+                .cancel_text(t!("common.cancel").to_string())
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, window, cx| {
+                    app.update(cx, |app, cx| app.force_close_log_panel(window, cx))
+                        .ok();
+                    true
+                })
+        });
+    }
+
     pub(crate) fn set_log_panel_open(
         &mut self,
         open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if open
-            && self.active_tab().is_none()
+        if !open {
+            self.request_close_log_panel(window, cx);
+            return;
+        }
+        if self.active_tab().is_none()
             && self.bottom_panel.bottom_panel_tab == BottomPanelTab::RepoLog
         {
             self.bottom_panel.bottom_panel_tab = BottomPanelTab::AppLog;
         }
-        if self.bottom_panel.log_panel_open != open {
-            self.bottom_panel.log_panel_open = open;
-        }
+        self.bottom_panel.log_panel_open = true;
+        self.bottom_panel.log_panel_minimized = false;
         let dock = &mut self.settings_form.settings.dock;
         let mut save = false;
-        if dock.bottom_open != open {
-            dock.bottom_open = open;
+        if !dock.bottom_open {
+            dock.bottom_open = true;
+            save = true;
+        }
+        if dock.bottom_minimized {
+            dock.bottom_minimized = false;
             save = true;
         }
         if dock.bottom_tab != self.bottom_panel.bottom_panel_tab {
@@ -662,12 +762,44 @@ impl GitHunk {
         if save {
             self.save_settings();
         }
-        self.workspace_dock.set_bottom_open(open, window, cx);
-        if open && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal {
+        self.workspace_dock
+            .set_bottom_state(true, false, window, cx);
+        if self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal {
             let terminal = self.active_terminal_view(cx);
             window.focus(&terminal.read(cx).focus_handle(cx), cx);
         }
         cx.notify();
+    }
+
+    pub(crate) fn set_log_panel_minimized(
+        &mut self,
+        minimized: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.bottom_panel.log_panel_open {
+            return;
+        }
+        self.bottom_panel.log_panel_minimized = minimized;
+        if self.settings_form.settings.dock.bottom_minimized != minimized {
+            self.settings_form.settings.dock.bottom_minimized = minimized;
+            self.save_settings();
+        }
+        self.workspace_dock
+            .set_bottom_state(true, minimized, window, cx);
+        if !minimized && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal {
+            let terminal = self.active_terminal_view(cx);
+            window.focus(&terminal.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_log_panel_minimized(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_log_panel_minimized(!self.bottom_panel.log_panel_minimized, window, cx);
     }
 
     pub(crate) fn set_bottom_panel_tab(
@@ -683,6 +815,10 @@ impl GitHunk {
         if self.settings_form.settings.dock.bottom_tab != tab {
             self.settings_form.settings.dock.bottom_tab = tab;
             self.save_settings();
+        }
+        if self.bottom_panel.log_panel_minimized {
+            self.set_log_panel_minimized(false, window, cx);
+            return;
         }
         if tab == BottomPanelTab::Terminal {
             let terminal = self.active_terminal_view(cx);

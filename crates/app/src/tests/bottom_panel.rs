@@ -505,3 +505,120 @@ fn log_panel_height_is_unrestricted_and_persists_dock_settings() {
         run_log_panel_height_is_unrestricted_and_persists_dock_settings,
     );
 }
+
+fn run_log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::BottomPanelTab;
+    use gpui_kit::component::WindowExt as _;
+
+    rust_i18n::set_locale("en");
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+
+    let repo = test_repo();
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    draw_frames(cx);
+
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.set_log_panel_open(true, window, cx);
+            app.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
+        });
+    });
+    draw_frames(cx);
+
+    assert!(cx.debug_bounds("log-panel-header").is_some());
+    assert!(cx.debug_bounds("log-panel-body").is_some());
+    let term_before = with_app(cx, |cx| {
+        let app = app.read(cx);
+        let tab = app.active_tab().unwrap().read(cx);
+        app.bottom_panel
+            .terminal_sessions
+            .get(&(tab.id, tab.active_worktree.clone()))
+            .and_then(|group| group.active_view())
+            .expect("terminal session created")
+    });
+
+    let min_btn = cx
+        .debug_bounds("log-panel-minimize")
+        .expect("minimize button");
+    cx.simulate_click(min_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(app.bottom_panel.log_panel_open);
+        assert!(app.bottom_panel.log_panel_minimized);
+        assert!(
+            !app.bottom_panel.terminal_sessions.is_empty(),
+            "minimizing must preserve running terminal sessions"
+        );
+    });
+    assert!(cx.debug_bounds("log-panel-header").is_some());
+    assert_eq!(cx.debug_bounds("log-panel-body"), None);
+
+    let restore_btn = cx
+        .debug_bounds("log-panel-minimize")
+        .expect("restore button");
+    cx.simulate_click(restore_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    assert!(cx.debug_bounds("log-panel-body").is_some());
+    let term_after = with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(!app.bottom_panel.log_panel_minimized);
+        let tab = app.active_tab().unwrap().read(cx);
+        app.bottom_panel
+            .terminal_sessions
+            .get(&(tab.id, tab.active_worktree.clone()))
+            .and_then(|group| group.active_view())
+            .expect("terminal session preserved")
+    });
+    assert_eq!(term_before.entity_id(), term_after.entity_id());
+
+    cx.update(|_, cx| {
+        term_after.update(cx, |view, _| {
+            view.set_test_running_commands(Some(vec!["cargo".to_owned()]));
+        });
+    });
+    let close_btn = cx.debug_bounds("log-panel-close").expect("close button");
+    cx.simulate_click(close_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(
+            app.bottom_panel.log_panel_open,
+            "panel must stay open awaiting user confirmation while terminal task is running"
+        );
+        assert!(!app.bottom_panel.terminal_sessions.is_empty());
+    });
+    assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+
+    cx.update(|window, cx| {
+        window.close_dialog(cx);
+        app.update(cx, |app, cx| app.force_close_log_panel(window, cx));
+    });
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(!app.bottom_panel.log_panel_open);
+        assert!(!app.bottom_panel.log_panel_minimized);
+        assert!(
+            app.bottom_panel.terminal_sessions.is_empty(),
+            "closing log panel must close all terminal sessions"
+        );
+    });
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+}
+
+#[test]
+fn log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks() {
+    with_test_context(
+        "log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks",
+        run_log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks,
+    );
+}

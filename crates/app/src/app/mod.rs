@@ -605,6 +605,7 @@ impl TerminalSessionGroup {
 
 pub(crate) struct BottomPanelState {
     pub(crate) log_panel_open: bool,
+    pub(crate) log_panel_minimized: bool,
     pub(crate) bottom_panel_tab: BottomPanelTab,
     pub(crate) log_panel_errors_only: bool,
     pub(crate) log_panel_expanded_entry: Option<u64>,
@@ -623,6 +624,7 @@ impl Default for BottomPanelState {
     fn default() -> Self {
         Self {
             log_panel_open: false,
+            log_panel_minimized: false,
             bottom_panel_tab: BottomPanelTab::RepoLog,
             log_panel_errors_only: false,
             log_panel_expanded_entry: None,
@@ -958,6 +960,7 @@ impl GitHunk {
                 right_collapsed: dock_settings.right_collapsed,
                 bottom_height: initial_bottom_height,
                 bottom_open: dock_settings.bottom_open,
+                bottom_minimized: dock_settings.bottom_minimized,
             },
             ui::WorkspaceDockCallbacks {
                 render_center: std::rc::Rc::new({
@@ -983,15 +986,19 @@ impl GitHunk {
                 }),
                 on_bottom_toggled: std::rc::Rc::new({
                     let app = app_weak.clone();
-                    move |is_open, _, cx| {
+                    move |is_expanded, _, cx| {
                         app.update(cx, |app, cx| {
+                            if !app.bottom_panel.log_panel_open {
+                                return;
+                            }
+                            let minimized = !is_expanded;
                             let mut changed = false;
-                            if app.bottom_panel.log_panel_open != is_open {
-                                app.bottom_panel.log_panel_open = is_open;
+                            if app.bottom_panel.log_panel_minimized != minimized {
+                                app.bottom_panel.log_panel_minimized = minimized;
                                 changed = true;
                             }
-                            if app.settings_form.settings.dock.bottom_open != is_open {
-                                app.settings_form.settings.dock.bottom_open = is_open;
+                            if app.settings_form.settings.dock.bottom_minimized != minimized {
+                                app.settings_form.settings.dock.bottom_minimized = minimized;
                                 app.save_settings();
                                 changed = true;
                             }
@@ -1015,6 +1022,7 @@ impl GitHunk {
         );
         let bottom_panel = BottomPanelState {
             log_panel_open: dock_settings.bottom_open,
+            log_panel_minimized: dock_settings.bottom_open && dock_settings.bottom_minimized,
             bottom_panel_tab: dock_settings.bottom_tab,
             ..BottomPanelState::default()
         };

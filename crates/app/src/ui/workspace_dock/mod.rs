@@ -32,6 +32,7 @@ pub(crate) const INSPECTOR_DEFAULT_WIDTH: f32 = 19.;
 pub(crate) const INSPECTOR_MIN_WIDTH: f32 = 17.;
 pub(crate) const INSPECTOR_MAX_WIDTH: f32 = 28.;
 pub(crate) const LOG_PANEL_DEFAULT_HEIGHT: f32 = 13.;
+pub(crate) const LOG_PANEL_HEADER_HEIGHT: Pixels = px(33.);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WorkspaceDockInitialLayout {
@@ -40,6 +41,7 @@ pub(crate) struct WorkspaceDockInitialLayout {
     pub(crate) right_collapsed: bool,
     pub(crate) bottom_height: Pixels,
     pub(crate) bottom_open: bool,
+    pub(crate) bottom_minimized: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +76,7 @@ pub(crate) struct WorkspaceDockRenderProps {
     pub(crate) sidebar_panel: crate::settings::SidebarPanel,
     pub(crate) activity_tooltips: [String; 7],
     pub(crate) log_panel_open: bool,
+    pub(crate) log_panel_minimized: bool,
     pub(crate) inspector_collapsed: bool,
     pub(crate) on_notify: DockNotifyCallback,
     pub(crate) on_commit_sidebar_width: DockSidebarWidthCallback,
@@ -130,11 +133,16 @@ impl WorkspaceDock {
         let drag = Rc::new(RefCell::new(SidebarDragState::default()));
         let bottom_open = Rc::new(Cell::new(initial.bottom_open));
         let mut skin_slot = None;
+        let renderer_bottom_open = bottom_open.clone();
         let area = cx.new(|cx| {
             let skin = DockSkin::new(cx);
             skin_slot = Some(skin.clone());
-            DockArea::new("workspace-dock", None, window, cx)
-                .with_renderer(Rc::new(WorkspaceDockRenderer { skin }))
+            DockArea::new("workspace-dock", None, window, cx).with_renderer(Rc::new(
+                WorkspaceDockRenderer {
+                    skin,
+                    bottom_open: renderer_bottom_open,
+                },
+            ))
         });
         let skin = skin_slot.expect("DockSkin created inside DockArea::new");
         skin.set_panel_style(PanelStyle::Auto, cx);
@@ -184,7 +192,8 @@ impl WorkspaceDock {
             );
             area.set_dock_size(DockPlacement::Bottom, bottom_height, window, cx);
             area.set_dock_collapsible(DockPlacement::Bottom, true, window, cx);
-            if area.is_dock_open(DockPlacement::Bottom) != initial.bottom_open {
+            let initial_expanded = initial.bottom_open && !initial.bottom_minimized;
+            if area.is_dock_open(DockPlacement::Bottom) != initial_expanded {
                 area.toggle_dock(DockPlacement::Bottom, window, cx);
             }
         });
@@ -241,10 +250,20 @@ impl WorkspaceDock {
         });
     }
 
-    pub(crate) fn set_bottom_open(&self, open: bool, window: &mut Window, cx: &mut App) {
+    pub(crate) fn set_bottom_state(
+        &self,
+        open: bool,
+        minimized: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let prev_open = self.bottom_open.replace(open);
+        let dock_expanded = open && !minimized;
         self.area.update(cx, |area, cx| {
-            if area.is_dock_open(DockPlacement::Bottom) != open {
+            if area.is_dock_open(DockPlacement::Bottom) != dock_expanded {
                 area.toggle_dock(DockPlacement::Bottom, window, cx);
+            } else if prev_open != open {
+                cx.notify();
             }
         });
     }
@@ -291,8 +310,7 @@ impl WorkspaceDock {
         } else {
             props.sidebar_collapsed
         };
-        self.bottom_open.set(props.log_panel_open);
-        self.set_bottom_open(props.log_panel_open, window, cx);
+        self.set_bottom_state(props.log_panel_open, props.log_panel_minimized, window, cx);
         self.set_inspector_collapsed(props.inspector_collapsed, window, cx);
 
         let sidebar_width = if drag_active {
