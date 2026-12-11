@@ -1,13 +1,16 @@
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Entity, Window, div, relative, rems};
 
+const SUMMARY_SOFT_LIMIT: usize = 72;
+
 pub(crate) struct CommitBoxProps<'a> {
     pub(crate) tab_id: u64,
+    pub(crate) commit_summary_input: &'a Entity<InputState>,
     pub(crate) commit_input: &'a Entity<TextareaState>,
     pub(crate) can_commit: bool,
     pub(crate) no_verify: bool,
@@ -15,6 +18,31 @@ pub(crate) struct CommitBoxProps<'a> {
     pub(crate) can_amend: bool,
     pub(crate) staged: usize,
     pub(crate) busy: Option<&'a str>,
+}
+
+pub(crate) fn split_commit_message(message: &str) -> (String, String) {
+    let Some((first_line, rest)) = message.split_once('\n') else {
+        return (message.trim_end_matches('\r').to_owned(), String::new());
+    };
+    let summary = first_line.trim_end_matches('\r').to_owned();
+    let description = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))
+        .unwrap_or(rest)
+        .to_owned();
+    (summary, description)
+}
+
+pub(crate) fn join_commit_message(summary: &str, description: &str) -> String {
+    let summary = summary.trim_end_matches(&['\r', '\n'][..]);
+    if summary.is_empty() {
+        return description.to_owned();
+    }
+    if description.trim().is_empty() {
+        return summary.to_owned();
+    }
+    let description = description.trim_start_matches(&['\r', '\n'][..]);
+    format!("{summary}\n\n{description}")
 }
 
 pub(crate) fn render(
@@ -28,6 +56,13 @@ pub(crate) fn render(
     let action = crate::t!(commit_action_key(props.amend)).to_string();
     let colors = cx.theme().colors;
     let busy_message = props.busy.map(busy_message);
+    let summary_len = props.commit_summary_input.read(cx).value().chars().count();
+    let remaining = SUMMARY_SOFT_LIMIT as isize - summary_len as isize;
+    let counter_color = if remaining < 0 {
+        colors.warning
+    } else {
+        colors.muted_foreground
+    };
 
     div()
         .debug_selector(|| "commit-box".into())
@@ -65,6 +100,26 @@ pub(crate) fn render(
         )
         .child(
             div()
+                .id("commit-summary")
+                .debug_selector(|| "commit-summary".into())
+                .test_support()
+                .flex_shrink_0()
+                .w_full()
+                .child(
+                    Input::new(props.commit_summary_input)
+                        .aria_label(crate::t!("commit.summary_label").to_string())
+                        .small()
+                        .w_full()
+                        .suffix(
+                            div()
+                                .text_xs()
+                                .text_color(counter_color)
+                                .child(remaining.to_string()),
+                        ),
+                ),
+        )
+        .child(
+            div()
                 .id("commit-message")
                 .debug_selector(|| "commit-message".into())
                 .test_support()
@@ -73,7 +128,7 @@ pub(crate) fn render(
                 .w_full()
                 .child(
                     Textarea::new(props.commit_input)
-                        .aria_label(crate::t!("commit.message_label").to_string())
+                        .aria_label(crate::t!("commit.description_label").to_string())
                         .small()
                         .h(relative(1.))
                         .w_full(),
@@ -195,5 +250,33 @@ mod tests {
             assert_eq!(busy_message_key(chinese), Some(key));
         }
         assert_eq!(busy_message_key("Working…"), None);
+    }
+
+    #[test]
+    fn split_and_join_commit_message_round_trip() {
+        assert_eq!(
+            split_commit_message("feat: add summary"),
+            ("feat: add summary".to_owned(), String::new())
+        );
+        assert_eq!(
+            split_commit_message("feat: add summary\n\nline 1\nline 2"),
+            ("feat: add summary".to_owned(), "line 1\nline 2".to_owned())
+        );
+        assert_eq!(
+            split_commit_message("feat: add summary\nline 1"),
+            ("feat: add summary".to_owned(), "line 1".to_owned())
+        );
+        assert_eq!(
+            join_commit_message("feat: add summary", ""),
+            "feat: add summary"
+        );
+        assert_eq!(
+            join_commit_message("feat: add summary", "line 1\nline 2"),
+            "feat: add summary\n\nline 1\nline 2"
+        );
+        assert_eq!(
+            join_commit_message("", "Subject line\nBody details"),
+            "Subject line\nBody details"
+        );
     }
 }

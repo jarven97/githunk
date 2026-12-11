@@ -1241,3 +1241,82 @@ fn commit_message_textarea_grows_when_inspector_splitter_resizes() {
         },
     );
 }
+
+#[test]
+fn commit_summary_and_description_join_and_esc_closes_commit_detail() {
+    with_test_context(
+        "commit_summary_and_description_join_and_esc_closes_commit_detail",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)));
+            cx.run_until_parked();
+
+            let summary_focus = with_app(cx, |cx| {
+                app.read(cx)
+                    .search_inputs
+                    .commit_summary_input
+                    .read(cx)
+                    .focus_handle(cx)
+            });
+            cx.update(|window, cx| summary_focus.focus(window, cx));
+            cx.simulate_input("feat: add summary");
+            cx.run_until_parked();
+
+            let body_focus = with_app(cx, |cx| {
+                app.read(cx)
+                    .search_inputs
+                    .commit_input
+                    .read(cx)
+                    .focus_handle(cx)
+            });
+            cx.update(|window, cx| body_focus.focus(window, cx));
+            cx.simulate_input("Detailed explanation");
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().expect("active tab").read(cx);
+                assert_eq!(
+                    tab.commit_message(),
+                    "feat: add summary\n\nDetailed explanation"
+                );
+            });
+
+            let head_oid = with_app(cx, |cx| {
+                app.read(cx)
+                    .active_tab()
+                    .expect("active tab")
+                    .read(cx)
+                    .history()
+                    .and_then(|h| h.commits.first())
+                    .expect("head commit")
+                    .oid
+            });
+            cx.update(|_, cx| {
+                app.update(cx, |app, cx| app.select_commit(head_oid, cx));
+            });
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                assert_eq!(
+                    app.read(cx)
+                        .active_tab()
+                        .expect("active tab")
+                        .read(cx)
+                        .selected_commit(),
+                    Some(head_oid)
+                );
+            });
+
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_action(Box::new(crate::actions::CloseDiff), cx);
+            });
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().expect("active tab").read(cx);
+                assert_eq!(tab.selected_commit(), None);
+                assert_eq!(tab.comparison_target(), None);
+            });
+        },
+    );
+}

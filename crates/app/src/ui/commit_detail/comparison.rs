@@ -245,6 +245,16 @@ pub(super) fn commit_card(
                     })),
             )
         })
+        .when(!commit.body.trim().is_empty(), |card| {
+            card.child(
+                div()
+                    .debug_selector(|| "commit-card-body".into())
+                    .text_xs()
+                    .text_color(colors.sidebar_foreground.opacity(0.85))
+                    .whitespace_normal()
+                    .child(commit.body.trim().to_owned()),
+            )
+        })
         .child(
             div()
                 .flex_1()

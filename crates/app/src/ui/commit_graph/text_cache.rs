@@ -599,6 +599,7 @@ impl FittedText {
 pub(super) struct PreparedCommitText {
     pub(super) refs: Option<PreparedRefSlot>,
     pub(super) subject: FittedText,
+    pub(super) subject_tooltip: Option<String>,
     pub(super) date: FittedText,
     pub(super) author: FittedText,
     pub(super) commit: FittedText,
@@ -610,7 +611,9 @@ impl PreparedCommitText {
             CommitGraphTooltipColumn::Ref => {
                 self.refs.as_ref().and_then(PreparedRefSlot::tooltip_text)
             }
-            CommitGraphTooltipColumn::Subject => self.subject.tooltip_text(),
+            CommitGraphTooltipColumn::Subject => {
+                self.subject_tooltip.as_deref().or_else(|| self.subject.tooltip_text())
+            }
             CommitGraphTooltipColumn::Date => self.date.tooltip_text(),
             CommitGraphTooltipColumn::Author => self.author.tooltip_text(),
             CommitGraphTooltipColumn::Commit => self.commit.tooltip_text(),
@@ -708,6 +711,17 @@ pub(super) fn fitted_commit_text(
         Vec::new()
     };
 
+    let body_trimmed = commit.body.trim();
+    let first_body_line = body_trimmed
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    let display_description = match first_body_line {
+        Some(line) => std::borrow::Cow::Owned(format!("{subject} — {line}")),
+        None => std::borrow::Cow::Borrowed(subject),
+    };
+    let subject_tooltip = (!body_trimmed.is_empty()).then(|| format!("{subject}\n\n{body_trimmed}"));
+
     PreparedCommitText {
         refs: prepare_ref_slot(
             &commit.refs,
@@ -719,7 +733,7 @@ pub(super) fn fitted_commit_text(
             window,
         ),
         subject: fit_text_highlighted(
-            subject,
+            &display_description,
             column_text_width(column_widths, CommitGraphColumn::Description, rem_size),
             px(14.0),
             if selected {
@@ -732,6 +746,7 @@ pub(super) fn fitted_commit_text(
             search_highlight,
             window,
         ),
+        subject_tooltip,
         date: fit_text_highlighted(
             &date,
             column_text_width(column_widths, CommitGraphColumn::Date, rem_size),

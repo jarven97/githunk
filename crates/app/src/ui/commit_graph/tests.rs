@@ -66,6 +66,7 @@ fn test_history() -> githunk_git_core::CommitHistory {
                 author_email: "".into(),
                 authored_at: String::new(),
                 subject: String::new(),
+                body: String::new(),
                 refs: Vec::new(),
             })
             .collect(),
@@ -125,6 +126,7 @@ fn graph_history(count: usize) -> githunk_git_core::CommitHistory {
                     subject: format!(
                         "Commit {index} with a long subject that must truncate safely"
                     ),
+                    body: String::new(),
                     refs: if index == 0 {
                         vec!["refs/heads/a-very-long-branch-name".into()]
                     } else {
@@ -2883,6 +2885,7 @@ fn mount_wide_graph(
         author_email: "ada@example.com".into(),
         authored_at: "2026-11-29T00:00:00Z".into(),
         subject: "Wide octopus merge".into(),
+        body: String::new(),
         refs: vec!["main".into()],
     });
     for index in 1..=lane_count {
@@ -2893,6 +2896,7 @@ fn mount_wide_graph(
             author_email: "grace@example.com".into(),
             authored_at: "2026-11-29T00:00:00Z".into(),
             subject: format!("Branch {index}"),
+            body: String::new(),
             refs: Vec::new(),
         });
     }

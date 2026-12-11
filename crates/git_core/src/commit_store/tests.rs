@@ -304,12 +304,13 @@ fn parses_nul_safe_git_log_record() {
     let oid = "a".repeat(40);
     let parent = "b".repeat(40);
     let record = format!(
-        "{oid}\x1f{parent}\x1fAda\x1fada@example.com\x1f2026-11-28T10:00:00+08:00\x1fFix graph\x1fHEAD -> main, origin/main\x1e"
+        "{oid}\x1f{parent}\x1fAda\x1fada@example.com\x1f2026-11-28T10:00:00+08:00\x1fFix graph\x1fBody line 1\nBody line 2\x1fHEAD -> main, origin/main\x1e"
     );
     let commit = parse_commit(&record).unwrap();
     assert_eq!(commit.short_oid(), "aaaaaaa");
     assert_eq!(commit.parents.len(), 1);
     assert_eq!(commit.subject, "Fix graph");
+    assert_eq!(commit.body, "Body line 1\nBody line 2");
     assert_eq!(commit.refs, ["HEAD -> main", "origin/main"]);
 }
 
@@ -324,7 +325,7 @@ fn log_record(oid: char, parent: Option<char>, subject: &str, refs: &str) -> Str
         .map(|parent| parent.to_string().repeat(40))
         .unwrap_or_default();
     format!(
-        "{}\x1f{parents}\x1fAda\x1fada@example.com\x1f2026-11-28T10:00:00+08:00\x1f{subject}\x1f{refs}\x1e",
+        "{}\x1f{parents}\x1fAda\x1fada@example.com\x1f2026-11-28T10:00:00+08:00\x1f{subject}\x1f\x1f{refs}\x1e",
         oid.to_string().repeat(40)
     )
 }
@@ -414,6 +415,7 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
                 author_email: "ada@example.com".into(),
                 authored_at: "2026-11-29T00:00:00Z".into(),
                 subject: "Fix graph scrolling".into(),
+                body: String::new(),
                 refs: vec!["HEAD -> main".into(), "tag: v1.2.0".into()],
             },
             CommitInfo {
@@ -423,6 +425,7 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
                 author_email: "grace@example.com".into(),
                 authored_at: "2026-11-29T00:00:00Z".into(),
                 subject: "Add command palette".into(),
+                body: String::new(),
                 refs: vec!["origin/feat/login".into()],
             },
         ],
@@ -460,16 +463,17 @@ fn parses_commit_file_status_records() {
 #[test]
 fn rejects_malformed_commit_records() {
     let oid = "a".repeat(40);
-    let valid =
-        format!("{oid}\x1f\x1fAda\x1fada@example.com\x1f2026-11-29T00:00:00Z\x1fSubject\x1f\x1e");
+    let valid = format!(
+        "{oid}\x1f\x1fAda\x1fada@example.com\x1f2026-11-29T00:00:00Z\x1fSubject\x1fBody\x1f\x1e"
+    );
     assert!(parse_commit(&valid).is_ok());
     for record in [
         format!("{oid}\x1f\x1fAda\x1fada@example.com\x1fdate\x1e"),
         format!(
-            "{oid}\x1f{}\x1fAda\x1fada@example.com\x1fdate\x1fSubject\x1f\x1e",
+            "{oid}\x1f{}\x1fAda\x1fada@example.com\x1fdate\x1fSubject\x1f\x1f\x1e",
             "z".repeat(40)
         ),
-        format!("{oid}\x1f\x1fAda\x1fada@example.com\x1fdate\x1fSubject\x1f\x1fextra\x1e"),
+        format!("{oid}\x1f\x1fAda\x1fada@example.com\x1fdate\x1fSubject\x1f\x1f\x1fextra\x1e"),
     ] {
         assert!(parse_commit(&record).is_err(), "accepted {record:?}");
     }
@@ -497,7 +501,7 @@ fn rejects_malformed_commit_file_records() {
 fn parses_root_commits_and_uppercase_oids() {
     let oid = "ABCDEF0123456789ABCDEF0123456789ABCDEF01";
     let record = format!(
-        "{oid}\x1f\x1f李雷\x1fli@example.com\x1f2026-11-29T00:00:00+08:00\x1f修复 Graph\x1f\x1e"
+        "{oid}\x1f\x1f李雷\x1fli@example.com\x1f2026-11-29T00:00:00+08:00\x1f修复 Graph\x1f\x1f\x1e"
     );
     let commit = parse_commit(&record).unwrap();
     assert!(commit.parents.is_empty());
