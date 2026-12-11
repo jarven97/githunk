@@ -3027,16 +3027,12 @@ impl Render for GitHunk {
                     })),
             );
 
+        self.sync_repo_error_to_console(window, cx);
         let status = self.active_tab().and_then(|tab| {
             let tab = tab.read(cx);
-            tab.error
+            tab.notice
                 .clone()
-                .map(|error| (error, colors.danger, true))
-                .or_else(|| {
-                    tab.notice
-                        .clone()
-                        .map(|notice| (notice, colors.success, true))
-                })
+                .map(|notice| (notice, colors.success, true))
                 .or_else(|| {
                     tab.busy
                         .clone()
@@ -3465,31 +3461,14 @@ impl Render for GitHunk {
                         .into_any_element()
                     }
                 };
-                if self.bottom_panel.log_panel_open {
-                    let bottom_panel = self.render_workspace_log_panel(window, cx);
-                    let bottom_height = if self.bottom_panel.log_panel_minimized {
-                        ui::LOG_PANEL_HEADER_HEIGHT
-                    } else {
-                        self.settings_form
-                            .settings
-                            .dock
-                            .bottom_height
-                            .map(px)
-                            .unwrap_or_else(|| {
-                                rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(window.rem_size())
-                            })
-                    };
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().flex_1().min_h_0().flex().flex_col().child(page))
-                        .child(div().h(bottom_height).flex_shrink_0().child(bottom_panel))
-                        .into_any_element()
-                } else {
-                    page
-                }
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(page)
+                    .into_any_element()
             } else {
                 let active_tab = self.active_tab();
                 let sidebar_collapsed = active_tab
@@ -3827,7 +3806,7 @@ impl Render for GitHunk {
                                         )
                                     })
                             })
-                            .when(active != Some(AppTabId::Activity), |right| {
+                            .when(has_repository_tab, |right| {
                                 let open = self.bottom_panel.log_panel_open;
                                 right.child(
                                     div()

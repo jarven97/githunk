@@ -618,6 +618,7 @@ pub(crate) struct BottomPanelState {
     pub(crate) terminal_sessions: HashMap<(u64, PathBuf), TerminalSessionGroup>,
     pub(crate) fallback_terminal_sessions: TerminalSessionGroup,
     pub(crate) next_terminal_id: u64,
+    pub(crate) last_handled_repo_error: Option<(u64, String)>,
 }
 
 impl Default for BottomPanelState {
@@ -637,6 +638,7 @@ impl Default for BottomPanelState {
             terminal_sessions: HashMap::new(),
             fallback_terminal_sessions: TerminalSessionGroup::default(),
             next_terminal_id: 1,
+            last_handled_repo_error: None,
         }
     }
 }

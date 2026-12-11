@@ -747,6 +747,82 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn sync_repo_error_to_console(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (tab_id, error) = {
+            let tab = tab.read(cx);
+            (tab.id, tab.error.clone())
+        };
+        let Some(error) = error else {
+            if self
+                .bottom_panel
+                .last_handled_repo_error
+                .as_ref()
+                .is_some_and(|(id, _)| *id == tab_id)
+            {
+                self.bottom_panel.last_handled_repo_error = None;
+            }
+            return;
+        };
+        if self
+            .bottom_panel
+            .last_handled_repo_error
+            .as_ref()
+            .is_some_and(|(id, prev)| *id == tab_id && prev == &error)
+        {
+            return;
+        }
+        self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
+        let directories = self.active_tab_log_directories(cx);
+        let entries = githunk_git_core::oplog::entries_for_directories(&directories);
+        let failed_entry_id = entries
+            .iter()
+            .rev()
+            .find(|entry| {
+                matches!(
+                    entry.kind,
+                    githunk_git_core::oplog::OpLogKind::Command {
+                        running: false,
+                        succeeded: false,
+                        ..
+                    }
+                )
+            })
+            .or_else(|| entries.last())
+            .map(|entry| entry.id);
+        if let Some(entry_id) = failed_entry_id {
+            self.bottom_panel.log_panel_expanded_entry = Some(entry_id);
+        }
+        self.bottom_panel.bottom_panel_tab = BottomPanelTab::RepoLog;
+        self.bottom_panel.log_panel_open = true;
+        self.bottom_panel.log_panel_minimized = false;
+        let dock = &mut self.settings_form.settings.dock;
+        let mut save = false;
+        if !dock.bottom_open {
+            dock.bottom_open = true;
+            save = true;
+        }
+        if dock.bottom_minimized {
+            dock.bottom_minimized = false;
+            save = true;
+        }
+        if dock.bottom_tab != BottomPanelTab::RepoLog {
+            dock.bottom_tab = BottomPanelTab::RepoLog;
+            save = true;
+        }
+        if save {
+            self.save_settings();
+        }
+        self.workspace_dock
+            .set_bottom_state(true, false, window, cx);
+    }
+
     pub(crate) fn request_close_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let running = self.running_terminal_commands(cx);
         if running.is_empty() {
