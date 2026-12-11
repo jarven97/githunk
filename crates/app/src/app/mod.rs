@@ -95,6 +95,8 @@ pub(crate) struct TabState {
     pub(crate) open_busy: Option<String>,
     pub(crate) tab_bar_scroll: ScrollHandle,
     pub(crate) tab_drag_indicator: Option<(AppTabId, DragInsertSide)>,
+    pub(crate) tab_drag_cursor_x: Option<f32>,
+    pub(crate) tab_drag_auto_scroll_task: Option<Task<()>>,
     pub(crate) recent_repositories: RecentRepositories,
     pub(crate) recent_repositories_path: Option<PathBuf>,
     pub(crate) shell_environment_path: Option<PathBuf>,
@@ -130,6 +132,8 @@ impl TabState {
             open_busy: None,
             tab_bar_scroll: ScrollHandle::new(),
             tab_drag_indicator: None,
+            tab_drag_cursor_x: None,
+            tab_drag_auto_scroll_task: None,
             recent_repositories: if cfg!(test) {
                 RecentRepositories::default()
             } else {
@@ -674,10 +678,18 @@ pub(crate) struct BottomPanelState {
     pub(crate) app_log_scroll: ScrollHandle,
     pub(crate) app_log_last_revision: u64,
     pub(crate) terminal_tabs_scroll: ScrollHandle,
+    pub(crate) terminal_tab_drag_indicator: Option<(u64, DragInsertSide)>,
+    pub(crate) terminal_tab_drag_cursor_x: Option<f32>,
+    pub(crate) terminal_tab_drag_auto_scroll_task: Option<Task<()>>,
     pub(crate) terminal_sessions: HashMap<(u64, PathBuf), TerminalSessionGroup>,
     pub(crate) fallback_terminal_sessions: TerminalSessionGroup,
     pub(crate) next_terminal_id: u64,
     pub(crate) last_handled_repo_error: Option<(u64, String)>,
+    pub(crate) reflog_entries: Vec<githunk_git_core::ReflogEntry>,
+    pub(crate) reflog_loading: bool,
+    pub(crate) reflog_error: Option<String>,
+    pub(crate) reflog_loaded_scope: Option<(u64, PathBuf, u64)>,
+    pub(crate) reflog_scroll: ScrollHandle,
 }
 
 impl Default for BottomPanelState {
@@ -694,10 +706,18 @@ impl Default for BottomPanelState {
             app_log_scroll: ScrollHandle::new(),
             app_log_last_revision: 0,
             terminal_tabs_scroll: ScrollHandle::new(),
+            terminal_tab_drag_indicator: None,
+            terminal_tab_drag_cursor_x: None,
+            terminal_tab_drag_auto_scroll_task: None,
             terminal_sessions: HashMap::new(),
             fallback_terminal_sessions: TerminalSessionGroup::default(),
             next_terminal_id: 1,
             last_handled_repo_error: None,
+            reflog_entries: Vec::new(),
+            reflog_loading: false,
+            reflog_error: None,
+            reflog_loaded_scope: None,
+            reflog_scroll: ScrollHandle::new(),
         }
     }
 }

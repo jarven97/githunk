@@ -1090,6 +1090,7 @@ where
     serializer.serialize_str(match tab {
         BottomPanelTab::Terminal => "terminal",
         BottomPanelTab::RepoLog => "repo_log",
+        BottomPanelTab::Reflog => "reflog",
         BottomPanelTab::AppLog => "app_log",
     })
 }
@@ -1101,6 +1102,7 @@ where
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(match value.as_str() {
         Some("terminal") => BottomPanelTab::Terminal,
+        Some("reflog") => BottomPanelTab::Reflog,
         Some("app_log") => BottomPanelTab::AppLog,
         Some("repo_log") => BottomPanelTab::RepoLog,
         _ => {

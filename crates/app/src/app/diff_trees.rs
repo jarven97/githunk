@@ -2562,76 +2562,62 @@ impl GitHunk {
         .detach();
     }
 
-    pub(crate) fn open_reflog_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn ensure_reflog_loaded(&mut self, force: bool, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
+            self.bottom_panel.reflog_entries.clear();
+            self.bottom_panel.reflog_error = None;
+            self.bottom_panel.reflog_loading = false;
+            self.bottom_panel.reflog_loaded_scope = None;
             return;
         };
-        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
-            if tab.busy.is_some() {
-                return None;
-            }
-            Some((
-                tab.id,
-                tab.snapshot.as_ref()?.context.clone(),
-                tab.active_worktree.clone(),
-            ))
+        let Some((id, context, worktree, generation)) = tab.read(cx).snapshot.as_ref().map(|s| {
+            let tab_ref = tab.read(cx);
+            (
+                tab_ref.id,
+                s.context.clone(),
+                tab_ref.active_worktree.clone(),
+                tab_ref.generation,
+            )
         }) else {
             return;
         };
-        tab.update(cx, |tab, cx| {
-            tab.busy = Some(t!("reflog.loading").to_string());
-            tab.error = None;
-            cx.notify();
-        });
+        let scope = (id, worktree.clone(), generation);
+        if !force
+            && (self.bottom_panel.reflog_loading
+                || self.bottom_panel.reflog_loaded_scope.as_ref() == Some(&scope))
+        {
+            return;
+        }
+        self.bottom_panel.reflog_loading = true;
+        self.bottom_panel.reflog_error = None;
+        self.bottom_panel.reflog_loaded_scope = Some(scope.clone());
         let cli = self.cli.clone();
         let app = cx.entity();
-        let window_handle = window.window_handle();
         cx.spawn(async move |_, cx| {
             let Some(result) = run_git_task(
                 cx,
-                githunk_executor::GitExecutorPool::Interactive,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
                 move || githunk_git_core::load_reflog(&context, &cli, 100),
             )
             .await
             else {
                 return;
             };
-            let _ = window_handle.update(cx, |_, window, cx| {
-                app.update(cx, |app, cx| {
-                    let Some(current) = app.repository_tab(id, cx) else {
-                        return;
-                    };
-                    if current.read(cx).active_worktree != worktree {
-                        return;
+            app.update(cx, |app, cx| {
+                if app.bottom_panel.reflog_loaded_scope.as_ref() != Some(&scope) {
+                    return;
+                }
+                app.bottom_panel.reflog_loading = false;
+                match result {
+                    Ok(entries) => {
+                        app.bottom_panel.reflog_entries = entries;
+                        app.bottom_panel.reflog_error = None;
                     }
-                    current.update(cx, |tab, cx| {
-                        tab.busy = None;
-                        cx.notify();
-                    });
-                    match result {
-                        Ok(entries) => {
-                            let app_weak = cx.weak_entity();
-                            ui::open_reflog_dialog(
-                                entries,
-                                std::rc::Rc::new(move |oid, action, cx| {
-                                    app_weak
-                                        .update(cx, |app, cx| {
-                                            app.recover_reflog_entry(oid, action, cx)
-                                        })
-                                        .ok();
-                                }),
-                                window,
-                                cx,
-                            );
-                        }
-                        Err(err) => {
-                            current.update(cx, |tab, cx| {
-                                tab.error = Some(err.to_string());
-                                cx.notify();
-                            });
-                        }
+                    Err(err) => {
+                        app.bottom_panel.reflog_error = Some(err.to_string());
                     }
-                });
+                }
+                cx.notify();
             });
         })
         .detach();
@@ -2704,13 +2690,21 @@ impl GitHunk {
                     }
                     let _ = tab.finish_operation(operation_generation);
                     match result {
-                        Ok(()) => tab.notice = Some(t!("reflog.recovered").to_string()),
+                        Ok(()) => {
+                            tab.notice = Some(t!("reflog.recovered").to_string());
+                            app.bottom_panel.reflog_loaded_scope = None;
+                        }
                         Err(err) => tab.error = Some(err.to_string()),
                     }
                     cx.notify();
                 });
                 app.suppress_watcher_after_internal_op();
                 app.refresh_tab(current, cx);
+                if app.bottom_panel.bottom_panel_tab == BottomPanelTab::Reflog
+                    && !app.bottom_panel.log_panel_minimized
+                {
+                    app.ensure_reflog_loaded(true, cx);
+                }
             });
         })
         .detach();

@@ -136,6 +136,7 @@ pub(crate) enum BottomPanelTab {
     Terminal,
     #[default]
     RepoLog,
+    Reflog,
     AppLog,
 }
 
