@@ -604,6 +604,9 @@ impl GitHunk {
         apply_theme(defaults.theme, Some(window), cx);
         self.set_language(defaults.language, window, cx);
         self.file_tree_diff.diff_mode = defaults.diff_mode;
+        self.file_tree_diff.diff_split_ratio = defaults
+            .diff_split_ratio
+            .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO);
         self.file_tree_diff.diff_full_context = defaults.diff_full_context;
         self.file_tree_diff.diff_char_inline = defaults.diff_char_inline;
         self.file_tree_diff.diff_markdown_preview = defaults.diff_markdown_preview;

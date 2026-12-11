@@ -213,6 +213,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) repo_file_tree: Entity<TreeState>,
     pub(crate) diff_states: LruCache<(u64, PathBuf, ActiveDiff), Entity<DiffState>>,
     pub(crate) diff_mode: DiffMode,
+    pub(crate) diff_split_ratio: f32,
     pub(crate) diff_markdown_preview: bool,
     pub(crate) diff_full_context: bool,
     pub(crate) diff_char_inline: bool,
@@ -361,6 +362,9 @@ impl FileTreeDiffState {
             repo_file_tree,
             diff_states: bounded_cache(DIFF_STATE_CACHE_CAPACITY),
             diff_mode,
+            diff_split_ratio: settings
+                .diff_split_ratio
+                .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO),
             diff_markdown_preview: settings.diff_markdown_preview,
             diff_full_context: settings.diff_full_context,
             diff_char_inline: settings.diff_char_inline,

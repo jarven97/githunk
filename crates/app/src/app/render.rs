@@ -813,6 +813,7 @@ impl GitHunk {
                         patch: active_diff.as_ref().map(|d| d.patch.clone()),
                         overview_patch: active_patch.map(str::to_owned),
                         markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
+                        split_ratio: self.file_tree_diff.diff_split_ratio,
                         full_context: self.file_tree_diff.diff_full_context,
                         char_inline: self.file_tree_diff.diff_char_inline,
                         search_open,
@@ -828,6 +829,15 @@ impl GitHunk {
                             move |state, mode, _, cx| {
                                 app.update(cx, |app, cx| app.set_diff_mode(&state, mode, cx))
                                     .ok();
+                            }
+                        }),
+                        on_set_split_ratio: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |ratio, persist, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.set_diff_split_ratio(ratio, persist, cx)
+                                })
+                                .ok();
                             }
                         }),
                         on_toggle_markdown_preview: std::rc::Rc::new({

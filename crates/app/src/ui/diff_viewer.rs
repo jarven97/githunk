@@ -69,6 +69,7 @@ pub(crate) struct DiffViewerProps {
     pub(crate) markdown_before: Option<Arc<String>>,
     pub(crate) patch: Option<String>,
     pub(crate) overview_patch: Option<String>,
+    pub(crate) split_ratio: f32,
     pub(crate) markdown_preview_active: bool,
     pub(crate) full_context: bool,
     pub(crate) char_inline: bool,
@@ -109,6 +110,7 @@ type ReviewAnnotationParts = (
 );
 
 pub(crate) type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
+pub(crate) type DiffSplitRatioCallback = Rc<dyn Fn(f32, bool, &mut Window, &mut App)>;
 pub(crate) type DiffStateCallback = Rc<dyn Fn(Entity<DiffState>, &mut Window, &mut App)>;
 pub(crate) type DiffClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type DiffPatchCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -119,6 +121,7 @@ pub(crate) type DiffSaveResolvedCallback = Rc<dyn Fn(PathBuf, String, &mut Windo
 
 pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_set_mode: DiffModeCallback,
+    pub(crate) on_set_split_ratio: DiffSplitRatioCallback,
     pub(crate) on_toggle_markdown_preview: DiffClickCallback,
     pub(crate) on_toggle_full_context: DiffStateCallback,
     pub(crate) on_toggle_inline_unit: DiffStateCallback,
@@ -159,6 +162,7 @@ pub(crate) fn render_diff(
         markdown_before,
         patch,
         overview_patch,
+        split_ratio,
         markdown_preview_active,
         full_context,
         char_inline,
@@ -357,6 +361,7 @@ pub(crate) fn render_diff(
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
+            .split_ratio(split_ratio)
             .header_visible(show_file_headers)
             .span_highlights(span_highlights)
             .decorations(decorations);
@@ -412,7 +417,41 @@ pub(crate) fn render_diff(
                     }),
             )
             .children(overview_strip)
-            .child(selection_auto_scroll(mode == DiffMode::Split))
+            .child(selection_auto_scroll(mode == DiffMode::Split, split_ratio))
+            .when(mode == DiffMode::Split, |container| {
+                let on_set_split_ratio = callbacks.on_set_split_ratio.clone();
+                container
+                    .child(
+                        div()
+                            .id("diff-split-divider")
+                            .debug_selector(|| "diff-split-divider".into())
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left(relative(split_ratio))
+                            .ml(px(-4.0))
+                            .w(px(8.0))
+                            .flex()
+                            .justify_center()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation();
+                            })
+                            .child(
+                                gpui_kit::component::resizable::resize_handle(
+                                    "diff-split-divider-handle",
+                                    gpui_kit::Axis::Horizontal,
+                                )
+                                .on_drag(
+                                    SplitDividerDrag,
+                                    |value, _, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.new(|_| value.clone())
+                                    },
+                                ),
+                            ),
+                    )
+                    .child(split_divider_overlay(split_ratio, on_set_split_ratio))
+            })
             .children(search_overlays)
             .into_any_element()
     } else if selected_path.is_some()
@@ -1787,15 +1826,194 @@ pub(crate) fn compute_vertical_auto_scroll_delta(
     }
 }
 
+const SPLIT_DIVIDER_HIT_HALF_WIDTH: f32 = 5.0;
+
+#[derive(Clone)]
+struct SplitDividerDrag;
+
+impl gpui_kit::Render for SplitDividerDrag {
+    fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+        gpui_kit::Empty
+    }
+}
+
+#[derive(Default)]
+struct SplitDividerDragState {
+    dragging: bool,
+    last_ratio: f32,
+}
+
+struct SplitDividerOverlay {
+    split_ratio: f32,
+    on_set_split_ratio: DiffSplitRatioCallback,
+}
+
+fn split_divider_overlay(
+    split_ratio: f32,
+    on_set_split_ratio: DiffSplitRatioCallback,
+) -> impl IntoElement {
+    SplitDividerOverlay {
+        split_ratio,
+        on_set_split_ratio,
+    }
+}
+
+impl Element for SplitDividerOverlay {
+    type RequestLayoutState = ();
+    type PrepaintState = (Bounds<Pixels>, Entity<SplitDividerDragState>);
+
+    fn id(&self) -> Option<ElementId> {
+        Some(ElementId::Name("diff-split-divider-overlay".into()))
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    #[allow(clippy::field_reassign_with_default)]
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.position = Position::Absolute;
+        style.inset.top = px(0.).into();
+        style.inset.left = px(0.).into();
+        style.size = size(relative(1.).into(), relative(1.).into());
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let state = window.use_keyed_state(
+            ElementId::Name("diff-split-divider-drag-state".into()),
+            cx,
+            |_, _| SplitDividerDragState {
+                dragging: false,
+                last_ratio: crate::settings::DEFAULT_DIFF_SPLIT_RATIO,
+            },
+        );
+        (bounds, state)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        (bounds, state): &mut Self::PrepaintState,
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        let bounds = *bounds;
+        let split_ratio = self.split_ratio;
+        let on_set_split_ratio = self.on_set_split_ratio.clone();
+
+        window.on_mouse_event({
+            let state = state.clone();
+            let on_set = on_set_split_ratio.clone();
+            move |event: &MouseDownEvent, phase, window, cx| {
+                if !phase.capture() || event.button != MouseButton::Left {
+                    return;
+                }
+                if !bounds.contains(&event.position) || bounds.size.width <= px(1.0) {
+                    return;
+                }
+                let seam_x = bounds.left() + bounds.size.width * split_ratio;
+                if (event.position.x - seam_x).abs() > px(SPLIT_DIVIDER_HIT_HALF_WIDTH) {
+                    return;
+                }
+                if event.click_count >= 2 {
+                    let default_ratio = crate::settings::DEFAULT_DIFF_SPLIT_RATIO;
+                    state.update(cx, |s, _| {
+                        s.dragging = false;
+                        s.last_ratio = default_ratio;
+                    });
+                    on_set(default_ratio, true, window, cx);
+                } else {
+                    state.update(cx, |s, _| {
+                        s.dragging = true;
+                        s.last_ratio = split_ratio;
+                    });
+                }
+            }
+        });
+
+        window.on_mouse_event({
+            let state = state.clone();
+            let on_set = on_set_split_ratio.clone();
+            move |event: &MouseMoveEvent, phase, window, cx| {
+                if !phase.capture() || !state.read(cx).dragging {
+                    return;
+                }
+                if event.pressed_button != Some(MouseButton::Left) {
+                    let ratio = state.read(cx).last_ratio;
+                    state.update(cx, |s, _| s.dragging = false);
+                    on_set(ratio, true, window, cx);
+                    return;
+                }
+                if bounds.size.width <= px(1.0) {
+                    return;
+                }
+                let next = ((event.position.x - bounds.left()) / bounds.size.width).clamp(
+                    crate::settings::DIFF_SPLIT_RATIO_MIN,
+                    crate::settings::DIFF_SPLIT_RATIO_MAX,
+                );
+                state.update(cx, |s, _| s.last_ratio = next);
+                on_set(next, false, window, cx);
+            }
+        });
+
+        window.on_mouse_event({
+            let state = state.clone();
+            let on_set = on_set_split_ratio;
+            move |event: &MouseUpEvent, phase, window, cx| {
+                if !phase.capture() || event.button != MouseButton::Left || !state.read(cx).dragging
+                {
+                    return;
+                }
+                let ratio = if bounds.size.width > px(1.0) {
+                    ((event.position.x - bounds.left()) / bounds.size.width).clamp(
+                        crate::settings::DIFF_SPLIT_RATIO_MIN,
+                        crate::settings::DIFF_SPLIT_RATIO_MAX,
+                    )
+                } else {
+                    state.read(cx).last_ratio
+                };
+                state.update(cx, |s, _| {
+                    s.dragging = false;
+                    s.last_ratio = ratio;
+                });
+                on_set(ratio, true, window, cx);
+            }
+        });
+    }
+}
+
 struct SelectionAutoScroll {
     split_mode: bool,
+    split_ratio: f32,
 }
 
 /// Overlay element that enables both horizontal and vertical auto-scrolling
 /// while dragging a text selection toward or beyond any edge of a `Diff`
 /// viewport (covering both Diff view in Unified/Split modes and File Preview).
-pub(crate) fn selection_auto_scroll(split_mode: bool) -> impl IntoElement {
-    SelectionAutoScroll { split_mode }
+pub(crate) fn selection_auto_scroll(split_mode: bool, split_ratio: f32) -> impl IntoElement {
+    SelectionAutoScroll {
+        split_mode,
+        split_ratio,
+    }
 }
 
 impl Element for SelectionAutoScroll {
@@ -1855,6 +2073,7 @@ impl Element for SelectionAutoScroll {
     ) {
         let bounds = *bounds;
         let split_mode = self.split_mode;
+        let split_ratio = self.split_ratio;
 
         window.on_mouse_event({
             let state = state.clone();
@@ -1863,7 +2082,12 @@ impl Element for SelectionAutoScroll {
                     return;
                 }
                 if bounds.contains(&event.position) {
-                    let mid_x = bounds.center().x;
+                    let mid_x = bounds.left() + bounds.size.width * split_ratio;
+                    if split_mode
+                        && (event.position.x - mid_x).abs() <= px(SPLIT_DIVIDER_HIT_HALF_WIDTH)
+                    {
+                        return;
+                    }
                     let pane_x = if split_mode {
                         if event.position.x < mid_x {
                             (bounds.left(), mid_x)
@@ -2248,5 +2472,154 @@ mod tests {
                 "{before_sel} and {after_sel} must align horizontally"
             );
         }
+    }
+
+    #[gpui_kit::test]
+    fn split_divider_drag_resizes_and_double_click_resets(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::prelude::*;
+        use gpui_kit::{Context, Entity, Modifiers, MouseButton, Render, Window, div, point, px};
+
+        struct Harness {
+            diff_state: Entity<DiffState>,
+            split_ratio: f32,
+            persisted: Option<f32>,
+        }
+
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let entity = cx.weak_entity();
+                div()
+                    .w(px(800.0))
+                    .h(px(400.0))
+                    .flex()
+                    .child(super::render_diff(
+                        super::DiffViewerProps {
+                            selected_path: Some(std::path::PathBuf::from("a.rs")),
+                            has_diff: true,
+                            error: None,
+                            is_worktree: false,
+                            has_change: false,
+                            change_is_staged: false,
+                            change_is_conflict: false,
+                            added: 1,
+                            removed: 1,
+                            diff_state: self.diff_state.clone(),
+                            busy: false,
+                            viewed: false,
+                            submodule: None,
+                            submodule_exists: false,
+                            image: None,
+                            markdown_preview: None,
+                            markdown_before: None,
+                            patch: None,
+                            overview_patch: None,
+                            split_ratio: self.split_ratio,
+                            markdown_preview_active: false,
+                            full_context: false,
+                            char_inline: false,
+                            search_open: false,
+                            span_highlights: Vec::new(),
+                            decorations: Vec::new(),
+                            search_overlays: Vec::new(),
+                            image_view: super::ImageViewState::default(),
+                            review: None,
+                        },
+                        super::DiffViewerCallbacks {
+                            on_set_mode: super::Rc::new(|_, _, _, _| {}),
+                            on_set_split_ratio: super::Rc::new(move |ratio, persist, _, cx| {
+                                entity
+                                    .update(cx, |this, cx| {
+                                        this.split_ratio = ratio;
+                                        if persist {
+                                            this.persisted = Some(ratio);
+                                        }
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            }),
+                            on_toggle_markdown_preview: super::Rc::new(|_, _, _| {}),
+                            on_toggle_full_context: super::Rc::new(|_, _, _| {}),
+                            on_toggle_inline_unit: super::Rc::new(|_, _, _| {}),
+                            on_toggle_search: super::Rc::new(|_, _, _| {}),
+                            on_text_hover: super::Rc::new(|_, _, _| {}),
+                            on_line_click: super::Rc::new(|_, _, _| {}),
+                            on_copy_patch: super::Rc::new(|_, _, _| {}),
+                            on_enter_submodule: super::Rc::new(|_, _, _| {}),
+                            on_toggle_viewed: super::Rc::new(|_, _, _| {}),
+                            on_stage_selected: super::Rc::new(|_, _, _| {}),
+                            on_save_resolved: super::Rc::new(|_, _, _, _| {}),
+                            on_close: super::Rc::new(|_, _, _| {}),
+                            image_view: super::ImageViewCallbacks {
+                                on_zoom_in: super::Rc::new(|_, _| {}),
+                                on_zoom_out: super::Rc::new(|_, _| {}),
+                                on_reset: super::Rc::new(|_, _| {}),
+                                on_wheel_zoom: super::Rc::new(|_, _, _| {}),
+                                on_pinch_zoom: super::Rc::new(|_, _, _| {}),
+                                on_drag_start: super::Rc::new(|_, _, _, _| {}),
+                                on_drag_move: super::Rc::new(|_, _, _, _| {}),
+                                on_drag_end: super::Rc::new(|_, _| {}),
+                            },
+                        },
+                        cx,
+                    ))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let diff =
+            githunk_git_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
+        let files = DiffFile::parse(&diff.patch).unwrap();
+        let diff_state = cx.new(|cx| DiffState::new(files, cx).with_mode(DiffMode::Split));
+        let (view, vcx) = cx.add_window_view(|_, _| Harness {
+            diff_state,
+            split_ratio: 0.5,
+            persisted: None,
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let divider = vcx
+            .debug_bounds("diff-split-divider")
+            .expect("split divider must be visible in Split mode");
+        let start = divider.center();
+        let drag_target = point(start.x + px(160.0), start.y);
+
+        vcx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        vcx.simulate_mouse_move(drag_target, Some(MouseButton::Left), Modifiers::default());
+        vcx.simulate_mouse_up(drag_target, MouseButton::Left, Modifiers::default());
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (ratio_after_drag, persisted) =
+            vcx.read_entity(&view, |h, _| (h.split_ratio, h.persisted));
+        assert!(
+            ratio_after_drag > 0.65 && ratio_after_drag < 0.75,
+            "expected ratio around 0.7 after dragging +160px on 800px view, got {ratio_after_drag}"
+        );
+        assert_eq!(persisted, Some(ratio_after_drag));
+
+        let moved_divider = vcx
+            .debug_bounds("diff-split-divider")
+            .expect("split divider must remain visible after drag");
+        assert!(
+            moved_divider.center().x > start.x + px(140.0),
+            "divider should move right after drag: before={start:?} after={moved_divider:?}"
+        );
+
+        // Double-clicking the divider resets the ratio back to 0.5.
+        let reset_point = moved_divider.center();
+        vcx.simulate_event(gpui_kit::MouseDownEvent {
+            button: MouseButton::Left,
+            position: reset_point,
+            modifiers: Modifiers::default(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        vcx.simulate_mouse_up(reset_point, MouseButton::Left, Modifiers::default());
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let ratio_after_reset = vcx.read_entity(&view, |h, _| h.split_ratio);
+        assert!(
+            (ratio_after_reset - 0.5).abs() < 0.001,
+            "expected double-click to reset ratio to 0.5, got {ratio_after_reset}"
+        );
     }
 }

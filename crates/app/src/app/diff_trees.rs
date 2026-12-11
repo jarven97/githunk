@@ -974,6 +974,39 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn set_diff_split_ratio(
+        &mut self,
+        ratio: f32,
+        persist: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !ratio.is_finite() {
+            return;
+        }
+        let clamped = ratio.clamp(
+            settings::DIFF_SPLIT_RATIO_MIN,
+            settings::DIFF_SPLIT_RATIO_MAX,
+        );
+        let changed = (self.file_tree_diff.diff_split_ratio - clamped).abs() > 0.0005;
+        if changed {
+            self.file_tree_diff.diff_split_ratio = clamped;
+        }
+        if persist {
+            let stored = if (clamped - settings::DEFAULT_DIFF_SPLIT_RATIO).abs() < 0.001 {
+                None
+            } else {
+                Some(clamped)
+            };
+            if self.settings_form.settings.diff_split_ratio != stored {
+                self.settings_form.settings.diff_split_ratio = stored;
+                self.save_settings();
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn toggle_diff_markdown_preview(&mut self, cx: &mut Context<Self>) {
         let next = !self.file_tree_diff.diff_markdown_preview;
         self.file_tree_diff.diff_markdown_preview = next;

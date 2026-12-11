@@ -13,9 +13,9 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div, px};
+use gpui_kit::{div, px, AnyElement, App, ClickEvent, Entity, Window};
 
-use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_single_image_view};
+use crate::ui::image_viewer::{render_single_image_view, ImageViewCallbacks, ImageViewState};
 
 pub(crate) struct FilePreviewProps<'a> {
     pub(crate) path: Option<&'a Path>,
@@ -156,7 +156,7 @@ pub(crate) fn render_file_preview(
                                     on_line_click(pos, window, cx);
                                 }),
                         )
-                        .child(crate::ui::diff_viewer::selection_auto_scroll(false))
+                        .child(crate::ui::diff_viewer::selection_auto_scroll(false, 0.5))
                         .children(props.search_overlays)
                         .into_any_element()
                 }
