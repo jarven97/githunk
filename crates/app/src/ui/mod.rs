@@ -14,7 +14,9 @@ mod welcome;
 mod workspace_dock;
 
 pub(crate) use commit_box::{CommitBoxProps, render as render_commit_box};
-pub(crate) use commit_detail::render as render_commit_detail;
+pub(crate) use commit_detail::{
+    CommitDetailCallbacks, CommitDetailProps, render as render_commit_detail,
+};
 pub(crate) use commit_graph::render as render_commit_graph;
 pub(crate) use commit_graph::{
     AuthorFilterComboboxState, CommitGraphBodyView,
@@ -22,11 +24,11 @@ pub(crate) use commit_graph::{
     commit_row_offset_for_tab, reveal_commit_lane,
 };
 pub(crate) use diff_viewer::{DiffViewerCallbacks, DiffViewerProps, render_diff};
-pub(crate) use file_tree::render as render_file_tree;
 pub(crate) use file_tree::{
-    FileTreeView, build_change_items, build_commit_items, change_expansion_ids,
-    commit_expansion_ids, file_path_from_tree_id, file_selection_from_item_id,
-    selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
+    FileTreeCallbacks, FileTreeProps, FileTreeView, build_change_items, build_commit_items,
+    change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
+    file_selection_from_item_id, render as render_file_tree, selected_file_id_for_section,
+    selected_item_id_for_section, selected_tree_item_id,
 };
 pub(crate) use log_panel::{LogPanelCallbacks, LogPanelProps, render as render_log_panel};
 pub(crate) use settings::{
