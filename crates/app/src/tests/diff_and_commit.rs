@@ -17,6 +17,10 @@ fn directory_diffs_combine_patches_files_and_statistics() {
         added: 1,
         removed: 1,
         fingerprint: 11,
+        submodule: None,
+        image: None,
+        markdown_preview: None,
+        markdown_before: None,
     };
     let second = FileDiff {
         path: "src/nested/two.rs".into(),
@@ -33,6 +37,10 @@ fn directory_diffs_combine_patches_files_and_statistics() {
         added: 2,
         removed: 0,
         fingerprint: 22,
+        submodule: None,
+        image: None,
+        markdown_preview: None,
+        markdown_before: None,
     };
     let target = ActiveDiff::Worktree { path: "src".into() };
     let diffs = vec![first, second];
@@ -553,8 +561,8 @@ fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
         .expect("date resize handle is laid out");
     drag(cx, date_handle.center(), gpui_kit::px(24.0));
     let widths = with_app(cx, |cx| app.read(cx).graph_ui.commit_graph_column_widths);
-    assert_eq!(widths[CommitGraphColumn::Date.index()], 100.0);
-    assert_eq!(widths[CommitGraphColumn::Author.index()], 80.0);
+    assert_eq!(widths[CommitGraphColumn::Date.index()], 136.0);
+    assert_eq!(widths[CommitGraphColumn::Author.index()], 96.0);
 
     cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));
     cx.run_until_parked();
@@ -728,6 +736,10 @@ fn stale_worktree_diff_completion_allows_the_same_file_to_reload() {
                 added: 0,
                 removed: 0,
                 fingerprint: 0,
+                submodule: None,
+                image: None,
+                markdown_preview: None,
+                markdown_before: None,
             };
             app.update(cx, |app, cx| {
                 app.finish_diff_load_timed(

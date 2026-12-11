@@ -14,8 +14,9 @@ pub mod status;
 pub mod watcher;
 
 pub use diff_tree::{
-    DiffError, FileDiff, diff_contents, load_commit_file_diff, load_commit_pair_file_diff,
-    load_commit_worktree_file_diff, load_file_diff, load_staged_file_diff,
+    DiffError, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide, SubmoduleDiff, diff_contents,
+    load_commit_file_diff, load_commit_pair_file_diff, load_commit_worktree_file_diff,
+    load_file_diff, load_staged_file_diff,
 };
 pub use notify::Watcher as RepositoryWatcher;
 pub use oplog::{OpLogEntry, OpLogKind};

@@ -80,6 +80,24 @@ diff.reviewed: Reviewed
 diff.mark_reviewed: Mark reviewed
 diff.stage: Stage
 diff.unstage: Unstage
+diff.preview: Preview
+diff.diff: Diff
+diff.visual: Visual
+diff.patch: Patch
+diff.expand_context: Expand context
+diff.collapse_context: Compact context
+diff.inline_char: Char diff
+diff.inline_word: Word diff
+diff.copy_patch: Copy patch
+diff.copied_patch: Patch copied
+diff.submodule_title: Submodule commit
+diff.submodule_before: Previous
+diff.submodule_after: Current
+diff.submodule_dirty: Dirty
+diff.submodule_open: Open submodule
+diff.image_before: Before
+diff.image_after: After
+diff.image_deleted: Image deleted
 commit_detail.title: Commit details
 commit_detail.one_selected: 1 commit selected
 commit_detail.two_selected: 2 commits selected

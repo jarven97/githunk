@@ -503,10 +503,15 @@ fn rejects_gitlinks_instead_of_reading_commit_objects_as_text() {
         staged: Some(ChangeKind::Added),
         unstaged: None,
     };
-    assert!(matches!(
-        load_file_diff(&context, &change),
-        Err(DiffError::Submodule)
-    ));
+    let diff = load_file_diff(&context, &change).expect("loads submodule diff");
+    assert_eq!(
+        diff.submodule,
+        Some(SubmoduleDiff {
+            before_oid: None,
+            after_oid: Some(oid),
+            dirty: false,
+        })
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -858,4 +863,22 @@ fn large_file_fingerprints_include_identity_size_and_mode() {
     assert_ne!(changed_identity, identical);
     assert_ne!(changed_mode, identical);
     assert_ne!(changed_size, identical);
+}
+
+#[test]
+fn extracts_image_and_markdown_metadata_in_diff_contents() {
+    let png = diff_contents(Path::new("assets/logo.png"), b"oldpng", b"newpng").unwrap();
+    let image = png.image.expect("image diff metadata");
+    assert_eq!(image.before.as_ref().unwrap().format, DiffImageFormat::Png);
+    assert_eq!(image.before.as_ref().unwrap().size_bytes, 6);
+    assert_eq!(image.after.as_ref().unwrap().bytes.as_slice(), b"newpng");
+    assert!(png.markdown_preview.is_none());
+
+    let md = diff_contents(Path::new("README.md"), b"# Old", b"# New\n\nBody").unwrap();
+    assert!(md.image.is_none());
+    assert_eq!(md.markdown_before.as_deref().map(String::as_str), Some("# Old"));
+    assert_eq!(
+        md.markdown_preview.as_deref().map(String::as_str),
+        Some("# New\n\nBody")
+    );
 }

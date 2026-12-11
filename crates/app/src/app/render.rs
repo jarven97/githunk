@@ -452,11 +452,37 @@ impl GitHunk {
                     Some(ActiveDiff::Worktree { .. }) => tab.read(cx).selected_change().cloned(),
                     _ => None,
                 };
+                let (
+                    tab_id,
+                    active_diff,
+                    submodule_exists,
+                    busy,
+                    viewed,
+                ) = {
+                    let tab_ref = tab.read(cx);
+                    let active_diff = match target.as_ref() {
+                        Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
+                        _ => tab_ref.diff().cloned(),
+                    };
+                    let submodule_exists = active_diff
+                        .as_ref()
+                        .and_then(|diff| diff.submodule.as_ref().map(|_| diff.path.as_path()))
+                        .is_some_and(|sub_path| {
+                            tab_ref
+                                .snapshot
+                                .as_ref()
+                                .is_some_and(|s| s.submodules.iter().any(|p| p == sub_path))
+                        });
+                    let busy = tab_ref.busy.is_some();
+                    let viewed = selected_path
+                        .as_ref()
+                        .is_some_and(|path| tab_ref.is_viewed(path));
+                    (tab_ref.id, active_diff, submodule_exists, busy, viewed)
+                };
                 let (added, removed, diff_state) = match target.as_ref() {
                     Some(ActiveDiff::Comparison { comparison, path }) => {
-                        let stats = tab
-                            .read(cx)
-                            .comparison_diff()
+                        let stats = active_diff
+                            .as_ref()
                             .map(|diff| (diff.added, diff.removed))
                             .unwrap_or((0, 0));
                         (
@@ -466,18 +492,13 @@ impl GitHunk {
                         )
                     }
                     _ => {
-                        let stats = tab
-                            .read(cx)
-                            .diff()
+                        let stats = active_diff
+                            .as_ref()
                             .map(|diff| (diff.added, diff.removed))
                             .unwrap_or((0, 0));
                         (stats.0, stats.1, self.diff_state(&tab, cx))
                     }
                 };
-                let busy = tab.read(cx).busy.is_some();
-                let viewed = selected_path
-                    .as_ref()
-                    .is_some_and(|path| tab.read(cx).is_viewed(path));
                 let app_weak = cx.weak_entity();
                 ui::render_diff(
                     ui::DiffViewerProps {
@@ -492,12 +513,76 @@ impl GitHunk {
                         diff_state,
                         busy,
                         viewed,
+                        submodule: active_diff.as_ref().and_then(|d| d.submodule.clone()),
+                        submodule_exists,
+                        image: active_diff.as_ref().and_then(|d| d.image.clone()),
+                        markdown_preview: active_diff
+                            .as_ref()
+                            .and_then(|d| d.markdown_preview.clone()),
+                        markdown_before: active_diff
+                            .as_ref()
+                            .and_then(|d| d.markdown_before.clone()),
+                        patch: active_diff.as_ref().map(|d| d.patch.clone()),
+                        markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
+                        visual_mode_active: self.file_tree_diff.diff_visual_mode,
+                        full_context: self.file_tree_diff.diff_full_context,
+                        char_inline: self.file_tree_diff.diff_char_inline,
                     },
                     ui::DiffViewerCallbacks {
                         on_set_mode: std::rc::Rc::new({
                             let app = app_weak.clone();
                             move |state, mode, _, cx| {
                                 app.update(cx, |app, cx| app.set_diff_mode(&state, mode, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_toggle_markdown_preview: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |_, _, cx| {
+                                app.update(cx, |app, cx| app.toggle_diff_markdown_preview(cx))
+                                    .ok();
+                            }
+                        }),
+                        on_toggle_visual_mode: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |_, _, cx| {
+                                app.update(cx, |app, cx| app.toggle_diff_visual_mode(cx))
+                                    .ok();
+                            }
+                        }),
+                        on_toggle_full_context: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |state, _, cx| {
+                                app.update(cx, |app, cx| app.toggle_diff_full_context(&state, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_toggle_inline_unit: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |state, _, cx| {
+                                app.update(cx, |app, cx| app.toggle_diff_inline_unit(&state, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_copy_patch: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |patch, _, cx| {
+                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(patch));
+                                app.update(cx, |app, cx| {
+                                    if let Some(tab) = app.active_tab() {
+                                        tab.update(cx, |tab, cx| {
+                                            tab.notice = Some(t!("diff.copied_patch").to_string());
+                                            cx.notify();
+                                        });
+                                    }
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_enter_submodule: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |path, _, cx| {
+                                app.update(cx, |app, cx| app.enter_submodule(tab_id, path, cx))
                                     .ok();
                             }
                         }),

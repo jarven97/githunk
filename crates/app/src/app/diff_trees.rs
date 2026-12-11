@@ -835,6 +835,84 @@ impl GitHunk {
         self.save_settings();
         cx.notify();
     }
+
+    pub(crate) fn toggle_diff_markdown_preview(&mut self, cx: &mut Context<Self>) {
+        self.file_tree_diff.diff_markdown_preview = !self.file_tree_diff.diff_markdown_preview;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_diff_visual_mode(&mut self, cx: &mut Context<Self>) {
+        self.file_tree_diff.diff_visual_mode = !self.file_tree_diff.diff_visual_mode;
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_diff_full_context(
+        &mut self,
+        state: &Entity<DiffState>,
+        cx: &mut Context<Self>,
+    ) {
+        let next = !self.file_tree_diff.diff_full_context;
+        self.file_tree_diff.diff_full_context = next;
+        let apply = |state: &Entity<DiffState>, cx: &mut Context<Self>| {
+            state.update(cx, |state, cx| {
+                if next {
+                    state.set_context_lines(None, cx);
+                    state.expand_unchanged(cx);
+                } else {
+                    state.set_context_lines(Some(3), cx);
+                    state.collapse_unchanged(cx);
+                }
+            });
+        };
+        apply(state, cx);
+        let cached = self
+            .file_tree_diff
+            .diff_states
+            .iter()
+            .map(|(_, s)| s.clone())
+            .chain(
+                self.file_tree_diff
+                    .comparison_diff_states
+                    .iter()
+                    .map(|(_, s)| s.clone()),
+            )
+            .collect::<Vec<_>>();
+        for s in cached {
+            apply(&s, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_diff_inline_unit(
+        &mut self,
+        state: &Entity<DiffState>,
+        cx: &mut Context<Self>,
+    ) {
+        let next = !self.file_tree_diff.diff_char_inline;
+        self.file_tree_diff.diff_char_inline = next;
+        let unit = Some(if next {
+            gpui_kit::component::diff::DiffInlineUnit::Character
+        } else {
+            gpui_kit::component::diff::DiffInlineUnit::Word
+        });
+        state.update(cx, |state, cx| state.set_inline_unit(unit, cx));
+        let cached = self
+            .file_tree_diff
+            .diff_states
+            .iter()
+            .map(|(_, s)| s.clone())
+            .chain(
+                self.file_tree_diff
+                    .comparison_diff_states
+                    .iter()
+                    .map(|(_, s)| s.clone()),
+            )
+            .collect::<Vec<_>>();
+        for s in cached {
+            s.update(cx, |s, cx| s.set_inline_unit(unit, cx));
+        }
+        cx.notify();
+    }
 }
 
 pub(crate) fn load_worktree_changes_diff(
@@ -903,6 +981,10 @@ pub(crate) fn combine_change_diffs(
     let mut rows = Vec::new();
     let mut added = 0;
     let mut removed = 0;
+    let mut submodule = None;
+    let mut image = None;
+    let mut markdown_preview = None;
+    let mut markdown_before = None;
     let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
     std::hash::Hasher::write(
         &mut fingerprint,
@@ -919,9 +1001,25 @@ pub(crate) fn combine_change_diffs(
         rows.extend(diff.rows.iter().cloned());
         added += diff.added;
         removed += diff.removed;
+        if submodule.is_none() {
+            submodule = diff.submodule;
+        }
+        if image.is_none() {
+            image = diff.image;
+        }
+        if markdown_preview.is_none() {
+            markdown_preview = diff.markdown_preview;
+        }
+        if markdown_before.is_none() {
+            markdown_before = diff.markdown_before;
+        }
     }
-    let files = DiffFile::parse(&patch)
-        .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?;
+    let files = if patch.trim().is_empty() {
+        Vec::new()
+    } else {
+        DiffFile::parse(&patch)
+            .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?
+    };
     Ok((
         FileDiff {
             path: target.path().to_path_buf(),
@@ -930,6 +1028,10 @@ pub(crate) fn combine_change_diffs(
             added,
             removed,
             fingerprint: std::hash::Hasher::finish(&fingerprint),
+            submodule,
+            image,
+            markdown_preview,
+            markdown_before,
         },
         files,
     ))

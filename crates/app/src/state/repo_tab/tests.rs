@@ -54,6 +54,10 @@ fn diff_at(path: &Path, content: &str) -> FileDiff {
         added: 1,
         removed: 0,
         fingerprint,
+        submodule: None,
+        image: None,
+        markdown_preview: None,
+        markdown_before: None,
     }
 }
 

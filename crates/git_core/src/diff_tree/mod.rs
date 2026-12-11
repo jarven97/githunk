@@ -11,6 +11,55 @@ use gix::Repository;
 use crate::context::RepoContext;
 use crate::status::{ChangeKind, FileChange};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SubmoduleDiff {
+    pub before_oid: Option<String>,
+    pub after_oid: Option<String>,
+    pub dirty: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiffImageFormat {
+    Png,
+    Jpeg,
+    Webp,
+    Gif,
+    Svg,
+    Bmp,
+    Tiff,
+    Ico,
+}
+
+impl DiffImageFormat {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        match ext.as_str() {
+            "png" => Some(Self::Png),
+            "jpg" | "jpeg" => Some(Self::Jpeg),
+            "webp" => Some(Self::Webp),
+            "gif" => Some(Self::Gif),
+            "svg" => Some(Self::Svg),
+            "bmp" => Some(Self::Bmp),
+            "tif" | "tiff" => Some(Self::Tiff),
+            "ico" => Some(Self::Ico),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageDiffSide {
+    pub format: DiffImageFormat,
+    pub bytes: Arc<Vec<u8>>,
+    pub size_bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageDiff {
+    pub before: Option<ImageDiffSide>,
+    pub after: Option<ImageDiffSide>,
+}
+
 #[derive(Clone, Debug)]
 pub struct FileDiff {
     pub path: PathBuf,
@@ -19,25 +68,31 @@ pub struct FileDiff {
     pub added: u32,
     pub removed: u32,
     pub fingerprint: u64,
+    pub submodule: Option<SubmoduleDiff>,
+    pub image: Option<ImageDiff>,
+    pub markdown_preview: Option<Arc<String>>,
+    pub markdown_before: Option<Arc<String>>,
 }
 
 enum BlobSource {
     Missing,
     Content { content: Vec<u8>, mode: u32 },
     TooLarge { size: u64, identity: u64, mode: u32 },
+    Gitlink { id: Option<gix::ObjectId>, dirty: bool },
 }
 
 impl BlobSource {
     fn large_size(&self) -> Option<u64> {
         match self {
             Self::TooLarge { size, .. } => Some(*size),
-            Self::Missing | Self::Content { .. } => None,
+            Self::Missing | Self::Content { .. } | Self::Gitlink { .. } => None,
         }
     }
 
     fn mode(&self) -> Option<u32> {
         match self {
             Self::Content { mode, .. } | Self::TooLarge { mode, .. } => Some(*mode),
+            Self::Gitlink { .. } => Some(0o160000),
             Self::Missing => None,
         }
     }
@@ -48,9 +103,15 @@ impl BlobSource {
 
     fn as_deref(&self) -> Option<&[u8]> {
         match self {
-            Self::Missing => None,
             Self::Content { content, .. } => Some(content),
-            Self::TooLarge { .. } => None,
+            Self::Missing | Self::TooLarge { .. } | Self::Gitlink { .. } => None,
+        }
+    }
+
+    fn gitlink_info(&self) -> Option<(Option<gix::ObjectId>, bool)> {
+        match self {
+            Self::Gitlink { id, dirty } => Some((*id, *dirty)),
+            _ => None,
         }
     }
 }
@@ -188,6 +249,26 @@ fn read_tree_blob(
 
 pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDiff, DiffError> {
     let diff = githunk_review_model::diff_blobs_with_presence(path, Some(before), Some(after))?;
+    let image = DiffImageFormat::from_path(path).map(|format| ImageDiff {
+        before: Some(ImageDiffSide {
+            format,
+            bytes: Arc::new(before.to_vec()),
+            size_bytes: before.len() as u64,
+        }),
+        after: Some(ImageDiffSide {
+            format,
+            bytes: Arc::new(after.to_vec()),
+            size_bytes: after.len() as u64,
+        }),
+    });
+    let (markdown_before, markdown_preview) = if is_markdown_path(path) {
+        (
+            std::str::from_utf8(before).ok().map(|s| Arc::new(s.to_owned())),
+            std::str::from_utf8(after).ok().map(|s| Arc::new(s.to_owned())),
+        )
+    } else {
+        (None, None)
+    };
     Ok(FileDiff {
         path: path.to_path_buf(),
         rows: diff.rows,
@@ -195,6 +276,37 @@ pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDif
         added: diff.added,
         removed: diff.removed,
         fingerprint: content_fingerprint(before, after),
+        submodule: None,
+        image,
+        markdown_preview,
+        markdown_before,
+    })
+}
+
+fn is_markdown_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown" | "mdx"))
+}
+
+fn extract_image_diff(path: &Path, before: &BlobSource, after: &BlobSource) -> Option<ImageDiff> {
+    let format = DiffImageFormat::from_path(path)?;
+    let side = |source: &BlobSource| -> Option<ImageDiffSide> {
+        let bytes = source.as_deref()?;
+        Some(ImageDiffSide {
+            format,
+            bytes: Arc::new(bytes.to_vec()),
+            size_bytes: bytes.len() as u64,
+        })
+    };
+    let before_side = side(before);
+    let after_side = side(after);
+    if before_side.is_none() && after_side.is_none() {
+        return None;
+    }
+    Some(ImageDiff {
+        before: before_side,
+        after: after_side,
     })
 }
 
@@ -203,9 +315,27 @@ fn diff_sources(
     before: &BlobSource,
     after: &BlobSource,
 ) -> Result<FileDiff, DiffError> {
+    if before.gitlink_info().is_some() || after.gitlink_info().is_some() {
+        return Ok(submodule_diff(path, before, after));
+    }
     let mut diff =
         githunk_review_model::diff_blobs_with_presence(path, before.as_deref(), after.as_deref())?;
     diff.patch = patch_with_modes(diff.patch, before, after);
+    let image = extract_image_diff(path, before, after);
+    let (markdown_before, markdown_preview) = if is_markdown_path(path) {
+        (
+            before
+                .as_deref()
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .map(|s| Arc::new(s.to_owned())),
+            after
+                .as_deref()
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .map(|s| Arc::new(s.to_owned())),
+        )
+    } else {
+        (None, None)
+    };
     Ok(FileDiff {
         path: path.to_path_buf(),
         rows: diff.rows,
@@ -213,7 +343,73 @@ fn diff_sources(
         added: diff.added,
         removed: diff.removed,
         fingerprint: sources_fingerprint(before, after),
+        submodule: None,
+        image,
+        markdown_preview,
+        markdown_before,
     })
+}
+
+fn submodule_diff(path: &Path, before: &BlobSource, after: &BlobSource) -> FileDiff {
+    let (before_oid, _) = before.gitlink_info().unwrap_or((None, false));
+    let (after_oid, dirty) = after.gitlink_info().unwrap_or((None, false));
+    let before_hex = before_oid.map(|id| id.to_string());
+    let after_hex = after_oid.map(|id| id.to_string());
+    let before_text = before_hex
+        .as_ref()
+        .map(|oid| format!("Subproject commit {oid}"));
+    let after_text = after_hex.as_ref().map(|oid| {
+        if dirty {
+            format!("Subproject commit {oid}-dirty")
+        } else {
+            format!("Subproject commit {oid}")
+        }
+    });
+    let display_path = path.to_string_lossy().replace('\\', "/");
+    let mut patch = format!("diff --git a/{display_path} b/{display_path}\n");
+    match (&before_text, &after_text) {
+        (None, Some(after_line)) => {
+            patch.push_str(&format!(
+                "new file mode 160000\n--- /dev/null\n+++ b/{display_path}\n@@ -0,0 +1 @@\n+{after_line}\n"
+            ));
+        }
+        (Some(before_line), None) => {
+            patch.push_str(&format!(
+                "deleted file mode 160000\n--- a/{display_path}\n+++ /dev/null\n@@ -1 +0,0 @@\n-{before_line}\n"
+            ));
+        }
+        (Some(before_line), Some(after_line)) => {
+            patch.push_str(&format!(
+                "--- a/{display_path}\n+++ b/{display_path}\n@@ -1 +1 @@\n-{before_line}\n+{after_line}\n"
+            ));
+        }
+        (None, None) => {}
+    }
+    let added = u32::from(after_text.is_some());
+    let removed = u32::from(before_text.is_some());
+    let rows = githunk_review_model::diff_blobs_with_presence(
+        path,
+        before_text.as_deref().map(str::as_bytes),
+        after_text.as_deref().map(str::as_bytes),
+    )
+    .map(|diff| diff.rows)
+    .unwrap_or_default();
+    FileDiff {
+        path: path.to_path_buf(),
+        rows,
+        patch,
+        added,
+        removed,
+        fingerprint: sources_fingerprint(before, after),
+        submodule: Some(SubmoduleDiff {
+            before_oid: before_hex,
+            after_oid: after_hex,
+            dirty,
+        }),
+        image: None,
+        markdown_preview: None,
+        markdown_before: None,
+    }
 }
 
 fn patch_with_modes(mut patch: String, before: &BlobSource, after: &BlobSource) -> String {
@@ -281,6 +477,10 @@ fn skipped_diff(path: &Path, size: u64, before: &BlobSource, after: &BlobSource)
         added: 0,
         removed: 0,
         fingerprint: sources_fingerprint(before, after),
+        submodule: None,
+        image: None,
+        markdown_preview: None,
+        markdown_before: None,
     }
 }
 
@@ -319,6 +519,11 @@ fn hash_source(hasher: &mut impl Hasher, source: &BlobSource) {
             size.hash(hasher);
             identity.hash(hasher);
         }
+        BlobSource::Gitlink { id, dirty } => {
+            3u8.hash(hasher);
+            id.map(|oid| oid.as_bytes().to_vec()).hash(hasher);
+            dirty.hash(hasher);
+        }
     }
 }
 
@@ -331,6 +536,19 @@ fn read_worktree(root: &Path, path: &Path) -> Result<BlobSource, DiffError> {
         }
         Err(error) => return Err(error.into()),
     };
+    if metadata.file_type().is_dir() && file_path.join(".git").exists() {
+        let id = gix::open(&file_path)
+            .ok()
+            .and_then(|sub| sub.head_id().ok().map(|head| head.detach()));
+        let dirty = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&file_path)
+            .args(["status", "--porcelain"])
+            .output()
+            .ok()
+            .is_some_and(|output| output.status.success() && !output.stdout.is_empty());
+        return Ok(BlobSource::Gitlink { id, dirty });
+    }
     if metadata.file_type().is_symlink() {
         let target = std::fs::read_link(&file_path)?;
         #[cfg(unix)]
@@ -400,7 +618,10 @@ fn worktree_identity(metadata: &std::fs::Metadata) -> u64 {
 
 fn read_blob(repo: &Repository, id: gix::ObjectId, mode: u32) -> Result<BlobSource, DiffError> {
     if mode == 0o160000 {
-        return Err(DiffError::Submodule);
+        return Ok(BlobSource::Gitlink {
+            id: Some(id),
+            dirty: false,
+        });
     }
     let size = repo.find_header(id)?.size();
     if size > MAX_DIFF_BYTES as u64 {

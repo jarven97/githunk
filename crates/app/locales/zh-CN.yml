@@ -80,6 +80,24 @@ diff.reviewed: 已审阅
 diff.mark_reviewed: 标记为已审阅
 diff.stage: 暂存
 diff.unstage: 取消暂存
+diff.preview: 预览
+diff.diff: 差异
+diff.visual: 可视化
+diff.patch: 补丁
+diff.expand_context: 展开上下文
+diff.collapse_context: 收起上下文
+diff.inline_char: 按字符对比
+diff.inline_word: 按词对比
+diff.copy_patch: 复制补丁
+diff.copied_patch: 已复制补丁
+diff.submodule_title: 子模块提交
+diff.submodule_before: 原提交
+diff.submodule_after: 当前提交
+diff.submodule_dirty: 有未提交改动
+diff.submodule_open: 打开子模块
+diff.image_before: 修改前
+diff.image_after: 修改后
+diff.image_deleted: 图片已删除
 commit_detail.title: 提交详情
 commit_detail.one_selected: 已选择 1 个提交
 commit_detail.two_selected: 已选择 2 个提交
