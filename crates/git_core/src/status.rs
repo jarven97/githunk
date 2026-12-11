@@ -54,13 +54,31 @@ struct PendingChange {
 }
 
 pub fn list_changes(repo: &gix::Repository) -> Result<Vec<FileChange>, StatusError> {
+    list_changes_with_untracked_files(repo, gix::status::UntrackedFiles::Files)
+}
+
+/// Lists changes without walking the worktree for untracked files.
+///
+/// The untracked walk is what makes a status scan expensive on a large
+/// worktree — it has to descend every directory that is not ignored. The
+/// sidebar does not need the list for the worktrees it only counts (it asks
+/// git for the number of lines instead), but this remains the way to get the
+/// changes themselves without that walk.
+pub fn list_tracked_changes(repo: &gix::Repository) -> Result<Vec<FileChange>, StatusError> {
+    list_changes_with_untracked_files(repo, gix::status::UntrackedFiles::None)
+}
+
+fn list_changes_with_untracked_files(
+    repo: &gix::Repository,
+    untracked_files: gix::status::UntrackedFiles,
+) -> Result<Vec<FileChange>, StatusError> {
     let mut changes = BTreeMap::<PathBuf, PendingChange>::new();
     let items = repo
         .status(gix::progress::Discard)?
         .tree_index_track_renames(gix::status::tree_index::TrackRenames::Given(
             gix::diff::Rewrites::default(),
         ))
-        .untracked_files(gix::status::UntrackedFiles::Files)
+        .untracked_files(untracked_files)
         .into_iter(Vec::<BString>::new())?;
 
     for item in items {

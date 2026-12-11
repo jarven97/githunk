@@ -6,7 +6,7 @@ use git_core::{
     load_history_page, load_snapshot,
 };
 use gpui_kit::component::diff::DiffFile;
-use review_model::layout_graph;
+use review_model::{layout_graph, layout_graph_partial};
 
 fn timed<T>(label: &str, operation: impl FnOnce() -> T) -> T {
     let started = Instant::now();
@@ -40,13 +40,18 @@ fn main() {
             load_history_page(&context, &cli, commit_store::HISTORY_FIRST_PAGE_SIZE).unwrap()
         });
         timed("history_page_layout", || {
-            layout_graph(page.commits.iter().map(|commit| {
+            let commits = page.commits.iter().map(|commit| {
                 (
                     &commit.oid,
                     commit.parents.as_slice(),
                     commit.refs.as_slice(),
                 )
-            }))
+            });
+            if page.is_complete() {
+                layout_graph(commits)
+            } else {
+                layout_graph_partial(commits)
+            }
         });
     }
     let history = timed("history_load", || load_history(&context, &cli).unwrap());

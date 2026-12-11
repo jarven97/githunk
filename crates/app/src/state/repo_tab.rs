@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use git_core::{
-    CommitHistory, CommitPair, FileChange, FileDiff, RepoSnapshot, matching_commit_indexes,
+    CommitHistory, CommitInfo, CommitPair, FileChange, FileDiff, HistoryVisibility, RepoSnapshot,
+    VisibilityTarget, matching_commit_indexes,
 };
 use lru::LruCache;
 use review_model::GraphLayout;
@@ -83,12 +84,27 @@ impl ActiveDiff {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SidebarGroup {
-    Tags,
-    Stashes,
-    Remote,
     Local,
+    Remote,
+    Stashes,
+    Tags,
     Worktrees,
     Submodules,
+}
+
+impl SidebarGroup {
+    pub const ALL: [Self; 6] = [
+        Self::Local,
+        Self::Remote,
+        Self::Stashes,
+        Self::Tags,
+        Self::Worktrees,
+        Self::Submodules,
+    ];
+
+    pub const fn collapsed_by_default(self) -> bool {
+        !matches!(self, Self::Local)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -96,10 +112,15 @@ pub struct RepoTab {
     pub id: u64,
     pub path: PathBuf,
     pub active_worktree: PathBuf,
+    pub parent_stack: Vec<PathBuf>,
     pub common_dir: Option<PathBuf>,
     pub snapshot: Option<RepoSnapshot>,
     snapshot_cache: LruCache<PathBuf, RepoSnapshot>,
     pub loading: bool,
+    /// True between the refs-only snapshot and the working-tree scan. The
+    /// sidebar shows placeholder rows for the change list while it is set, so
+    /// the graph can be used before status has finished walking the checkout.
+    pub working_tree_loading: bool,
     pub busy: Option<String>,
     pub error: Option<String>,
     pub notice: Option<String>,
@@ -133,12 +154,20 @@ struct WorktreeReview {
     viewed: HashSet<PathBuf>,
     viewed_hashes: HashMap<PathBuf, u64>,
     history: Option<Arc<CommitHistory>>,
+    /// Branch/remote visibility filters narrowing or excluding graph refs.
+    history_visibility: HistoryVisibility,
     graph_layout: Option<Arc<GraphLayout>>,
+    /// Baseline commit color assignments from full repository visibility so
+    /// filtering (Solo / Hide) keeps each commit and line in its original color.
+    base_commit_colors: Arc<HashMap<[u8; 20], usize>>,
     history_loaded: bool,
     history_loading: bool,
     history_generation: u64,
     history_head: Option<[u8; 20]>,
     history_refs: Option<u64>,
+    /// The visibility filter the loaded history was restricted to, so switching
+    /// filters is detected as a stale history instead of a no-op.
+    loaded_history_visibility: Option<HistoryVisibility>,
     selected_commits: Vec<[u8; 20]>,
     active_commit: Option<[u8; 20]>,
     selected_commit_path: Option<PathBuf>,
@@ -152,10 +181,12 @@ struct WorktreeReview {
     commit_search_query: String,
     commit_search_matches: Vec<usize>,
     commit_search_match_index: usize,
+    sidebar_search_query: String,
     commit_author_filter: HashSet<String>,
     commit_author_matches: Arc<HashSet<[u8; 20]>>,
     commit_authors: OnceLock<Arc<Vec<CommitAuthor>>>,
     commit_author_oids: OnceLock<CommitAuthorOids>,
+    commit_index_by_oid: OnceLock<HashMap<[u8; 20], usize>>,
 }
 
 impl Default for WorktreeReview {
@@ -174,12 +205,15 @@ impl Default for WorktreeReview {
             viewed: HashSet::new(),
             viewed_hashes: HashMap::new(),
             history: None,
+            history_visibility: HistoryVisibility::default(),
             graph_layout: None,
+            base_commit_colors: Arc::new(HashMap::new()),
             history_loaded: false,
             history_loading: false,
             history_generation: 0,
             history_head: None,
             history_refs: None,
+            loaded_history_visibility: None,
             selected_commits: Vec::new(),
             active_commit: None,
             selected_commit_path: None,
@@ -197,10 +231,12 @@ impl Default for WorktreeReview {
             commit_search_query: String::new(),
             commit_search_matches: Vec::new(),
             commit_search_match_index: 0,
+            sidebar_search_query: String::new(),
             commit_author_filter: HashSet::new(),
             commit_author_matches: Arc::default(),
             commit_authors: OnceLock::new(),
             commit_author_oids: OnceLock::new(),
+            commit_index_by_oid: OnceLock::new(),
         }
     }
 }
@@ -232,12 +268,20 @@ fn commit_author_identity(name: &str, email: &str) -> String {
 }
 
 impl WorktreeReview {
+    fn commit_index_map(&self) -> Option<&HashMap<[u8; 20], usize>> {
+        let history = self.history.as_ref()?;
+        Some(self.commit_index_by_oid.get_or_init(|| {
+            history
+                .commits
+                .iter()
+                .enumerate()
+                .map(|(index, commit)| (commit.oid, index))
+                .collect()
+        }))
+    }
+
     fn commit_index(&self, oid: [u8; 20]) -> Option<usize> {
-        self.history
-            .as_ref()?
-            .commits
-            .iter()
-            .position(|commit| commit.oid == oid)
+        self.commit_index_map()?.get(&oid).copied()
     }
 
     fn clear_comparison(&mut self) {
@@ -350,6 +394,62 @@ impl WorktreeReview {
     }
 }
 
+pub fn compute_commit_authors(history: &CommitHistory) -> Vec<CommitAuthor> {
+    let mut authors = Vec::<CommitAuthor>::new();
+    let mut identity_map = HashMap::<String, usize>::new();
+    let mut raw_cache = HashMap::<(&str, &str), usize>::new();
+
+    for commit in &history.commits {
+        let raw_key = (commit.author_name.as_ref(), commit.author_email.as_ref());
+        if let Some(&idx) = raw_cache.get(&raw_key) {
+            authors[idx].commit_count += 1;
+            continue;
+        }
+        let identity = commit_author_identity(raw_key.0, raw_key.1);
+        let idx = match identity_map.get(&identity).copied() {
+            Some(idx) => {
+                let author = &mut authors[idx];
+                author.commit_count += 1;
+                if author.name.is_empty() && !raw_key.0.trim().is_empty() {
+                    author.name = raw_key.0.trim().to_owned();
+                    author.name_search = author.name.to_lowercase();
+                }
+                if author.email.is_empty() && !raw_key.1.trim().is_empty() {
+                    author.email = raw_key.1.trim().to_owned();
+                    author.email_search = author.email.to_lowercase();
+                }
+                idx
+            }
+            None => {
+                let name = raw_key.0.trim().to_owned();
+                let email = raw_key.1.trim().to_owned();
+                let idx = authors.len();
+                identity_map.insert(identity.clone(), idx);
+                authors.push(CommitAuthor {
+                    identity,
+                    name_search: name.to_lowercase(),
+                    email_search: email.to_lowercase(),
+                    name,
+                    email,
+                    commit_count: 1,
+                });
+                idx
+            }
+        };
+        raw_cache.insert(raw_key, idx);
+    }
+
+    authors.sort_by(|left, right| {
+        right
+            .commit_count
+            .cmp(&left.commit_count)
+            .then_with(|| left.name_search.cmp(&right.name_search))
+            .then_with(|| left.email_search.cmp(&right.email_search))
+            .then_with(|| left.identity.cmp(&right.identity))
+    });
+    authors
+}
+
 impl RepoTab {
     pub fn new(id: u64, path: PathBuf) -> Self {
         let active_worktree = path.clone();
@@ -357,10 +457,12 @@ impl RepoTab {
             id,
             path,
             active_worktree,
+            parent_stack: Vec::new(),
             common_dir: None,
             snapshot: None,
             snapshot_cache: LruCache::new(NonZeroUsize::new(8).unwrap_or(NonZeroUsize::MIN)),
             loading: true,
+            working_tree_loading: false,
             busy: None,
             error: None,
             notice: None,
@@ -369,7 +471,10 @@ impl RepoTab {
             diff_generation: 0,
             sidebar_collapsed: false,
             sidebar_revision: 0,
-            collapsed_sidebar_groups: HashSet::new(),
+            collapsed_sidebar_groups: SidebarGroup::ALL
+                .into_iter()
+                .filter(|group| group.collapsed_by_default())
+                .collect(),
             collapsed_sidebar_folders: HashSet::new(),
             reviews: HashMap::new(),
         }
@@ -418,11 +523,22 @@ impl RepoTab {
         self.sidebar_revision += 1;
     }
 
+    pub fn expand_sidebar_group(&mut self, group: SidebarGroup) {
+        if self.collapsed_sidebar_groups.remove(&group) {
+            self.sidebar_revision += 1;
+        }
+    }
+
     pub fn repo_name(&self) -> String {
         let path = self
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.context.work_dir.as_path())
+            .parent_stack
+            .first()
+            .map(PathBuf::as_path)
+            .or_else(|| {
+                self.snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.context.work_dir.as_path())
+            })
             .unwrap_or(self.active_worktree.as_path());
         path.file_name()
             .unwrap_or_default()
@@ -490,6 +606,81 @@ impl RepoTab {
         self.review().history.as_ref()
     }
 
+    pub fn history_visibility(&self) -> &HistoryVisibility {
+        &self.review().history_visibility
+    }
+
+    /// The single branch the graph is narrowed to, when exactly one solo
+    /// target is active and nothing is hidden.
+    #[cfg(test)]
+    pub fn solo(&self) -> Option<&str> {
+        let visibility = &self.review().history_visibility;
+        if visibility.hidden.is_empty() && visibility.solo.len() == 1 {
+            Some(visibility.solo[0].label())
+        } else {
+            None
+        }
+    }
+
+    fn retire_history_load_for_visibility(&mut self) {
+        // A load already in flight was started for the previous filter, so its
+        // result must not be applied: bumping the generation retires it and
+        // lets the reload for the new filter start right away.
+        let review = self.review_mut();
+        review.history_loading = false;
+        review.history_generation += 1;
+    }
+
+    pub fn toggle_solo(&mut self, target: VisibilityTarget) -> bool {
+        let changed = self.review_mut().history_visibility.toggle_solo(target);
+        if changed {
+            self.retire_history_load_for_visibility();
+        }
+        changed
+    }
+
+    pub fn add_solo_targets(&mut self, targets: Vec<VisibilityTarget>) -> bool {
+        let changed = self
+            .review_mut()
+            .history_visibility
+            .add_solo_targets(targets);
+        if changed {
+            self.retire_history_load_for_visibility();
+        }
+        changed
+    }
+
+    pub fn toggle_hide(&mut self, target: VisibilityTarget) -> bool {
+        let changed = self.review_mut().history_visibility.toggle_hide(target);
+        if changed {
+            self.retire_history_load_for_visibility();
+        }
+        changed
+    }
+
+    pub fn clear_history_visibility(&mut self) -> bool {
+        let changed = self.review_mut().history_visibility.clear();
+        if changed {
+            self.retire_history_load_for_visibility();
+        }
+        changed
+    }
+
+    pub fn rename_remote_visibility(&mut self, old: &str, new: &str) {
+        if self.review_mut().history_visibility.rename_remote(old, new) {
+            self.retire_history_load_for_visibility();
+        }
+    }
+
+    pub fn commit_index_by_oid(&self, oid: [u8; 20]) -> Option<usize> {
+        self.review().commit_index(oid)
+    }
+
+    pub fn commit_by_oid(&self, oid: [u8; 20]) -> Option<&CommitInfo> {
+        let index = self.commit_index_by_oid(oid)?;
+        self.review().history.as_ref()?.commits.get(index)
+    }
+
     pub fn graph_layout(&self) -> Option<&Arc<GraphLayout>> {
         self.review().graph_layout.as_ref()
     }
@@ -520,6 +711,16 @@ impl RepoTab {
     pub fn select_commit_single(&mut self, oid: [u8; 20]) {
         self.select_commit(oid);
         self.review_mut().selected_commits.clear();
+    }
+
+    pub fn clear_commit_selection(&mut self) {
+        self.diff_generation += 1;
+        let review = self.review_mut();
+        review.selected_commits.clear();
+        review.active_commit = None;
+        review.selected_commit_path = None;
+        review.clear_comparison();
+        review.clear_active_diff();
     }
 
     pub fn toggle_commit_selection(&mut self, oid: [u8; 20]) -> Option<CommitPair> {
@@ -813,6 +1014,14 @@ impl RepoTab {
         &self.review().commit_search_query
     }
 
+    pub fn sidebar_search_query(&self) -> &str {
+        &self.review().sidebar_search_query
+    }
+
+    pub fn set_sidebar_search_query(&mut self, query: String) {
+        self.review_mut().sidebar_search_query = query;
+    }
+
     pub fn commit_search_match_count(&self) -> usize {
         self.review().commit_search_matches.len()
     }
@@ -880,49 +1089,7 @@ impl RepoTab {
                 let Some(history) = self.history() else {
                     return Arc::new(Vec::new());
                 };
-                let mut authors = HashMap::<String, CommitAuthor>::new();
-                for commit in &history.commits {
-                    let identity =
-                        commit_author_identity(&commit.author_name, &commit.author_email);
-                    match authors.get_mut(&identity) {
-                        Some(author) => {
-                            author.commit_count += 1;
-                            if author.name.is_empty() && !commit.author_name.trim().is_empty() {
-                                author.name = commit.author_name.trim().to_owned();
-                                author.name_search = author.name.to_lowercase();
-                            }
-                            if author.email.is_empty() && !commit.author_email.trim().is_empty() {
-                                author.email = commit.author_email.trim().to_owned();
-                                author.email_search = author.email.to_lowercase();
-                            }
-                        }
-                        None => {
-                            let name = commit.author_name.trim().to_owned();
-                            let email = commit.author_email.trim().to_owned();
-                            authors.insert(
-                                identity.clone(),
-                                CommitAuthor {
-                                    identity,
-                                    name_search: name.to_lowercase(),
-                                    email_search: email.to_lowercase(),
-                                    name,
-                                    email,
-                                    commit_count: 1,
-                                },
-                            );
-                        }
-                    }
-                }
-                let mut authors = authors.into_values().collect::<Vec<_>>();
-                authors.sort_by(|left, right| {
-                    right
-                        .commit_count
-                        .cmp(&left.commit_count)
-                        .then_with(|| left.name_search.cmp(&right.name_search))
-                        .then_with(|| left.email_search.cmp(&right.email_search))
-                        .then_with(|| left.identity.cmp(&right.identity))
-                });
-                Arc::new(authors)
+                Arc::new(compute_commit_authors(history))
             })
             .clone()
     }
@@ -1128,7 +1295,8 @@ impl RepoTab {
         !review.history_loading
             && (!review.history_loaded
                 || review.history_head != snapshot.and_then(|snapshot| snapshot.head)
-                || review.history_refs != snapshot.map(|snapshot| snapshot.refs_fingerprint))
+                || review.history_refs != snapshot.map(|snapshot| snapshot.refs_fingerprint)
+                || review.loaded_history_visibility.as_ref() != Some(&review.history_visibility))
     }
 
     pub fn history_loading(&self) -> bool {
@@ -1156,8 +1324,21 @@ impl RepoTab {
     }
 
     /// Apply a complete history result and end the load session.
+    #[cfg(test)]
     pub fn apply_history(&mut self, history: CommitHistory, graph_layout: GraphLayout) {
-        self.apply_history_inner(history, graph_layout);
+        self.apply_history_inner(history, graph_layout, None);
+        let review = self.review_mut();
+        review.history_loading = false;
+        review.history_generation += 1;
+    }
+
+    pub fn apply_history_with_authors(
+        &mut self,
+        history: CommitHistory,
+        graph_layout: GraphLayout,
+        authors: Arc<Vec<CommitAuthor>>,
+    ) {
+        self.apply_history_inner(history, graph_layout, Some(authors));
         let review = self.review_mut();
         review.history_loading = false;
         review.history_generation += 1;
@@ -1166,11 +1347,65 @@ impl RepoTab {
     /// Apply a fast first page without ending the load session. The full
     /// history is still loading in the background and will be applied on the
     /// same generation guard.
+    #[cfg(test)]
     pub fn apply_history_page(&mut self, history: CommitHistory, graph_layout: GraphLayout) {
-        self.apply_history_inner(history, graph_layout);
+        self.apply_history_inner(history, graph_layout, None);
     }
 
-    fn apply_history_inner(&mut self, history: CommitHistory, graph_layout: GraphLayout) {
+    pub fn apply_history_page_with_authors(
+        &mut self,
+        history: CommitHistory,
+        graph_layout: GraphLayout,
+        authors: Arc<Vec<CommitAuthor>>,
+    ) {
+        self.apply_history_inner(history, graph_layout, Some(authors));
+    }
+
+    /// Recomputes graph layout when working-tree dirtiness flips while `HEAD`
+    /// has a stash above it, so the first stash switches between straight lane 0
+    /// (clean) and a side lane leaving room for `// WIP` (dirty).
+    pub fn sync_graph_layout_wip_reservation(&mut self) {
+        let reserve_wip_lane = !self.changes().is_empty();
+        let Some(history) = self.review().history.clone() else {
+            return;
+        };
+        let has_stash = review_model::head_has_stash_above(
+            history
+                .commits
+                .iter()
+                .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+            history.head,
+        );
+        if !has_stash {
+            return;
+        }
+        let pinned_colors = {
+            let review = self.review();
+            (!review.base_commit_colors.is_empty()).then_some(review.base_commit_colors.clone())
+        };
+        let layout = review_model::layout_graph_with_head_and_colors(
+            history
+                .commits
+                .iter()
+                .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+            history.head,
+            !history.is_complete(),
+            reserve_wip_lane,
+            pinned_colors.as_deref(),
+        );
+        self.review_mut().graph_layout = Some(Arc::new(layout));
+    }
+
+    pub(crate) fn base_commit_colors(&self) -> Arc<HashMap<[u8; 20], usize>> {
+        self.review().base_commit_colors.clone()
+    }
+
+    fn apply_history_inner(
+        &mut self,
+        history: CommitHistory,
+        graph_layout: GraphLayout,
+        precomputed_authors: Option<Arc<Vec<CommitAuthor>>>,
+    ) {
         let preferred_search_oid = self.commit_search_match_oid();
         let refs_fingerprint = self
             .snapshot
@@ -1186,18 +1421,55 @@ impl RepoTab {
         review.history_loaded = true;
         review.history_head = history.head;
         review.history_refs = refs_fingerprint;
-        let valid_oids = history
-            .commits
-            .iter()
-            .map(|commit| commit.oid)
-            .collect::<HashSet<_>>();
-        review
-            .selected_commits
-            .retain(|oid| valid_oids.contains(oid));
-        if review
-            .active_commit
-            .is_some_and(|oid| !valid_oids.contains(&oid))
-        {
+        review.loaded_history_visibility = Some(review.history_visibility.clone());
+
+        // Only check the small set of active/selected OIDs instead of allocating
+        // a full HashSet over every commit on the main thread.
+        let mut needed_oids: Vec<[u8; 20]> = Vec::new();
+        let mut push_needed = |oid: [u8; 20]| {
+            if !needed_oids.contains(&oid) {
+                needed_oids.push(oid);
+            }
+        };
+        for &oid in &review.selected_commits {
+            push_needed(oid);
+        }
+        if let Some(oid) = review.active_commit {
+            push_needed(oid);
+        }
+        if let Some(oid) = review.comparison_worktree_oid {
+            push_needed(oid);
+        }
+        match &review.active_diff {
+            Some(ActiveDiff::Commit { oid, .. }) => push_needed(*oid),
+            Some(ActiveDiff::Comparison {
+                comparison: Comparison::Commits(pair),
+                ..
+            }) => {
+                push_needed(pair.base);
+                push_needed(pair.target);
+            }
+            Some(ActiveDiff::Comparison {
+                comparison: Comparison::Worktree { oid },
+                ..
+            }) => push_needed(*oid),
+            _ => {}
+        }
+        let mut found_oids: Vec<[u8; 20]> = Vec::with_capacity(needed_oids.len());
+        if !needed_oids.is_empty() {
+            for commit in &history.commits {
+                if needed_oids.contains(&commit.oid) && !found_oids.contains(&commit.oid) {
+                    found_oids.push(commit.oid);
+                    if found_oids.len() == needed_oids.len() {
+                        break;
+                    }
+                }
+            }
+        }
+        let oid_exists = |oid: &[u8; 20]| found_oids.contains(oid);
+
+        review.selected_commits.retain(|oid| oid_exists(oid));
+        if review.active_commit.is_some_and(|oid| !oid_exists(&oid)) {
             review.active_commit = None;
         }
         let selected_commit = review
@@ -1220,15 +1492,25 @@ impl RepoTab {
         {
             review.selected_commit_path = None;
         }
+        if review.history_visibility.is_empty() && !history.commits.is_empty() {
+            let colors: HashMap<[u8; 20], usize> = history
+                .commits
+                .iter()
+                .zip(graph_layout.rows.iter())
+                .map(|(commit, row)| (commit.oid, usize::from(row.color)))
+                .collect();
+            review.base_commit_colors = Arc::new(colors);
+        }
         review.graph_layout = Some(Arc::new(graph_layout));
         review.history = Some(Arc::new(history));
+        review.commit_index_by_oid = OnceLock::new();
         review.comparison_pair = review.comparison_for_selection();
         if review.comparison_pair.is_some() {
             review.comparison_worktree_oid = None;
         }
         if review
             .comparison_worktree_oid
-            .is_some_and(|oid| !valid_oids.contains(&oid))
+            .is_some_and(|oid| !oid_exists(&oid))
         {
             review.comparison_worktree_oid = None;
             review.comparison_selected_path = None;
@@ -1254,19 +1536,26 @@ impl RepoTab {
         if !(review.comparison_pair.is_some() || review.comparison_worktree_oid.is_some()) {
             review.comparison_selected_path = None;
         }
-        review.commit_authors = OnceLock::new();
+        review.commit_authors = match precomputed_authors {
+            Some(authors) => {
+                let cell = OnceLock::new();
+                let _ = cell.set(authors);
+                cell
+            }
+            None => OnceLock::new(),
+        };
         review.commit_author_oids = OnceLock::new();
         let diff_invalidated = matches!(
             review.active_diff,
-            Some(ActiveDiff::Commit { oid, .. }) if !valid_oids.contains(&oid)
+            Some(ActiveDiff::Commit { oid, .. }) if !oid_exists(&oid)
         ) || matches!(
             review.active_diff,
             Some(ActiveDiff::Comparison { comparison: Comparison::Commits(pair), .. })
-                if !valid_oids.contains(&pair.base) || !valid_oids.contains(&pair.target)
+                if !oid_exists(&pair.base) || !oid_exists(&pair.target)
         ) || matches!(
             review.active_diff,
             Some(ActiveDiff::Comparison { comparison: Comparison::Worktree { oid }, .. })
-                if !valid_oids.contains(&oid)
+                if !oid_exists(&oid)
         );
         if matches!(
             review.active_diff,
@@ -1280,32 +1569,6 @@ impl RepoTab {
             review.clear_active_diff();
         }
         review.refresh_commit_search(preferred_search_oid);
-        review.refresh_commit_author_filter();
-    }
-
-    pub fn clear_history(&mut self) {
-        self.diff_generation += 1;
-        let review = self.review_mut();
-        review.history = None;
-        review.graph_layout = None;
-        review.commit_authors = OnceLock::new();
-        review.commit_author_oids = OnceLock::new();
-        review.history_loaded = false;
-        review.history_loading = false;
-        review.history_generation += 1;
-        review.history_head = None;
-        review.history_refs = None;
-        review.selected_commits.clear();
-        review.selected_commit_path = None;
-        review.clear_active_diff();
-        review.commit_files.clear();
-        review.commit_files_loading.clear();
-        review.clear_comparison();
-        review.comparison_worktree_oid = None;
-        review.comparison_files.clear();
-        review.comparison_files_loading.clear();
-        review.commit_search_matches.clear();
-        review.commit_search_match_index = 0;
         review.refresh_commit_author_filter();
     }
 
@@ -1445,8 +1708,13 @@ impl RepoTab {
         self.set_active_diff(ActiveDiff::Worktree { path });
     }
 
+    #[cfg(test)]
     pub fn begin_worktree_switch(&mut self, path: PathBuf) -> bool {
-        if self.active_worktree == path {
+        self.begin_context_switch(path, Vec::new())
+    }
+
+    pub fn begin_context_switch(&mut self, path: PathBuf, parent_stack: Vec<PathBuf>) -> bool {
+        if self.active_worktree == path && self.parent_stack == parent_stack {
             return false;
         }
         self.operation_generation += 1;
@@ -1460,6 +1728,7 @@ impl RepoTab {
                 .put(self.active_worktree.clone(), snapshot);
         }
         self.active_worktree = path;
+        self.parent_stack = parent_stack;
         self.snapshot = self.snapshot_cache.pop(&self.active_worktree);
         self.loading = self.snapshot.is_none();
         self.busy = None;
@@ -1468,6 +1737,13 @@ impl RepoTab {
         self.generation += 1;
         self.diff_generation += 1;
         true
+    }
+
+    pub fn navigation_root(&self) -> PathBuf {
+        self.parent_stack
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.active_worktree.clone())
     }
 
     pub fn owns_worktree(&self, path: &Path) -> bool {
@@ -1488,14 +1764,71 @@ impl RepoTab {
                 .is_some_and(|snapshot| snapshot.context.common_dir == common_dir)
     }
 
-    pub fn apply_snapshot(&mut self, mut snapshot: RepoSnapshot) {
+    /// Applies the cheap half of a snapshot to a tab that has never been read.
+    ///
+    /// Only the repository identity and the refs are known at this point. The
+    /// working tree — changes, worktrees, stashes, submodules — arrives later
+    /// through [`Self::apply_snapshot`], which replaces this snapshot with the
+    /// complete one. Nothing that depends on the working tree is touched here,
+    /// so a tab that was already showing something keeps showing it.
+    pub fn apply_fast_snapshot(&mut self, snapshot: RepoSnapshot) {
         self.active_worktree = snapshot.context.work_dir.clone();
-        self.common_dir = Some(snapshot.context.common_dir.clone());
+        self.parent_stack = snapshot.context.parent_stack.clone();
+        if self.common_dir.is_none() {
+            self.common_dir = Some(snapshot.context.common_dir.clone());
+        }
+        let review = self.review_mut();
+        review.history_visibility.prune(
+            &snapshot.branches,
+            &snapshot.remote_branches,
+            &snapshot.remotes,
+        );
+        // The graph is loaded against this snapshot right after this call.
+        // Recording the head and refs it was built from keeps the working-tree
+        // half — which arrives later with the same head and the same refs — from
+        // treating the in-flight history load as stale.
+        review.history_head = snapshot.head;
+        review.history_refs = Some(snapshot.refs_fingerprint);
+        self.snapshot = Some(snapshot);
+        self.sidebar_revision += 1;
+        self.loading = false;
+        // The working tree is read after the graph's first history page; until
+        // then the change list is unknown rather than empty.
+        self.working_tree_loading = true;
+        self.error = None;
+    }
+
+    /// Ends the placeholder state of a working-tree scan that failed.
+    pub fn finish_working_tree_load(&mut self) {
+        self.working_tree_loading = false;
+        self.sidebar_revision += 1;
+    }
+
+    pub fn apply_snapshot(&mut self, mut snapshot: RepoSnapshot) {
+        let had_changes = !self.changes().is_empty();
+        self.active_worktree = snapshot.context.work_dir.clone();
+        self.parent_stack = snapshot.context.parent_stack.clone();
+        if self.common_dir.is_none() {
+            self.common_dir = Some(snapshot.context.common_dir.clone());
+        }
+        self.review_mut().history_visibility.prune(
+            &snapshot.branches,
+            &snapshot.remote_branches,
+            &snapshot.remotes,
+        );
         if self.review().history_loaded
             && (self.review().history_head != snapshot.head
-                || self.review().history_refs != Some(snapshot.refs_fingerprint))
+                || self.review().history_refs != Some(snapshot.refs_fingerprint)
+                || self.review().loaded_history_visibility.as_ref()
+                    != Some(&self.review().history_visibility))
         {
-            self.clear_history();
+            // Keep the previous commits and layout on screen while the
+            // refreshed history loads in the background so stash, pop, or
+            // commit updates never flash an empty graph frame.
+            let review = self.review_mut();
+            review.history_loaded = false;
+            review.history_loading = false;
+            review.history_generation += 1;
         } else if self.review().history_loading
             && (self.review().history_head != snapshot.head
                 || self.review().history_refs != Some(snapshot.refs_fingerprint))
@@ -1504,7 +1837,9 @@ impl RepoTab {
             review.history_loading = false;
             review.history_generation += 1;
         }
-        snapshot.changes.sort_by(|a, b| a.path.cmp(&b.path));
+        snapshot
+            .changes
+            .sort_by(|a, b| crate::file_order::compare_paths(&a.path, &b.path));
         let review = self.review_mut();
         let worktree_comparisons = review
             .comparison_files
@@ -1569,7 +1904,11 @@ impl RepoTab {
         self.snapshot = Some(snapshot);
         self.sidebar_revision += 1;
         self.loading = false;
+        self.working_tree_loading = false;
         self.error = None;
+        if had_changes != !self.changes().is_empty() {
+            self.sync_graph_layout_wip_reservation();
+        }
     }
 
     pub fn apply_diff(&mut self, target: ActiveDiff, diff: FileDiff) {
@@ -1663,6 +2002,10 @@ mod tests {
             branches: vec!["main".into()],
             remote_branches: Vec::new(),
             tags: Vec::new(),
+            branch_tips: Vec::new(),
+            tag_tips: Vec::new(),
+            branch_upstreams: Vec::new(),
+            remotes: Vec::new(),
             remote_url: None,
             refs_fingerprint: 0,
             sidebar_fingerprint: 0,
@@ -1748,6 +2091,7 @@ mod tests {
                     subject: "first page".into(),
                     refs: Vec::new(),
                 }],
+                truncated: false,
             },
             GraphLayout::default(),
         );
@@ -1778,6 +2122,7 @@ mod tests {
                         refs: Vec::new(),
                     },
                 ],
+                truncated: false,
             },
             GraphLayout::default(),
         );
@@ -1815,7 +2160,7 @@ mod tests {
         let mut snapshot = snapshot("/repo", "a.rs");
         snapshot.refs_fingerprint = 2;
         tab.apply_snapshot(snapshot);
-        assert!(tab.history().is_none());
+        assert!(tab.history().is_some());
         assert!(tab.history_needs_load());
     }
 
@@ -2045,37 +2390,48 @@ mod tests {
     fn sidebar_groups_collapse_independently_and_survive_worktree_switches() {
         let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
         let groups = [
-            SidebarGroup::Tags,
-            SidebarGroup::Stashes,
-            SidebarGroup::Remote,
             SidebarGroup::Local,
+            SidebarGroup::Remote,
+            SidebarGroup::Stashes,
+            SidebarGroup::Tags,
             SidebarGroup::Worktrees,
             SidebarGroup::Submodules,
         ];
         for group in groups {
-            assert!(!tab.is_sidebar_group_collapsed(group));
+            assert_eq!(
+                tab.is_sidebar_group_collapsed(group),
+                group.collapsed_by_default(),
+            );
+        }
+        for group in groups {
             tab.toggle_sidebar_group(group);
             for other in groups {
+                let expected = if other == group {
+                    !other.collapsed_by_default()
+                } else {
+                    other.collapsed_by_default()
+                };
                 assert_eq!(
                     tab.is_sidebar_group_collapsed(other),
-                    other == group,
+                    expected,
                     "sidebar groups must collapse independently",
                 );
             }
             tab.toggle_sidebar_group(group);
         }
 
+        tab.toggle_sidebar_group(SidebarGroup::Local);
         tab.toggle_sidebar_group(SidebarGroup::Tags);
-        tab.toggle_sidebar_group(SidebarGroup::Worktrees);
         assert!(tab.begin_worktree_switch(PathBuf::from("/repo-linked")));
         tab.apply_snapshot(snapshot("/repo-linked", "feature.rs"));
-        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Tags));
+        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Local));
+        assert!(!tab.is_sidebar_group_collapsed(SidebarGroup::Tags));
         assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Worktrees));
-        assert!(!tab.is_sidebar_group_collapsed(SidebarGroup::Local));
-        assert!(!tab.is_sidebar_group_collapsed(SidebarGroup::Submodules));
+        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Submodules));
 
         tab.toggle_sidebar_group(SidebarGroup::Tags);
-        assert!(!tab.is_sidebar_group_collapsed(SidebarGroup::Tags));
+        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Local));
+        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Tags));
         assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Worktrees));
     }
 
@@ -2107,6 +2463,7 @@ mod tests {
                     subject: "Change a".into(),
                     refs: Vec::new(),
                 }],
+                truncated: false,
             },
             GraphLayout::default(),
         );
@@ -2177,6 +2534,7 @@ mod tests {
                     refs: Vec::new(),
                 },
             ],
+            truncated: false,
         }
     }
 
@@ -2253,6 +2611,7 @@ mod tests {
         CommitHistory {
             head: Some([5; 20]),
             commits,
+            truncated: false,
         }
     }
 
@@ -2376,6 +2735,7 @@ mod tests {
             CommitHistory {
                 head: Some([2; 20]),
                 commits: search_history().commits[..2].to_vec(),
+                truncated: false,
             },
             GraphLayout::default(),
         );
@@ -2753,6 +3113,7 @@ mod tests {
             CommitHistory {
                 head: Some([2; 20]),
                 commits: search_history().commits[..2].to_vec(),
+                truncated: false,
             },
             GraphLayout::default(),
         );
@@ -2964,5 +3325,62 @@ mod tests {
         assert!(tab.owns_repository(Path::new("/repo/.git")));
         assert!(tab.owns_worktree(Path::new("/repo-linked")));
         assert!(!tab.owns_repository(Path::new("/other/.git")));
+    }
+
+    #[test]
+    fn commit_by_oid_and_index_lookup_matches_history_and_resets_on_reload() {
+        let make_commit = |oid: [u8; 20], subject: &str, author: &str| CommitInfo {
+            oid,
+            parents: Default::default(),
+            author_name: author.into(),
+            author_email: format!("{author}@example.com").into(),
+            authored_at: "2026-11-29T00:00:00Z".into(),
+            subject: subject.into(),
+            refs: Vec::new(),
+        };
+        let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
+        let oid_a = [0x11; 20];
+        let oid_b = [0x22; 20];
+        let oid_c = [0x33; 20];
+
+        tab.apply_history(
+            CommitHistory {
+                head: Some(oid_a),
+                commits: vec![
+                    make_commit(oid_a, "first", "Alice"),
+                    make_commit(oid_b, "second", "Bob"),
+                ],
+                truncated: false,
+            },
+            GraphLayout::default(),
+        );
+        assert_eq!(tab.commit_index_by_oid(oid_a), Some(0));
+        assert_eq!(tab.commit_index_by_oid(oid_b), Some(1));
+        assert_eq!(tab.commit_index_by_oid(oid_c), None);
+        assert_eq!(
+            tab.commit_by_oid(oid_b)
+                .map(|commit| commit.subject.as_str()),
+            Some("second")
+        );
+
+        tab.apply_history(
+            CommitHistory {
+                head: Some(oid_c),
+                commits: vec![
+                    make_commit(oid_c, "third", "Carol"),
+                    make_commit(oid_a, "first", "Alice"),
+                ],
+                truncated: false,
+            },
+            GraphLayout::default(),
+        );
+        assert_eq!(tab.commit_index_by_oid(oid_c), Some(0));
+        assert_eq!(tab.commit_index_by_oid(oid_a), Some(1));
+        assert_eq!(tab.commit_index_by_oid(oid_b), None);
+        assert_eq!(
+            tab.commit_by_oid(oid_c)
+                .map(|commit| commit.subject.as_str()),
+            Some("third")
+        );
     }
 }

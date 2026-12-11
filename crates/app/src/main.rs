@@ -5,12 +5,15 @@ macro_rules! t {
 }
 pub(crate) use t;
 
+mod app_log;
 mod custom_commands;
 mod drag_drop;
 mod events;
+mod file_order;
 mod i18n;
 mod recent_repositories;
 mod settings;
+mod shell_environment;
 mod state;
 mod tray;
 mod ui;
@@ -21,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc::Receiver};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::InteractiveElementExt;
@@ -30,35 +33,43 @@ use gpui_kit::component::breadcrumb::BreadcrumbItem;
 use gpui_kit::component::button::{
     Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _, DropdownButton,
 };
-use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
 use gpui_kit::component::diff::{DiffFile, DiffMode, DiffState};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
-use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::resizable::{resizable_panel, v_resizable};
+use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::toolbar::Toolbar;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEvent, TreeState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, TitleBar};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IndexPath, Selectable, Sizable, TitleBar,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use lru::LruCache;
 
 use git_core::{
-    CommitPatchKind, FileChange, FileDiff, GitCli, HISTORY_FIRST_PAGE_SIZE, RepoSnapshot,
-    ResetMode, WatchEvent, capture_login_shell_environment, checkout_commit, cherry_pick_commit,
-    commit, commit_branch_name, commit_url_from_remote, create_branch, create_tag,
+    CliError, CommitPatchKind, FileChange, FileDiff, GitCli, HISTORY_FIRST_PAGE_SIZE, RepoSnapshot,
+    ResetMode, Rewrite, VisibilityTarget, WatchEvent, add_remote, add_worktree, apply_patch,
+    capture_login_shell_environment, checkout_branch, checkout_commit, checkout_remote_branch,
+    cherry_pick_commit, commit, commit_branch_name, commit_url_from_remote, create_branch,
+    create_tag, delete_branch, delete_remote_branch, edit_remote, fetch_remote,
     head_commit_message, load_commit_file_diff, load_commit_files, load_commit_pair_file_diff,
-    load_commit_pair_files, load_commit_patch, load_file_diff, load_history, load_history_page,
-    load_snapshot, load_staged_file_diff, reset_commit, revert_commit, spawn_watcher, stage_file,
-    unstage_file,
+    load_commit_pair_files, load_commit_patch, load_file_diff, load_history_page_at_head,
+    load_history_page_with_visibility, load_history_with_visibility, load_snapshot_fast,
+    load_snapshot_with_parents, load_staged_file_diff, load_working_tree_snapshot, pull, push,
+    remove_remote, rename_branch, reset_commit, revert_commit, rewrite, set_upstream,
+    spawn_watcher, stage_file, unstage_file,
 };
 
 rust_i18n::i18n!("locales", fallback = "en");
 
 use custom_commands::{CommandPlaceholders, CustomCommand};
 use recent_repositories::RecentRepositories;
-use review_model::layout_graph;
+use review_model::layout_graph_with_head_and_colors;
 use settings::{AppSettings, LanguagePreference, ThemePreference};
-use state::repo_tab::{ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab};
+use state::repo_tab::{ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup};
 
 gpui_kit::actions!(
     githunk,
@@ -70,6 +81,7 @@ gpui_kit::actions!(
         NextCommitSearchMatch,
         PreviousCommitSearchMatch,
         ClearCommitSearch,
+        ClearSidebarSearch,
         CloseDiff,
     ]
 );
@@ -130,10 +142,31 @@ enum AppTabId {
     Settings,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BottomPanelTab {
+    Terminal,
+    RepoLog,
+    AppLog,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum CommitHistoryAction {
     Checkout,
+    CheckoutBranch(String),
     CreateBranch(String),
+    DeleteBranch(String),
+    DeleteRemoteBranch {
+        remote: String,
+        branch: String,
+    },
+    DeleteBranchEverywhere {
+        remote: String,
+        branch: String,
+    },
+    RenameBranch {
+        from: String,
+        to: String,
+    },
     CreateTag {
         name: String,
         message: Option<String>,
@@ -141,28 +174,106 @@ pub(crate) enum CommitHistoryAction {
     CherryPick,
     Reset(ResetMode),
     Revert,
+    Pull,
+    Push,
+    SetUpstream {
+        tracking: String,
+        branch: String,
+    },
+    AddWorktree {
+        path: PathBuf,
+        branch: Option<String>,
+        start: String,
+    },
+    ApplyPatch(Vec<u8>),
+    EditMessage(String),
+    DropCommit,
+    MoveDown,
 }
 
 impl CommitHistoryAction {
+    /// Actions that name a branch, a path or a remote instead of identifying a
+    /// commit, so they stay usable when that commit is outside the loaded page.
+    fn needs_commit(&self) -> bool {
+        matches!(
+            self,
+            Self::Checkout
+                | Self::CheckoutBranch(_)
+                | Self::CreateBranch(_)
+                | Self::CreateTag { .. }
+                | Self::CherryPick
+                | Self::Reset(_)
+                | Self::Revert
+                | Self::EditMessage(_)
+                | Self::DropCommit
+                | Self::MoveDown
+        )
+    }
+
     fn busy_message(&self) -> String {
         match self {
-            Self::Checkout => t!("commit_menu.checking_out").to_string(),
+            Self::Checkout | Self::CheckoutBranch(_) => t!("commit_menu.checking_out").to_string(),
             Self::CreateBranch(_) => t!("commit_menu.creating_branch").to_string(),
+            Self::DeleteBranch(_) => t!("commit_menu.deleting_branch").to_string(),
+            Self::DeleteRemoteBranch { .. } | Self::DeleteBranchEverywhere { .. } => {
+                t!("commit_menu.deleting_remote_branch").to_string()
+            }
+            Self::RenameBranch { .. } => t!("commit_menu.renaming_branch").to_string(),
             Self::CreateTag { .. } => t!("commit_menu.creating_tag").to_string(),
             Self::CherryPick => t!("commit_menu.cherry_picking").to_string(),
             Self::Reset(_) => t!("commit_menu.resetting").to_string(),
             Self::Revert => t!("commit_menu.reverting").to_string(),
+            Self::Pull => t!("commit.pulling").to_string(),
+            Self::Push => t!("commit.pushing").to_string(),
+            Self::SetUpstream { .. } => t!("commit_menu.setting_upstream").to_string(),
+            Self::AddWorktree { .. } => t!("commit_menu.creating_worktree").to_string(),
+            Self::ApplyPatch(_) => t!("commit_menu.applying_patch").to_string(),
+            Self::EditMessage(_) => t!("commit_menu.editing_message").to_string(),
+            Self::DropCommit => t!("commit_menu.dropping_commit").to_string(),
+            Self::MoveDown => t!("commit_menu.moving_commit").to_string(),
         }
     }
 
     fn success_message(&self) -> String {
         match self {
             Self::Checkout => t!("commit_menu.checked_out").to_string(),
+            Self::CheckoutBranch(name) => {
+                t!("commit_menu.branch_checked_out", name = name).to_string()
+            }
             Self::CreateBranch(name) => t!("commit_menu.branch_created", name = name).to_string(),
+            Self::DeleteBranch(name) => t!("commit_menu.branch_deleted", name = name).to_string(),
+            Self::DeleteRemoteBranch { remote, branch } => t!(
+                "commit_menu.remote_branch_deleted",
+                name = format!("{remote}/{branch}")
+            )
+            .to_string(),
+            Self::DeleteBranchEverywhere { remote, branch } => t!(
+                "commit_menu.branch_deleted_everywhere",
+                name = branch,
+                remote = format!("{remote}/{branch}")
+            )
+            .to_string(),
+            Self::RenameBranch { from, to } => {
+                t!("commit_menu.branch_renamed", from = from, to = to).to_string()
+            }
             Self::CreateTag { name, .. } => t!("commit_menu.tag_created", name = name).to_string(),
             Self::CherryPick => t!("commit_menu.cherry_picked").to_string(),
             Self::Reset(_) => t!("commit_menu.reset_complete").to_string(),
             Self::Revert => t!("commit_menu.reverted").to_string(),
+            Self::Pull => t!("commit.pull_complete").to_string(),
+            Self::Push => t!("commit.push_complete").to_string(),
+            Self::SetUpstream { tracking, .. } => {
+                t!("commit_menu.upstream_set", name = tracking).to_string()
+            }
+            Self::AddWorktree { path, .. } => t!(
+                "commit_menu.worktree_created",
+                path = path.display().to_string()
+            )
+            .to_string(),
+            Self::ApplyPatch(_) => t!("commit_menu.patch_applied").to_string(),
+            Self::EditMessage(_) => t!("commit_menu.message_edited").to_string(),
+            Self::DropCommit => t!("commit_menu.commit_dropped").to_string(),
+            Self::MoveDown => t!("commit_menu.commit_moved").to_string(),
         }
     }
 }
@@ -197,16 +308,39 @@ impl Render for DraggedAppTabLabel {
     }
 }
 
+#[derive(Clone)]
+struct BranchSwitcherItem {
+    name: String,
+}
+
+impl SearchableListItem for BranchSwitcherItem {
+    type Value = String;
+
+    fn title(&self) -> SharedString {
+        self.name.clone().into()
+    }
+
+    fn value(&self) -> &String {
+        &self.name
+    }
+}
+
+type BranchSwitcherComboboxState = ComboboxState<SearchableVec<BranchSwitcherItem>>;
+
+fn branch_switcher_items(branches: &[String]) -> Vec<BranchSwitcherItem> {
+    branches
+        .iter()
+        .cloned()
+        .map(|name| BranchSwitcherItem { name })
+        .collect()
+}
+
 fn repository_tab_label(repository: &RepoTab, duplicate_names: &HashSet<String>) -> String {
     let name = repository.repo_name();
     if !duplicate_names.contains(&name) {
         return name;
     }
-    let path = repository
-        .snapshot
-        .as_ref()
-        .map(|snapshot| snapshot.context.work_dir.as_path())
-        .unwrap_or(repository.active_worktree.as_path());
+    let path = repository.navigation_root();
     path.parent().and_then(Path::file_name).map_or_else(
         || path.display().to_string(),
         |parent| {
@@ -285,27 +419,40 @@ pub struct GitHunk {
     next_tab_id: u64,
     last_active_repository: Option<PathBuf>,
     tool_return_tabs: HashMap<AppTabId, AppTabId>,
-    restore_should_activate: bool,
     open_error: Option<String>,
     cli: GitCli,
-    commit_input: Entity<InputState>,
+    commit_input: Entity<TextareaState>,
     commit_input_scope: Option<(u64, PathBuf)>,
     commit_search_input: Entity<InputState>,
     commit_search_open: bool,
     commit_search_input_scope: Option<(u64, PathBuf)>,
     commit_search_reveal_generation: u64,
+    /// A commit picked from the sidebar that the graph could not center yet
+    /// (its row was not in the loaded history): retried once the history
+    /// finishes loading.
+    pending_reveal: Option<(u64, [u8; 20])>,
+    sidebar_search_input: Entity<InputState>,
+    sidebar_search_input_scope: Option<(u64, PathBuf)>,
     commit_author_filter_comboboxes: HashMap<(u64, PathBuf), Entity<ui::AuthorFilterComboboxState>>,
     commit_author_filter_subscriptions: HashMap<(u64, PathBuf), Subscription>,
     commit_author_filter_authors: HashMap<(u64, PathBuf), Arc<Vec<CommitAuthor>>>,
+    branch_switcher_comboboxes: HashMap<(u64, PathBuf), Entity<BranchSwitcherComboboxState>>,
+    branch_switcher_subscriptions: HashMap<(u64, PathBuf), Subscription>,
+    branch_switcher_branches: HashMap<(u64, PathBuf), Vec<String>>,
     commit_graph_row_height: f32,
+    /// Width of one lane in the graph column, published by the graph's render
+    /// pass so a reveal can tell whether a commit's node is off to the side.
+    commit_graph_lane_step: f32,
     tab_bar_scroll: ScrollHandle,
     commit_graph_scroll: ScrollHandle,
     commit_graph_offset_y: f32,
     commit_graph_horizontal_scroll: ScrollHandle,
+    commit_graph_view: Entity<ui::CommitGraphBodyView>,
     commit_graph_column_widths: [f32; 6],
     commit_graph_resize_origin: Option<(f32, CommitGraphColumn, [f32; 6])>,
     _commit_subscription: Subscription,
     _commit_search_subscription: Subscription,
+    _sidebar_search_subscription: Subscription,
     file_tree: Entity<TreeState>,
     commit_file_tree: Entity<TreeState>,
     comparison_file_tree: Entity<TreeState>,
@@ -328,9 +475,8 @@ pub struct GitHunk {
     _comparison_tree_subscription: Subscription,
     _comparison_tree_observer: Subscription,
     sidebar_view: Entity<ui::sidebar::SidebarView>,
-    sidebar_state: Entity<ResizableState>,
+    workspace_dock: ui::WorkspaceDock,
     sidebar_expanded_width: Pixels,
-    sidebar_panel_target: Option<Pixels>,
     focus_handle: FocusHandle,
     _appearance_subscription: Subscription,
     branch_grouping_rule_inputs: Vec<BranchGroupingRuleInput>,
@@ -343,10 +489,29 @@ pub struct GitHunk {
     watch_receiver: Option<Receiver<WatchEvent>>,
     watched_worktree: Option<PathBuf>,
     watch_generation: u64,
+    watch_suppress_until: Option<Instant>,
     recent_repositories: RecentRepositories,
     recent_repositories_path: Option<PathBuf>,
-    restoring_repositories: bool,
+    shell_environment_path: Option<PathBuf>,
+    /// Tabs brought back from the previous session whose repository has not
+    /// been read yet. Their snapshot is loaded the first time they are shown.
+    restored_tabs: HashSet<u64>,
     pending_repositories: HashSet<PathBuf>,
+    /// Refs-only snapshots whose working tree has not been read yet, keyed by
+    /// tab. They wait here until the tab's first history page is on screen, so
+    /// the graph paints before the status walk starts competing for the disk.
+    deferred_working_tree: HashMap<u64, RepoSnapshot>,
+    log_panel_open: bool,
+    bottom_panel_tab: BottomPanelTab,
+    log_panel_errors_only: bool,
+    log_panel_scroll: ScrollHandle,
+    log_panel_last_revision: u64,
+    app_log_errors_only: bool,
+    app_log_scroll: ScrollHandle,
+    app_log_last_revision: u64,
+    terminal_sessions: HashMap<(u64, PathBuf), Entity<ui::TerminalView>>,
+    fallback_terminal_session: Option<Entity<ui::TerminalView>>,
+    inspector_collapsed: bool,
 }
 
 const DIFF_STATE_CACHE_CAPACITY: usize = 32;
@@ -356,7 +521,7 @@ const SIDEBAR_RAIL_WIDTH: f32 = 2.25;
 /// The divider only snaps to the rail once it is essentially on top of it, so
 /// narrow-but-usable widths stay expanded.
 const SIDEBAR_COLLAPSE_SLACK: f32 = 0.5;
-const SIDEBAR_MIN_EXPANDED_WIDTH: f32 = 6.;
+const SIDEBAR_MIN_EXPANDED_WIDTH: f32 = 6.25;
 const SIDEBAR_MAX_WIDTH: f32 = 24.;
 const SIDEBAR_COLLAPSE_THRESHOLD: f32 = SIDEBAR_RAIL_WIDTH + SIDEBAR_COLLAPSE_SLACK;
 
@@ -451,6 +616,37 @@ fn unstage_all_changes(
     }
 }
 
+#[cfg(test)]
+fn layout_history_graph(
+    history: &git_core::CommitHistory,
+    complete: bool,
+    reserve_wip_lane: bool,
+) -> review_model::GraphLayout {
+    layout_history_graph_with_colors(history, complete, reserve_wip_lane, None)
+}
+
+fn layout_history_graph_with_colors(
+    history: &git_core::CommitHistory,
+    complete: bool,
+    reserve_wip_lane: bool,
+    pinned_colors: Option<&std::collections::HashMap<[u8; 20], usize>>,
+) -> review_model::GraphLayout {
+    let commits = history.commits.iter().map(|commit| {
+        (
+            &commit.oid,
+            commit.parents.as_slice(),
+            commit.refs.as_slice(),
+        )
+    });
+    layout_graph_with_head_and_colors(
+        commits,
+        history.head,
+        !complete,
+        reserve_wip_lane,
+        pinned_colors,
+    )
+}
+
 impl GitHunk {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.bind_keys([
@@ -464,6 +660,7 @@ impl GitHunk {
                 Some("CommitSearch"),
             ),
             KeyBinding::new("escape", ClearCommitSearch, Some("CommitSearch")),
+            KeyBinding::new("escape", ClearSidebarSearch, Some("SidebarSearch")),
             KeyBinding::new("escape", CloseDiff, Some("GitHunk")),
         ]);
         #[cfg(target_os = "macos")]
@@ -493,7 +690,9 @@ impl GitHunk {
             branch_grouping_rule_subscriptions.push(subscription);
         }
         let commit_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("commit.message_label").to_string())
+            TextareaState::new(window, cx)
+                .placeholder(t!("commit.message_label").to_string())
+                .soft_wrap(true)
         });
         let subscription = cx.subscribe(&commit_input, |app, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -524,6 +723,16 @@ impl GitHunk {
                 if let InputEvent::Change = event {
                     let query = input.read(cx).value().to_string();
                     app.set_commit_search_query(query, cx);
+                }
+            });
+        let sidebar_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("sidebar.search_placeholder").to_string())
+        });
+        let sidebar_search_subscription =
+            cx.subscribe(&sidebar_search_input, |app, input, event, cx| {
+                if let InputEvent::Change = event {
+                    let query = input.read(cx).value().to_string();
+                    app.set_sidebar_search_query(query, cx);
                 }
             });
         let file_tree = cx.new(|cx| TreeState::new(cx));
@@ -627,7 +836,9 @@ impl GitHunk {
             }
         });
         let sidebar_view = cx.new(|_| ui::sidebar::SidebarView::new());
-        let sidebar_state = cx.new(|_| ResizableState::default());
+        let sidebar_expanded_width = rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size());
+        let workspace_dock =
+            ui::WorkspaceDock::new(sidebar_view.clone(), sidebar_expanded_width, window, cx);
         let mut custom_command_inputs = Vec::new();
         let mut custom_command_subscriptions = Vec::new();
         for command in &settings.custom_commands {
@@ -635,13 +846,20 @@ impl GitHunk {
             custom_command_inputs.push(input);
             custom_command_subscriptions.extend(subscriptions);
         }
+        let commit_graph_scroll = ScrollHandle::new();
+        let commit_graph_horizontal_scroll = ScrollHandle::new();
+        let commit_graph_view = cx.new(|_| {
+            ui::CommitGraphBodyView::new(
+                commit_graph_scroll.clone(),
+                commit_graph_horizontal_scroll.clone(),
+            )
+        });
         Self {
             tabs: Vec::new(),
             active_tab: None,
             next_tab_id: 1,
             last_active_repository: None,
             tool_return_tabs: HashMap::new(),
-            restore_should_activate: true,
             open_error: None,
             cli: GitCli::default(),
             commit_input,
@@ -650,24 +868,34 @@ impl GitHunk {
             commit_search_open: false,
             commit_search_input_scope: None,
             commit_search_reveal_generation: 0,
+            pending_reveal: None,
+            sidebar_search_input,
+            sidebar_search_input_scope: None,
             commit_author_filter_comboboxes: HashMap::new(),
             commit_author_filter_subscriptions: HashMap::new(),
             commit_author_filter_authors: HashMap::new(),
+            branch_switcher_comboboxes: HashMap::new(),
+            branch_switcher_subscriptions: HashMap::new(),
+            branch_switcher_branches: HashMap::new(),
             commit_graph_row_height: 36.0,
+            commit_graph_lane_step: 0.0,
             tab_bar_scroll: ScrollHandle::new(),
-            commit_graph_scroll: ScrollHandle::new(),
+            commit_graph_scroll,
             commit_graph_offset_y: 0.0,
-            commit_graph_horizontal_scroll: ScrollHandle::new(),
-            commit_graph_column_widths: [176.0, 120.0, 0.0, 80.0, 100.0, 52.0],
+            commit_graph_horizontal_scroll,
+            commit_graph_view,
+            commit_graph_column_widths: ui::DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS,
             commit_graph_resize_origin: None,
             _commit_subscription: subscription,
             _commit_search_subscription: commit_search_subscription,
+            _sidebar_search_subscription: sidebar_search_subscription,
             file_tree,
             commit_file_tree,
             comparison_file_tree,
             diff_states: bounded_cache(DIFF_STATE_CACHE_CAPACITY),
-            diff_mode: DiffMode::Unified,
-            empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx)),
+            diff_mode: settings.diff_mode,
+            empty_diff_state: cx
+                .new(|cx| DiffState::new(Vec::new(), cx).with_mode(settings.diff_mode)),
             comparison_diff_states: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
             comparison_diffs: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
             comparison_file_requests: HashSet::new(),
@@ -684,9 +912,8 @@ impl GitHunk {
             _comparison_tree_subscription: comparison_tree_subscription,
             _comparison_tree_observer: comparison_tree_observer,
             sidebar_view,
-            sidebar_state,
-            sidebar_expanded_width: rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size()),
-            sidebar_panel_target: None,
+            workspace_dock,
+            sidebar_expanded_width,
             focus_handle,
             _appearance_subscription: appearance_subscription,
             branch_grouping_rule_inputs,
@@ -699,14 +926,28 @@ impl GitHunk {
             watch_receiver: None,
             watched_worktree: None,
             watch_generation: 0,
+            watch_suppress_until: None,
             recent_repositories: if cfg!(test) {
                 RecentRepositories::default()
             } else {
                 RecentRepositories::load(&recent_repositories::default_path())
             },
             recent_repositories_path: (!cfg!(test)).then(recent_repositories::default_path),
-            restoring_repositories: false,
+            shell_environment_path: (!cfg!(test)).then(shell_environment::default_path),
+            restored_tabs: HashSet::new(),
             pending_repositories: HashSet::new(),
+            deferred_working_tree: HashMap::new(),
+            log_panel_open: false,
+            bottom_panel_tab: BottomPanelTab::RepoLog,
+            log_panel_errors_only: false,
+            log_panel_scroll: ScrollHandle::new(),
+            log_panel_last_revision: 0,
+            app_log_errors_only: false,
+            app_log_scroll: ScrollHandle::new(),
+            app_log_last_revision: 0,
+            terminal_sessions: HashMap::new(),
+            fallback_terminal_session: None,
+            inspector_collapsed: false,
         }
     }
 
@@ -770,6 +1011,9 @@ impl GitHunk {
         });
         self.commit_search_input.update(cx, |input, cx| {
             input.set_placeholder(t!("graph.search_commits").to_string(), window, cx);
+        });
+        self.sidebar_search_input.update(cx, |input, cx| {
+            input.set_placeholder(t!("sidebar.search_placeholder").to_string(), window, cx);
         });
         for rule in &self.branch_grouping_rule_inputs {
             rule.pattern().update(cx, |input, cx| {
@@ -921,78 +1165,12 @@ impl GitHunk {
         self.repository_tabs().find(|tab| tab.read(cx).id == id)
     }
 
-    fn sidebar_panel_width(&self, collapsed: bool, rem_size: Pixels) -> Pixels {
-        if collapsed {
-            rems(SIDEBAR_RAIL_WIDTH).to_pixels(rem_size)
-        } else {
-            self.sidebar_expanded_width.clamp(
-                rems(SIDEBAR_MIN_EXPANDED_WIDTH).to_pixels(rem_size),
-                rems(SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
-            )
-        }
-    }
-
-    /// The rail shows mid-drag once the divider passes the threshold, before the
-    /// release commits the collapsed state to the tab.
-    fn sidebar_shows_rail(
-        state: &Entity<ResizableState>,
-        collapsed: bool,
-        window: &Window,
-        cx: &App,
-    ) -> bool {
-        let state = state.read(cx);
-        if !state.is_resizing() {
-            return collapsed;
-        }
-        state.sizes().first().is_some_and(|width| {
-            *width < rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(window.rem_size())
-        })
-    }
-
-    fn sync_sidebar_panel_width(
-        &mut self,
-        state: &Entity<ResizableState>,
-        collapsed: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let current = {
-            let state = state.read(cx);
-            if state.is_resizing() {
-                return;
-            }
-            let Some(current) = state.sizes().first().copied() else {
-                return;
-            };
-            current
-        };
-        let target = self.sidebar_panel_width(collapsed, window.rem_size());
-        // A target the layout could not honor is not retried every frame.
-        if (current - target).abs() < px(0.5) || self.sidebar_panel_target == Some(target) {
-            return;
-        }
-        state.update(cx, |state, cx| state.resize_panel(0, target, window, cx));
-        self.sidebar_panel_target = Some(target);
-    }
-
-    fn set_sidebar_collapsed(
+    pub(crate) fn set_sidebar_collapsed(
         &mut self,
         collapsed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let state = self.sidebar_state.clone();
-        self.apply_sidebar_collapsed(collapsed, &state, window, cx);
-    }
-
-    fn apply_sidebar_collapsed(
-        &mut self,
-        collapsed: bool,
-        state: &Entity<ResizableState>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let mut changed = false;
         if let Some(tab) = self
             .active_tab()
             .filter(|tab| tab.read(cx).is_sidebar_collapsed() != collapsed)
@@ -1001,30 +1179,22 @@ impl GitHunk {
                 tab.set_sidebar_collapsed(collapsed);
                 cx.notify();
             });
-            changed = true;
         }
-        let target = self.sidebar_panel_width(collapsed, window.rem_size());
-        let current = state.read(cx).sizes().first().copied();
-        if current.is_none_or(|current| (current - target).abs() >= px(0.5)) {
-            state.update(cx, |state, cx| state.resize_panel(0, target, window, cx));
-            self.sidebar_panel_target = Some(target);
-            changed = true;
-        }
-        if changed {
-            cx.notify();
-        }
+        self.workspace_dock
+            .set_sidebar_width(collapsed, self.sidebar_expanded_width, window, cx);
+        cx.notify();
     }
 
-    fn commit_sidebar_resize(
+    pub(crate) fn commit_sidebar_live_width(
         &mut self,
-        state: &Entity<ResizableState>,
+        width: Option<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rem_size = window.rem_size();
-        let Some(width) = state.read(cx).sizes().first().copied() else {
+        let Some(width) = width else {
             return;
         };
+        let rem_size = window.rem_size();
         let collapsed = width < rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
         if !collapsed {
             self.sidebar_expanded_width = width.clamp(
@@ -1032,7 +1202,161 @@ impl GitHunk {
                 rems(SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
             );
         }
-        self.apply_sidebar_collapsed(collapsed, state, window, cx);
+        self.set_sidebar_collapsed(collapsed, window, cx);
+    }
+
+    pub(crate) fn set_log_panel_open(
+        &mut self,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if open && self.active_tab().is_none() && self.bottom_panel_tab == BottomPanelTab::RepoLog {
+            self.bottom_panel_tab = BottomPanelTab::AppLog;
+        }
+        if self.log_panel_open != open {
+            self.log_panel_open = open;
+        }
+        self.workspace_dock.set_bottom_open(open, window, cx);
+        if open && self.bottom_panel_tab == BottomPanelTab::Terminal {
+            let terminal = self.active_terminal_view(cx);
+            window.focus(&terminal.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_bottom_panel_tab(
+        &mut self,
+        tab: BottomPanelTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.bottom_panel_tab != tab {
+            self.bottom_panel_tab = tab;
+            app_log::info("ui", "switch-bottom-panel-tab", format!("{tab:?}"));
+        }
+        if tab == BottomPanelTab::Terminal {
+            let terminal = self.active_terminal_view(cx);
+            window.focus(&terminal.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn active_terminal_view(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Entity<ui::TerminalView> {
+        if let Some(tab) = self.active_tab() {
+            let (tab_id, worktree) = {
+                let tab = tab.read(cx);
+                (tab.id, tab.active_worktree.clone())
+            };
+            return self
+                .terminal_sessions
+                .entry((tab_id, worktree.clone()))
+                .or_insert_with(|| cx.new(|cx| ui::TerminalView::new(worktree, cx)))
+                .clone();
+        }
+        if let Some(existing) = &self.fallback_terminal_session {
+            return existing.clone();
+        }
+        let default_dir = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir())
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(std::env::temp_dir);
+        let entity = cx.new(|cx| ui::TerminalView::new(default_dir, cx));
+        self.fallback_terminal_session = Some(entity.clone());
+        entity
+    }
+
+    pub(crate) fn set_inspector_collapsed(
+        &mut self,
+        collapsed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.inspector_collapsed != collapsed {
+            self.inspector_collapsed = collapsed;
+        }
+        self.workspace_dock
+            .set_inspector_collapsed(collapsed, window, cx);
+        cx.notify();
+    }
+
+    fn dismiss_active_status(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let changed = tab.update(cx, |tab, cx| {
+            let had_error = tab.error.take().is_some();
+            let had_notice = tab.notice.take().is_some();
+            let had_status = had_error || had_notice;
+            if had_status {
+                cx.notify();
+            }
+            had_status
+        });
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn render_workspace_center(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let center_view = self
+            .active_tab()
+            .map(|tab| tab.read(cx).center_view())
+            .unwrap_or(CenterView::Graph);
+        match center_view {
+            CenterView::Graph => ui::render_commit_graph(self, cx, window).into_any_element(),
+            CenterView::Diff => ui::render_diff(self, cx).into_any_element(),
+        }
+    }
+
+    pub(crate) fn render_workspace_inspector(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active_diff = self
+            .active_tab()
+            .and_then(|tab| tab.read(cx).active_diff_target());
+        match active_diff {
+            None if self
+                .active_tab()
+                .is_some_and(|tab| tab.read(cx).selected_commit().is_some()) =>
+            {
+                ui::render_commit_detail(self, cx, window).into_any_element()
+            }
+            Some(ActiveDiff::Worktree { .. }) | None => v_resizable("review-inspector")
+                .child(resizable_panel().child(ui::render_file_tree(self, cx, window)))
+                .child(
+                    resizable_panel()
+                        .size(rems(11.).to_pixels(window.rem_size()))
+                        .size_range(
+                            rems(9.).to_pixels(window.rem_size())
+                                ..rems(32.).to_pixels(window.rem_size()),
+                        )
+                        .child(ui::render_commit_box(self, cx)),
+                )
+                .into_any_element(),
+            Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
+                ui::render_commit_detail(self, cx, window).into_any_element()
+            }
+        }
+    }
+
+    pub(crate) fn render_workspace_log_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        ui::render_log_panel(self, window, cx).into_any_element()
     }
 
     fn app_tab_index(&self, id: AppTabId) -> Option<usize> {
@@ -1106,37 +1430,202 @@ impl GitHunk {
     fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         self.open_error = None;
+        let nested = self.repository_tabs().find(|tab| {
+            let tab = tab.read(cx);
+            tab.snapshot.is_some() && path != tab.path && path.starts_with(&tab.path)
+        });
+        if let Some(tab) = nested {
+            let id = tab.read(cx).id;
+            self.enter_submodule(id, path, cx);
+            return;
+        }
         let existing = self
             .repository_tabs()
             .find(|tab| tab.read(cx).owns_worktree(&path));
         if let Some(tab) = existing {
             let id = tab.read(cx).id;
+            let still_loading = {
+                let state = tab.read(cx);
+                state.loading && state.snapshot.is_none()
+            };
             if let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
-                self.select_app_tab(index, cx);
+                self.activate_app_tab(index, cx);
             }
-            self.switch_worktree(id, path, cx);
+            if !still_loading {
+                self.switch_worktree(id, path, cx);
+            }
             return;
         }
-        if !self.pending_repositories.insert(path.clone()) {
+        if self.pending_repositories.contains(&path) {
             return;
         }
 
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let placeholder = cx.new(|_| RepoTab::new(id, path.clone()));
+        self.tabs.push(AppTab::repository(id, placeholder));
+        self.activate_app_tab(self.tabs.len() - 1, cx);
+        app_log::info("repo", "open-repository", path.display().to_string());
+        cx.notify();
+
+        self.start_repository_load(id, path, true, cx);
+    }
+
+    fn start_repository_load(
+        &mut self,
+        id: u64,
+        path: PathBuf,
+        report_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repository_tab(id, cx).is_none() || !self.pending_repositories.insert(path.clone())
+        {
+            return;
+        }
+        let started = Instant::now();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let fast_path = path.clone();
+            let fast = cx
+                .background_executor()
+                .spawn(async move { load_snapshot_fast(&fast_path) })
+                .await;
+            app.update(cx, |app, cx| match fast {
+                Ok(snapshot) => {
+                    app_log::timed(
+                        "repo",
+                        "snapshot-fast",
+                        format!(
+                            "{} (branches={}, remotes={}, tags={})",
+                            snapshot.context.work_dir.display(),
+                            snapshot.branches.len(),
+                            snapshot.remote_branches.len(),
+                            snapshot.tags.len()
+                        ),
+                        started,
+                    );
+                    app.paint_repository_tab(id, &path, snapshot, cx);
+                }
+                Err(error) => {
+                    app_log::timed_level(
+                        app_log::AppLogLevel::Error,
+                        "repo",
+                        "snapshot-fast",
+                        format!("{}: {error}", path.display()),
+                        started,
+                    );
+                    app.pending_repositories.remove(&path);
+                    let error = error.to_string();
+                    app.fail_repository_load(id, &path, &error, report_error, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Puts a tab on screen from the refs alone and starts its history.
+    ///
+    /// The refs-only snapshot is also parked for the working-tree half, so that
+    /// read can start from it later without opening the repository and walking
+    /// its refs a second time. It is parked before the history request is made:
+    /// a history page that came back before the snapshot was recorded would
+    /// otherwise leave the tab waiting for a working tree that never starts.
+    fn paint_repository_tab(
+        &mut self,
+        id: u64,
+        path: &Path,
+        snapshot: RepoSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = self.repository_tabs().find(|tab| {
+            let tab = tab.read(cx);
+            tab.id != id && tab.owns_repository(&snapshot.context.common_dir)
+        });
+        if let Some(existing) = existing {
+            let existing_id = existing.read(cx).id;
+            if let Some(placeholder_index) = self.app_tab_index(AppTabId::Repository(id)) {
+                self.close_tab(placeholder_index, cx);
+            }
+            if let Some(index) = self.app_tab_index(AppTabId::Repository(existing_id)) {
+                self.activate_app_tab(index, cx);
+            }
+            self.switch_worktree(existing_id, snapshot.context.work_dir, cx);
+            self.pending_repositories.remove(path);
+            return;
+        }
+        let Some(tab) = self.repository_tab(id, cx) else {
+            self.pending_repositories.remove(path);
+            return;
+        };
+        let carry = snapshot.clone();
+        tab.update(cx, |tab, cx| {
+            tab.apply_fast_snapshot(snapshot);
+            cx.notify();
+        });
+        self.watch_active(cx);
+        self.deferred_working_tree.insert(id, carry.clone());
+        // The graph is what the first paint shows; its page is requested before
+        // the working tree is allowed to start. When history is already loaded
+        // (switching back to a tab) there is nothing to wait for, so the scan
+        // starts right away.
+        if !self.load_history(tab, cx) {
+            self.deferred_working_tree.remove(&id);
+            self.start_working_tree_load(id, carry, cx);
+        }
+        self.sync_recent_repositories(cx);
+        cx.notify();
+    }
+
+    /// Reads the working-tree half of a tab that is already showing its graph.
+    fn start_working_tree_load(&mut self, id: u64, snapshot: RepoSnapshot, cx: &mut Context<Self>) {
+        if self.repository_tab(id, cx).is_none() {
+            self.pending_repositories.remove(&snapshot.context.work_dir);
+            return;
+        }
+        let started = Instant::now();
+        let path = snapshot.context.work_dir.clone();
         let cli = self.cli.clone();
         let app = cx.entity();
-        let load_path = path.clone();
-        let error_path = load_path.clone();
         cx.spawn(async move |_, cx| {
-            let snapshot = cx
+            let full_path = path.clone();
+            let full = cx
                 .background_executor()
-                .spawn(async move { load_snapshot(&load_path, &cli) })
+                .spawn(async move { load_working_tree_snapshot(snapshot, &cli) })
                 .await;
             app.update(cx, |app, cx| {
-                app.pending_repositories.remove(&path);
-                match snapshot {
-                    Ok(snapshot) => app.apply_repository_snapshot(snapshot, true, cx),
+                app.pending_repositories.remove(&full_path);
+                match full {
+                    Ok(snapshot) => {
+                        app_log::timed(
+                            "repo",
+                            "working-tree-scan",
+                            format!(
+                                "{} (changes={}, stashes={}, worktrees={}, submodules={})",
+                                snapshot.context.work_dir.display(),
+                                snapshot.changes.len(),
+                                snapshot.stashes.len(),
+                                snapshot.worktrees.len(),
+                                snapshot.submodules.len()
+                            ),
+                            started,
+                        );
+                        app.apply_working_tree_snapshot(id, snapshot, cx);
+                    }
+                    // The tab is already on screen with its graph; a working
+                    // tree that cannot be read only costs it the change list.
                     Err(error) => {
-                        app.open_error = Some(format!("{}: {error}", error_path.display()));
-                        cx.notify();
+                        app_log::timed_level(
+                            app_log::AppLogLevel::Warn,
+                            "repo",
+                            "working-tree-scan",
+                            format!("{}: {error}", full_path.display()),
+                            started,
+                        );
+                        log::warn!(
+                            "Could not read the working tree of {}: {error}",
+                            full_path.display()
+                        );
+                        app.finish_working_tree_load(id, cx);
                     }
                 }
             });
@@ -1144,47 +1633,101 @@ impl GitHunk {
         .detach();
     }
 
-    fn apply_repository_snapshot(
-        &mut self,
-        snapshot: RepoSnapshot,
-        activate: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if activate && self.restoring_repositories && self.restore_should_activate {
-            self.dismiss_restore_welcome();
-            self.restore_should_activate = false;
-        }
-        let existing = self
-            .repository_tabs()
-            .find(|tab| tab.read(cx).owns_repository(&snapshot.context.common_dir));
-        if let Some(tab) = existing {
-            let id = tab.read(cx).id;
-            if activate && let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
-                self.select_app_tab(index, cx);
-            }
-            if activate {
-                self.switch_worktree(id, snapshot.context.work_dir, cx);
-            }
+    /// Starts a deferred working-tree scan once the graph of that tab is up.
+    fn after_history_first_page(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.deferred_working_tree.remove(&id) else {
+            return;
+        };
+        // The tab may have been switched to another worktree while its first
+        // history page was in flight; reading that old checkout now would put
+        // the wrong change list on screen.
+        let still_current = self
+            .repository_tab(id, cx)
+            .is_some_and(|tab| tab.read(cx).active_worktree == snapshot.context.work_dir);
+        if !still_current {
+            self.pending_repositories.remove(&snapshot.context.work_dir);
             return;
         }
+        self.start_working_tree_load(id, snapshot, cx);
+    }
 
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
-        let tab = cx.new(|_| RepoTab::new(id, snapshot.context.work_dir.clone()));
+    /// Fills in the working-tree half of a tab that is already on screen.
+    fn apply_working_tree_snapshot(
+        &mut self,
+        id: u64,
+        snapshot: RepoSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.repository_tab(id, cx) else {
+            return;
+        };
+        // Reading a large checkout takes long enough that the tab can be
+        // switched to another worktree in the meantime; that result describes
+        // the checkout that is no longer shown.
+        if tab.read(cx).active_worktree != snapshot.context.work_dir {
+            return;
+        }
         tab.update(cx, |tab, cx| {
             tab.apply_snapshot(snapshot);
             cx.notify();
         });
-        self.tabs.push(AppTab::repository(id, tab.clone()));
-        if activate {
-            self.select_app_tab(self.tabs.len() - 1, cx);
-        }
-        self.watch_active(cx);
+        self.file_tree_revision = None;
+        self.commit_file_tree_revision = None;
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
         self.load_active_diff(tab.clone(), cx);
-        self.load_history(tab, cx);
         self.sync_recent_repositories(cx);
+        cx.notify();
+    }
+
+    /// Releases the sidebar skeleton of a tab whose working tree failed to load.
+    fn finish_working_tree_load(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(tab) = self.repository_tab(id, cx) {
+            tab.update(cx, |tab, cx| {
+                tab.finish_working_tree_load();
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    /// Drops the placeholder of a repository that could not be read.
+    fn fail_repository_load(
+        &mut self,
+        id: u64,
+        path: &Path,
+        error: &str,
+        report_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        log::warn!("Could not load repository {}: {error}", path.display());
+        let missing = matches!(
+            std::fs::metadata(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        );
+        // Closing the placeholder clears the last active repository. A load
+        // that failed only for the snapshot — a directory that is still there
+        // but not a repository, say — keeps it as the recorded choice, so the
+        // next start still offers it.
+        let last_active = self.last_active_repository.clone();
+        if let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
+            self.close_tab(index, cx);
+        }
+        if !missing && self.last_active_repository.is_none() {
+            self.last_active_repository = last_active;
+        }
+        if missing {
+            self.recent_repositories.remove(path);
+            self.save_recent_repositories();
+        }
+        if report_error {
+            self.open_error = Some(format!("{}: {error}", path.display()));
+        }
+        if self.repository_tabs().next().is_none()
+            && self.active_app_tab().map(|tab| tab.id) != Some(AppTabId::Settings)
+        {
+            self.show_initial_welcome(cx);
+        }
         cx.notify();
     }
 
@@ -1204,90 +1747,78 @@ impl GitHunk {
         !self.recent_repositories.is_empty()
     }
 
+    /// Brings the previous session back: every recorded tab reappears at once,
+    /// but only the tab that was active gets its repository read. The other
+    /// tabs load when they are first shown, so a session with four open
+    /// repositories pays for one snapshot instead of four.
     fn restore_repositories(&mut self, cx: &mut Context<Self>) {
-        let mut paths = self.recent_repositories.tab_paths();
-        if let Some(active) = self.recent_repositories.active_path() {
-            paths.retain(|path| path != &active);
-            paths.insert(0, active);
-        }
+        let paths = self.recent_repositories.tab_paths();
         if paths.is_empty() {
             self.show_initial_welcome(cx);
             return;
         }
+        let active_path = self.recent_repositories.active_path();
         let should_activate = self.tabs.is_empty()
             || (self.tabs.len() == 1
                 && self.active_app_tab().map(|tab| tab.id) == Some(AppTabId::Welcome));
-        self.last_active_repository = self.recent_repositories.active_path();
-        self.restore_should_activate = should_activate;
-        self.restoring_repositories = true;
+        self.last_active_repository = active_path.clone();
         if should_activate {
-            self.show_initial_welcome(cx);
+            self.dismiss_restore_welcome();
         }
-        let cli = self.cli.clone();
-        let app = cx.entity();
-        cx.spawn(async move |_, cx| {
-            let mut missing_paths = Vec::new();
-            for path in paths {
-                let load_path = path.clone();
-                let cli = cli.clone();
-                let result = cx
-                    .background_executor()
-                    .spawn(async move { load_snapshot(&load_path, &cli) })
-                    .await;
-                match result {
-                    Ok(snapshot) => {
-                        app.update(cx, |app, cx| {
-                            let activate = app.restore_should_activate;
-                            app.apply_repository_snapshot(snapshot, activate, cx);
-                        });
-                    }
-                    Err(error) => {
-                        log::warn!("Could not restore repository {}: {error}", path.display());
-                        if matches!(
-                            std::fs::metadata(&path),
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound
-                        ) {
-                            missing_paths.push(path);
-                        }
-                    }
+
+        let mut active_index = None;
+        let mut first_index = None;
+        let mut missing_paths = Vec::new();
+        for path in paths {
+            // A recorded tab whose directory is gone would only come back as a
+            // strip entry that fails the moment it is clicked.
+            if !path.exists() {
+                missing_paths.push(path);
+                continue;
+            }
+            if self
+                .repository_tabs()
+                .any(|tab| tab.read(cx).owns_worktree(&path))
+            {
+                continue;
+            }
+            let id = self.next_tab_id;
+            self.next_tab_id += 1;
+            let tab = cx.new(|_| RepoTab::new(id, path.clone()));
+            self.tabs.push(AppTab::repository(id, tab));
+            let index = self.tabs.len() - 1;
+            first_index.get_or_insert(index);
+            if active_index.is_none() && active_path.as_ref() == Some(&path) {
+                active_index = Some(index);
+            }
+            self.restored_tabs.insert(id);
+        }
+
+        if !missing_paths.is_empty() {
+            for path in &missing_paths {
+                self.recent_repositories.remove(path);
+                if self.last_active_repository.as_deref() == Some(path.as_path()) {
+                    self.last_active_repository = None;
                 }
             }
-            app.update(cx, |app, cx| {
-                app.finish_repository_restore(&missing_paths, cx);
-            });
-        })
-        .detach();
-    }
+            self.save_recent_repositories();
+        }
 
-    fn finish_repository_restore(&mut self, missing_paths: &[PathBuf], cx: &mut Context<Self>) {
-        self.restoring_repositories = false;
-        self.restore_should_activate = false;
-        for path in missing_paths {
-            self.recent_repositories.remove(path);
-        }
-        let open_paths = self
-            .repository_tabs()
-            .map(|tab| tab.read(cx).active_worktree.clone())
-            .collect::<Vec<_>>();
-        for path in &open_paths {
-            self.recent_repositories.record(path);
-        }
-        if self.repository_tabs().next().is_none()
-            && self.active_app_tab().map(|tab| tab.id) != Some(AppTabId::Settings)
-        {
+        if let (true, Some(index)) = (should_activate, active_index.or(first_index)) {
+            // Selecting the restored tab is what reads its repository.
+            self.activate_app_tab(index, cx);
+        } else if self.tabs.is_empty() {
             self.show_initial_welcome(cx);
+        } else {
+            self.sync_recent_repositories(cx);
+            cx.notify();
         }
-        self.sync_recent_repositories(cx);
-        cx.notify();
     }
 
     fn sync_recent_repositories(&mut self, cx: &Context<Self>) {
-        if self.restoring_repositories {
-            return;
-        }
         let paths = self
             .repository_tabs()
-            .map(|tab| tab.read(cx).active_worktree.clone())
+            .map(|tab| tab.read(cx).navigation_root())
             .collect::<Vec<_>>();
         for path in &paths {
             self.recent_repositories.record(path);
@@ -1326,13 +1857,11 @@ impl GitHunk {
     }
 
     fn open_welcome(&mut self, cx: &mut Context<Self>) {
-        self.restore_should_activate = false;
         self.open_error = None;
         self.open_tool_tab(AppTabId::Welcome, cx);
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.restore_should_activate = false;
         self.open_tool_tab(AppTabId::Settings, cx);
     }
 
@@ -1341,7 +1870,7 @@ impl GitHunk {
             if let Some(active) = self.active_app_tab().map(|tab| tab.id) {
                 self.set_tool_return_tab(id, active);
             }
-            self.select_app_tab(index, cx);
+            self.activate_app_tab(index, cx);
             return;
         }
         if let Some(active) = self.active_app_tab().map(|tab| tab.id) {
@@ -1352,7 +1881,7 @@ impl GitHunk {
             AppTabId::Settings => AppTab::settings(),
             AppTabId::Repository(_) => return,
         });
-        self.select_app_tab(self.tabs.len() - 1, cx);
+        self.activate_app_tab(self.tabs.len() - 1, cx);
     }
 
     fn set_tool_return_tab(&mut self, id: AppTabId, active: AppTabId) {
@@ -1365,20 +1894,37 @@ impl GitHunk {
         self.tool_return_tabs.insert(id, active);
     }
 
-    fn select_app_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.restore_should_activate = false;
-        self.activate_app_tab(index, cx);
-    }
-
     fn activate_app_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.tabs.len() {
             return;
         }
         self.active_tab = Some(index);
+        self.pending_reveal = None;
         self.tab_bar_scroll.scroll_to_item(index);
+        match self.tabs[index].id {
+            AppTabId::Repository(_) => {
+                if let Some(tab) = self.active_tab() {
+                    let path = tab.read(cx).active_worktree.display().to_string();
+                    app_log::info("app", "switch-tab", path);
+                }
+            }
+            AppTabId::Welcome => app_log::info("app", "switch-tab", "welcome"),
+            AppTabId::Settings => app_log::info("app", "switch-tab", "settings"),
+        }
         self.commit_graph_offset_y = 0.0;
         self.commit_graph_scroll
             .set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(0.0)));
+        // A tab restored from the previous session has no snapshot yet: read
+        // its repository now that it is on screen.
+        let pending_load = self.active_tab().and_then(|tab| {
+            let tab = tab.read(cx);
+            (tab.snapshot.is_none() && self.restored_tabs.contains(&tab.id))
+                .then(|| (tab.id, tab.active_worktree.clone()))
+        });
+        if let Some((id, path)) = pending_load {
+            self.restored_tabs.remove(&id);
+            self.start_repository_load(id, path, false, cx);
+        }
         self.watch_active(cx);
         if let Some(tab) = self.active_tab() {
             let path = tab.read(cx).active_worktree.clone();
@@ -1407,7 +1953,17 @@ impl GitHunk {
         let closed = self.tabs.remove(index);
         let return_tab = self.tool_return_tabs.get(&closed.id).copied();
         if let Some(ref repository) = closed.repository {
-            let tab_id = repository.read(cx).id;
+            let (tab_id, closed_path) = {
+                let tab = repository.read(cx);
+                (tab.id, tab.active_worktree.clone())
+            };
+            app_log::info("repo", "close-tab", closed_path.display().to_string());
+            // A tab that is closed before its working-tree scan started would
+            // otherwise keep its path in `pending_repositories` forever, and
+            // reopening that repository would be ignored as "already loading".
+            if let Some(snapshot) = self.deferred_working_tree.remove(&tab_id) {
+                self.pending_repositories.remove(&snapshot.context.work_dir);
+            }
             let open_tab_ids = self
                 .repository_tabs()
                 .map(|tab| tab.read(cx).id)
@@ -1429,6 +1985,14 @@ impl GitHunk {
                 .retain(|key, _| open_tab_ids.contains(&key.0));
             self.commit_author_filter_authors
                 .retain(|key, _| open_tab_ids.contains(&key.0));
+            self.branch_switcher_comboboxes
+                .retain(|key, _| open_tab_ids.contains(&key.0));
+            self.branch_switcher_subscriptions
+                .retain(|key, _| open_tab_ids.contains(&key.0));
+            self.branch_switcher_branches
+                .retain(|key, _| open_tab_ids.contains(&key.0));
+            self.terminal_sessions
+                .retain(|(id, _), _| open_tab_ids.contains(id));
             if self
                 .last_active_repository
                 .as_ref()
@@ -1440,7 +2004,6 @@ impl GitHunk {
         }
         self.tool_return_tabs
             .retain(|_, return_tab| self.tabs.iter().any(|tab| tab.id == *return_tab));
-        self.restore_should_activate = false;
         if was_active {
             if closed.repository.is_some() && self.repository_tabs().next().is_none() {
                 self.show_initial_welcome(cx);
@@ -1462,21 +2025,67 @@ impl GitHunk {
     }
 
     fn switch_worktree(&mut self, tab_id: u64, path: PathBuf, cx: &mut Context<Self>) {
+        self.switch_view(tab_id, path, Vec::new(), cx);
+    }
+
+    fn enter_submodule(&mut self, tab_id: u64, path: PathBuf, cx: &mut Context<Self>) {
         let Some(tab) = self.repository_tab(tab_id, cx) else {
             return;
         };
-        if !tab.update(cx, |tab, _| tab.begin_worktree_switch(path)) {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let chain = tab.update(cx, |tab, _| {
+            if tab.active_worktree == path {
+                return None;
+            }
+            let mut chain = tab.parent_stack.clone();
+            chain.push(tab.active_worktree.clone());
+            Some(chain)
+        });
+        let Some(chain) = chain else {
+            return;
+        };
+        self.switch_view(tab_id, path, chain, cx);
+    }
+
+    fn switch_view(
+        &mut self,
+        tab_id: u64,
+        path: PathBuf,
+        parent_stack: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.repository_tab(tab_id, cx) else {
+            return;
+        };
+        if !tab.update(cx, |tab, _| {
+            tab.begin_context_switch(path.clone(), parent_stack.clone())
+        }) {
             return;
         }
+        let action = if parent_stack.is_empty() {
+            "switch-worktree"
+        } else {
+            "enter-submodule"
+        };
+        app_log::info("repo", action, path.display().to_string());
         if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id)) {
-            self.select_app_tab(index, cx);
+            self.activate_app_tab(index, cx);
         }
-        self.refresh_tab_inner(tab, cx, false);
+        self.refresh_tab_inner(tab, cx, false, false);
         cx.notify();
     }
 
     fn refresh_tab(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
-        self.refresh_tab_inner(tab, cx, true);
+        self.refresh_tab_inner(tab, cx, true, false);
+    }
+
+    /// Reloads a tab after a Git command failed. The command may still have
+    /// changed the repository (a rebase that stopped on a conflict, a
+    /// cherry-pick waiting to be resolved), so the snapshot has to be re-read
+    /// even though the action did not succeed — and the message that explains
+    /// the failure must survive that reload.
+    fn refresh_tab_after_failure(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.refresh_tab_inner(tab, cx, true, true);
     }
 
     fn refresh_tab_inner(
@@ -1484,34 +2093,43 @@ impl GitHunk {
         tab: Entity<RepoTab>,
         cx: &mut Context<Self>,
         invalidate_generation: bool,
+        keep_messages: bool,
     ) {
-        let (id, path, generation) = tab.update(cx, |tab, _| {
+        let (id, path, parent_stack, generation) = tab.update(cx, |tab, _| {
             if invalidate_generation {
                 tab.generation += 1;
             }
-            (tab.id, tab.active_worktree.clone(), tab.generation)
+            (
+                tab.id,
+                tab.active_worktree.clone(),
+                tab.parent_stack.clone(),
+                tab.generation,
+            )
         });
         tab.update(cx, |tab, cx| {
             tab.loading = tab.snapshot.is_none();
-            tab.error = None;
+            if !keep_messages {
+                tab.error = None;
+            }
             if invalidate_generation {
-                tab.finish_history_load();
                 tab.clear_commit_files_loading();
             }
             cx.notify();
         });
+        cx.notify();
+        let started = Instant::now();
+        let refresh_path = path.clone();
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { load_snapshot(&path, &cli) })
+                .spawn(async move { load_snapshot_with_parents(&path, parent_stack, &cli) })
                 .await;
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let succeeded = result.is_ok();
                 let mut applied = false;
                 current.update(cx, |tab, cx| {
                     if tab.generation != generation {
@@ -1520,15 +2138,35 @@ impl GitHunk {
                     }
                     applied = true;
                     match result {
-                        Ok(snapshot) => tab.apply_snapshot(snapshot),
+                        Ok(snapshot) => {
+                            app_log::timed(
+                                "repo",
+                                "refresh-snapshot",
+                                format!(
+                                    "{} (branch={}, changes={})",
+                                    refresh_path.display(),
+                                    snapshot.branch,
+                                    snapshot.changes.len()
+                                ),
+                                started,
+                            );
+                            tab.apply_snapshot(snapshot);
+                        }
                         Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "repo",
+                                "refresh-snapshot",
+                                format!("{}: {error}", refresh_path.display()),
+                                started,
+                            );
                             tab.loading = false;
                             tab.error = Some(error.to_string());
                         }
                     }
                     cx.notify();
                 });
-                if applied && succeeded {
+                if applied {
                     app.watch_active(cx);
                     app.sync_file_tree(cx);
                     app.sync_commit_file_tree(cx);
@@ -1537,6 +2175,7 @@ impl GitHunk {
                         app.load_history(current, cx);
                     }
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -1582,6 +2221,14 @@ impl GitHunk {
         else {
             return;
         };
+        let started = Instant::now();
+        let diff_kind = match &target {
+            ActiveDiff::Worktree { path } => format!("worktree:{}", path.display()),
+            ActiveDiff::Commit { oid, path } => {
+                format!("commit:{} path={}", git_core::oid_hex(oid), path.display())
+            }
+            ActiveDiff::Comparison { .. } => "comparison".to_string(),
+        };
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx
@@ -1595,13 +2242,14 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                app.finish_diff_load(
+                app.finish_diff_load_timed(
                     current,
                     target,
                     generation,
                     worktree,
                     diff_generation,
                     result,
+                    Some((diff_kind, started)),
                     cx,
                 );
             });
@@ -1610,7 +2258,7 @@ impl GitHunk {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn finish_diff_load(
+    fn finish_diff_load_timed(
         &mut self,
         current: Entity<RepoTab>,
         target: ActiveDiff,
@@ -1618,6 +2266,7 @@ impl GitHunk {
         worktree: PathBuf,
         diff_generation: u64,
         result: Result<(FileDiff, Vec<DiffFile>), String>,
+        timing: Option<(String, Instant)>,
         cx: &mut Context<Self>,
     ) {
         let accepted = current.read(cx).generation == generation
@@ -1631,6 +2280,14 @@ impl GitHunk {
         }
         match result {
             Ok((diff, files)) => {
+                if let Some((diff_kind, started)) = timing {
+                    app_log::timed(
+                        "diff",
+                        "load-diff",
+                        format!("{diff_kind} (files={})", files.len()),
+                        started,
+                    );
+                }
                 let mode = self.diff_mode;
                 let state = self.diff_state_for_target(&current, &target, cx);
                 state.update(cx, |state, cx| {
@@ -1645,6 +2302,15 @@ impl GitHunk {
                 });
             }
             Err(error) => {
+                if let Some((diff_kind, started)) = timing {
+                    app_log::timed_level(
+                        app_log::AppLogLevel::Error,
+                        "diff",
+                        "load-diff",
+                        format!("{diff_kind}: {error}"),
+                        started,
+                    );
+                }
                 current.update(cx, |tab, cx| {
                     tab.clear_diff();
                     tab.error = Some(error);
@@ -1667,6 +2333,9 @@ impl GitHunk {
     }
 
     fn select_commit(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        // Any selection made from the graph replaces a sidebar jump that was
+        // still waiting for its row to be loaded.
+        self.pending_reveal = None;
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 tab.select_commit_single(oid);
@@ -1676,6 +2345,195 @@ impl GitHunk {
             self.sync_commit_file_tree(cx);
         }
         cx.notify();
+    }
+
+    /// Selects a commit picked in the sidebar and puts its row in the middle of
+    /// the graph.
+    ///
+    /// Branches, tags and stashes are rows in the sidebar but commits in the
+    /// graph, so clicking one moves the graph to that commit instead of only
+    /// highlighting the sidebar row. When the commit is not in the loaded page
+    /// yet (an old tag clicked while the history is still loading) the jump is
+    /// remembered and retried as soon as the history lands.
+    fn reveal_sidebar_commit(&mut self, tab_id: u64, oid: [u8; 20], cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (current_id, center_view, has_history) = {
+            let tab = tab.read(cx);
+            (tab.id, tab.center_view(), tab.history().is_some())
+        };
+        if current_id != tab_id {
+            return;
+        }
+        if center_view == CenterView::Diff {
+            self.show_graph(cx);
+        }
+        self.select_commit(oid, cx);
+        if !self.reveal_commit_row(oid, cx) {
+            self.pending_reveal = Some((tab_id, oid));
+            if center_view == CenterView::Diff && has_history {
+                cx.spawn(async move |app, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(16))
+                        .await;
+                    app.update(cx, |app, cx| app.apply_pending_reveal(cx)).ok();
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Brings a commit on screen, moving the graph only on the axes that need
+    /// it.
+    ///
+    /// Centering a row that the reader can already see makes the list jump for
+    /// no gain, so a sidebar click on a commit near the current scroll position
+    /// leaves the graph where it is and only changes the selection. The same
+    /// goes for the lanes: a commit far to the right is off screen even when
+    /// its row is in view, so the graph scrolls sideways until its node shows.
+    fn reveal_commit_row(&mut self, oid: [u8; 20], cx: &mut Context<Self>) -> bool {
+        let Some((index, total_rows, visual_index)) = self.commit_row_position(oid, cx) else {
+            return false;
+        };
+        let viewport_height = f32::from(self.commit_graph_scroll.bounds().size.height);
+        if viewport_height <= 0.0 {
+            return false;
+        }
+        let row_height = self.commit_graph_row_height;
+        let top = visual_index as f32 * row_height;
+        let mut moved = false;
+        if top < self.commit_graph_offset_y - 0.5
+            || top + row_height > self.commit_graph_offset_y + viewport_height + 0.5
+        {
+            self.scroll_row_to_middle(visual_index, total_rows, viewport_height);
+            moved = true;
+        }
+        moved |= self.reveal_commit_lane(index, cx);
+        if moved {
+            cx.notify();
+        }
+        true
+    }
+
+    /// Where `oid` sits in the graph: its index in the history, the number of
+    /// painted rows, and its row in the painted order (the working-tree row, if
+    /// any, comes first).
+    fn commit_row_position(
+        &self,
+        oid: [u8; 20],
+        cx: &gpui_kit::App,
+    ) -> Option<(usize, usize, usize)> {
+        let tab = self.active_tab()?;
+        let tab = tab.read(cx);
+        let index = tab.commit_index_by_oid(oid)?;
+        let total_commits = tab
+            .history()
+            .map(|history| history.commits.len())
+            .unwrap_or(0);
+        let wip_offset = ui::commit_row_offset_for_tab(tab);
+        Some((index, total_commits + wip_offset, index + wip_offset))
+    }
+
+    /// Scrolls the graph sideways when the node of row `index` is outside the
+    /// graph column.
+    fn reveal_commit_lane(&mut self, index: usize, cx: &gpui_kit::App) -> bool {
+        let Some((lane, lane_count)) = self.active_tab().and_then(|tab| {
+            let tab = tab.read(cx);
+            let layout = tab.graph_layout()?;
+            Some((layout.rows.get(index)?.lane, layout.lane_count))
+        }) else {
+            return false;
+        };
+        ui::reveal_commit_lane(self, lane, lane_count)
+    }
+
+    /// Scrolls the row of `oid` to the vertical middle of the graph view,
+    /// revealing its lane at the same time.
+    ///
+    /// Returns whether the commit is in the loaded history; the viewport is
+    /// `0` before the graph has been laid out once, in which case there is
+    /// nothing to center yet.
+    fn center_commit_row(&mut self, oid: [u8; 20], cx: &mut Context<Self>) -> bool {
+        let Some((index, total_rows, visual_index)) = self.commit_row_position(oid, cx) else {
+            return false;
+        };
+        let viewport_height = f32::from(self.commit_graph_scroll.bounds().size.height);
+        if viewport_height <= 0.0 {
+            return false;
+        }
+        self.scroll_row_to_middle(visual_index, total_rows, viewport_height);
+        self.reveal_commit_lane(index, cx);
+        cx.notify();
+        true
+    }
+
+    /// Puts a row in the vertical middle of the graph, clamped to the ends.
+    fn scroll_row_to_middle(
+        &mut self,
+        visual_index: usize,
+        total_rows: usize,
+        viewport_height: f32,
+    ) {
+        let content_height = self.commit_graph_row_height * total_rows as f32;
+        let max_offset = (content_height - viewport_height).max(0.0);
+        let target = (visual_index as f32 * self.commit_graph_row_height
+            - (viewport_height - self.commit_graph_row_height) * 0.5)
+            .clamp(0.0, max_offset);
+        self.commit_graph_offset_y = target;
+        self.commit_graph_scroll
+            .set_offset(point(px(0.0), px(-target)));
+    }
+
+    /// Finishes a sidebar jump whose commit was not in the history yet.
+    fn apply_pending_reveal(&mut self, cx: &mut Context<Self>) {
+        let Some((tab_id, oid)) = self.pending_reveal else {
+            return;
+        };
+        let active_matches = self
+            .active_tab()
+            .is_some_and(|tab| tab.read(cx).id == tab_id);
+        if !active_matches || self.reveal_commit_row(oid, cx) {
+            self.pending_reveal = None;
+        }
+    }
+
+    fn select_working_tree(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab() {
+            tab.update(cx, |tab, cx| {
+                tab.clear_commit_selection();
+                cx.notify();
+            });
+            self.sync_file_tree(cx);
+            self.load_active_diff(tab, cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_log_panel_open(!self.log_panel_open, window, cx);
+    }
+
+    fn active_tab_log_directories(&self, cx: &Context<Self>) -> Vec<PathBuf> {
+        let Some(tab) = self.active_tab() else {
+            return Vec::new();
+        };
+        let tab = tab.read(cx);
+        let mut directories = Vec::new();
+        let mut push_unique = |path: PathBuf| {
+            if !directories.contains(&path) {
+                directories.push(path);
+            }
+        };
+        push_unique(tab.active_worktree.clone());
+        push_unique(tab.path.clone());
+        if let Some(snapshot) = &tab.snapshot {
+            push_unique(snapshot.context.work_dir.clone());
+            for worktree in &snapshot.worktrees {
+                push_unique(worktree.path.clone());
+            }
+        }
+        directories
     }
 
     pub(crate) fn commit_context_menu(
@@ -1699,7 +2557,10 @@ impl GitHunk {
         let branch = commit_branch_name(&commit).map(str::to_owned);
         let remote_url = remote.and_then(|remote| commit_url_from_remote(&remote, &commit.oid));
         let app = cx.weak_entity();
-        let mut menu = menu.min_w(px(280.0)).max_h(px(420.0)).scrollable(true);
+        // The items below are appended to the commit menu itself, so they must
+        // not constrain its width or height, and they form one GitKraken-style
+        // group instead of several.
+        let mut menu = menu;
 
         let branch_item = match branch {
             Some(branch) => {
@@ -1727,7 +2588,7 @@ impl GitHunk {
                 .icon(AssetIconName::GitBranch)
                 .disabled(true),
         };
-        menu = menu.item(branch_item).separator();
+        menu = menu.item(branch_item);
 
         for (label, value, icon, notice) in [
             (
@@ -1784,7 +2645,7 @@ impl GitHunk {
                 .icon(AssetIconName::Link)
                 .disabled(true),
         };
-        menu = menu.item(link_item).separator();
+        menu = menu.item(link_item);
 
         for (kind, label, icon, notice) in [
             (
@@ -2125,6 +2986,8 @@ impl GitHunk {
         else {
             return;
         };
+        let started = Instant::now();
+        let diff_kind = format!("comparison path={}", path.display());
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx
@@ -2155,6 +3018,12 @@ impl GitHunk {
                 current.update(cx, |tab, cx| {
                     match result {
                         Ok((diff, files)) => {
+                            app_log::timed(
+                                "diff",
+                                "load-comparison-diff",
+                                format!("{diff_kind} (files={})", files.len()),
+                                started,
+                            );
                             let diff = Arc::new(diff);
                             let mode = app.diff_mode;
                             let state = if let Some(state) =
@@ -2233,6 +3102,12 @@ impl GitHunk {
         else {
             return;
         };
+        let started = Instant::now();
+        let diff_kind = format!(
+            "commit:{} path={}",
+            git_core::oid_hex(&oid),
+            target.path().display()
+        );
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx
@@ -2247,13 +3122,14 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                app.finish_diff_load(
+                app.finish_diff_load_timed(
                     current,
                     target,
                     generation,
                     worktree,
                     diff_generation,
                     result,
+                    Some((diff_kind, started)),
                     cx,
                 );
             });
@@ -2300,86 +3176,271 @@ impl GitHunk {
         .detach();
     }
 
-    fn load_history(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
-        let Some((id, context, generation, worktree, history_generation)) =
-            tab.update(cx, |tab, _| {
-                let context = tab.snapshot.as_ref()?.context.clone();
-                let history_generation = tab.begin_history_load()?;
-                Some((
-                    tab.id,
-                    context,
-                    tab.generation,
-                    tab.active_worktree.clone(),
-                    history_generation,
-                ))
-            })
+    fn update_visibility(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        cx: &mut Context<Self>,
+        mutate: impl FnOnce(&mut RepoTab) -> bool,
+    ) {
+        let (changed, summary) = tab.update(cx, |tab, cx| {
+            if !mutate(tab) {
+                return (false, String::new());
+            }
+            tab.error = None;
+            let vis = tab.history_visibility();
+            let summary = if vis.is_empty() {
+                "clear".to_string()
+            } else {
+                format!("solo={}, hide={}", vis.solo.len(), vis.hidden.len())
+            };
+            cx.notify();
+            (true, summary)
+        });
+        if changed {
+            app_log::info("history", "visibility", summary);
+            self.load_history(tab.clone(), cx);
+        }
+    }
+
+    /// Toggles narrowing the graph to a branch or remote host.
+    pub(crate) fn toggle_solo(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        target: VisibilityTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_visibility(tab, cx, move |tab| tab.toggle_solo(target));
+    }
+
+    /// Adds multiple solo targets together (for example, a branch and its linked remote).
+    pub(crate) fn add_solo_targets(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        targets: Vec<VisibilityTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_visibility(tab, cx, move |tab| tab.add_solo_targets(targets));
+    }
+
+    /// Toggles excluding a branch or remote host from the graph.
+    pub(crate) fn toggle_hide(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        target: VisibilityTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_visibility(tab, cx, move |tab| tab.toggle_hide(target));
+    }
+
+    /// Restores the whole repository graph without Solo or Hide filters.
+    pub(crate) fn clear_history_visibility(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_visibility(tab, cx, RepoTab::clear_history_visibility);
+    }
+
+    /// Leaves a rewrite that stopped on a conflict, putting the branch back.
+    pub(crate) fn abort_rebase(&mut self, tab: &Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.run_toolbar_git_operation(
+            tab.clone(),
+            t!("commit_menu.aborting_rebase").to_string(),
+            vec!["rebase".into(), "--abort".into()],
+            Some(t!("commit_menu.rebase_aborted").to_string()),
+            cx,
+        );
+    }
+
+    /// Starts loading the commit history of a tab.
+    ///
+    /// Returns whether a load was started. `false` means the tab already has
+    /// its history, in which case the caller can start the working-tree scan
+    /// immediately instead of waiting for [`Self::after_history_first_page`].
+    fn load_history(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) -> bool {
+        let Some((
+            id,
+            context,
+            head,
+            generation,
+            worktree,
+            history_generation,
+            visibility,
+            has_changes,
+            has_existing_history,
+            pinned_colors,
+        )) = tab.update(cx, |tab, _| {
+            let snapshot = tab.snapshot.as_ref()?;
+            let context = snapshot.context.clone();
+            let head = snapshot.head;
+            let has_existing_history = tab.history().is_some();
+            let history_generation = tab.begin_history_load()?;
+            let visibility = tab.history_visibility().clone();
+            let base_colors = tab.base_commit_colors();
+            let pinned_colors =
+                (!visibility.is_empty() && !base_colors.is_empty()).then_some(base_colors);
+            Some((
+                tab.id,
+                context,
+                head,
+                tab.generation,
+                tab.active_worktree.clone(),
+                history_generation,
+                visibility,
+                !tab.changes().is_empty(),
+                has_existing_history,
+                pinned_colors,
+            ))
+        })
         else {
-            return;
+            return false;
         };
         let cli = self.cli.clone();
         let app = cx.entity();
+        let page_pinned_colors = pinned_colors.clone();
+        let history_path = context.work_dir.clone();
+        let filter_desc = if visibility.is_empty() {
+            "all".to_string()
+        } else {
+            format!(
+                "solo={}, hide={}",
+                visibility.solo.len(),
+                visibility.hidden.len()
+            )
+        };
         cx.spawn(async move |_, cx| {
-            // First paint: a small page using git's default order. `--topo-order`
-            // must walk the entire graph before emitting even one commit, which
-            // dominates open time on large repositories.
-            let page = cx
-                .background_executor()
-                .spawn({
-                    let context = context.clone();
-                    let cli = cli.clone();
-                    async move {
-                        let history = load_history_page(&context, &cli, HISTORY_FIRST_PAGE_SIZE)?;
-                        let layout = layout_graph(history.commits.iter().map(|commit| {
-                            (
-                                &commit.oid,
-                                commit.parents.as_slice(),
-                                commit.refs.as_slice(),
-                            )
-                        }));
-                        Ok::<_, git_core::HistoryError>((history, layout))
-                    }
-                })
-                .await;
-            // A short page means `git log -n` ran out of commits: the page is
-            // already the complete history, so the second full walk would only
-            // repeat the same work.
-            let page_is_complete = matches!(
-                &page,
-                Ok((history, _)) if history.commits.len() < HISTORY_FIRST_PAGE_SIZE
-            );
-            let applied = app.update(cx, |app, cx| {
-                let Some(current) = app.repository_tab(id, cx) else {
-                    return false;
-                };
-                let applied = current.update(cx, |tab, cx| {
-                    if tab.generation != generation
-                        || tab.active_worktree != worktree
-                        || !tab.accepts_history_result(history_generation)
-                    {
+            // Skip the truncated 200-commit first page when previous history is
+            // already visible on screen, avoiding a shrink-then-expand flash.
+            if !has_existing_history {
+                let page_started = Instant::now();
+                // First paint: a small page using git's default order. `--topo-order`
+                // must walk the entire graph before emitting even one commit, which
+                // dominates open time on large repositories.
+                let page = cx
+                    .background_executor()
+                    .spawn({
+                        let context = context.clone();
+                        let cli = cli.clone();
+                        let visibility = visibility.clone();
+                        async move {
+                            // The snapshot already knows `HEAD`; asking git for it
+                            // again costs a whole subprocess on the first paint.
+                            let history = match head {
+                                Some(head) => load_history_page_at_head(
+                                    &context,
+                                    &cli,
+                                    head,
+                                    HISTORY_FIRST_PAGE_SIZE,
+                                    &visibility,
+                                )?,
+                                None => load_history_page_with_visibility(
+                                    &context,
+                                    &cli,
+                                    HISTORY_FIRST_PAGE_SIZE,
+                                    &visibility,
+                                )?,
+                            };
+                            let layout_started = Instant::now();
+                            let layout = layout_history_graph_with_colors(
+                                &history,
+                                history.is_complete(),
+                                has_changes,
+                                page_pinned_colors.as_deref(),
+                            );
+                            let layout_ms = layout_started.elapsed().as_millis();
+                            let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
+                            Ok::<_, git_core::HistoryError>((history, layout, authors, layout_ms))
+                        }
+                    })
+                    .await;
+                // A short page (where git did not hit the page limit) means `git log -n`
+                // ran out of commits: the page is already the complete history, so the
+                // second full walk would only repeat the same work.
+                let page_is_complete = matches!(
+                    &page,
+                    Ok((history, _, _, _)) if history.is_complete()
+                );
+                let applied = app.update(cx, |app, cx| {
+                    // The graph's first page has arrived (or failed) and `git log`
+                    // is no longer reading the disk, so the working-tree scan can
+                    // start without slowing it down. The sidebar's change list
+                    // fills in behind the graph that is already on screen.
+                    app.after_history_first_page(id, cx);
+                    let Some(current) = app.repository_tab(id, cx) else {
                         return false;
-                    }
-                    match page {
-                        Ok((history, layout)) if page_is_complete => {
-                            tab.apply_history(history, layout);
+                    };
+                    let applied = current.update(cx, |tab, cx| {
+                        if tab.generation != generation
+                            || tab.active_worktree != worktree
+                            || !tab.accepts_history_result(history_generation)
+                        {
+                            return false;
                         }
-                        Ok((history, layout)) => tab.apply_history_page(history, layout),
-                        Err(error) => {
-                            tab.finish_history_load();
-                            tab.error = Some(error.to_string());
+                        match page {
+                            Ok((history, layout, authors, layout_ms)) if page_is_complete => {
+                                app_log::timed(
+                                    "history",
+                                    "history-first-page",
+                                    format!(
+                                        "{} (complete=true, commits={}, lanes={}, layout={}ms, filter={})",
+                                        history_path.display(),
+                                        history.commits.len(),
+                                        layout.lane_count,
+                                        layout_ms,
+                                        filter_desc
+                                    ),
+                                    page_started,
+                                );
+                                tab.apply_history_with_authors(history, layout, authors);
+                                if tab.changes().is_empty() == has_changes {
+                                    tab.sync_graph_layout_wip_reservation();
+                                }
+                            }
+                            Ok((history, layout, authors, layout_ms)) => {
+                                app_log::timed(
+                                    "history",
+                                    "history-first-page",
+                                    format!(
+                                        "{} (complete=false, commits={}, lanes={}, layout={}ms, filter={})",
+                                        history_path.display(),
+                                        history.commits.len(),
+                                        layout.lane_count,
+                                        layout_ms,
+                                        filter_desc
+                                    ),
+                                    page_started,
+                                );
+                                tab.apply_history_page_with_authors(history, layout, authors);
+                                if tab.changes().is_empty() == has_changes {
+                                    tab.sync_graph_layout_wip_reservation();
+                                }
+                            }
+                            Err(error) => {
+                                app_log::timed_level(
+                                    app_log::AppLogLevel::Error,
+                                    "history",
+                                    "history-first-page",
+                                    format!("{}: {error}", history_path.display()),
+                                    page_started,
+                                );
+                                tab.finish_history_load();
+                                tab.error = Some(error.to_string());
+                            }
                         }
+                        cx.notify();
+                        true
+                    });
+                    if applied {
+                        app.after_history_applied(current, cx);
                     }
-                    cx.notify();
-                    true
+                    applied
                 });
-                if applied {
-                    app.after_history_applied(current, cx);
+                if !applied || page_is_complete {
+                    return;
                 }
-                applied
-            });
-            if !applied || page_is_complete {
-                return;
             }
 
+            let full_started = Instant::now();
             // Then load the complete history in the background. The session
             // stays open until this result arrives, so stale results from a
             // switched tab are still rejected. Both loads share the same
@@ -2388,15 +3449,17 @@ impl GitHunk {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let history = load_history(&context, &cli)?;
-                    let layout = layout_graph(history.commits.iter().map(|commit| {
-                        (
-                            &commit.oid,
-                            commit.parents.as_slice(),
-                            commit.refs.as_slice(),
-                        )
-                    }));
-                    Ok::<_, git_core::HistoryError>((history, layout))
+                    let history = load_history_with_visibility(&context, &cli, &visibility)?;
+                    let layout_started = Instant::now();
+                    let layout = layout_history_graph_with_colors(
+                        &history,
+                        true,
+                        has_changes,
+                        pinned_colors.as_deref(),
+                    );
+                    let layout_ms = layout_started.elapsed().as_millis();
+                    let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
+                    Ok::<_, git_core::HistoryError>((history, layout, authors, layout_ms))
                 })
                 .await;
             app.update(cx, |app, cx| {
@@ -2411,8 +3474,33 @@ impl GitHunk {
                         return false;
                     }
                     match result {
-                        Ok((history, layout)) => tab.apply_history(history, layout),
+                        Ok((history, layout, authors, layout_ms)) => {
+                            app_log::timed(
+                                "history",
+                                "history-full",
+                                format!(
+                                    "{} (commits={}, lanes={}, layout={}ms, filter={})",
+                                    history_path.display(),
+                                    history.commits.len(),
+                                    layout.lane_count,
+                                    layout_ms,
+                                    filter_desc
+                                ),
+                                full_started,
+                            );
+                            tab.apply_history_with_authors(history, layout, authors);
+                            if tab.changes().is_empty() == has_changes {
+                                tab.sync_graph_layout_wip_reservation();
+                            }
+                        }
                         Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "history",
+                                "history-full",
+                                format!("{}: {error}", history_path.display()),
+                                full_started,
+                            );
                             tab.finish_history_load();
                             tab.error = Some(error.to_string());
                         }
@@ -2426,11 +3514,15 @@ impl GitHunk {
             });
         })
         .detach();
+        true
     }
 
     /// Reload whatever the detail pane shows once a history result has been
     /// applied, so the diff or file list matches the refreshed commits.
     fn after_history_applied(&mut self, current: Entity<RepoTab>, cx: &mut Context<Self>) {
+        // A commit picked in the sidebar may only have become addressable now
+        // that the page (or the full history) holding it has arrived.
+        self.apply_pending_reveal(cx);
         let (center_view, comparison_target, selected_commit) = {
             let tab = current.read(cx);
             (
@@ -2448,6 +3540,11 @@ impl GitHunk {
         } else if let Some(oid) = selected_commit {
             self.load_commit_files(current, oid, cx);
         }
+        cx.notify();
+    }
+
+    fn suppress_watcher_after_internal_op(&mut self) {
+        self.watch_suppress_until = Some(Instant::now() + Duration::from_millis(750));
     }
 
     fn watch_active(&mut self, cx: &mut Context<Self>) {
@@ -2484,23 +3581,38 @@ impl GitHunk {
                     if app_cx.watch_generation != generation {
                         return (false, false, false);
                     }
-                    match app_cx
-                        .watch_receiver
-                        .as_ref()
-                        .map(|receiver| receiver.try_recv())
-                    {
-                        Some(Ok(WatchEvent::Changed)) => (true, true, false),
-                        Some(Ok(WatchEvent::Failed(error))) => {
-                            let message = t!("commit.file_watcher", error = error).to_string();
-                            if let Some(tab) = app_cx.active_tab() {
-                                tab.update(cx, |tab, _| tab.notice = Some(message));
+                    let mut changed_event = false;
+                    let mut failed_error = None;
+                    if let Some(receiver) = app_cx.watch_receiver.as_ref() {
+                        while let Ok(event) = receiver.try_recv() {
+                            match event {
+                                WatchEvent::Changed => changed_event = true,
+                                WatchEvent::Failed(error) => {
+                                    failed_error = Some(error);
+                                    break;
+                                }
                             }
-                            app_cx._watcher = None;
-                            app_cx.watch_receiver = None;
-                            app_cx.watched_worktree = None;
-                            (true, false, true)
                         }
-                        _ => (true, false, false),
+                    }
+                    if let Some(error) = failed_error {
+                        let message = t!("commit.file_watcher", error = error).to_string();
+                        if let Some(tab) = app_cx.active_tab() {
+                            tab.update(cx, |tab, _| tab.notice = Some(message));
+                        }
+                        app_cx._watcher = None;
+                        app_cx.watch_receiver = None;
+                        app_cx.watched_worktree = None;
+                        (true, false, true)
+                    } else if changed_event {
+                        let suppressed = app_cx
+                            .watch_suppress_until
+                            .is_some_and(|until| Instant::now() < until);
+                        if !suppressed {
+                            app_cx.watch_suppress_until = None;
+                        }
+                        (true, !suppressed, false)
+                    } else {
+                        (true, false, false)
                     }
                 });
                 if !running {
@@ -2509,6 +3621,8 @@ impl GitHunk {
                 if changed {
                     let keep_watching = app.update(cx, |app, cx| {
                         if let Some(tab) = app.active_tab() {
+                            let path = tab.read(cx).active_worktree.display().to_string();
+                            app_log::info("watcher", "repo-changed", path);
                             app.refresh_tab(tab, cx);
                             true
                         } else {
@@ -2803,6 +3917,8 @@ impl GitHunk {
             cx.notify();
             tab.begin_operation()
         });
+        let started = Instant::now();
+        let action_path = path.clone();
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
@@ -2826,9 +3942,24 @@ impl GitHunk {
                     {
                         return false;
                     }
+                    let op = if unstage {
+                        "unstage-file"
+                    } else {
+                        "stage-file"
+                    };
                     match result {
-                        Ok(()) => tab.finish_operation(operation_generation),
+                        Ok(()) => {
+                            app_log::timed("git", op, action_path.display().to_string(), started);
+                            tab.finish_operation(operation_generation)
+                        }
                         Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op,
+                                format!("{}: {error}", action_path.display()),
+                                started,
+                            );
                             if !tab.finish_operation(operation_generation) {
                                 return false;
                             }
@@ -2839,6 +3970,7 @@ impl GitHunk {
                     }
                 });
                 if succeeded {
+                    app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 }
             });
@@ -2889,6 +4021,7 @@ impl GitHunk {
             cx.notify();
             tab.begin_operation()
         });
+        let started = Instant::now();
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
@@ -2912,9 +4045,20 @@ impl GitHunk {
                     {
                         return false;
                     }
+                    let op = if staged { "stage-all" } else { "unstage-all" };
                     match result {
-                        Ok(()) => tab.finish_operation(operation_generation),
+                        Ok(()) => {
+                            app_log::timed("git", op, worktree.display().to_string(), started);
+                            tab.finish_operation(operation_generation)
+                        }
                         Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op,
+                                format!("{}: {error}", worktree.display()),
+                                started,
+                            );
                             if !tab.finish_operation(operation_generation) {
                                 return false;
                             }
@@ -2925,6 +4069,7 @@ impl GitHunk {
                     }
                 });
                 if succeeded {
+                    app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 }
             });
@@ -3023,6 +4168,7 @@ impl GitHunk {
             cx.notify();
             tab.begin_operation()
         });
+        let started = Instant::now();
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
@@ -3040,8 +4186,10 @@ impl GitHunk {
                     {
                         return false;
                     }
+                    let op = if amend { "amend-commit" } else { "commit" };
                     match result {
                         Ok(()) => {
+                            app_log::timed("git", op, worktree.display().to_string(), started);
                             if !tab.finish_operation(operation_generation) {
                                 return false;
                             }
@@ -3055,6 +4203,13 @@ impl GitHunk {
                             true
                         }
                         Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op,
+                                format!("{}: {error}", worktree.display()),
+                                started,
+                            );
                             if !tab.finish_operation(operation_generation) {
                                 return false;
                             }
@@ -3065,6 +4220,7 @@ impl GitHunk {
                     }
                 });
                 if succeeded {
+                    app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 }
             });
@@ -3091,34 +4247,87 @@ impl GitHunk {
         let _ = window;
     }
 
-    fn capture_shell_environment(&mut self, cx: &mut Context<Self>) {
+    /// Starts the session: brings back the repositories from the last run (or
+    /// the welcome page when there are none) and refreshes the login shell
+    /// environment behind it.
+    fn start_session(&mut self, cx: &mut Context<Self>) {
         let shell = std::env::var_os("SHELL")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/bin/sh"));
+        // Reading the login shell costs a whole shell startup. A cached copy
+        // makes the difference between showing the loading tab right away and
+        // keeping the window empty until the shell answers.
+        let cached = self
+            .shell_environment_path
+            .as_ref()
+            .and_then(|path| shell_environment::load(path, &shell));
+        let reused = cached.is_some();
+        if let Some(environment) = cached {
+            self.cli = GitCli::with_environment(environment);
+        }
+
+        let started = Instant::now();
         let app = cx.entity();
+        let cache_path = self.shell_environment_path.clone();
         cx.spawn(async move |_, cx| {
             let environment = cx
                 .background_executor()
-                .spawn(async move { capture_login_shell_environment(&shell) })
+                .spawn({
+                    let shell = shell.clone();
+                    async move { capture_login_shell_environment(&shell) }
+                })
                 .await;
             match environment {
                 Ok(environment) => {
+                    app_log::timed(
+                        "env",
+                        "shell-env-capture",
+                        format!("{} (cached_before={reused})", shell.display()),
+                        started,
+                    );
+                    if let Some(path) = cache_path.as_deref()
+                        && let Err(error) = shell_environment::save(path, &shell, &environment)
+                    {
+                        log::warn!(
+                            "Could not cache the login shell environment in {}: {error}",
+                            path.display()
+                        );
+                    }
                     app.update(cx, |app, cx| {
                         app.cli = GitCli::with_environment(environment);
                         cx.notify();
                     });
                 }
-                Err(error) => log::warn!("Could not capture login shell environment: {error}"),
-            }
-            app.update(cx, |app, cx| {
-                if app.has_recent_repositories() {
-                    app.restore_repositories(cx);
-                } else {
-                    app.show_initial_welcome(cx);
+                Err(error) => {
+                    app_log::timed_level(
+                        app_log::AppLogLevel::Warn,
+                        "env",
+                        "shell-env-capture",
+                        format!("{}: {error}", shell.display()),
+                        started,
+                    );
+                    log::warn!("Could not capture login shell environment: {error}");
                 }
-            });
+            }
+            // Without a cache the repositories had to wait for the environment,
+            // because git itself is found through it.
+            if !reused {
+                app.update(cx, |app, cx| app.finish_startup(cx));
+            }
         })
         .detach();
+
+        if reused {
+            self.finish_startup(cx);
+        }
+    }
+
+    fn finish_startup(&mut self, cx: &mut Context<Self>) {
+        if self.has_recent_repositories() {
+            self.restore_repositories(cx);
+        } else {
+            self.show_initial_welcome(cx);
+        }
     }
 
     fn sync_commit_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3231,27 +4440,7 @@ impl GitHunk {
     }
 
     fn reveal_commit_search_match(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
-        let Some(index) = self.active_tab().and_then(|tab| {
-            tab.read(cx)
-                .history()
-                .and_then(|history| history.commits.iter().position(|commit| commit.oid == oid))
-        }) else {
-            return;
-        };
-        let viewport_height = f32::from(self.commit_graph_scroll.bounds().size.height);
-        let content_height = self.commit_graph_row_height
-            * self
-                .active_tab()
-                .and_then(|tab| tab.read(cx).history().map(|history| history.commits.len()))
-                .unwrap_or(0) as f32;
-        let max_offset = (content_height - viewport_height).max(0.0);
-        let target = (index as f32 * self.commit_graph_row_height
-            - (viewport_height - self.commit_graph_row_height) * 0.5)
-            .clamp(0.0, max_offset);
-        self.commit_graph_offset_y = target;
-        self.commit_graph_scroll
-            .set_offset(point(px(0.0), px(-target)));
-        cx.notify();
+        self.center_commit_row(oid, cx);
     }
 
     fn focus_commit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3278,6 +4467,51 @@ impl GitHunk {
             input.set_value(String::new(), window, cx);
         });
         self.set_commit_search_query(String::new(), cx);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn sync_sidebar_search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (scope, query) = self
+            .active_tab()
+            .map(|tab| {
+                let tab = tab.read(cx);
+                (
+                    Some((tab.id, tab.active_worktree.clone())),
+                    tab.sidebar_search_query().to_string(),
+                )
+            })
+            .unwrap_or_default();
+        if self.sidebar_search_input_scope != scope
+            || self.sidebar_search_input.read(cx).value().as_ref() != query.as_str()
+        {
+            self.sidebar_search_input_scope = scope;
+            self.sidebar_search_input.update(cx, |input, cx| {
+                input.set_value(query, window, cx);
+            });
+        }
+    }
+
+    fn set_sidebar_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let scope = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone())
+        };
+        if self.sidebar_search_input_scope.as_ref() != Some(&scope) {
+            return;
+        }
+        tab.update(cx, |tab, _| tab.set_sidebar_search_query(query));
+        cx.notify();
+    }
+
+    fn clear_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_search_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
+        self.set_sidebar_search_query(String::new(), cx);
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
@@ -3331,8 +4565,29 @@ impl GitHunk {
     }
 
     fn set_diff_mode(&mut self, state: &Entity<DiffState>, mode: DiffMode, cx: &mut Context<Self>) {
+        if self.diff_mode == mode {
+            return;
+        }
         self.diff_mode = mode;
         state.update(cx, |state, cx| state.set_mode(mode, cx));
+        // Files that were read before the toggle keep their own state, so the
+        // cached ones are switched too; otherwise going back to an earlier file
+        // would show the layout the reader just turned off.
+        let cached = self
+            .diff_states
+            .iter()
+            .map(|(_, state)| state.clone())
+            .chain(
+                self.comparison_diff_states
+                    .iter()
+                    .map(|(_, state)| state.clone()),
+            )
+            .collect::<Vec<_>>();
+        for state in cached {
+            state.update(cx, |state, cx| state.set_mode(mode, cx));
+        }
+        self.settings.diff_mode = mode;
+        self.save_settings();
         cx.notify();
     }
 
@@ -3417,11 +4672,13 @@ impl GitHunk {
             cx.notify();
             (tab.generation, tab.begin_operation())
         });
+        cx.notify();
         let cli = self.cli.clone();
         let app = cx.entity();
         let command_worktree = worktree.clone();
         let background_worktree = command_worktree.clone();
         let result_name = name.clone();
+        let started = Instant::now();
         cx.spawn(async move |_, cx| {
             let result = cx
                 .background_executor()
@@ -3443,6 +4700,12 @@ impl GitHunk {
                     }
                     match result {
                         Ok(()) => {
+                            app_log::timed(
+                                "command",
+                                format!("custom-command:{result_name}"),
+                                command_worktree.display().to_string(),
+                                started,
+                            );
                             tab.notice = Some(
                                 t!("custom_command.completed", name = result_name).to_string(),
                             );
@@ -3450,6 +4713,13 @@ impl GitHunk {
                             true
                         }
                         Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "command",
+                                format!("custom-command:{result_name}"),
+                                error.to_string(),
+                                started,
+                            );
                             tab.error = Some(
                                 t!(
                                     "custom_command.error.failed",
@@ -3464,8 +4734,10 @@ impl GitHunk {
                     }
                 });
                 if succeeded {
+                    app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -3480,11 +4752,14 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) -> bool {
         let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
-            if tab.busy.is_some()
-                || !tab
-                    .history()
-                    .is_some_and(|history| history.commits.iter().any(|commit| commit.oid == oid))
-            {
+            // Deleting a branch is about the branch, not the commit being on
+            // screen: a branch whose tip sits past the loaded page of history
+            // is still a branch the sidebar row can name.
+            let needs_commit = action.needs_commit();
+            let commit_loaded = tab
+                .history()
+                .is_some_and(|history| history.commits.iter().any(|commit| commit.oid == oid));
+            if tab.busy.is_some() || (needs_commit && !commit_loaded) {
                 return None;
             }
             let context = tab.snapshot.as_ref()?.context.clone();
@@ -3500,6 +4775,14 @@ impl GitHunk {
             return false;
         };
         let operation_generation = tab.update(cx, |tab, _| tab.begin_operation());
+        git_core::oplog::repo_action(
+            &worktree,
+            "commit-op",
+            &format!("{action:?} oid={}", git_core::oid_hex(&oid)),
+        );
+        let started = Instant::now();
+        let log_action = format!("{action:?}");
+        let log_oid = git_core::oid_hex(&oid);
         let success_message = action.success_message();
         let cli = self.cli.clone();
         let operation_worktree = worktree.clone();
@@ -3513,8 +4796,24 @@ impl GitHunk {
                     let oid = operation_oid;
                     match action {
                         CommitHistoryAction::Checkout => checkout_commit(&cli, &context, &oid),
+                        CommitHistoryAction::CheckoutBranch(branch) => {
+                            checkout_branch(&cli, &context, &branch)
+                        }
                         CommitHistoryAction::CreateBranch(name) => {
                             create_branch(&cli, &context, &name, &oid)
+                        }
+                        CommitHistoryAction::DeleteBranch(name) => {
+                            delete_branch(&cli, &context, &name)
+                        }
+                        CommitHistoryAction::DeleteRemoteBranch { remote, branch } => {
+                            delete_remote_branch(&cli, &context, &remote, &branch)
+                        }
+                        CommitHistoryAction::DeleteBranchEverywhere { remote, branch } => {
+                            delete_remote_branch(&cli, &context, &remote, &branch)
+                                .and_then(|()| delete_branch(&cli, &context, &branch))
+                        }
+                        CommitHistoryAction::RenameBranch { from, to } => {
+                            rename_branch(&cli, &context, &from, &to)
                         }
                         CommitHistoryAction::CreateTag { name, message } => {
                             create_tag(&cli, &context, &name, &oid, message.as_deref())
@@ -3524,6 +4823,52 @@ impl GitHunk {
                             reset_commit(&cli, &context, &oid, mode)
                         }
                         CommitHistoryAction::Revert => revert_commit(&cli, &context, &oid),
+                        CommitHistoryAction::Pull => pull(&cli, &context),
+                        CommitHistoryAction::Push => push(&cli, &context),
+                        CommitHistoryAction::SetUpstream { tracking, branch } => {
+                            set_upstream(&cli, &context, &tracking, &branch)
+                        }
+                        CommitHistoryAction::AddWorktree {
+                            path,
+                            branch,
+                            start,
+                        } => add_worktree(&cli, &context, &path, branch.as_deref(), &start),
+                        CommitHistoryAction::ApplyPatch(patch) => {
+                            apply_patch(&cli, &context, &patch)
+                        }
+                        CommitHistoryAction::EditMessage(message) => {
+                            rewrite(&cli, &context, &oid, Rewrite::Message, Some(&message)).map_err(
+                                |error| match error {
+                                    git_core::RewriteError::Cli(error) => error,
+                                    _ => CliError::Spawn {
+                                        program: "git rebase".into(),
+                                        source: std::io::Error::other(error.to_string()),
+                                    },
+                                },
+                            )
+                        }
+                        CommitHistoryAction::DropCommit => {
+                            rewrite(&cli, &context, &oid, Rewrite::Drop, None).map_err(|error| {
+                                match error {
+                                    git_core::RewriteError::Cli(error) => error,
+                                    _ => CliError::Spawn {
+                                        program: "git rebase".into(),
+                                        source: std::io::Error::other(error.to_string()),
+                                    },
+                                }
+                            })
+                        }
+                        CommitHistoryAction::MoveDown => {
+                            rewrite(&cli, &context, &oid, Rewrite::MoveDown, None).map_err(
+                                |error| match error {
+                                    git_core::RewriteError::Cli(error) => error,
+                                    _ => CliError::Spawn {
+                                        program: "git rebase".into(),
+                                        source: std::io::Error::other(error.to_string()),
+                                    },
+                                },
+                            )
+                        }
                     }
                 })
                 .await;
@@ -3531,6 +4876,7 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != operation_worktree
                         || tab.generation != generation
@@ -3541,20 +4887,38 @@ impl GitHunk {
                     }
                     match result {
                         Ok(()) => {
+                            app_log::timed(
+                                "git",
+                                "commit-op",
+                                format!("{log_action} oid={log_oid}"),
+                                started,
+                            );
                             tab.notice = Some(success_message);
                             cx.notify();
                             true
                         }
                         Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "commit-op",
+                                format!("{log_action} oid={log_oid}: {error}"),
+                                started,
+                            );
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
                     }
                 });
                 if succeeded {
+                    app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -3567,6 +4931,18 @@ impl GitHunk {
         operation: String,
         args: Vec<String>,
         success: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_toolbar_git_operation_inner(tab, operation, args, success, false, cx);
+    }
+
+    fn run_toolbar_git_operation_inner(
+        &mut self,
+        tab: Entity<RepoTab>,
+        operation: String,
+        args: Vec<String>,
+        success: Option<String>,
+        clear_commit_draft: bool,
         cx: &mut Context<Self>,
     ) {
         let Some((id, worktree, generation)) = tab.update(cx, |tab, cx| {
@@ -3583,8 +4959,13 @@ impl GitHunk {
         }) else {
             return;
         };
+        cx.notify();
+        let started = Instant::now();
         let cli = self.cli.clone();
         let operation_worktree = worktree.clone();
+        let log_args = args.join(" ");
+        let log_command = format!("git {log_args}");
+        git_core::oplog::repo_action(&worktree, "git-op", &log_command);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx
@@ -3599,6 +4980,7 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
                         return false;
@@ -3608,20 +4990,36 @@ impl GitHunk {
                     }
                     match result {
                         Ok(()) => {
+                            app_log::timed("git", "git-op", &log_command, started);
+                            if clear_commit_draft {
+                                tab.clear_commit_draft();
+                            }
                             tab.notice = success;
                             cx.notify();
                             true
                         }
                         Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "git-op",
+                                format!("{log_command}: {error}"),
+                                started,
+                            );
                             tab.error = Some(error.to_string());
+                            failed = true;
                             cx.notify();
                             false
                         }
                     }
                 });
                 if succeeded {
+                    app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
                 }
+                cx.notify();
             });
         })
         .detach();
@@ -3649,6 +5047,112 @@ impl GitHunk {
         );
     }
 
+    pub(crate) fn checkout_local_branch_ref(&mut self, branch: String, cx: &mut Context<Self>) {
+        self.switch_branch(branch, cx);
+    }
+
+    pub(crate) fn checkout_remote_branch_ref(
+        &mut self,
+        remote_branch: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.checkout_remote_branch_for_tab(tab, remote_branch, cx);
+    }
+
+    fn checkout_remote_branch_for_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        remote_branch: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((id, worktree, context, local_branch, create_tracking, generation)) =
+            tab.update(cx, |tab, cx| {
+                if tab.busy.is_some() {
+                    return None;
+                }
+                let snapshot = tab.snapshot.as_ref()?;
+                let (local_branch, create_tracking) =
+                    ui::sidebar::resolve_remote_branch_checkout(snapshot, &remote_branch)?;
+                if !create_tracking && snapshot.branch == local_branch {
+                    return None;
+                }
+                let context = snapshot.context.clone();
+                let worktree = tab.active_worktree.clone();
+                tab.busy = Some(t!("commit.switching_branch").to_string());
+                tab.error = None;
+                tab.notice = None;
+                tab.generation += 1;
+                cx.notify();
+                Some((
+                    tab.id,
+                    worktree,
+                    context,
+                    local_branch,
+                    create_tracking,
+                    tab.begin_operation(),
+                ))
+            })
+        else {
+            return false;
+        };
+        let cli = self.cli.clone();
+        git_core::oplog::repo_action(
+            &worktree,
+            "git-op",
+            &format!("checkout remote {remote_branch} -> {local_branch}"),
+        );
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    checkout_remote_branch(
+                        &cli,
+                        &context,
+                        &remote_branch,
+                        &local_branch,
+                        create_tracking,
+                    )
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
+                        return false;
+                    }
+                    if !tab.finish_operation(generation) {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            tab.notice = Some(t!("commit.branch_switched").to_string());
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        true
+    }
+
     fn sidebar_action_is_current(
         &self,
         tab: &Entity<RepoTab>,
@@ -3672,18 +5176,14 @@ impl GitHunk {
             .map(|snapshot| snapshot.branch.as_str());
         match action {
             SidebarGitAction::CheckoutBranch(branch) => current != Some(branch.as_str()),
-            SidebarGitAction::PullBranch {
-                remote: Some(_),
-                branch,
-            } => branch
-                .split_once('/')
-                .is_some_and(|(_, branch)| current == Some(branch)),
-            SidebarGitAction::PullBranch {
-                remote: None,
-                branch,
+            SidebarGitAction::CheckoutRemoteBranch(remote_branch) => {
+                tab.snapshot.as_ref().is_some_and(|snapshot| {
+                    ui::sidebar::resolve_remote_branch_checkout(snapshot, remote_branch)
+                        .is_some_and(|(local, create_tracking)| {
+                            create_tracking || snapshot.branch != local
+                        })
+                })
             }
-            | SidebarGitAction::PushBranch(branch) => current == Some(branch.as_str()),
-            SidebarGitAction::DeleteBranch { name, remote: None } => current != Some(name.as_str()),
             SidebarGitAction::RemoveWorktree(path) => tab.active_worktree != *path,
             _ => true,
         }
@@ -3750,6 +5250,9 @@ impl GitHunk {
         {
             return false;
         }
+        if let ui::sidebar::SidebarGitAction::CheckoutRemoteBranch(remote_branch) = action {
+            return self.checkout_remote_branch_for_tab(tab, remote_branch, cx);
+        }
         let args = action.command_args();
         self.run_toolbar_git_operation(
             tab,
@@ -3761,97 +5264,176 @@ impl GitHunk {
         true
     }
 
-    pub(crate) fn open_sidebar_branch_dialog(
+    pub(crate) fn fetch_remote(
         &mut self,
         tab: Entity<RepoTab>,
-        from: String,
-        worktree: PathBuf,
-        window: &mut Window,
+        name: String,
         cx: &mut Context<Self>,
     ) {
-        if !self.sidebar_action_is_current(&tab, &worktree, cx) || tab.read(cx).busy.is_some() {
-            return;
-        }
-        let name_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t!("commit_menu.branch_name_placeholder").to_string())
-        });
-        let focus_input = name_input.clone();
-        window.defer(cx, move |window, cx| {
-            focus_input.read(cx).focus_handle(cx).focus(window, cx);
-        });
-        let submit_input = name_input.clone();
-        let submit_tab = tab.clone();
-        let submit_worktree = worktree.clone();
-        let submit_from = from.clone();
-        let submit_app = cx.weak_entity();
-        let submit = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-            let name = submit_input.read(cx).value().trim().to_string();
-            if name.is_empty() {
-                submit_tab.update(cx, |tab, cx| {
-                    tab.error = Some(t!("commit_menu.branch_name_required").to_string());
-                    cx.notify();
-                });
-                return false;
+        let log_detail = format!("git fetch --prune {name}");
+        let op_name = name.clone();
+        self.run_remote_operation(
+            tab,
+            t!("sidebar_menu.fetching_remote", name = &name).to_string(),
+            t!("sidebar_menu.remote_fetched", name = &name).to_string(),
+            log_detail,
+            move |cli, context| fetch_remote(cli, context, &op_name),
+            |_| {},
+            cx,
+        );
+    }
+
+    pub(crate) fn add_remote(
+        &mut self,
+        tab: Entity<RepoTab>,
+        name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let log_detail = format!("git remote add {name} {fetch_url}");
+        let op_name = name.clone();
+        self.run_remote_operation(
+            tab,
+            t!("sidebar_menu.adding_remote", name = &name).to_string(),
+            t!("sidebar_menu.remote_added", name = &name).to_string(),
+            log_detail,
+            move |cli, context| add_remote(cli, context, &op_name, &fetch_url, push_url.as_deref()),
+            |tab| tab.expand_sidebar_group(SidebarGroup::Remote),
+            cx,
+        );
+    }
+
+    pub(crate) fn edit_remote(
+        &mut self,
+        tab: Entity<RepoTab>,
+        current_name: String,
+        new_name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let log_detail = format!("git remote edit {current_name} -> {new_name}");
+        let old_name = current_name.clone();
+        let renamed_to = new_name.clone();
+        self.run_remote_operation(
+            tab,
+            t!("sidebar_menu.editing_remote", name = &current_name).to_string(),
+            t!("sidebar_menu.remote_updated", name = &new_name).to_string(),
+            log_detail,
+            move |cli, context| {
+                edit_remote(
+                    cli,
+                    context,
+                    &current_name,
+                    &new_name,
+                    &fetch_url,
+                    push_url.as_deref(),
+                )
+            },
+            move |tab| tab.rename_remote_visibility(&old_name, &renamed_to),
+            cx,
+        );
+    }
+
+    pub(crate) fn remove_remote(
+        &mut self,
+        tab: Entity<RepoTab>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let log_detail = format!("git remote remove {name}");
+        let op_name = name.clone();
+        self.run_remote_operation(
+            tab,
+            t!("sidebar_menu.removing_remote", name = &name).to_string(),
+            t!("sidebar_menu.remote_removed", name = &name).to_string(),
+            log_detail,
+            move |cli, context| remove_remote(cli, context, &op_name),
+            |_| {},
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_remote_operation(
+        &mut self,
+        tab: Entity<RepoTab>,
+        busy_message: String,
+        success_message: String,
+        log_detail: String,
+        operation: impl FnOnce(&GitCli, &git_core::RepoContext) -> Result<(), CliError> + Send + 'static,
+        on_success: impl FnOnce(&mut RepoTab) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
+            let context = tab.snapshot.as_ref()?.context.clone();
+            if tab.busy.is_some() {
+                return None;
             }
-            submit_app
-                .update(cx, |app: &mut GitHunk, cx| {
-                    app.execute_sidebar_git_action(
-                        submit_tab.clone(),
-                        ui::sidebar::SidebarGitAction::CreateBranch {
-                            from: submit_from.clone(),
-                            name,
-                        },
-                        submit_worktree.clone(),
-                        window,
-                        cx,
-                    )
-                })
-                .unwrap_or(false)
+            let worktree = tab.active_worktree.clone();
+            tab.busy = Some(busy_message);
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            cx.notify();
+            Some((tab.id, context, worktree, tab.begin_operation()))
+        }) else {
+            return;
         };
-        let label = t!("commit_menu.branch_name_label").to_string();
-        let title = t!("sidebar_menu.new_branch_from", name = from).to_string();
-        let tab_id = tab.read(cx).id;
-        window.open_dialog(cx, move |dialog, window, cx| {
-            let submit = submit.clone();
-            dialog
-                .title(title.clone())
-                .child(
-                    div()
-                        .w(rems(26.).to_pixels(window.rem_size()))
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(cx.theme().colors.foreground)
-                                .child(label.clone()),
-                        )
-                        .child(
-                            Input::new(&name_input)
-                                .id(("sidebar-new-branch", tab_id))
-                                .aria_label(label.clone())
-                                .prefix(Icon::new(AssetIconName::GitBranch))
-                                .cleanable(true)
-                                .w_full(),
-                        ),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            DialogClose::new()
-                                .trigger(|button| button.label(t!("common.cancel").to_string())),
-                        )
-                        .child(
-                            DialogAction::new().child(
-                                Button::new("sidebar-create-branch")
-                                    .label(t!("common.create").to_string()),
-                            ),
-                        ),
-                )
-                .on_ok(move |event, window, cx| submit(event, window, cx))
-        });
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        git_core::oplog::repo_action(&worktree, "remote-op", &log_detail);
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { operation(&cli, &context) })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut on_success = Some(on_success);
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
+                        return false;
+                    }
+                    if !tab.finish_operation(generation) {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", "remote-op", &log_detail, started);
+                            if let Some(callback) = on_success.take() {
+                                callback(tab);
+                            }
+                            tab.notice = Some(success_message);
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "remote-op",
+                                format!("{log_detail}: {error}"),
+                                started,
+                            );
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn stash_changes(&mut self, pop: bool, cx: &mut Context<Self>) {
@@ -3879,76 +5461,131 @@ impl GitHunk {
                 cx,
             );
         } else {
-            if tab.read(cx).changes().is_empty() {
+            let (has_changes, draft) = {
+                let state = tab.read(cx);
+                (
+                    !state.changes().is_empty(),
+                    state.commit_message().trim().to_owned(),
+                )
+            };
+            if !has_changes {
                 tab.update(cx, |tab, cx| {
                     tab.notice = Some(t!("commit.no_changes_to_stash").to_string());
                     cx.notify();
                 });
                 return;
             }
-            self.run_toolbar_git_operation(
+            let (args, clear_commit_draft) = if draft.is_empty() {
+                (vec!["stash".into(), "push".into()], false)
+            } else {
+                (
+                    vec!["stash".into(), "push".into(), "-m".into(), draft],
+                    true,
+                )
+            };
+            self.run_toolbar_git_operation_inner(
                 tab,
                 t!("commit.stashing_changes").to_string(),
-                vec!["stash".into(), "push".into()],
+                args,
                 Some(t!("commit.changes_stashed").to_string()),
+                clear_commit_draft,
                 cx,
             );
         }
     }
 
-    fn render_worktree_switcher(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(tab) = self.active_tab() else {
-            return div().into_any_element();
+    fn branch_switcher_state(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        tab: &Entity<RepoTab>,
+    ) -> Entity<BranchSwitcherComboboxState> {
+        let (scope, branches, current) = {
+            let tab = tab.read(cx);
+            let branches = tab
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.branches.clone())
+                .unwrap_or_default();
+            let current = tab
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.branch.clone())
+                .unwrap_or_default();
+            ((tab.id, tab.active_worktree.clone()), branches, current)
         };
-        let tab_id = tab.read(cx).id;
-        let label = tab.read(cx).worktree_label();
-        let app = cx.weak_entity();
-        let menu_tab = tab;
-        div()
-            .debug_selector(|| "worktree-switcher".into())
-            .child(
-                DropdownButton::new(("worktree-switcher", tab_id))
-                    .button(
-                        Button::new(("worktree-label", tab_id))
-                            .label(label)
-                            .small()
-                            .ghost(),
+        let desired = if branches.contains(&current) {
+            vec![current]
+        } else {
+            Vec::new()
+        };
+        if let Some(state) = self.branch_switcher_comboboxes.get(&scope) {
+            let items_stale = self
+                .branch_switcher_branches
+                .get(&scope)
+                .is_none_or(|cached| cached != &branches);
+            if items_stale {
+                state.update(cx, |state, state_cx| {
+                    state.set_items(
+                        SearchableVec::new(branch_switcher_items(&branches)),
+                        window,
+                        state_cx,
                     )
-                    .menu_accessibility_label(t!("navigation.switch_worktree").to_string())
-                    .dropdown_menu(move |menu, _, menu_cx| {
-                        let mut menu = menu;
-                        let worktrees = menu_tab
-                            .read(menu_cx)
-                            .snapshot
-                            .as_ref()
-                            .map(|snapshot| snapshot.worktrees.clone())
-                            .unwrap_or_default();
-                        for worktree in &worktrees {
-                            let path = worktree.path.clone();
-                            let app = app.clone();
-                            let label = worktree.branch.clone().unwrap_or_else(|| {
-                                worktree
-                                    .path
-                                    .file_name()
-                                    .unwrap_or_default()
-                                    .to_string_lossy()
-                                    .into_owned()
-                            });
-                            menu = menu.item(
-                                PopupMenuItem::new(label)
-                                    .checked(worktree.is_current)
-                                    .on_click(move |_, _, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.switch_worktree(tab_id, path.clone(), cx)
-                                        })
-                                        .ok();
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
+                });
+                self.branch_switcher_branches
+                    .insert(scope.clone(), branches.clone());
+            }
+            if state.read(cx).selected_values() != desired {
+                state.update(cx, |state, state_cx| {
+                    state.set_selected_values(&desired, window, state_cx)
+                });
+            }
+            return state.clone();
+        }
+
+        let indices = desired
+            .first()
+            .and_then(|branch| {
+                branches
+                    .iter()
+                    .position(|candidate| candidate == branch)
+                    .map(|index| IndexPath::default().row(index))
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        let state = cx.new(|state_cx| {
+            ComboboxState::new(
+                SearchableVec::new(branch_switcher_items(&branches)),
+                indices,
+                window,
+                state_cx,
             )
-            .into_any_element()
+            .multiple(false)
+            .searchable(true)
+        });
+        let subscription_scope = scope.clone();
+        let subscription = cx.subscribe(
+            &state,
+            move |app, _, event: &ComboboxEvent<SearchableVec<BranchSwitcherItem>>, cx| {
+                if let ComboboxEvent::Change(values) = event
+                    && let Some(branch) = values.first()
+                {
+                    let is_active = app.active_tab().is_some_and(|tab| {
+                        let tab = tab.read(cx);
+                        (tab.id, tab.active_worktree.clone()) == subscription_scope
+                    });
+                    if is_active {
+                        app.switch_branch(branch.clone(), cx);
+                    }
+                }
+            },
+        );
+        self.branch_switcher_comboboxes
+            .insert(scope.clone(), state.clone());
+        self.branch_switcher_subscriptions
+            .insert(scope.clone(), subscription);
+        self.branch_switcher_branches.insert(scope, branches);
+        state
     }
 
     fn render_branch_switcher(
@@ -3959,48 +5596,80 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };
-        let tab_id = tab.read(cx).id;
-        let (branch, current_branch) = tab.read(cx).snapshot.as_ref().map_or_else(
-            || (t!("common.loading").to_string(), String::new()),
-            |snapshot| (snapshot.branch.clone(), snapshot.branch.clone()),
+        let colors = cx.theme().colors;
+        let tab_ref = tab.read(cx);
+        let tab_id = tab_ref.id;
+        let snapshot = tab_ref.snapshot.as_ref();
+        let branch = snapshot.map_or_else(
+            || t!("common.loading").to_string(),
+            |snapshot| snapshot.branch.clone(),
         );
-        let branches = tab
-            .read(cx)
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.branches.clone())
-            .unwrap_or_default();
-        let app = cx.weak_entity();
+        let current_worktree =
+            snapshot.and_then(|snapshot| snapshot.worktrees.iter().find(|wt| wt.is_current));
+        let is_linked_worktree = current_worktree.map_or_else(
+            || {
+                snapshot.is_some_and(|snapshot| {
+                    snapshot.context.git_dir != snapshot.context.common_dir
+                        && snapshot.context.parent_stack.is_empty()
+                })
+            },
+            |wt| !wt.is_main,
+        );
+        let worktree_label = tab_ref.worktree_label();
+        let worktree_tooltip = if is_linked_worktree {
+            t!("worktree.breadcrumb_linked", name = worktree_label).to_string()
+        } else {
+            t!("worktree.breadcrumb_main").to_string()
+        };
+        let worktree_icon = if is_linked_worktree {
+            AssetIconName::FolderGit2
+        } else {
+            AssetIconName::House
+        };
+        let worktree_icon_color = if is_linked_worktree {
+            colors.primary
+        } else {
+            colors.muted_foreground
+        };
+        let worktree_selector = if is_linked_worktree {
+            "branch-breadcrumb-worktree-linked"
+        } else {
+            "branch-breadcrumb-worktree-main"
+        };
+        let state = self.branch_switcher_state(window, cx, &tab);
+        let trigger_id = format!("branch-label:{tab_id}");
         div()
             .id("branch-breadcrumb")
             .debug_selector(|| "branch-breadcrumb".into())
-            .max_w(rems(14.).to_pixels(window.rem_size()))
+            .max_w(rems(16.).to_pixels(window.rem_size()))
             .child(
-                DropdownButton::new(("branch-switcher", tab_id))
-                    .button(
-                        Button::new(("branch-label", tab_id))
-                            .label(branch)
+                Combobox::new(&state)
+                    .small()
+                    .appearance(false)
+                    .menu_width(px(320.))
+                    .menu_max_h(px(360.))
+                    .search_placeholder(t!("navigation.search_branch").to_string())
+                    .render_trigger(move |_, _, _| {
+                        Button::new(trigger_id.clone())
                             .small()
-                            .ghost(),
-                    )
-                    .menu_accessibility_label(t!("navigation.switch_branch").to_string())
-                    .dropdown_menu(move |menu, _, _| {
-                        let mut menu = menu;
-                        for branch in &branches {
-                            let branch = branch.clone();
-                            let app = app.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(branch.clone())
-                                    .checked(branch == current_branch)
-                                    .on_click(move |_, _, cx| {
-                                        app.update(cx, |app, cx| {
-                                            app.switch_branch(branch.clone(), cx)
-                                        })
-                                        .ok();
-                                    }),
-                            );
-                        }
-                        menu
+                            .ghost()
+                            .dropdown_caret(true)
+                            .tooltip(worktree_tooltip.clone())
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .debug_selector(move || worktree_selector.into())
+                                    .child(
+                                        Icon::new(worktree_icon)
+                                            .size_3p5()
+                                            .text_color(worktree_icon_color),
+                                    ),
+                            )
+                            .child(div().min_w_0().truncate().child(branch.clone()))
+                            .on_click(|_, _, _| {})
+                            .into_any_element()
                     }),
             )
             .into_any_element()
@@ -4016,37 +5685,35 @@ impl GitHunk {
         };
         let colors = cx.theme().colors;
         let tab = tab.read(cx);
-        let root_path = tab
+        let tab_id = tab.id;
+        let chain = tab.snapshot.as_ref().map_or_else(
+            || vec![tab.path.clone()],
+            |snapshot| {
+                if snapshot.context.parent_stack.is_empty() {
+                    vec![snapshot.context.work_dir.clone()]
+                } else {
+                    let mut chain = snapshot.context.parent_stack.clone();
+                    chain.push(snapshot.context.work_dir.clone());
+                    chain
+                }
+            },
+        );
+        let repo_name = tab
             .snapshot
             .as_ref()
-            .and_then(|snapshot| {
-                snapshot
-                    .context
-                    .parent_stack
-                    .first()
-                    .map(|path| path.as_path())
+            .map(|snapshot| {
+                if let Some(root) = snapshot.context.parent_stack.first() {
+                    root.clone()
+                } else if let Some(parent) = snapshot.context.common_dir.parent() {
+                    parent.to_path_buf()
+                } else {
+                    snapshot.context.work_dir.clone()
+                }
             })
-            .or_else(|| {
-                tab.snapshot
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.context.common_dir.parent())
-            })
-            .map(|path| path.to_path_buf())
-            .unwrap_or_else(|| tab.path.clone());
-        let repo_name = root_path
+            .unwrap_or_else(|| tab.path.clone())
             .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let submodule = tab
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| !snapshot.context.parent_stack.is_empty())
-            .then(|| tab.repo_name());
-        let show_worktree = tab
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.context.git_dir != snapshot.context.common_dir);
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| tab.repo_name());
         let separator = || {
             div()
                 .flex_shrink_0()
@@ -4055,6 +5722,25 @@ impl GitHunk {
                         .size_3p5()
                         .text_color(colors.muted_foreground),
                 )
+                .into_any_element()
+        };
+        let root_chip = if chain.len() > 1 {
+            let app = cx.weak_entity();
+            let target = chain[0].clone();
+            Button::new(("repo-crumb", tab_id))
+                .label(repo_name)
+                .small()
+                .ghost()
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.switch_view(tab_id, target.clone(), Vec::new(), cx)
+                    })
+                    .ok();
+                })
+                .into_any_element()
+        } else {
+            BreadcrumbItem::new(repo_name)
+                .text_color(colors.muted_foreground)
                 .into_any_element()
         };
         let mut breadcrumb = div()
@@ -4069,22 +5755,43 @@ impl GitHunk {
                     .id("repo-breadcrumb")
                     .debug_selector(|| "repo-breadcrumb".into())
                     .flex_shrink_0()
-                    .child(BreadcrumbItem::new(repo_name).text_color(colors.muted_foreground)),
-            )
-            .when(show_worktree, |breadcrumb| {
-                breadcrumb
-                    .child(separator())
-                    .child(self.render_worktree_switcher(cx))
-            });
-        if let Some(submodule) = submodule {
-            breadcrumb = breadcrumb.child(separator()).child(
-                div()
-                    .id("submodule-breadcrumb")
+                    .child(root_chip),
+            );
+        for (index, path) in chain.iter().enumerate().skip(1) {
+            let label = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let is_last = index + 1 == chain.len();
+            let crumb_id =
+                gpui_kit::ElementId::Name(format!("submodule-crumb:{}", path.display()).into());
+            let mut chip = div().id(crumb_id).flex_shrink_0();
+            if is_last {
+                chip = chip
                     .debug_selector(|| "submodule-breadcrumb".into())
                     .max_w(rems(10.).to_pixels(window.rem_size()))
                     .overflow_hidden()
-                    .child(BreadcrumbItem::new(submodule).text_color(colors.muted_foreground)),
-            );
+                    .child(BreadcrumbItem::new(label).text_color(colors.muted_foreground));
+            } else {
+                let app = cx.weak_entity();
+                let target = path.clone();
+                let ancestors = chain[..index].to_vec();
+                chip = chip.child(
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("submodule-crumb-button:{}", path.display()).into(),
+                    ))
+                    .label(label)
+                    .small()
+                    .ghost()
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.switch_view(tab_id, target.clone(), ancestors.clone(), cx)
+                        })
+                        .ok();
+                    }),
+                );
+            }
+            breadcrumb = breadcrumb.child(separator()).child(chip);
         }
         breadcrumb
             .child(separator())
@@ -4195,15 +5902,9 @@ impl Render for GitHunk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_commit_input(window, cx);
         self.sync_commit_search_input(window, cx);
+        self.sync_sidebar_search_input(window, cx);
         ui::sidebar::sync(&self.sidebar_view, self, cx);
         let colors = cx.theme().colors;
-        let center_view = self
-            .active_tab()
-            .map(|tab| tab.read(cx).center_view())
-            .unwrap_or(CenterView::Graph);
-        let active_diff = self
-            .active_tab()
-            .and_then(|tab| tab.read(cx).active_diff_target());
         let busy = self
             .active_tab()
             .is_some_and(|tab| tab.read(cx).busy.is_some());
@@ -4361,7 +6062,7 @@ impl Render for GitHunk {
                                     .when(selected, |tab| tab.text_color(colors.accent_foreground))
                                     .when(!selected, |tab| tab.text_color(colors.muted_foreground))
                                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                        app.select_app_tab(index, cx);
+                                        app.activate_app_tab(index, cx);
                                     })),
                             )
                             .child(
@@ -4388,7 +6089,9 @@ impl Render for GitHunk {
             .flex()
             .flex_shrink_0()
             .items_center()
-            .gap_1()
+            .gap_2()
+            .pl_2()
+            .when(!cfg!(target_os = "windows"), |actions| actions.pr_2())
             .when(cfg!(target_os = "windows"), |actions| {
                 actions.pr(rems(10.5).to_pixels(window.rem_size()))
             })
@@ -4404,6 +6107,7 @@ impl Render for GitHunk {
                     .accessibility_label(t!("welcome.open").to_string())
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_welcome(cx))),
             )
+            .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
             .child(
                 Button::new("titlebar-settings")
                     .icon(Icon::new(AssetIconName::Settings))
@@ -4560,18 +6264,6 @@ impl Render for GitHunk {
                 .map(|error| (error, colors.danger))
                 .or_else(|| tab.notice.clone().map(|notice| (notice, colors.success)))
         });
-        let footer = self.active_tab().map(|tab| {
-            let tab = tab.read(cx);
-            let branch = tab
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.branch.clone())
-                .unwrap_or_else(|| t!("common.loading").to_string());
-            let worktree = tab.worktree_label();
-            let changes = tab.changes().len();
-            (branch, worktree, changes)
-        });
-
         let has_repository_tab = self.active_tab().is_some();
 
         div()
@@ -4592,6 +6284,12 @@ impl Render for GitHunk {
             }))
             .on_action(cx.listener(|app, _: &CommitActive, _, cx| app.commit_active(cx)))
             .on_action(cx.listener(|app, _: &CloseDiff, _, cx| {
+                let dismissed = app
+                    .sidebar_view
+                    .update(cx, |view, cx| view.dismiss_context_menu(cx));
+                if dismissed {
+                    return;
+                }
                 if app
                     .active_tab()
                     .is_some_and(|tab| tab.read(cx).center_view() == CenterView::Diff)
@@ -4614,112 +6312,36 @@ impl Render for GitHunk {
                 )
             })
             .child(if !has_repository_tab {
-                match self.active_app_tab().map(|tab| tab.id) {
+                let page = match self.active_app_tab().map(|tab| tab.id) {
                     Some(AppTabId::Settings) => {
                         ui::render_settings(self, cx, window).into_any_element()
                     }
                     _ => ui::render_welcome(self, cx, window).into_any_element(),
+                };
+                if self.log_panel_open {
+                    let bottom_panel = self.render_workspace_log_panel(window, cx);
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().flex_1().min_h_0().flex().flex_col().child(page))
+                        .child(
+                            div()
+                                .h(rems(ui::LOG_PANEL_DEFAULT_HEIGHT))
+                                .flex_shrink_0()
+                                .child(bottom_panel),
+                        )
+                        .into_any_element()
+                } else {
+                    page
                 }
             } else {
-                let center_content: AnyElement = match center_view {
-                    CenterView::Graph => {
-                        ui::render_commit_graph(self, cx, window).into_any_element()
-                    }
-                    CenterView::Diff => ui::render_diff(self, cx).into_any_element(),
-                };
-                let center = div()
-                    .size_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .debug_selector(|| "workspace-center".into())
-                    .child(center_content);
-                let inspector: AnyElement = match active_diff {
-                    None if self
-                        .active_tab()
-                        .is_some_and(|tab| tab.read(cx).selected_commit().is_some()) =>
-                    {
-                        ui::render_commit_detail(self, cx, window).into_any_element()
-                    }
-                    Some(ActiveDiff::Worktree { .. }) | None => v_resizable("review-inspector")
-                        .child(resizable_panel().child(ui::render_file_tree(self, cx, window)))
-                        .child(
-                            resizable_panel()
-                                .size(rems(10.).to_pixels(window.rem_size()))
-                                .size_range(
-                                    rems(8.).to_pixels(window.rem_size())
-                                        ..rems(18.).to_pixels(window.rem_size()),
-                                )
-                                .child(ui::render_commit_box(self, cx)),
-                        )
-                        .into_any_element(),
-                    Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
-                        ui::render_commit_detail(self, cx, window).into_any_element()
-                    }
-                };
-
-                let sidebar_collapsed = self
-                    .active_tab()
-                    .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
-                let sidebar_state = self.sidebar_state.clone();
-                let sidebar_rail =
-                    Self::sidebar_shows_rail(&sidebar_state, sidebar_collapsed, window, cx);
-                self.sync_sidebar_panel_width(&sidebar_state, sidebar_collapsed, window, cx);
-                let app_weak = cx.weak_entity();
-                let sidebar_view = self.sidebar_view.clone();
-                let sidebar_content: AnyElement = if sidebar_rail {
-                    ui::sidebar::render_collapsed(&sidebar_view, self, cx).into_any_element()
-                } else {
-                    sidebar_view
-                        .cached(StyleRefinement::default().size_full())
-                        .into_any_element()
-                };
-                let columns = h_resizable("workspace-columns")
-                    .with_state(&sidebar_state)
-                    .on_resize(move |state, window, cx| {
-                        let state = state.clone();
-                        app_weak
-                            .update(cx, |app, cx| app.commit_sidebar_resize(&state, window, cx))
-                            .ok();
-                    })
-                    .child(
-                        resizable_panel()
-                            .size(rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size()))
-                            .size_range(
-                                rems(SIDEBAR_RAIL_WIDTH).to_pixels(window.rem_size())
-                                    ..rems(SIDEBAR_MAX_WIDTH).to_pixels(window.rem_size()),
-                            )
-                            .fixed()
-                            .child(
-                                div()
-                                    .size_full()
-                                    .debug_selector(|| "workspace-sidebar".into())
-                                    .child(sidebar_content),
-                            ),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size_range(rems(28.).to_pixels(window.rem_size())..px(f32::INFINITY))
-                            .child(center),
-                    )
-                    .child(
-                        resizable_panel()
-                            .size(rems(19.).to_pixels(window.rem_size()))
-                            .size_range(
-                                rems(17.).to_pixels(window.rem_size())
-                                    ..rems(28.).to_pixels(window.rem_size()),
-                            )
-                            .fixed()
-                            .child(
-                                div()
-                                    .size_full()
-                                    .debug_selector(|| "workspace-inspector".into())
-                                    .child(inspector),
-                            ),
-                    );
-                div().flex_1().min_h_0().child(columns).into_any_element()
+                self.workspace_dock.clone().render(self, window, cx)
             })
             .child(
                 div()
+                    .debug_selector(|| "app-status-bar".into())
                     .h_7()
                     .flex_shrink_0()
                     .px_3()
@@ -4731,35 +6353,137 @@ impl Render for GitHunk {
                     .border_t_1()
                     .border_color(colors.border)
                     .bg(colors.sidebar)
-                    .child(if let Some((branch, worktree, changes)) = footer {
-                        div()
-                            .flex()
-                            .min_w_0()
-                            .items_center()
-                            .gap_3()
+                    .child(div().when(has_repository_tab, |left| {
+                        let collapsed = self
+                            .active_tab()
+                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+                        let label = if collapsed {
+                            t!("sidebar.expand").to_string()
+                        } else {
+                            t!("sidebar.collapse").to_string()
+                        };
+                        left.debug_selector(|| "status-bar-sidebar-toggle".into())
                             .child(
-                                div()
-                                    .text_color(colors.muted_foreground)
-                                    .child(format!("{branch}  ·  {worktree}")),
+                                Button::new("status-bar-sidebar-toggle")
+                                    .icon(
+                                        Icon::new(if collapsed {
+                                            AssetIconName::PanelLeftOpen
+                                        } else {
+                                            AssetIconName::PanelLeftClose
+                                        })
+                                        .size_3p5(),
+                                    )
+                                    .xsmall()
+                                    .when(collapsed, |button| button.ghost())
+                                    .when(!collapsed, |button| button.secondary())
+                                    .selected(!collapsed)
+                                    .toggled(!collapsed)
+                                    .tooltip(label.clone())
+                                    .accessibility_label(label)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        let collapsed = app
+                                            .active_tab()
+                                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+                                        app.set_sidebar_collapsed(!collapsed, window, cx);
+                                    })),
                             )
-                            .child(
-                                div()
-                                    .text_color(colors.muted_foreground)
-                                    .child(t!("footer.changed", count = changes).to_string()),
-                            )
-                    } else {
-                        div()
-                    })
+                    }))
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
-                            .text_color(
-                                status
-                                    .as_ref()
-                                    .map_or(colors.muted_foreground, |(_, color)| *color),
-                            )
-                            .child(status.map_or_else(String::new, |(message, _)| message)),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(status, |right, (message, color)| {
+                                let full_message = message.clone();
+                                right
+                                    .child(
+                                        div()
+                                            .id("status-bar-status-message")
+                                            .debug_selector(|| "status-bar-status-message".into())
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(color)
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::new(full_message.clone()).build(window, cx)
+                                            })
+                                            .child(message),
+                                    )
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "status-bar-dismiss-status".into())
+                                            .child(
+                                                Button::new("status-bar-dismiss-status")
+                                                    .icon(Icon::new(AssetIconName::X).size_3())
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .tooltip(t!("common.dismiss").to_string())
+                                                    .accessibility_label(
+                                                        t!("common.dismiss").to_string(),
+                                                    )
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.dismiss_active_status(cx)
+                                                    })),
+                                            ),
+                                    )
+                            })
+                            .child({
+                                let open = self.log_panel_open;
+                                div()
+                                    .debug_selector(|| "status-bar-log-toggle".into())
+                                    .child(
+                                        Button::new("status-bar-log-toggle")
+                                            .icon(Icon::new(AssetIconName::Terminal).size_3p5())
+                                            .xsmall()
+                                            .when(open, |button| button.secondary())
+                                            .when(!open, |button| button.ghost())
+                                            .selected(open)
+                                            .toggled(open)
+                                            .tooltip(t!("log_panel.tooltip").to_string())
+                                            .accessibility_label(
+                                                t!("log_panel.tooltip").to_string(),
+                                            )
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.toggle_log_panel(window, cx)
+                                            })),
+                                    )
+                            })
+                            .when(has_repository_tab, |right| {
+                                right.child(
+                                    div()
+                                        .debug_selector(|| "status-bar-inspector-toggle".into())
+                                        .child({
+                                            let collapsed = self.inspector_collapsed;
+                                            let label = if collapsed {
+                                                t!("inspector.expand").to_string()
+                                            } else {
+                                                t!("inspector.collapse").to_string()
+                                            };
+                                            Button::new("status-bar-inspector-toggle")
+                                                .icon(
+                                                    Icon::new(if collapsed {
+                                                        AssetIconName::PanelRightOpen
+                                                    } else {
+                                                        AssetIconName::PanelRightClose
+                                                    })
+                                                    .size_3p5(),
+                                                )
+                                                .xsmall()
+                                                .when(collapsed, |button| button.ghost())
+                                                .when(!collapsed, |button| button.secondary())
+                                                .selected(!collapsed)
+                                                .toggled(!collapsed)
+                                                .tooltip(label.clone())
+                                                .accessibility_label(label)
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    let collapsed = app.inspector_collapsed;
+                                                    app.set_inspector_collapsed(
+                                                        !collapsed, window, cx,
+                                                    );
+                                                }))
+                                        }),
+                                )
+                            }),
                     ),
             )
     }
@@ -4787,7 +6511,27 @@ fn register_system_fonts(cx: &mut App) {
     });
 }
 
+fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Size<Pixels> {
+    match visible {
+        None => size(px(1800.), px(1080.)),
+        Some(display) => {
+            let max_width = f32::from(display.width);
+            let max_height = f32::from(display.height);
+            let width = (max_width * 0.92)
+                .clamp(1760.0, 2048.0)
+                .min(max_width)
+                .round();
+            let height = (max_height * 0.92)
+                .clamp(1060.0, 1240.0)
+                .min(max_height)
+                .round();
+            size(px(width), px(height))
+        }
+    }
+}
+
 fn main() {
+    let app_started = Instant::now();
     let (events, receiver) = events::install();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
@@ -4798,6 +6542,10 @@ fn main() {
             cx.set_activation_policy(gpui_kit::ActivationPolicy::Regular);
             let startup_settings = AppSettings::load(&settings::default_path());
             i18n::apply(startup_settings.language);
+            if let Some(directory) = settings::default_path().parent() {
+                let _ = git_core::oplog::enable(directory.join("logs"));
+            }
+            app_log::install_logger();
             #[cfg(target_os = "macos")]
             register_system_fonts(cx);
             apply_theme(startup_settings.theme, None, cx);
@@ -4808,10 +6556,14 @@ fn main() {
             events::listen(receiver, cx);
             tray::init(cx);
             updater::init(cx, updater::default_check_path());
+            let initial_size = default_window_size(
+                cx.primary_display()
+                    .map(|display| display.visible_bounds().size),
+            );
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(1320.), px(840.)),
+                    initial_size,
                     cx,
                 ))),
                 window_min_size: Some(size(px(960.), px(640.))),
@@ -4834,15 +6586,23 @@ fn main() {
             .expect("failed to open GitHunk window");
             updater::schedule_automatic_check(cx);
             let app = app_view.expect("GitHunk window content was created");
-            app.update(cx, |app, cx| {
-                app.show_initial_welcome(cx);
-                app.capture_shell_environment(cx);
-            });
+            app_log::timed(
+                "app",
+                "startup",
+                format!(
+                    "locale={}, theme={:?}",
+                    i18n::current(),
+                    startup_settings.theme
+                ),
+                app_started,
+            );
+            app.update(cx, |app, cx| app.start_session(cx));
         });
 }
 
 #[cfg(test)]
 mod tests {
+    use review_model::layout_graph;
     use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -4858,7 +6618,7 @@ mod tests {
 
     use super::{
         ActiveDiff, AppTab, AppTabId, CommitGraphColumn, GitHunk, RecentRepositories, RepoTab,
-        combine_change_diffs, custom_command_result_is_stale, layout_graph, rems,
+        combine_change_diffs, custom_command_result_is_stale, layout_history_graph, rems,
         repository_tab_label, stage_all_changes, unstage_all_changes,
     };
     use crate::custom_commands::CustomCommand;
@@ -4866,8 +6626,8 @@ mod tests {
     use crate::state::repo_tab::Comparison;
     use crate::state::repo_tab::SidebarGroup;
     use git_core::{
-        CommitHistory, FileChange, FileDiff, GitCli, RepoSnapshot, load_commit_files, load_history,
-        load_snapshot,
+        CommitHistory, FileChange, FileDiff, GitCli, RepoSnapshot, ShellEnvironment,
+        load_commit_files, load_history, load_history_page, load_snapshot,
     };
 
     static NEXT_REPO: AtomicU64 = AtomicU64::new(0);
@@ -4950,11 +6710,15 @@ mod tests {
         history: CommitHistory,
         graph: review_model::GraphLayout,
         commit_files: Vec<FileChange>,
+        extra_paths: Vec<PathBuf>,
     }
 
     impl Drop for TestRepo {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.path);
+            for path in &self.extra_paths {
+                let _ = fs::remove_dir_all(path);
+            }
         }
     }
 
@@ -5012,6 +6776,7 @@ mod tests {
             history,
             graph,
             commit_files,
+            extra_paths: Vec::new(),
         }
     }
 
@@ -5051,6 +6816,116 @@ mod tests {
         let oid = repo.history.head.expect("test repository has HEAD");
         repo.commit_files = load_commit_files(&context, &cli, oid).expect("reload commit files");
         repo
+    }
+
+    /// Third commit on top of [`test_repo_with_parent`], touching a file of its
+    /// own so dropping or reordering the middle commit applies cleanly.
+    fn test_repo_with_three_commits() -> TestRepo {
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        fs::write(repo.path.join("extra.txt"), "extra\n").expect("write third commit content");
+        cli.run(&repo.path, &["add", "extra.txt"])
+            .expect("stage third commit");
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Third commit",
+            ],
+            None,
+        )
+        .expect("create third commit");
+        reload_test_repo(&mut repo);
+        repo
+    }
+
+    /// [`test_repo_with_parent`] plus a local bare `origin`, so remote
+    /// operations run against a real repository without a network.
+    fn test_repo_with_remote() -> TestRepo {
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        let remote = repo.path.with_extension("remote.git");
+        let _ = fs::remove_dir_all(&remote);
+        cli.run(
+            &repo.path,
+            &[
+                "init",
+                "--bare",
+                remote.to_str().expect("utf-8 remote path"),
+            ],
+        )
+        .expect("create bare remote");
+        cli.run(
+            &repo.path,
+            &[
+                "remote",
+                "add",
+                "origin",
+                remote.to_str().expect("utf-8 remote path"),
+            ],
+        )
+        .expect("add the remote");
+        cli.run(&repo.path, &["push", "-u", "origin", "main"])
+            .expect("publish main");
+        repo.extra_paths.push(remote);
+        reload_test_repo(&mut repo);
+        repo
+    }
+
+    fn remote_of(repo: &TestRepo) -> &std::path::Path {
+        repo.extra_paths.last().expect("the test repo has a remote")
+    }
+
+    /// Three commits that all edit the same lines, so rewriting the middle one
+    /// stops on a conflict exactly like a real repository would.
+    fn test_repo_with_conflicting_commits() -> TestRepo {
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        fs::write(repo.path.join("notes.txt"), "one\ntwo\nthree\nfour\n")
+            .expect("write third commit content");
+        cli.run(&repo.path, &["add", "notes.txt"])
+            .expect("stage third commit");
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Third commit",
+            ],
+            None,
+        )
+        .expect("create third commit");
+        reload_test_repo(&mut repo);
+        repo
+    }
+
+    fn reload_test_repo(repo: &mut TestRepo) {
+        let cli = GitCli::default();
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload test snapshot");
+        let context = repo.snapshot.context.clone();
+        repo.history = load_history(&context, &cli).expect("reload test history");
+        repo.graph = layout_graph(repo.history.commits.iter().map(|commit| {
+            (
+                &commit.oid,
+                commit.parents.as_slice(),
+                commit.refs.as_slice(),
+            )
+        }));
+        let oid = repo.history.head.expect("test repository has HEAD");
+        repo.commit_files = load_commit_files(&context, &cli, oid).expect("reload commit files");
     }
 
     fn test_repo_with_directory_history() -> TestRepo {
@@ -5139,6 +7014,71 @@ mod tests {
         repo
     }
 
+    fn many_branch_repo() -> TestRepo {
+        let mut repo = test_repo();
+        let cli = GitCli::default();
+        for index in 0..40 {
+            cli.run(
+                &repo.path,
+                &["branch", &format!("feature/branch-{index:02}")],
+            )
+            .expect("create many local branches");
+        }
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload many-branch snapshot");
+        repo
+    }
+
+    fn submodule_repo() -> TestRepo {
+        let mut repo = test_repo();
+        let cli = GitCli::default();
+        let nonce = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after the Unix epoch")
+            .as_nanos();
+        let module = std::env::temp_dir().join(format!(
+            "githunk-ui-module-{}-{timestamp}-{nonce}",
+            std::process::id()
+        ));
+        fs::create_dir(&module).expect("create module repository");
+        cli.run(&module, &["init", "-b", "main"])
+            .expect("initialize module repository");
+        fs::write(module.join("module.txt"), "module\n").expect("write module file");
+        cli.run(&module, &["add", "."]).expect("stage module file");
+        cli.output(
+            &module,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Module commit",
+            ],
+            None,
+        )
+        .expect("create module commit");
+        let module_path = module.to_string_lossy().into_owned();
+        cli.run(
+            &repo.path,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                module_path.as_str(),
+                "vendor/lib",
+            ],
+        )
+        .expect("add submodule");
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload submodule snapshot");
+        repo.extra_paths.push(module);
+        repo
+    }
+
     fn search_repo() -> TestRepo {
         let mut repo = test_repo();
         let cli = GitCli::default();
@@ -5209,6 +7149,60 @@ mod tests {
         }));
         let oid = repo.history.head.expect("search repository has a commit");
         repo.commit_files = load_commit_files(&context, &cli, oid).expect("load search files");
+        repo
+    }
+
+    /// A repository with enough history for a sidebar jump to scroll, plus an
+    /// old branch, an old annotated tag and a stash to jump to.
+    fn sidebar_jump_repo() -> TestRepo {
+        let mut repo = test_repo();
+        let cli = GitCli::default();
+        for (key, value) in [
+            ("user.name", "GitHunk Tests"),
+            ("user.email", "githunk@example.invalid"),
+            ("commit.gpgsign", "false"),
+        ] {
+            cli.run(&repo.path, &["config", key, value])
+                .expect("configure jump fixture");
+        }
+        // `test_repo` leaves the worktree dirty; stashing it gives the sidebar
+        // a stash row to jump to.
+        cli.run(&repo.path, &["stash", "push", "-m", "jump stash"])
+            .expect("stash the dirty fixture");
+        for index in 0..30 {
+            fs::write(
+                repo.path.join("notes.txt"),
+                format!("one\ntwo\njump-{index}\n"),
+            )
+            .expect("write jump fixture row");
+            cli.run(&repo.path, &["add", "."])
+                .expect("stage jump fixture row");
+            cli.output(
+                &repo.path,
+                &["commit", "-m", &format!("Jump commit {index}")],
+                None,
+            )
+            .expect("create jump fixture commit");
+        }
+        cli.run(&repo.path, &["branch", "old-line", "HEAD~27"])
+            .expect("branch at an old commit");
+        cli.run(
+            &repo.path,
+            &["tag", "-a", "v-early", "-m", "early release", "HEAD~26"],
+        )
+        .expect("tag an old commit");
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload jump snapshot");
+        let context = repo.snapshot.context.clone();
+        repo.history = load_history(&context, &cli).expect("reload jump history");
+        repo.graph = layout_graph(repo.history.commits.iter().map(|commit| {
+            (
+                &commit.oid,
+                commit.parents.as_slice(),
+                commit.refs.as_slice(),
+            )
+        }));
+        let oid = repo.history.head.expect("jump repository has a commit");
+        repo.commit_files = load_commit_files(&context, &cli, oid).expect("load jump files");
         repo
     }
 
@@ -5379,6 +7373,9 @@ mod tests {
             app.recent_repositories_path = Some(record_path.clone());
             app.open_repository(repo.path.clone(), cx);
         });
+        // The load paints the tab from the refs and only then reads the
+        // working tree, so it takes two rounds of the executor to settle.
+        cx.run_until_parked();
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -5515,10 +7512,7 @@ mod tests {
         let center_before = width(cx, "workspace-center");
 
         cx.update(|window, cx| {
-            window.click(
-                gpui_kit::ElementId::NamedInteger("toggle-sidebar".into(), tab_id),
-                cx,
-            );
+            window.click("status-bar-sidebar-toggle", cx);
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -5572,11 +7566,32 @@ mod tests {
             .expect("group flyout is laid out");
         assert!(flyout.size.width > gpui_kit::px(0.));
         assert!(flyout.size.height > gpui_kit::px(0.));
+        let toolbar = cx
+            .debug_bounds("app-command-toolbar")
+            .expect("command toolbar is laid out");
+        let statusbar = cx
+            .debug_bounds("app-status-bar")
+            .expect("status bar is laid out");
+        assert!(
+            flyout.top() >= toolbar.bottom(),
+            "flyout top {:?} must not rise above the workspace top {:?}",
+            flyout.top(),
+            toolbar.bottom()
+        );
+        assert!(
+            flyout.bottom() <= statusbar.top(),
+            "flyout bottom {:?} must not sink below the status bar top {:?}",
+            flyout.bottom(),
+            statusbar.top()
+        );
         assert_eq!(width(cx, "workspace-sidebar"), rail_width);
         with_app(cx, |cx| {
             let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
             assert!(tab.is_sidebar_collapsed());
-            assert!(!tab.is_sidebar_group_collapsed(SidebarGroup::Tags));
+            assert_eq!(
+                tab.is_sidebar_group_collapsed(SidebarGroup::Tags),
+                SidebarGroup::Tags.collapsed_by_default(),
+            );
         });
         cx.update(|window, _| {
             let entry = window.find(tags_entry.clone());
@@ -5621,8 +7636,14 @@ mod tests {
         with_app(cx, |cx| {
             let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
             assert!(tab.is_sidebar_collapsed());
-            assert!(!tab.is_sidebar_group_collapsed(SidebarGroup::Tags));
-            assert!(!tab.is_sidebar_group_collapsed(SidebarGroup::Stashes));
+            assert_eq!(
+                tab.is_sidebar_group_collapsed(SidebarGroup::Tags),
+                SidebarGroup::Tags.collapsed_by_default(),
+            );
+            assert_eq!(
+                tab.is_sidebar_group_collapsed(SidebarGroup::Stashes),
+                SidebarGroup::Stashes.collapsed_by_default(),
+            );
         });
 
         cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
@@ -5641,7 +7662,73 @@ mod tests {
         assert!(cx.debug_bounds("workspace-sidebar-group-flyout").is_none());
         assert_eq!(width(cx, "workspace-sidebar"), rail_width);
 
-        cx.update(|window, cx| window.click("expand-sidebar", cx));
+        // The topmost group's flyout must be snapped below the command toolbar
+        // even though its anchor sits near the top of the rail.
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Local"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let top_flyout = cx
+            .debug_bounds("workspace-sidebar-group-flyout")
+            .expect("top group flyout is laid out");
+        let toolbar = cx
+            .debug_bounds("app-command-toolbar")
+            .expect("command toolbar is laid out");
+        let statusbar = cx
+            .debug_bounds("app-status-bar")
+            .expect("status bar is laid out");
+        assert!(
+            top_flyout.top() >= toolbar.bottom(),
+            "top group flyout {:?} must stay below toolbar {:?}",
+            top_flyout,
+            toolbar
+        );
+        assert!(
+            top_flyout.bottom() <= statusbar.top(),
+            "top group flyout {:?} must stay above status bar {:?}",
+            top_flyout,
+            statusbar
+        );
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Local"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        // A lower group's flyout must be lifted above the status bar even
+        // though its anchor sits near the bottom of the rail.
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Worktrees"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let bottom_flyout = cx
+            .debug_bounds("workspace-sidebar-group-flyout")
+            .expect("bottom group flyout is laid out");
+        let toolbar = cx
+            .debug_bounds("app-command-toolbar")
+            .expect("command toolbar is laid out");
+        let statusbar = cx
+            .debug_bounds("app-status-bar")
+            .expect("status bar is laid out");
+        assert!(
+            bottom_flyout.top() >= toolbar.bottom(),
+            "bottom group flyout {:?} must stay below toolbar {:?}",
+            bottom_flyout,
+            toolbar
+        );
+        assert!(
+            bottom_flyout.bottom() <= statusbar.top(),
+            "bottom group flyout {:?} must stay above status bar {:?}",
+            bottom_flyout,
+            statusbar
+        );
+
+        cx.update(|window, cx| window.click("status-bar-sidebar-toggle", cx));
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -5652,31 +7739,27 @@ mod tests {
         assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_none());
         assert_eq!(width(cx, "workspace-sidebar"), sidebar_before);
         assert_eq!(width(cx, "workspace-center"), center_before);
-        assert!(element_exists(
-            cx,
-            gpui_kit::ElementId::NamedInteger("toggle-sidebar".into(), tab_id)
-        ));
-        assert!(!element_exists(cx, "expand-sidebar".into()));
+        assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
         with_app(cx, |cx| {
             let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
             assert!(!tab.is_sidebar_collapsed());
             for group in [
-                SidebarGroup::Tags,
-                SidebarGroup::Stashes,
-                SidebarGroup::Remote,
                 SidebarGroup::Local,
+                SidebarGroup::Remote,
+                SidebarGroup::Stashes,
+                SidebarGroup::Tags,
                 SidebarGroup::Worktrees,
                 SidebarGroup::Submodules,
             ] {
-                assert!(!tab.is_sidebar_group_collapsed(group));
+                assert_eq!(
+                    tab.is_sidebar_group_collapsed(group),
+                    group.collapsed_by_default(),
+                );
             }
         });
 
         cx.update(|window, cx| {
-            window.click(
-                gpui_kit::ElementId::NamedInteger("toggle-sidebar".into(), tab_id),
-                cx,
-            );
+            window.click("status-bar-sidebar-toggle", cx);
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -5684,11 +7767,8 @@ mod tests {
             window.draw(cx).clear(cx);
         });
         assert_eq!(width(cx, "workspace-sidebar"), rail_width);
-        assert!(element_exists(cx, "expand-sidebar".into()));
-        assert!(!element_exists(
-            cx,
-            gpui_kit::ElementId::NamedInteger("toggle-sidebar".into(), tab_id)
-        ));
+        assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_some());
+        assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
         with_app(cx, |cx| {
             assert!(
                 app.read(cx)
@@ -5708,25 +7788,97 @@ mod tests {
         );
     }
 
-    fn run_sidebar_drag_collapses_to_the_rail(cx: &mut gpui_kit::TestAppContext) {
-        let repo = test_repo();
+    fn run_rail_flyout_grows_with_the_workspace(cx: &mut gpui_kit::TestAppContext) {
+        let repo = many_branch_repo();
         let (app, cx) = mount_repo(cx, &repo);
         let tab_id = with_app(cx, |cx| {
             app.read(cx).active_tab().expect("sidebar tab").read(cx).id
         });
+        cx.update(|window, cx| {
+            window.click("status-bar-sidebar-toggle", cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Local"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let flyout = cx
+            .debug_bounds("workspace-sidebar-group-flyout")
+            .expect("group flyout is laid out");
+        let rem_size = cx.update(|window, _| window.rem_size());
+        let row_height = rems(crate::ui::sidebar::ROW_HEIGHT).to_pixels(rem_size);
+        assert!(
+            flyout.size.height > row_height * 12.,
+            "a 40-branch group must outgrow the old 12-row cap, got {:?}",
+            flyout.size.height
+        );
+        let toolbar = cx
+            .debug_bounds("app-command-toolbar")
+            .expect("command toolbar is laid out");
+        let statusbar = cx
+            .debug_bounds("app-status-bar")
+            .expect("status bar is laid out");
+        assert!(
+            flyout.top() >= toolbar.bottom(),
+            "flyout top {:?} must stay below the toolbar bottom {:?}",
+            flyout.top(),
+            toolbar.bottom()
+        );
+        assert!(
+            flyout.bottom() <= statusbar.top(),
+            "flyout bottom {:?} must stay above the status bar top {:?}",
+            flyout.bottom(),
+            statusbar.top()
+        );
+        // `workspace-sidebar-group-flyout` is the body inside the popover
+        // surface, so its bounds sit 0.75rem inside the visible edge.
+        let surface_padding = rems(0.75).to_pixels(rem_size);
+        assert!(
+            (flyout.top() - surface_padding - toolbar.bottom()).abs() < gpui_kit::px(1.),
+            "flyout surface top {:?} should meet the toolbar bottom {:?}",
+            flyout.top() - surface_padding,
+            toolbar.bottom()
+        );
+        assert!(
+            (statusbar.top() - flyout.bottom() - surface_padding).abs() < gpui_kit::px(1.),
+            "flyout surface bottom {:?} should meet the status bar top {:?}",
+            flyout.bottom() + surface_padding,
+            statusbar.top()
+        );
+    }
+
+    #[test]
+    fn rail_flyout_grows_with_the_workspace() {
+        with_test_context(
+            "rail_flyout_grows_with_the_workspace",
+            run_rail_flyout_grows_with_the_workspace,
+        );
+    }
+
+    fn run_sidebar_drag_collapses_to_the_rail(cx: &mut gpui_kit::TestAppContext) {
+        let repo = test_repo();
+        let (app, cx) = mount_repo(cx, &repo);
         let rem_size = cx.update(|window, _| window.rem_size());
         let rail_width = f32::from(rems(crate::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size));
-        let sidebar_before = width(cx, "workspace-sidebar");
         let dragged_width =
             f32::from(rems(crate::SIDEBAR_COLLAPSE_THRESHOLD - 0.25).to_pixels(rem_size));
         let sidebar = cx
             .debug_bounds("workspace-sidebar")
             .expect("sidebar laid out");
 
+        let seam = gpui_kit::point(sidebar.right() - gpui_kit::px(1.), sidebar.center().y);
         drag(
             cx,
-            sidebar.right_center(),
-            gpui_kit::px(dragged_width - sidebar_before),
+            seam,
+            gpui_kit::px(dragged_width) - seam.x + sidebar.left(),
         );
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -5736,11 +7888,7 @@ mod tests {
 
         assert_eq!(width(cx, "workspace-sidebar"), rail_width);
         assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_some());
-        assert!(element_exists(cx, "expand-sidebar".into()));
-        assert!(!element_exists(
-            cx,
-            gpui_kit::ElementId::NamedInteger("toggle-sidebar".into(), tab_id)
-        ));
+        assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
         with_app(cx, |cx| {
             let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
             assert!(tab.is_sidebar_collapsed());
@@ -5758,15 +7906,9 @@ mod tests {
     fn run_sidebar_drag_expands_from_the_rail(cx: &mut gpui_kit::TestAppContext) {
         let repo = test_repo();
         let (app, cx) = mount_repo(cx, &repo);
-        let tab_id = with_app(cx, |cx| {
-            app.read(cx).active_tab().expect("sidebar tab").read(cx).id
-        });
         let rem_size = cx.update(|window, _| window.rem_size());
         cx.update(|window, cx| {
-            window.click(
-                gpui_kit::ElementId::NamedInteger("toggle-sidebar".into(), tab_id),
-                cx,
-            );
+            window.click("status-bar-sidebar-toggle", cx);
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -5778,7 +7920,8 @@ mod tests {
         let rail = cx.debug_bounds("workspace-sidebar").expect("rail laid out");
 
         let dragged_width = f32::from(rems(3.).to_pixels(rem_size));
-        drag(cx, rail.right_center(), gpui_kit::px(dragged_width));
+        let rail_seam = gpui_kit::point(rail.right() - gpui_kit::px(1.), rail.center().y);
+        drag(cx, rail_seam, gpui_kit::px(dragged_width + 1.0));
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -5789,11 +7932,8 @@ mod tests {
         // expanding snaps to that minimum and remembers it.
         let expanded_width = f32::from(rems(crate::SIDEBAR_MIN_EXPANDED_WIDTH).to_pixels(rem_size));
         assert!((width(cx, "workspace-sidebar") - expanded_width).abs() < 1.0);
-        assert!(!element_exists(cx, "expand-sidebar".into()));
-        assert!(element_exists(
-            cx,
-            gpui_kit::ElementId::NamedInteger("toggle-sidebar".into(), tab_id)
-        ));
+        assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_none());
+        assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
         with_app(cx, |cx| {
             let app = app.read(cx);
             assert_eq!(f32::from(app.sidebar_expanded_width), expanded_width);
@@ -5802,10 +7942,7 @@ mod tests {
         });
 
         cx.update(|window, cx| {
-            window.click(
-                gpui_kit::ElementId::NamedInteger("toggle-sidebar".into(), tab_id),
-                cx,
-            );
+            window.click("status-bar-sidebar-toggle", cx);
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -5813,7 +7950,7 @@ mod tests {
             window.draw(cx).clear(cx);
         });
         assert_eq!(width(cx, "workspace-sidebar"), rail_width);
-        cx.update(|window, cx| window.click("expand-sidebar", cx));
+        cx.update(|window, cx| window.click("status-bar-sidebar-toggle", cx));
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -5838,8 +7975,8 @@ mod tests {
         let sidebar = cx
             .debug_bounds("workspace-sidebar")
             .expect("sidebar laid out");
-        let origin = sidebar.right_center();
-        let released = gpui_kit::point(gpui_kit::px(dragged_width), origin.y);
+        let origin = gpui_kit::point(sidebar.right() - gpui_kit::px(1.), sidebar.center().y);
+        let released = gpui_kit::point(sidebar.left() + gpui_kit::px(dragged_width), origin.y);
         cx.update(|window, cx| {
             let modifiers = window.modifiers();
             window.render_frame(cx);
@@ -5920,16 +8057,16 @@ mod tests {
         let repo = test_repo();
         let (app, cx) = mount_repo(cx, &repo);
         let rem_size = cx.update(|window, _| window.rem_size());
-        let sidebar_before = width(cx, "workspace-sidebar");
         let dragged_width = f32::from(rems(9.).to_pixels(rem_size));
         let sidebar = cx
             .debug_bounds("workspace-sidebar")
             .expect("sidebar laid out");
 
+        let seam = gpui_kit::point(sidebar.right() - gpui_kit::px(1.), sidebar.center().y);
         drag(
             cx,
-            sidebar.right_center(),
-            gpui_kit::px(dragged_width - sidebar_before),
+            seam,
+            gpui_kit::px(dragged_width) - seam.x + sidebar.left(),
         );
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -5961,7 +8098,8 @@ mod tests {
         let center_before = width(cx, "workspace-center");
         let inspector_before = width(cx, "workspace-inspector");
         let sidebar = cx.debug_bounds("workspace-sidebar").unwrap();
-        drag(cx, sidebar.right_center(), gpui_kit::px(40.0));
+        let sidebar_seam = gpui_kit::point(sidebar.right() - gpui_kit::px(1.), sidebar.center().y);
+        drag(cx, sidebar_seam, gpui_kit::px(41.0));
         assert!((width(cx, "workspace-sidebar") - sidebar_before - 40.0).abs() < 1.0);
         assert!((width(cx, "workspace-center") - center_before + 40.0).abs() < 1.0);
         assert!((width(cx, "workspace-inspector") - inspector_before).abs() < 1.0);
@@ -5984,9 +8122,10 @@ mod tests {
         );
 
         let sidebar = cx.debug_bounds("workspace-sidebar").unwrap();
+        let sidebar_seam = gpui_kit::point(sidebar.right() - gpui_kit::px(1.), sidebar.center().y);
         let rem_size = cx.update(|window, _| window.rem_size());
         let sidebar_max = f32::from(rems(24.).to_pixels(rem_size));
-        drag(cx, sidebar.right_center(), gpui_kit::px(1000.0));
+        drag(cx, sidebar_seam, gpui_kit::px(1000.0));
         let sidebar_at_max = width(cx, "workspace-sidebar");
         let inspector_at_max = width(cx, "workspace-inspector");
         assert_eq!(sidebar_at_max, sidebar_max);
@@ -5999,9 +8138,13 @@ mod tests {
         assert_eq!(width(cx, "workspace-inspector"), inspector_at_max);
     }
 
-    fn click_graph_row(
+    fn active_graph_wip_offset(cx: &mut gpui_kit::VisualTestContext) -> usize {
+        usize::from(cx.debug_bounds("commit-history-wip-row").is_some())
+    }
+
+    fn click_graph_visual_row(
         cx: &mut gpui_kit::VisualTestContext,
-        row: usize,
+        visual_row: usize,
         modifiers: gpui_kit::Modifiers,
     ) {
         let bounds = cx
@@ -6011,7 +8154,7 @@ mod tests {
         let position = bounds.origin
             + gpui_kit::point(
                 gpui_kit::px(f32::from(bounds.size.width) / 2.0),
-                gpui_kit::px(row_height * (row as f32 + 0.5)),
+                gpui_kit::px(row_height * (visual_row as f32 + 0.5)),
             );
         cx.update(|window, cx| {
             let previous = window.modifiers();
@@ -6025,6 +8168,15 @@ mod tests {
             window.draw(cx).clear(cx);
             window.draw(cx).clear(cx);
         });
+    }
+
+    fn click_graph_row(
+        cx: &mut gpui_kit::VisualTestContext,
+        row: usize,
+        modifiers: gpui_kit::Modifiers,
+    ) {
+        let visual_row = row + active_graph_wip_offset(cx);
+        click_graph_visual_row(cx, visual_row, modifiers);
     }
 
     fn run_commit_graph_header_and_rows_are_contiguous(cx: &mut gpui_kit::TestAppContext) {
@@ -6057,6 +8209,7 @@ mod tests {
     }
 
     fn right_click_graph_row(cx: &mut gpui_kit::VisualTestContext, row: usize) {
+        let visual_row = row + active_graph_wip_offset(cx);
         let bounds = cx
             .debug_bounds("commit-history-scroll")
             .expect("graph viewport is laid out");
@@ -6064,7 +8217,7 @@ mod tests {
         let position = bounds.origin
             + gpui_kit::point(
                 gpui_kit::px(f32::from(bounds.size.width) / 2.0),
-                gpui_kit::px(row_height * (row as f32 + 0.5)),
+                gpui_kit::px(row_height * (visual_row as f32 + 0.5)),
             );
         cx.update(|window, cx| {
             window.pointer_down(position, gpui_kit::MouseButton::Right, cx);
@@ -6083,9 +8236,29 @@ mod tests {
         cx.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
     }
 
+    /// Checkout now lives in a submenu: the commit item detaches HEAD.
+    fn click_checkout_detached(cx: &mut gpui_kit::VisualTestContext) {
+        hover_label(cx, crate::t!("commit_menu.checkout").as_ref());
+        click_label(cx, crate::t!("commit_menu.checkout_detached").as_ref());
+    }
+
     fn hover_label(cx: &mut gpui_kit::VisualTestContext, label: &str) {
         let bounds = cx.update(|window, _| window.find_by_label(label).bounds());
         cx.simulate_mouse_move(bounds.center(), None, gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    /// Narrows the graph to `branch` through the commit context menu.
+    fn enter_solo(cx: &mut gpui_kit::VisualTestContext, branch: &str) {
+        hover_label(cx, crate::t!("commit_menu.solo").as_ref());
+        click_label(
+            cx,
+            crate::t!("commit_menu.solo_named", name = branch).as_ref(),
+        );
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -6110,7 +8283,7 @@ mod tests {
             });
             let checkout_label = crate::t!("commit_menu.checkout").to_string();
             assert!(cx.update(|window, _| window.try_find_by_label(&checkout_label).is_some()));
-            click_label(cx, &checkout_label);
+            click_checkout_detached(cx);
             cx.run_until_parked();
 
             let cli = GitCli::default();
@@ -6157,8 +8330,7 @@ mod tests {
             });
             cx.update(|window, cx| window.draw(cx).clear(cx));
             right_click_graph_row(cx, 1);
-            let checkout_label = crate::t!("commit_menu.checkout").to_string();
-            click_label(cx, &checkout_label);
+            click_checkout_detached(cx);
             cx.run_until_parked();
 
             let cli = GitCli::default();
@@ -6179,6 +8351,681 @@ mod tests {
     }
 
     #[test]
+    fn commit_menu_deletes_the_branch_that_points_at_the_commit() {
+        with_test_context("commit_menu_delete_branch", |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo_with_parent();
+            let cli = GitCli::default();
+            let branch = "feature/to-delete".to_string();
+            cli.run(&repo.path, &["branch", branch.as_str()])
+                .expect("create branch at the head commit");
+            repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            // The menu now carries every branch action, so the window has to be
+            // tall enough for the delete row to be on screen.
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+            right_click_graph_row(cx, 0);
+
+            // A single deletable branch is offered inline; a nested submenu only
+            // appears when several branches share the commit.
+            let item = crate::t!("commit_menu.delete_branch_named", name = &branch).to_string();
+            let checked_out =
+                crate::t!("commit_menu.delete_branch_named", name = "main").to_string();
+            assert!(
+                cx.update(|window, _| window.try_find_by_label(&item).is_some()),
+                "the branch at the commit is offered for deletion"
+            );
+            assert!(
+                cx.update(|window, _| window.try_find_by_label(&checked_out).is_none()),
+                "the checked out branch is never offered"
+            );
+
+            eprintln!("DEBUG menu bounds {:?}", cx.debug_bounds("popup-menu"));
+            let bounds = cx.update(|window, _| window.find_by_label(&item).bounds());
+            cx.simulate_mouse_move(bounds.center(), None, gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            assert!(
+                branch_exists(&repo.path, &branch),
+                "the branch survives until the confirmation"
+            );
+
+            click_label(cx, crate::t!("commit_menu.delete_branch").as_ref());
+            cx.run_until_parked();
+            assert!(
+                !branch_exists(&repo.path, &branch),
+                "confirming deletes the branch"
+            );
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().unwrap().read(cx);
+                assert!(tab.busy.is_none());
+                assert_eq!(
+                    tab.notice.as_deref(),
+                    Some(
+                        crate::t!("commit_menu.branch_deleted", name = &branch)
+                            .to_string()
+                            .as_str()
+                    )
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn commit_menu_says_why_delete_branch_is_disabled() {
+        with_test_context("commit_menu_delete_branch_reasons", |cx| {
+            rust_i18n::set_locale("en");
+            let repo = test_repo_with_parent();
+            let (_app, cx) = mount_repo_with_root(cx, &repo);
+
+            // The head commit is only the tip of the checked out branch.
+            right_click_graph_row(cx, 0);
+            assert!(
+                menu_has_label(
+                    cx,
+                    crate::t!("commit_menu.delete_branch_is_current").as_ref()
+                ),
+                "the checked out branch names the reason it cannot be deleted"
+            );
+
+            // Dismiss the open menu and its submenu before opening the next one.
+            cx.simulate_keystrokes("escape");
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            // The parent commit has no local branch pointing at it.
+            right_click_graph_row(cx, 1);
+            assert!(
+                menu_has_label(cx, crate::t!("commit_menu.delete_branch_no_local").as_ref()),
+                "a commit no local branch points at says so"
+            );
+        });
+    }
+
+    #[test]
+    fn commit_menu_renames_the_branch_at_the_commit() {
+        with_test_context("commit_menu_rename_branch", |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo_with_parent();
+            let cli = GitCli::default();
+            cli.run(&repo.path, &["branch", "feature/to-rename"])
+                .expect("create branch at the head commit");
+            repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+            let (_app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+            right_click_graph_row(cx, 0);
+            click_label(
+                cx,
+                crate::t!("commit_menu.rename_named", name = "feature/to-rename").as_ref(),
+            );
+            cx.run_until_parked();
+
+            cx.simulate_input("feature/renamed");
+            cx.run_until_parked();
+            click_label(cx, crate::t!("commit_menu.rename_branch").as_ref());
+            cx.run_until_parked();
+
+            assert!(
+                branch_exists(&repo.path, "feature/renamed"),
+                "the dialog renames the branch it was opened on"
+            );
+            assert!(!branch_exists(&repo.path, "feature/to-rename"));
+        });
+    }
+
+    #[test]
+    fn commit_menu_edits_the_message_of_the_commit() {
+        with_test_context("commit_menu_edit_message", |cx| {
+            rust_i18n::set_locale("en");
+            let repo = test_repo_with_parent();
+            let (_app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+            right_click_graph_row(cx, 0);
+            click_label(cx, crate::t!("commit_menu.edit_message").as_ref());
+            cx.run_until_parked();
+
+            cx.simulate_input("rewritten subject");
+            cx.run_until_parked();
+            click_label(cx, crate::t!("commit_menu.edit_message").as_ref());
+            cx.run_until_parked();
+
+            let subject = GitCli::default()
+                .output(&repo.path, &["log", "-1", "--format=%s"], None)
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+                .expect("read the rewritten subject");
+            assert_eq!(subject, "rewritten subject");
+        });
+    }
+
+    #[test]
+    fn commit_menu_drops_a_commit_and_replays_its_descendants() {
+        with_test_context("commit_menu_drop", |cx| {
+            rust_i18n::set_locale("en");
+            let repo = test_repo_with_three_commits();
+            let (_, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+
+            // Row 1 is the middle commit: dropping it must keep the child.
+            right_click_graph_row(cx, 1);
+            click_label(cx, crate::t!("commit_menu.drop_commit").as_ref());
+            cx.run_until_parked();
+
+            assert_eq!(
+                commit_subjects(&repo.path),
+                vec!["Third commit".to_owned(), "Initial commit".to_owned()],
+                "only the dropped commit disappears"
+            );
+        });
+    }
+
+    #[test]
+    fn commit_menu_moves_a_commit_one_step_down() {
+        with_test_context("commit_menu_move_down", |cx| {
+            rust_i18n::set_locale("en");
+            let repo = test_repo_with_three_commits();
+            let (_, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+
+            right_click_graph_row(cx, 0);
+            click_label(cx, crate::t!("commit_menu.move_down").as_ref());
+            cx.run_until_parked();
+
+            assert_eq!(
+                commit_subjects(&repo.path),
+                vec![
+                    "Second commit".to_owned(),
+                    "Third commit".to_owned(),
+                    "Initial commit".to_owned()
+                ],
+                "the commit trades places with its parent"
+            );
+        });
+    }
+
+    #[test]
+    fn commit_menu_offers_to_abort_a_rebase_that_stopped_on_a_conflict() {
+        with_test_context("commit_menu_conflicting_drop", |cx| {
+            rust_i18n::set_locale("en");
+            let repo = test_repo_with_conflicting_commits();
+            let (_, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+
+            right_click_graph_row(cx, 1);
+            click_label(cx, crate::t!("commit_menu.drop_commit").as_ref());
+            cx.run_until_parked();
+            assert!(
+                repo.path.join(".git/rebase-merge").exists(),
+                "dropping a commit its child depends on stops the rebase"
+            );
+
+            // The graph reloads around the stopped rebase, so the menu has to
+            // offer the way out from the snapshot that is now on screen.
+            right_click_graph_row(cx, 0);
+            click_label(cx, crate::t!("commit_menu.abort_rebase").as_ref());
+            cx.run_until_parked();
+
+            assert!(
+                !repo.path.join(".git/rebase-merge").exists(),
+                "aborting leaves no rebase behind"
+            );
+            assert_eq!(
+                commit_subjects(&repo.path),
+                vec![
+                    "Third commit".to_owned(),
+                    "Second commit".to_owned(),
+                    "Initial commit".to_owned()
+                ],
+                "aborting restores the branch"
+            );
+        });
+    }
+
+    #[test]
+    fn commit_menu_deletes_a_remote_branch() {
+        with_test_context("commit_menu_delete_remote", |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo_with_remote();
+            let cli = GitCli::default();
+            let parent_oid = repo.history.commits[1].oid;
+            let parent = git_core::oid_hex(&parent_oid);
+            cli.run(&repo.path, &["branch", "feature/pushed", &parent])
+                .expect("create the branch");
+            cli.run(&repo.path, &["push", "origin", "feature/pushed"])
+                .expect("publish the branch");
+            reload_test_repo(&mut repo);
+
+            let (_, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+
+            right_click_graph_row(cx, 1);
+            click_label(
+                cx,
+                crate::t!(
+                    "commit_menu.delete_branch_named",
+                    name = "origin/feature/pushed"
+                )
+                .as_ref(),
+            );
+            cx.run_until_parked();
+            click_label(cx, crate::t!("commit_menu.delete_branch").as_ref());
+            cx.run_until_parked();
+
+            let output = cli
+                .output(
+                    remote_of(&repo),
+                    &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+                    None,
+                )
+                .expect("list the remote branches");
+            let branches = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                !branches.contains("feature/pushed"),
+                "the remote branch is gone: {branches}"
+            );
+        });
+    }
+
+    #[test]
+    fn commit_menu_sets_the_tracking_branch() {
+        with_test_context("commit_menu_set_upstream", |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo_with_remote();
+            let cli = GitCli::default();
+            let parent_oid = repo.history.commits[1].oid;
+            let parent = git_core::oid_hex(&parent_oid);
+            cli.run(&repo.path, &["branch", "feature/track", &parent])
+                .expect("create the branch");
+            cli.run(&repo.path, &["push", "origin", "feature/track"])
+                .expect("publish the branch");
+            cli.run(&repo.path, &["switch", "feature/track"])
+                .expect("check the branch out");
+            reload_test_repo(&mut repo);
+            assert!(
+                !upstream_of(&repo.path, "feature/track").contains("origin"),
+                "the branch starts without a tracking branch"
+            );
+
+            let (_app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+
+            // Row 0 is main's tip; the checked out branch is one commit older.
+            right_click_graph_row(cx, 1);
+            click_label(cx, crate::t!("commit_menu.set_upstream").as_ref());
+            cx.run_until_parked();
+
+            assert_eq!(
+                upstream_of(&repo.path, "feature/track"),
+                "origin/feature/track"
+            );
+        });
+    }
+
+    /// The tracking branch of `branch`, or the empty string when it has none
+    /// (git exits non-zero in that case).
+    fn upstream_of(path: &std::path::Path, branch: &str) -> String {
+        let output = GitCli::default()
+            .output(
+                path,
+                &[
+                    "rev-parse",
+                    "--abbrev-ref",
+                    &format!("{branch}@{{upstream}}"),
+                ],
+                None,
+            )
+            .ok();
+        output
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn stash_lines_are_painted_with_dashes() {
+        with_test_context("graph_stash_dashed", |cx| {
+            let mut repo = test_repo_with_parent();
+            let cli = GitCli::default();
+            fs::write(repo.path.join("notes.txt"), "stashed work\n")
+                .expect("write stashed content");
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "stash",
+                    "push",
+                    "-qm",
+                    "wip",
+                ],
+            )
+            .expect("stash the work in progress");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().unwrap().read(cx);
+                let layout = tab.graph_layout().expect("graph is laid out");
+                assert!(
+                    layout.rows.iter().any(|row| !row.dashed_lanes.is_empty()),
+                    "the stash line is marked as a dashed lane"
+                );
+            });
+
+            // A dashed vertical line paints one two-pixel wide quad per dash
+            // instead of a single tall one, which is what the count looks for.
+            let dashes = cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                let scale = window.scale_factor();
+                window
+                    .painted_quads()
+                    .into_iter()
+                    .filter(|quad| {
+                        (quad.bounds.size.width.as_f32() - 2.0 * scale).abs() < 0.75
+                            && (quad.bounds.size.height.as_f32() - 4.0 * scale).abs() < 0.75
+                    })
+                    .count()
+            });
+            assert!(
+                dashes >= 2,
+                "the stash line is drawn as dashes, found {dashes} dash quads"
+            );
+        });
+    }
+
+    fn commit_subjects(path: &std::path::Path) -> Vec<String> {
+        let output = GitCli::default()
+            .output(path, &["log", "--format=%s"], None)
+            .expect("read the commit subjects");
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn solo_narrows_the_history_to_one_branch() {
+        with_test_context("commit_menu_solo", |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo_with_parent();
+            let cli = GitCli::default();
+            let parent_oid = repo.history.commits[1].oid;
+            cli.run(
+                &repo.path,
+                &["branch", "feature/solo", &git_core::oid_hex(&parent_oid)],
+            )
+            .expect("create branch at the parent commit");
+            repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+
+            // Solo only lists branches associated with the right-clicked commit:
+            // row 0 is `main`'s tip, so unrelated `feature/solo` does not appear
+            // there, whereas row 1 (`feature/solo`) exposes `feature/solo`.
+            right_click_graph_row(cx, 0);
+            hover_label(cx, crate::t!("commit_menu.solo").as_ref());
+            let solo_main = crate::t!("commit_menu.solo_named", name = "main").to_string();
+            let solo_side = crate::t!("commit_menu.solo_named", name = "feature/solo").to_string();
+            assert!(
+                cx.update(|window, _| window.try_find_by_label(&solo_main).is_some()),
+                "main tip should offer soloing main"
+            );
+            assert!(
+                cx.update(|window, _| window.try_find_by_label(&solo_side).is_none()),
+                "unrelated feature/solo branch must not clutter main's Solo menu"
+            );
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+
+            right_click_graph_row(cx, 1);
+            enter_solo(cx, "feature/solo");
+
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().unwrap().read(cx);
+                assert_eq!(tab.solo(), Some("feature/solo"));
+                let history = tab.history().expect("history loaded");
+                assert_eq!(
+                    history.commits.len(),
+                    1,
+                    "solo shows only the commits of that branch"
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn solo_menu_scopes_to_associated_branches_and_preserves_graph_colors() {
+        with_test_context("commit_menu_solo_scoped_and_colors", |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo();
+            let cli = GitCli::default();
+            let remote_dir = repo.path.with_extension("remote.git");
+            let _ = std::fs::remove_dir_all(&remote_dir);
+            cli.run(
+                &repo.path,
+                &["init", "--bare", remote_dir.to_str().unwrap()],
+            )
+            .unwrap();
+            cli.run(
+                &repo.path,
+                &["remote", "add", "origin", remote_dir.to_str().unwrap()],
+            )
+            .unwrap();
+            cli.run(&repo.path, &["checkout", "-b", "feature/side"])
+                .unwrap();
+            std::fs::write(repo.path.join("side.txt"), "side\n").unwrap();
+            cli.run(&repo.path, &["add", "side.txt"]).unwrap();
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "Side commit",
+                ],
+            )
+            .unwrap();
+            let side_oid = git_core::head_oid(&repo.snapshot.context, &cli)
+                .unwrap()
+                .unwrap();
+            cli.run(&repo.path, &["push", "-u", "origin", "feature/side"])
+                .unwrap();
+            cli.run(&repo.path, &["checkout", "-b", "unrelated", "main"])
+                .unwrap();
+            std::fs::write(repo.path.join("unrelated.txt"), "unrelated\n").unwrap();
+            cli.run(&repo.path, &["add", "unrelated.txt"]).unwrap();
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "Unrelated commit",
+                ],
+            )
+            .unwrap();
+            cli.run(&repo.path, &["push", "-u", "origin", "unrelated"])
+                .unwrap();
+            cli.run(&repo.path, &["checkout", "main"]).unwrap();
+            std::fs::write(repo.path.join("main.txt"), "main\n").unwrap();
+            cli.run(&repo.path, &["add", "main.txt"]).unwrap();
+            cli.run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "Main tip",
+                ],
+            )
+            .unwrap();
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+
+            let (side_row, expected_color) = with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                let history = tab_ref.history().unwrap();
+                let layout = tab_ref.graph_layout().unwrap();
+                let row = history
+                    .commits
+                    .iter()
+                    .position(|commit| commit.oid == side_oid)
+                    .unwrap();
+                (row, layout.rows[row].color)
+            });
+
+            right_click_graph_row(cx, side_row);
+            hover_label(cx, crate::t!("commit_menu.solo").as_ref());
+
+            let solo_side = crate::t!("commit_menu.solo_named", name = "feature/side").to_string();
+            let solo_remote_side =
+                crate::t!("commit_menu.solo_named", name = "origin/feature/side").to_string();
+            let solo_pair = crate::t!(
+                "commit_menu.solo_with_remote",
+                branch = "feature/side",
+                remote = "origin/feature/side"
+            )
+            .to_string();
+            let solo_main = crate::t!("commit_menu.solo_named", name = "main").to_string();
+            let solo_unrelated_remote =
+                crate::t!("commit_menu.solo_named", name = "origin/unrelated").to_string();
+
+            cx.update(|window, _| {
+                assert!(window.try_find_by_label(&solo_side).is_some());
+                assert!(window.try_find_by_label(&solo_remote_side).is_some());
+                assert!(window.try_find_by_label(&solo_pair).is_some());
+                assert!(
+                    window.try_find_by_label(&solo_main).is_none(),
+                    "Solo menu must not list unrelated local branch main"
+                );
+                assert!(
+                    window.try_find_by_label(&solo_unrelated_remote).is_none(),
+                    "Solo menu must not list unrelated remote branch"
+                );
+            });
+
+            click_label(cx, &solo_side);
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                let history = tab_ref.history().unwrap();
+                let layout = tab_ref.graph_layout().unwrap();
+                let row = history
+                    .commits
+                    .iter()
+                    .position(|commit| commit.oid == side_oid)
+                    .unwrap();
+                assert_eq!(layout.rows[row].lane, 0);
+                assert_eq!(
+                    layout.rows[row].color, expected_color,
+                    "entering Solo must keep the commit's baseline graph line color"
+                );
+            });
+            let _ = std::fs::remove_dir_all(&remote_dir);
+        });
+    }
+
+    #[test]
+    fn solo_banner_exits_solo_in_one_click() {
+        with_test_context("graph_solo_banner", |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo_with_parent();
+            let cli = GitCli::default();
+            let parent_oid = repo.history.commits[1].oid;
+            cli.run(
+                &repo.path,
+                &["branch", "feature/solo", &git_core::oid_hex(&parent_oid)],
+            )
+            .expect("create branch at the parent commit");
+            repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+            assert!(
+                cx.debug_bounds("graph-solo-banner").is_none(),
+                "the banner only shows while solo is active"
+            );
+
+            right_click_graph_row(cx, 1);
+            enter_solo(cx, "feature/solo");
+            assert!(
+                cx.debug_bounds("graph-solo-banner").is_some(),
+                "entering solo shows the banner"
+            );
+
+            cx.update(|window, cx| window.click("graph-solo-exit", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().unwrap().read(cx);
+                assert_eq!(tab.solo(), None, "the banner exits solo");
+                let history = tab.history().expect("history loaded");
+                assert_eq!(
+                    history.commits.len(),
+                    2,
+                    "exiting solo restores the whole repository"
+                );
+            });
+            assert!(
+                cx.debug_bounds("graph-solo-banner").is_none(),
+                "the banner disappears with solo"
+            );
+        });
+    }
+
+    fn branch_exists(path: &std::path::Path, branch: &str) -> bool {
+        let output = GitCli::default()
+            .output(path, &["branch", "--list", branch], None)
+            .expect("list branches");
+        !String::from_utf8_lossy(&output.stdout).trim().is_empty()
+    }
+
+    #[test]
     fn hard_reset_requires_danger_confirmation_before_changing_the_repository() {
         with_test_context("commit_context_hard_reset", |cx| {
             rust_i18n::set_locale("en");
@@ -6187,7 +9034,10 @@ mod tests {
             let target_oid = repo.history.commits[1].oid;
             let (app, cx) = mount_repo_with_root(cx, &repo);
             right_click_graph_row(cx, 1);
-            hover_label(cx, crate::t!("commit_menu.reset").as_ref());
+            hover_label(
+                cx,
+                crate::t!("commit_menu.reset_named", name = "main").as_ref(),
+            );
             click_label(cx, crate::t!("commit_menu.reset_hard").as_ref());
 
             with_app(cx, |cx| {
@@ -6245,7 +9095,7 @@ mod tests {
         with_app(cx, |cx| {
             let widths = app.read(cx).commit_graph_column_widths;
             assert_eq!(widths[0], 216.0);
-            assert_eq!(widths[1], 120.0);
+            assert_eq!(widths[1], 260.0);
             assert_eq!(widths[2], 0.0);
             assert_eq!(widths[3], 80.0);
             assert_eq!(widths[4], 100.0);
@@ -6628,10 +9478,9 @@ mod tests {
         assert!(cx.debug_bounds("commit-history-view").is_none());
 
         let repo = test_repo();
-        let snapshot = repo.snapshot.clone();
         let path = repo.snapshot.context.work_dir.clone();
         app.update(cx, |app, cx| {
-            app.apply_repository_snapshot(snapshot, true, cx);
+            app.open_repository(path.clone(), cx);
         });
         cx.run_until_parked();
         app.update(cx, |app, cx| {
@@ -6853,14 +9702,12 @@ mod tests {
         let (app, cx) = mount_empty(cx);
         app.update(cx, |app, cx| {
             app.recent_repositories.record(&restored_path);
-            app.last_active_repository = Some(restored_path.clone());
-            app.restoring_repositories = true;
-            app.apply_repository_snapshot(repo.snapshot.clone(), false, cx);
+            app.recent_repositories.set_active(&restored_path);
+            app.restore_repositories(cx);
             let index = app
                 .app_tab_index(AppTabId::Repository(1))
                 .expect("restored repository tab");
             app.close_tab(index, cx);
-            app.finish_repository_restore(&[], cx);
         });
         cx.run_until_parked();
         with_app(cx, |cx| {
@@ -6887,17 +9734,17 @@ mod tests {
         let (app, cx) = mount_empty(cx);
         app.update(cx, |app, cx| {
             app.recent_repositories.record(&first_path);
+            app.recent_repositories.record(&second_path);
+            app.recent_repositories
+                .set_tab_order(&[first_path.clone(), second_path.clone()]);
             app.recent_repositories.set_active(&first_path);
-            app.last_active_repository = Some(first_path.clone());
-            app.restoring_repositories = true;
-            app.restore_should_activate = true;
-            app.apply_repository_snapshot(first.snapshot.clone(), false, cx);
-            app.apply_repository_snapshot(second.snapshot.clone(), false, cx);
+            app.restore_repositories(cx);
+            // The user picks the other restored tab while the recorded one is
+            // still loading.
             let index = app
                 .app_tab_index(AppTabId::Repository(2))
                 .expect("second restored repository tab");
-            app.select_app_tab(index, cx);
-            app.finish_repository_restore(&[], cx);
+            app.activate_app_tab(index, cx);
         });
         cx.run_until_parked();
         with_app(cx, |cx| {
@@ -6912,6 +9759,137 @@ mod tests {
         with_test_context(
             "repository_restore_preserves_a_user_selected_repository",
             run_restore_preserves_user_selected_repository,
+        );
+    }
+
+    /// Startup used to show the welcome page and swap it for the repository tab
+    /// once the snapshot was ready, which read as a second, unexplained load.
+    fn run_restore_shows_the_repository_immediately(cx: &mut gpui_kit::TestAppContext) {
+        let repo = test_repo();
+        let restored_path = repo.snapshot.context.work_dir.clone();
+        let (app, cx) = mount_empty(cx);
+        app.update(cx, |app, cx| {
+            app.recent_repositories.record(&restored_path);
+            app.restore_repositories(cx);
+        });
+
+        // Before the snapshot lands the tab is already the active view, and no
+        // welcome page is waiting behind it.
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert!(app.app_tab_index(AppTabId::Welcome).is_none());
+            let tab = app.active_app_tab().expect("restored tab is active");
+            assert_eq!(tab.id, AppTabId::Repository(1));
+            let repository = tab.repository.clone().expect("repository tab");
+            assert!(repository.read(cx).loading);
+            assert!(repository.read(cx).snapshot.is_none());
+        });
+        cx.update(|window, cx| window.render_frame(cx));
+        assert!(cx.debug_bounds("welcome").is_none());
+
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Repository(1));
+            let tab = app
+                .active_tab()
+                .expect("restored tab stays active")
+                .read(cx);
+            assert!(!tab.loading);
+            assert!(tab.snapshot.is_some());
+        });
+        assert!(cx.debug_bounds("welcome").is_none());
+    }
+
+    /// Startup used to read every recorded repository up front. Only the tab
+    /// that is activated should cost a snapshot; the rest load on first show.
+    fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContext) {
+        let first = test_repo();
+        let second = test_repo();
+        let third = test_repo();
+        let first_path = first.snapshot.context.work_dir.clone();
+        let second_path = second.snapshot.context.work_dir.clone();
+        let third_path = third.snapshot.context.work_dir.clone();
+        let (app, cx) = mount_empty(cx);
+        app.update(cx, |app, cx| {
+            app.recent_repositories.record(&first_path);
+            app.recent_repositories.record(&second_path);
+            app.recent_repositories.record(&third_path);
+            app.recent_repositories.set_active(&second_path);
+            app.recent_repositories.set_tab_order(&[
+                first_path.clone(),
+                second_path.clone(),
+                third_path.clone(),
+            ]);
+            app.restore_repositories(cx);
+        });
+
+        // All three tabs are on screen before a single snapshot is read, and
+        // only the recorded active one has a load in flight.
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert_eq!(app.repository_tabs().count(), 3);
+            assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Repository(2));
+            let loaded = app
+                .repository_tabs()
+                .filter(|tab| tab.read(cx).loading)
+                .map(|tab| tab.read(cx).id)
+                .collect::<Vec<_>>();
+            assert_eq!(loaded, vec![1, 2, 3]);
+            assert!(app.pending_repositories.contains(&second_path));
+            assert!(!app.pending_repositories.contains(&first_path));
+            assert!(!app.pending_repositories.contains(&third_path));
+        });
+
+        cx.run_until_parked();
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            let active = app.active_tab().expect("restored active tab").read(cx);
+            assert!(!active.loading);
+            assert!(active.snapshot.is_some());
+            let untouched = app
+                .repository_tabs()
+                .filter(|tab| tab.read(cx).snapshot.is_none())
+                .map(|tab| tab.read(cx).id)
+                .collect::<Vec<_>>();
+            assert_eq!(untouched, vec![1, 3]);
+            // The watcher follows the tab that is on screen, not every tab.
+            assert_eq!(app.watched_worktree.as_deref(), Some(second_path.as_path()));
+        });
+
+        app.update(cx, |app, cx| {
+            let index = app
+                .app_tab_index(AppTabId::Repository(3))
+                .expect("third restored tab");
+            app.activate_app_tab(index, cx);
+        });
+        cx.run_until_parked();
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            let third = app
+                .repository_tab(3, cx)
+                .expect("third restored tab")
+                .read(cx);
+            assert!(!third.loading);
+            assert!(third.snapshot.is_some());
+            assert_eq!(app.watched_worktree.as_deref(), Some(third_path.as_path()));
+        });
+    }
+
+    #[test]
+    fn repository_restore_loads_only_the_active_repository() {
+        with_test_context(
+            "repository_restore_loads_only_the_active_repository",
+            run_restore_loads_only_the_active_repository,
+        );
+    }
+
+    #[test]
+    fn repository_restore_shows_the_repository_instead_of_the_welcome_page() {
+        with_test_context(
+            "repository_restore_shows_the_repository_instead_of_the_welcome_page",
+            run_restore_shows_the_repository_immediately,
         );
     }
 
@@ -6951,6 +9929,31 @@ mod tests {
     }
 
     #[test]
+    fn placeholder_tab_paints_skeleton_panes() {
+        with_test_context(
+            "placeholder_tab_paints_skeleton_panes",
+            run_placeholder_tab_paints_skeleton_panes,
+        );
+    }
+
+    fn run_placeholder_tab_paints_skeleton_panes(cx: &mut gpui_kit::TestAppContext) {
+        let repo = test_repo();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (app, cx) = cx.add_window_view(GitHunk::new);
+        app.update(cx, |app, cx| app.open_repository(repo.path.clone(), cx));
+        // Nothing has been read yet. The tab is a placeholder, and both panes
+        // paint a skeleton of the content they are about to receive instead of
+        // a spinner.
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.debug_bounds("sidebar-loading").is_some());
+    }
+
+    #[test]
     fn startup_repository_load_creates_a_populated_tab() {
         with_test_context(
             "startup_repository_load_creates_a_populated_tab",
@@ -6974,6 +9977,8 @@ mod tests {
         });
         let (app, cx) = cx.add_window_view(GitHunk::new);
         app.update(cx, |app, cx| app.open_repository(path.clone(), cx));
+        // Refs first, working tree second: two rounds of the executor.
+        cx.run_until_parked();
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -7041,13 +10046,39 @@ mod tests {
         assert!((f32::from(toolbar.size.width) - f32::from(titlebar.size.width)).abs() <= 1.0);
         assert!(cx.debug_bounds("worktree-switcher").is_none());
         assert!(cx.debug_bounds("submodule-breadcrumb").is_none());
+        assert!(cx.debug_bounds("branch-breadcrumb-worktree-main").is_some());
+        assert!(
+            cx.debug_bounds("branch-breadcrumb-worktree-linked")
+                .is_none()
+        );
 
         app.update(cx, |app, cx| {
             if let Some(tab) = app.active_tab() {
                 tab.update(cx, |tab, cx| {
                     if let Some(snapshot) = &mut tab.snapshot {
+                        let linked_path = tab.path.join("linked-worktree");
+                        snapshot.worktrees = vec![
+                            git_core::WorktreeInfo {
+                                path: tab.path.clone(),
+                                branch: Some("main".into()),
+                                is_current: false,
+                                is_main: true,
+                                uncommitted_changes: 0,
+                                ahead: 0,
+                                behind: 0,
+                            },
+                            git_core::WorktreeInfo {
+                                path: linked_path.clone(),
+                                branch: Some(snapshot.branch.clone()),
+                                is_current: true,
+                                is_main: false,
+                                uncommitted_changes: 1,
+                                ahead: 0,
+                                behind: 0,
+                            },
+                        ];
                         snapshot.context.parent_stack.push(tab.path.clone());
-                        snapshot.context.work_dir = tab.path.join("linked-worktree");
+                        snapshot.context.work_dir = linked_path;
                         snapshot.context.git_dir = snapshot.context.work_dir.join(".git");
                         tab.active_worktree = snapshot.context.work_dir.clone();
                     }
@@ -7060,17 +10091,19 @@ mod tests {
         let repo = cx
             .debug_bounds("repo-breadcrumb")
             .expect("repository breadcrumb");
-        let worktree = cx
-            .debug_bounds("worktree-switcher")
-            .expect("worktree breadcrumb");
+        assert!(cx.debug_bounds("worktree-switcher").is_none());
         let submodule = cx
             .debug_bounds("submodule-breadcrumb")
             .expect("submodule breadcrumb");
         let branch = cx
             .debug_bounds("branch-breadcrumb")
             .expect("branch breadcrumb");
-        assert!(repo.origin.x <= worktree.origin.x);
-        assert!(worktree.origin.x <= submodule.origin.x);
+        assert!(
+            cx.debug_bounds("branch-breadcrumb-worktree-linked")
+                .is_some()
+        );
+        assert!(cx.debug_bounds("branch-breadcrumb-worktree-main").is_none());
+        assert!(repo.origin.x <= submodule.origin.x);
         assert!(submodule.origin.x <= branch.origin.x);
         for action in ["pull", "push", "stash", "pop", "header-refresh", "open"] {
             assert!(
@@ -7146,7 +10179,7 @@ mod tests {
             Some("shared (one): /repos/one/shared")
         );
 
-        let scroll_target = cx.update(|window, _| window.find(("repo-tab", 3_u64)).bounds());
+        let scroll_target = cx.update(|window, _| window.find(("repo-tab", 2_u64)).bounds());
         cx.simulate_event(gpui_kit::ScrollEvent {
             position: scroll_target.center(),
             delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, -8.0)),
@@ -7172,7 +10205,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.render_frame(cx);
-            window.drag_to(("repo-tab", 1_u64), ("repo-tab", 3_u64), cx);
+            window.drag_to(("repo-tab", 1_u64), ("repo-tab", 2_u64), cx);
         });
         with_app(cx, |cx| {
             let app = app.read(cx);
@@ -7180,8 +10213,8 @@ mod tests {
                 app.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
                 vec![
                     AppTabId::Repository(2),
-                    AppTabId::Repository(3),
                     AppTabId::Repository(1),
+                    AppTabId::Repository(3),
                     AppTabId::Repository(4),
                     AppTabId::Repository(5),
                     AppTabId::Repository(6),
@@ -7460,6 +10493,11 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.render_frame(cx));
         assert_eq!(diff_mode(cx, &app), DiffMode::Split);
+        assert_eq!(
+            with_app(cx, |cx| app.read(cx).settings.diff_mode),
+            DiffMode::Split,
+            "the chosen layout is written to the saved settings"
+        );
 
         cx.update(|window, cx| window.click("file:unstaged:README.md", cx));
         cx.run_until_parked();
@@ -7815,26 +10853,38 @@ mod tests {
         });
 
         let headers = [
-            (SidebarGroup::Tags, "Tags"),
-            (SidebarGroup::Stashes, "Stashes"),
-            (SidebarGroup::Remote, "Remote"),
             (SidebarGroup::Local, "Local"),
+            (SidebarGroup::Remote, "Remote"),
+            (SidebarGroup::Stashes, "Stashes"),
+            (SidebarGroup::Tags, "Tags"),
             (SidebarGroup::Worktrees, "Worktrees"),
             (SidebarGroup::Submodules, "Submodules"),
         ];
         let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
         let tab_id = with_app(cx, |cx| tab.read(cx).id);
+        let mut previous_y = None;
         for (group, title) in headers {
-            let label = format!("Collapse {title}");
+            let expanded = !group.collapsed_by_default();
+            let label = if expanded {
+                format!("Collapse {title}")
+            } else {
+                format!("Expand {title}")
+            };
             let header =
                 cx.update(|window, _| window.find(sidebar_header(tab_id, &format!("{group:?}"))));
             assert!(header.visible(), "{title} header is visible");
+            let origin_y = header.bounds().origin.y;
+            if let Some(prev_y) = previous_y {
+                assert!(prev_y < origin_y, "{title} header follows previous group");
+            }
+            previous_y = Some(origin_y);
             assert_eq!(header.label(), Some(label.as_str()));
-            assert_eq!(header.expanded(), Some(true));
+            assert_eq!(header.expanded(), Some(expanded));
             with_app(cx, |cx| {
-                assert!(
-                    !tab.read(cx).is_sidebar_group_collapsed(group),
-                    "{title} starts expanded"
+                assert_eq!(
+                    tab.read(cx).is_sidebar_group_collapsed(group),
+                    group.collapsed_by_default(),
+                    "{title} matches default collapsed state"
                 );
             });
         }
@@ -7847,15 +10897,8 @@ mod tests {
                 snapshot.tags = (0..100).map(|index| format!("tag-{index}")).collect();
                 snapshot.sidebar_fingerprint += 1;
                 tab.apply_snapshot(snapshot);
-                for group in [
-                    SidebarGroup::Stashes,
-                    SidebarGroup::Remote,
-                    SidebarGroup::Local,
-                    SidebarGroup::Worktrees,
-                    SidebarGroup::Submodules,
-                ] {
-                    tab.toggle_sidebar_group(group);
-                }
+                tab.toggle_sidebar_group(SidebarGroup::Local);
+                tab.toggle_sidebar_group(SidebarGroup::Tags);
                 cx.notify();
             });
             cx.notify();
@@ -7992,6 +11035,19 @@ mod tests {
             "the menu starts closed"
         );
 
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Stashes"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
         right_click_element(cx, sidebar_entry(tab_id, "Tags", "v1.0.0"));
 
         assert!(
@@ -8071,6 +11127,13 @@ mod tests {
         let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
         let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
 
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
         right_click_element(cx, sidebar_entry(tab_id, "Tags", "v1.0.0"));
         assert!(menu_has_label(cx, &checkout_label));
 
@@ -8116,6 +11179,625 @@ mod tests {
         );
     }
 
+    fn run_sidebar_context_menu_action_reuses_the_active_app_borrow(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        right_click_element(cx, sidebar_entry(tab_id, "Tags", "v1.0.0"));
+        let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+        assert!(menu_has_label(cx, &checkout_label));
+        click_label(cx, &checkout_label);
+        cx.run_until_parked();
+
+        let cli = GitCli::default();
+        assert!(
+            !cli.output_unchecked(&repo.path, &["symbolic-ref", "HEAD"], None)
+                .expect("inspect HEAD after tag checkout")
+                .status
+                .success(),
+            "checking out the tag detaches HEAD"
+        );
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert!(tab.busy.is_none());
+            assert!(tab.error.is_none());
+            assert_eq!(
+                tab.notice.as_deref(),
+                Some(crate::t!("commit.branch_switched").as_ref())
+            );
+        });
+    }
+
+    #[test]
+    fn sidebar_context_menu_action_reuses_the_active_app_borrow() {
+        with_test_context(
+            "sidebar_context_menu_action_reuses_the_active_app_borrow",
+            run_sidebar_context_menu_action_reuses_the_active_app_borrow,
+        );
+    }
+
+    fn double_click_element(cx: &mut gpui_kit::VisualTestContext, id: gpui_kit::ElementId) {
+        let position = cx.update(|window, _| window.find(id).bounds().center());
+        let modifiers = gpui_kit::Modifiers::default();
+        cx.simulate_mouse_move(position, None, modifiers);
+        for click_count in 1..=2 {
+            cx.simulate_event(gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position,
+                modifiers,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position,
+                modifiers,
+                click_count,
+            });
+        }
+        cx.run_until_parked();
+    }
+
+    fn run_submodule_entry_requires_double_click(cx: &mut gpui_kit::TestAppContext) {
+        rust_i18n::set_locale("en");
+        let repo = submodule_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Submodules"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let entry = sidebar_entry(tab_id, "Submodules", "vendor/lib");
+        assert!(
+            element_exists(cx, entry.clone()),
+            "submodule entry is visible"
+        );
+
+        cx.update(|window, cx| window.click(entry.clone(), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert_eq!(
+                app.tabs.len(),
+                1,
+                "a single click must not open the submodule"
+            );
+            assert!(app.open_error.is_none());
+            assert!(
+                app.sidebar_view.read(cx).selected_entry().is_none(),
+                "a single click must not select the submodule entry"
+            );
+        });
+
+        double_click_element(cx, entry);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert_eq!(app.tabs.len(), 1, "the submodule opens in the current tab");
+            let tab = app.active_tab().expect("active tab");
+            let tab = tab.read(cx);
+            assert!(
+                tab.active_worktree.ends_with("vendor/lib"),
+                "the submodule becomes the active worktree"
+            );
+            assert_eq!(
+                tab.parent_stack,
+                vec![std::fs::canonicalize(&repo.path).unwrap()],
+                "the parent repository stays in the breadcrumb chain"
+            );
+            assert_eq!(
+                std::fs::canonicalize(&tab.path).unwrap(),
+                std::fs::canonicalize(&repo.path).unwrap(),
+                "the tab keeps the parent repository identity"
+            );
+        });
+        assert!(cx.debug_bounds("repo-breadcrumb").is_some());
+        assert!(cx.debug_bounds("submodule-breadcrumb").is_some());
+
+        cx.update(|window, cx| window.click(("repo-crumb", tab_id), cx));
+        cx.run_until_parked();
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert_eq!(app.tabs.len(), 1);
+            let tab = app.active_tab().expect("active tab");
+            let tab = tab.read(cx);
+            assert_eq!(
+                tab.active_worktree,
+                std::fs::canonicalize(&repo.path).unwrap()
+            );
+            assert!(tab.parent_stack.is_empty());
+        });
+    }
+
+    #[test]
+    fn submodule_entry_requires_double_click() {
+        with_test_context(
+            "submodule_entry_requires_double_click",
+            run_submodule_entry_requires_double_click,
+        );
+    }
+
+    fn sidebar_menu_button(tab_id: u64, group: &str, identity: &str) -> gpui_kit::ElementId {
+        gpui_kit::ElementId::Name(
+            format!("sidebar-entry-menu:sidebar-entry-{tab_id}-{group}-{identity}").into(),
+        )
+    }
+
+    fn run_sidebar_menu_button_opens_the_context_menu(cx: &mut gpui_kit::TestAppContext) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let entry = sidebar_entry(tab_id, "Tags", "v1.0.0");
+        let menu_button = sidebar_menu_button(tab_id, "Tags", "v1.0.0");
+        let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+        let head_before = GitCli::default()
+            .output(&repo.path, &["rev-parse", "HEAD"], None)
+            .expect("read HEAD before opening the menu");
+        assert!(
+            !menu_has_label(cx, &checkout_label),
+            "the menu starts closed"
+        );
+
+        let row_bounds = cx.update(|window, _| window.find(entry).bounds());
+        cx.simulate_mouse_move(row_bounds.center(), None, gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            element_exists(cx, menu_button.clone()),
+            "the trailing menu button is laid out inside the hovered row"
+        );
+
+        let button_bounds = cx.update(|window, _| window.find(menu_button).bounds());
+        cx.simulate_mouse_move(button_bounds.center(), None, gpui_kit::Modifiers::default());
+        cx.simulate_click(button_bounds.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(
+            menu_has_label(cx, &checkout_label),
+            "clicking the row menu button opens the same context menu"
+        );
+        with_app(cx, |cx| {
+            assert!(
+                app.read(cx)
+                    .sidebar_view
+                    .read(cx)
+                    .selected_entry()
+                    .is_none(),
+                "the menu button must not select the entry"
+            );
+        });
+        let head_after = GitCli::default()
+            .output(&repo.path, &["rev-parse", "HEAD"], None)
+            .expect("read HEAD after opening the menu");
+        assert_eq!(
+            head_after.stdout, head_before.stdout,
+            "opening the row menu must not check out anything"
+        );
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            !menu_has_label(cx, &checkout_label),
+            "escape dismisses the row menu"
+        );
+    }
+
+    #[test]
+    fn sidebar_menu_button_keeps_the_menu_focused() {
+        with_test_context(
+            "sidebar_menu_button_keeps_the_menu_focused",
+            run_sidebar_menu_button_keeps_the_menu_focused,
+        );
+    }
+
+    fn run_sidebar_menu_button_keeps_the_menu_focused(cx: &mut gpui_kit::TestAppContext) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let entry = sidebar_entry(tab_id, "Tags", "v1.0.0");
+        let menu_button = sidebar_menu_button(tab_id, "Tags", "v1.0.0");
+        let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+
+        let row_bounds = cx.update(|window, _| window.find(entry).bounds());
+        cx.simulate_mouse_move(row_bounds.center(), None, gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let button_bounds = cx.update(|window, _| window.find(menu_button).bounds());
+        cx.simulate_mouse_move(button_bounds.center(), None, gpui_kit::Modifiers::default());
+        cx.simulate_click(button_bounds.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(menu_has_label(cx, &checkout_label), "the menu opens");
+
+        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let cli = GitCli::default();
+        assert!(
+            !cli.output_unchecked(&repo.path, &["symbolic-ref", "HEAD"], None)
+                .expect("inspect HEAD after keyboard activation")
+                .status
+                .success(),
+            "the menu keeps focus after opening from the row menu button"
+        );
+        assert!(
+            !menu_has_label(cx, &checkout_label),
+            "activating an item closes the menu"
+        );
+    }
+
+    #[test]
+    fn sidebar_right_click_on_the_row_menu_button_opens_the_menu() {
+        with_test_context(
+            "sidebar_right_click_on_the_row_menu_button_opens_the_menu",
+            run_sidebar_right_click_on_the_row_menu_button_opens_the_menu,
+        );
+    }
+
+    fn run_sidebar_right_click_on_the_row_menu_button_opens_the_menu(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+
+        let row_bounds = cx.update(|window, _| {
+            window
+                .find(sidebar_entry(tab_id, "Tags", "v1.0.0"))
+                .bounds()
+        });
+        cx.simulate_mouse_move(row_bounds.center(), None, gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        right_click_element(cx, sidebar_menu_button(tab_id, "Tags", "v1.0.0"));
+        assert!(
+            menu_has_label(cx, &checkout_label),
+            "a right click on the row menu button opens the menu"
+        );
+    }
+
+    #[test]
+    fn sidebar_right_click_switches_rows_while_a_menu_is_open() {
+        with_test_context(
+            "sidebar_right_click_switches_rows_while_a_menu_is_open",
+            run_sidebar_right_click_switches_rows_while_a_menu_is_open,
+        );
+    }
+
+    fn run_sidebar_right_click_switches_rows_while_a_menu_is_open(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let tag_checkout = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+        let branch_menu = crate::t!("commit_menu.create_tag").to_string();
+
+        right_click_element(cx, sidebar_entry(tab_id, "Tags", "v1.0.0"));
+        assert!(menu_has_label(cx, &tag_checkout), "the tag menu opens");
+
+        right_click_element(cx, sidebar_entry(tab_id, "Local", "main"));
+        assert!(
+            menu_has_label(cx, &branch_menu),
+            "a right click on another row opens its menu on the first press"
+        );
+        assert!(
+            !menu_has_label(cx, &tag_checkout),
+            "the previous menu is replaced"
+        );
+    }
+
+    #[test]
+    fn sidebar_branch_row_opens_the_commit_menu() {
+        with_test_context(
+            "sidebar_branch_row_opens_the_commit_menu",
+            run_sidebar_branch_row_opens_the_commit_menu,
+        );
+    }
+
+    fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContext) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_repo();
+        let tip = repo.history.head.expect("test repository has HEAD");
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Remote"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        right_click_element(cx, sidebar_entry(tab_id, "Remote", "origin/main"));
+        assert!(
+            menu_has_label(cx, &crate::t!("commit_menu.create_branch")),
+            "a remote branch row shows the commit menu"
+        );
+
+        right_click_element(cx, sidebar_entry(tab_id, "Local", "main"));
+
+        for label in commit_menu_labels() {
+            assert!(
+                menu_has_label(cx, &label),
+                "a branch row shows the commit menu: {label}"
+            );
+        }
+        click_checkout_detached(cx);
+        cx.run_until_parked();
+
+        let cli = GitCli::default();
+        let head = cli
+            .output(&repo.path, &["rev-parse", "HEAD"], None)
+            .expect("read checked out HEAD");
+        assert_eq!(
+            String::from_utf8(head.stdout).unwrap().trim(),
+            git_core::oid_hex(&tip),
+            "the menu acts on the branch tip commit"
+        );
+    }
+
+    fn commit_menu_labels() -> [String; 6] {
+        [
+            crate::t!("commit_menu.checkout").to_string(),
+            crate::t!("commit_menu.create_branch").to_string(),
+            crate::t!("commit_menu.cherry_pick").to_string(),
+            crate::t!("commit_menu.reset_named", name = "main").to_string(),
+            crate::t!("commit_menu.revert").to_string(),
+            crate::t!("commit_menu.create_tag").to_string(),
+        ]
+    }
+
+    #[test]
+    fn sidebar_right_click_keeps_the_open_menu() {
+        with_test_context(
+            "sidebar_right_click_keeps_the_open_menu",
+            run_sidebar_right_click_keeps_the_open_menu,
+        );
+    }
+
+    fn run_sidebar_right_click_keeps_the_open_menu(cx: &mut gpui_kit::TestAppContext) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+
+        right_click_element(cx, sidebar_entry(tab_id, "Tags", "v1.0.0"));
+        assert!(menu_has_label(cx, &checkout_label), "the tag menu opens");
+
+        right_click_element(cx, sidebar_entry(tab_id, "Tags", "v1.0.0"));
+        assert!(
+            menu_has_label(cx, &checkout_label),
+            "right clicking an open row keeps its menu visible"
+        );
+    }
+
+    #[test]
+    fn sidebar_menu_button_opens_the_context_menu() {
+        with_test_context(
+            "sidebar_menu_button_opens_the_context_menu",
+            run_sidebar_menu_button_opens_the_context_menu,
+        );
+    }
+
+    #[test]
+    fn sidebar_context_menu_survives_a_scroll_without_travel() {
+        with_test_context(
+            "sidebar_context_menu_survives_a_scroll_without_travel",
+            run_sidebar_context_menu_survives_a_scroll_without_travel,
+        );
+    }
+
+    /// A trackpad reports scroll events that carry no travel around a
+    /// two-finger click. Treating those as "the list moved" closed the menu the
+    /// same press had just opened, which read as the menu flashing and closing.
+    fn run_sidebar_context_menu_survives_a_scroll_without_travel(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let entry = sidebar_entry(tab_id, "Tags", "v1.0.0");
+        let row = cx.update(|window, _| window.find(entry.clone()).bounds());
+        let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+
+        right_click_element(cx, entry.clone());
+        assert!(menu_has_label(cx, &checkout_label), "the tag menu opens");
+
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui_kit::ScrollEvent {
+                    position: row.center(),
+                    delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                        gpui_kit::px(0.0),
+                        gpui_kit::px(0.0),
+                    )),
+                    modifiers: window.modifiers(),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            menu_has_label(cx, &checkout_label),
+            "a scroll with no travel keeps the open menu"
+        );
+
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui_kit::ScrollEvent {
+                    position: row.center(),
+                    delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, -3.0)),
+                    modifiers: window.modifiers(),
+                    ..Default::default()
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            !menu_has_label(cx, &checkout_label),
+            "a scroll that moves the list closes it"
+        );
+    }
+
     fn run_rail_flyout_entry_right_click(cx: &mut gpui_kit::TestAppContext) {
         rust_i18n::set_locale("en");
         let repo = sidebar_repo();
@@ -8128,10 +11810,7 @@ mod tests {
         });
         let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
         cx.update(|window, cx| {
-            window.click(
-                gpui_kit::ElementId::NamedInteger("toggle-sidebar".into(), tab_id),
-                cx,
-            );
+            window.click("status-bar-sidebar-toggle", cx);
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -8268,8 +11947,11 @@ mod tests {
         cx.update(|window, cx| window.click(tags_header.clone(), cx));
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        let collapsed_count = invalidations.get();
-        assert!(collapsed_count > render_count);
+        let expanded_count = invalidations.get();
+        assert!(expanded_count > render_count);
+        cx.update(|window, cx| window.click(tags_header.clone(), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
 
         let mut snapshot = repo.snapshot.clone();
         snapshot.tags.push("refreshed-tag".into());
@@ -8306,6 +11988,161 @@ mod tests {
             "graph_scroll_reuses_sidebar_until_its_state_changes",
             run_sidebar_cache_through_the_ui,
         );
+    }
+
+    #[test]
+    fn sidebar_rows_jump_to_their_commit_in_the_graph() {
+        with_test_context(
+            "sidebar_rows_jump_to_their_commit_in_the_graph",
+            run_sidebar_commit_jump_through_the_ui,
+        );
+    }
+
+    #[test]
+    fn sidebar_jump_keeps_the_graph_still_when_the_commit_is_visible() {
+        with_test_context(
+            "sidebar_jump_keeps_the_graph_still_when_the_commit_is_visible",
+            run_sidebar_visible_jump_through_the_ui,
+        );
+    }
+
+    /// Clicks a sidebar row and checks that the graph selected the commit the
+    /// row points at and scrolled its row to the middle of the viewport.
+    fn assert_sidebar_commit_jump(
+        cx: &mut gpui_kit::VisualTestContext,
+        app: &Entity<GitHunk>,
+        tab_id: u64,
+        group: &str,
+        identity: &str,
+        oid: [u8; 20],
+    ) {
+        let entry = sidebar_entry(tab_id, group, identity);
+        cx.update(|window, cx| window.click(entry, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (selected, offset, expected) = with_app(cx, |cx| {
+            let app = app.read(cx);
+            let tab = app.active_tab().expect("repository tab");
+            let tab = tab.read(cx);
+            let index = tab
+                .commit_index_by_oid(oid)
+                .unwrap_or_else(|| panic!("{identity} points at a commit in the graph"));
+            let wip_offset = crate::ui::commit_row_offset_for_tab(tab);
+            let total_rows = tab.history().expect("graph history").commits.len() + wip_offset;
+            let viewport = f32::from(app.commit_graph_scroll.bounds().size.height);
+            let content_height = app.commit_graph_row_height * total_rows as f32;
+            let expected = ((index + wip_offset) as f32 * app.commit_graph_row_height
+                - (viewport - app.commit_graph_row_height) * 0.5)
+                .clamp(0.0, (content_height - viewport).max(0.0));
+            (tab.selected_commit(), app.commit_graph_offset_y, expected)
+        });
+        assert_eq!(
+            selected,
+            Some(oid),
+            "clicking {identity} selects its commit"
+        );
+        assert!(
+            expected > 0.0,
+            "{identity} should sit far enough down the graph to scroll"
+        );
+        assert!(
+            (offset - expected).abs() < 1.0,
+            "clicking {identity} should center its commit: {offset} vs {expected}"
+        );
+    }
+
+    fn commit_oid_by_subject(tab: &RepoTab, subject: &str) -> [u8; 20] {
+        tab.history()
+            .expect("graph history")
+            .commits
+            .iter()
+            .find(|commit| commit.subject == subject)
+            .unwrap_or_else(|| panic!("history has {subject}"))
+            .oid
+    }
+
+    fn run_sidebar_commit_jump_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_jump_repo();
+        let stash_oid = repo.snapshot.stashes.first().expect("fixture stash").oid;
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(560.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("repository tab"));
+        let tab_id = with_app(cx, |cx| tab.read(cx).id);
+        let branch_oid = with_app(cx, |cx| {
+            commit_oid_by_subject(tab.read(cx), "Jump commit 2")
+        });
+        let tag_oid = with_app(cx, |cx| {
+            commit_oid_by_subject(tab.read(cx), "Jump commit 3")
+        });
+
+        assert_sidebar_commit_jump(cx, &app, tab_id, "Local", "old-line", branch_oid);
+
+        // Tags and stashes start collapsed, so their rows only exist once the
+        // group is expanded.
+        for group in ["Tags", "Stashes"] {
+            let header = sidebar_header(tab_id, group);
+            cx.update(|window, cx| window.click(header, cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+
+        assert_sidebar_commit_jump(cx, &app, tab_id, "Tags", "v-early", tag_oid);
+        assert_sidebar_commit_jump(cx, &app, tab_id, "Stashes", "stash@{0}", stash_oid);
+    }
+
+    /// A sidebar row whose commit is already on screen must not move the graph:
+    /// only the selection changes.
+    fn run_sidebar_visible_jump_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_jump_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(560.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("repository tab"));
+        let tab_id = with_app(cx, |cx| tab.read(cx).id);
+        let branch_oid = with_app(cx, |cx| {
+            commit_oid_by_subject(tab.read(cx), "Jump commit 2")
+        });
+        let tag_oid = with_app(cx, |cx| {
+            commit_oid_by_subject(tab.read(cx), "Jump commit 3")
+        });
+
+        // Scrolling to the branch first leaves its neighbouring tag row inside
+        // the viewport, which is exactly the case that used to recenter.
+        assert_sidebar_commit_jump(cx, &app, tab_id, "Local", "old-line", branch_oid);
+        let offset_before = with_app(cx, |cx| app.read(cx).commit_graph_offset_y);
+        assert!(offset_before > 0.0, "the first jump scrolls the graph");
+
+        let header = sidebar_header(tab_id, "Tags");
+        cx.update(|window, cx| window.click(header, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let entry = sidebar_entry(tab_id, "Tags", "v-early");
+        cx.update(|window, cx| window.click(entry, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            let tab = app.active_tab().expect("repository tab");
+            assert_eq!(
+                tab.read(cx).selected_commit(),
+                Some(tag_oid),
+                "clicking a visible tag still selects its commit"
+            );
+            assert_eq!(
+                app.commit_graph_offset_y, offset_before,
+                "a commit that is already on screen should not move the graph"
+            );
+        });
     }
 
     fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
@@ -8693,13 +12530,14 @@ mod tests {
                     fingerprint: 0,
                 };
                 app.update(cx, |app, cx| {
-                    app.finish_diff_load(
+                    app.finish_diff_load_timed(
                         tab.clone(),
                         target.clone(),
                         generation,
                         worktree,
                         diff_generation,
                         Ok((stale, Vec::new())),
+                        None,
                         cx,
                     );
                 });
@@ -9315,6 +13153,2011 @@ mod tests {
                     );
                 });
             },
+        );
+    }
+
+    #[test]
+    fn first_page_graph_layout_matches_full_history_prefix() {
+        let repo = test_repo();
+        let cli = GitCli::default();
+        let dated_cli = |when: &str| {
+            let env = std::collections::HashMap::from([
+                ("GIT_AUTHOR_DATE".to_string(), when.to_string()),
+                ("GIT_COMMITTER_DATE".to_string(), when.to_string()),
+            ]);
+            GitCli::with_environment(ShellEnvironment(Arc::new(env)))
+        };
+        let commit_at = |when: &str, message: &str| {
+            dated_cli(when)
+                .run(
+                    &repo.path,
+                    &[
+                        "-c",
+                        "user.name=GitHunk Tests",
+                        "-c",
+                        "user.email=githunk@example.invalid",
+                        "-c",
+                        "commit.gpgsign=false",
+                        "commit",
+                        "--allow-empty",
+                        "-qm",
+                        message,
+                    ],
+                )
+                .expect("create dated commit");
+        };
+
+        cli.run(&repo.path, &["checkout", "-qb", "feature"])
+            .expect("create feature branch");
+        commit_at("2030-01-01T00:00:01Z", "feature 1");
+        commit_at("2030-01-01T00:00:02Z", "feature 2");
+        cli.run(&repo.path, &["checkout", "-q", "main"])
+            .expect("switch to main");
+        commit_at("2030-01-01T00:00:03Z", "main 1");
+        dated_cli("2030-01-01T00:00:04Z")
+            .run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "merge",
+                    "--no-ff",
+                    "-qm",
+                    "merge feature",
+                    "feature",
+                ],
+            )
+            .expect("merge feature branch");
+        cli.run(&repo.path, &["checkout", "-qb", "side", "HEAD~2"])
+            .expect("create side branch from initial commit");
+        commit_at("2030-01-01T00:00:05Z", "side tip");
+
+        let context = repo.snapshot.context.clone();
+        let limit = 3;
+        let page = load_history_page(&context, &cli, limit).expect("load first page");
+        assert_eq!(page.commits.len(), limit);
+        let full = load_history(&context, &cli).expect("load full history");
+        assert!(full.commits.len() > limit);
+
+        let page_layout = layout_history_graph(&page, page.is_complete(), false);
+        let full_layout = layout_history_graph(&full, true, false);
+
+        assert_eq!(page_layout.rows, full_layout.rows[..limit]);
+        assert_eq!(
+            page_layout.lane_colors,
+            full_layout.lane_colors[..page_layout.lane_count]
+        );
+        for (commit, row) in page.commits.iter().zip(&page_layout.rows) {
+            if !commit.parents.is_empty() {
+                assert!(
+                    !row.outgoing_lanes.is_empty(),
+                    "non-root commit {} must keep outgoing lanes on truncated first page",
+                    commit.subject
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn first_page_with_stash_keeps_truncated_flag_and_outgoing_lanes() {
+        let mut repo = test_repo();
+        let cli = GitCli::default();
+        for index in 0..4 {
+            fs::write(repo.path.join("notes.txt"), format!("step {index}\n")).expect("write file");
+            cli.run(&repo.path, &["add", "."]).expect("stage file");
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-qm",
+                    &format!("commit {index}"),
+                ],
+                None,
+            )
+            .expect("commit step");
+        }
+        fs::write(repo.path.join("notes.txt"), "dirty tracked\n").expect("dirty tracked");
+        fs::write(repo.path.join("untracked.txt"), "untracked\n").expect("untracked");
+        cli.run(&repo.path, &["stash", "push", "-u", "-qm", "stash page"])
+            .expect("create stash with untracked files");
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+        let limit = 4;
+        let page = load_history_page(&repo.snapshot.context, &cli, limit).expect("load first page");
+        assert!(page.commits.len() < limit);
+        assert!(!page.is_complete());
+
+        let page_layout = layout_history_graph(&page, page.is_complete(), false);
+        for (commit, row) in page.commits.iter().zip(&page_layout.rows) {
+            if !commit.parents.is_empty() {
+                assert!(
+                    !row.outgoing_lanes.is_empty(),
+                    "commit {} must keep its outgoing lane even when stash stripping shrank page below limit",
+                    commit.subject
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_custom_dash_grouping_renders_and_collapses_nested_folders() {
+        with_test_context(
+            "sidebar_custom_dash_grouping_renders_and_collapses_nested_folders",
+            |cx| {
+                let mut repo = test_repo();
+                let cli = GitCli::default();
+                let branch_name = "20260115-dev-featSampleItemsPanelSimpleBatchEdit";
+                cli.run(&repo.path, &["branch", branch_name])
+                    .expect("create nested branch fixture");
+                repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+                let (app, cx) = mount_repo(cx, &repo);
+                cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
+                app.update(cx, |app, cx| {
+                    let id = app.settings.branch_grouping_separator.rules()[0].id.clone();
+                    app.set_branch_grouping_rule_pattern(id, "-".into(), cx);
+                });
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+
+                let tab_id = with_app(cx, |cx| {
+                    app.read(cx).active_tab().expect("active tab").read(cx).id
+                });
+                let root_folder = crate::state::repo_tab::SidebarFolderId::new(
+                    SidebarGroup::Local,
+                    vec!["20260115".into()],
+                );
+                let dev_folder = crate::state::repo_tab::SidebarFolderId::new(
+                    SidebarGroup::Local,
+                    vec!["20260115".into(), "dev".into()],
+                );
+                let root_id = sidebar_entry(tab_id, "Local", &root_folder.identity());
+                let dev_id = sidebar_entry(tab_id, "Local", &dev_folder.identity());
+                let leaf_id = sidebar_entry(tab_id, "Local", branch_name);
+
+                assert!(element_exists(cx, root_id.clone()));
+                assert!(element_exists(cx, dev_id.clone()));
+                assert!(element_exists(cx, leaf_id.clone()));
+                cx.update(|window, _| {
+                    let root_bounds = window.find(root_id.clone()).bounds();
+                    let dev_bounds = window.find(dev_id.clone()).bounds();
+                    let leaf_bounds = window.find(leaf_id.clone()).bounds();
+                    assert!(root_bounds.origin.y < dev_bounds.origin.y);
+                    assert!(dev_bounds.origin.y < leaf_bounds.origin.y);
+                });
+
+                cx.update(|window, cx| window.click(dev_id.clone(), cx));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+                assert!(element_exists(cx, root_id));
+                assert!(element_exists(cx, dev_id));
+                assert!(!element_exists(cx, leaf_id));
+            },
+        );
+    }
+
+    #[test]
+    fn default_window_size_scales_comfortably_across_displays() {
+        assert_eq!(
+            super::default_window_size(None),
+            gpui_kit::size(gpui_kit::px(1800.), gpui_kit::px(1080.)),
+        );
+        assert_eq!(
+            super::default_window_size(Some(gpui_kit::size(
+                gpui_kit::px(1512.),
+                gpui_kit::px(944.),
+            ))),
+            gpui_kit::size(gpui_kit::px(1512.), gpui_kit::px(944.)),
+        );
+        assert_eq!(
+            super::default_window_size(Some(gpui_kit::size(
+                gpui_kit::px(1728.),
+                gpui_kit::px(1079.),
+            ))),
+            gpui_kit::size(gpui_kit::px(1728.), gpui_kit::px(1060.)),
+        );
+        assert_eq!(
+            super::default_window_size(Some(gpui_kit::size(
+                gpui_kit::px(1920.),
+                gpui_kit::px(1040.),
+            ))),
+            gpui_kit::size(gpui_kit::px(1766.), gpui_kit::px(1040.)),
+        );
+        assert_eq!(
+            super::default_window_size(Some(gpui_kit::size(
+                gpui_kit::px(2560.),
+                gpui_kit::px(1415.),
+            ))),
+            gpui_kit::size(gpui_kit::px(2048.), gpui_kit::px(1240.)),
+        );
+    }
+
+    #[test]
+    fn commit_message_textarea_grows_when_inspector_splitter_resizes() {
+        with_test_context(
+            "commit_message_textarea_grows_when_inspector_splitter_resizes",
+            |cx| {
+                let repo = test_repo();
+                let (app, cx) = mount_repo(cx, &repo);
+                cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+
+                let box_before = cx
+                    .debug_bounds("commit-box")
+                    .expect("commit box is laid out");
+                let wrapper_before = cx
+                    .debug_bounds("commit-message")
+                    .expect("commit message wrapper is laid out");
+                let input_before = with_app(cx, |cx| {
+                    app.read(cx)
+                        .commit_input
+                        .read(cx)
+                        .input_bounds()
+                        .size
+                        .height
+                });
+
+                let from = gpui_kit::point(box_before.center().x, box_before.top());
+                let to = gpui_kit::point(from.x, from.y - gpui_kit::px(140.));
+                cx.update(|window, cx| window.drag(from, to, cx));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+
+                let wrapper_after = cx
+                    .debug_bounds("commit-message")
+                    .expect("commit message wrapper stays laid out");
+                let input_after = with_app(cx, |cx| {
+                    app.read(cx)
+                        .commit_input
+                        .read(cx)
+                        .input_bounds()
+                        .size
+                        .height
+                });
+
+                assert!(
+                    wrapper_after.size.height > wrapper_before.size.height + gpui_kit::px(60.),
+                    "expected commit message wrapper height {:?} to grow well beyond {:?}",
+                    wrapper_after.size.height,
+                    wrapper_before.size.height,
+                );
+                assert!(
+                    input_after > input_before + gpui_kit::px(60.),
+                    "expected inner Textarea height {:?} to grow well beyond {:?}",
+                    input_after,
+                    input_before,
+                );
+
+                let focus = with_app(cx, |cx| app.read(cx).commit_input.read(cx).focus_handle(cx));
+                cx.update(|window, cx| focus.focus(window, cx));
+                cx.simulate_input("Subject line\nBody details");
+                cx.run_until_parked();
+                with_app(cx, |cx| {
+                    let tab = app.read(cx).active_tab().expect("active tab").read(cx);
+                    assert_eq!(tab.commit_message(), "Subject line\nBody details");
+                });
+            },
+        );
+    }
+
+    #[test]
+    fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
+        with_test_context(
+            "sidebar_fuzzy_search_filters_counts_expands_and_restores_groups",
+            |cx| {
+                let repo = sidebar_repo();
+                let (app, cx) = mount_repo(cx, &repo);
+                cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+
+                let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+                let tab_id = with_app(cx, |cx| tab.read(cx).id);
+                let tag_entry = sidebar_entry(tab_id, "Tags", "v1.0.0");
+                let feature_entry = sidebar_entry(tab_id, "Local", "feature/review");
+                let main_entry = sidebar_entry(tab_id, "Local", "main");
+
+                // Tags starts collapsed by default.
+                assert!(!element_exists(cx, tag_entry.clone()));
+                assert!(element_exists(cx, feature_entry.clone()));
+                assert!(cx.debug_bounds("sidebar-search-control").is_some());
+                assert!(cx.debug_bounds("sidebar-search-count").is_none());
+
+                // Type fuzzy query targeting the collapsed Tags group ("v100" -> "v1.0.0").
+                let search_focus = with_app(cx, |cx| {
+                    app.read(cx).sidebar_search_input.read(cx).focus_handle(cx)
+                });
+                cx.update(|window, cx| search_focus.focus(window, cx));
+                cx.simulate_input("v100");
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+
+                assert!(cx.debug_bounds("sidebar-search-count").is_some());
+                assert!(element_exists(cx, tag_entry.clone()));
+                assert!(!element_exists(cx, main_entry.clone()));
+                assert!(!element_exists(cx, feature_entry.clone()));
+                with_app(cx, |cx| {
+                    let tab = tab.read(cx);
+                    assert_eq!(tab.sidebar_search_query(), "v100");
+                    assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Tags));
+                });
+
+                // Unmatched query renders empty state.
+                replace_search_input(cx, "zzz-no-match");
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+                assert!(cx.debug_bounds("sidebar-search-empty").is_some());
+
+                // Pressing Escape clears the sidebar search and restores original collapse state.
+                cx.update(|window, cx| search_focus.focus(window, cx));
+                cx.simulate_keystrokes("escape");
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+                assert!(cx.debug_bounds("sidebar-search-count").is_none());
+                assert!(cx.debug_bounds("sidebar-search-empty").is_none());
+                assert!(!element_exists(cx, tag_entry));
+                assert!(element_exists(cx, feature_entry));
+                with_app(cx, |cx| {
+                    assert_eq!(tab.read(cx).sidebar_search_query(), "");
+                    assert!(tab.read(cx).is_sidebar_group_collapsed(SidebarGroup::Tags));
+                });
+
+                // Search query is isolated per tab.
+                cx.update(|window, cx| search_focus.focus(window, cx));
+                cx.simulate_input("review");
+                cx.run_until_parked();
+                let second = cx.new(|_| RepoTab::new(2, repo.path.clone()));
+                second.update(cx, |second_tab, cx| {
+                    second_tab.apply_snapshot(repo.snapshot.clone());
+                    cx.notify();
+                });
+                app.update(cx, |app, cx| {
+                    app.tabs.push(AppTab::repository(2, second.clone()));
+                    app.active_tab = Some(1);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+                with_app(cx, |cx| {
+                    assert_eq!(
+                        app.read(cx).sidebar_search_input.read(cx).value().as_ref(),
+                        ""
+                    );
+                });
+                cx.update(|window, cx| window.click(("repo-tab", 1_u64), cx));
+                cx.run_until_parked();
+                cx.update(|window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.draw(cx).clear(cx);
+                });
+                with_app(cx, |cx| {
+                    assert_eq!(
+                        app.read(cx).sidebar_search_input.read(cx).value().as_ref(),
+                        "review"
+                    );
+                });
+            },
+        );
+    }
+
+    fn clear_and_type_into(
+        cx: &mut gpui_kit::VisualTestContext,
+        element_id: &'static str,
+        text: &str,
+    ) {
+        let bounds = cx.update(|window, _| window.find(element_id).bounds());
+        let target = gpui_kit::point(bounds.left() + gpui_kit::px(32.), bounds.center().y);
+        cx.simulate_click(target, gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        #[cfg(target_os = "macos")]
+        cx.simulate_keystrokes("cmd-a backspace");
+        #[cfg(not(target_os = "macos"))]
+        cx.simulate_keystrokes("ctrl-a backspace");
+        cx.simulate_input(text);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    #[test]
+    fn sidebar_remote_header_add_remote_dialog_and_validation() {
+        with_test_context("sidebar_remote_header_add_remote", |cx| {
+            rust_i18n::set_locale("en");
+            let repo = test_repo_with_parent();
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+            let tab_id = with_app(cx, |cx| tab.read(cx).id);
+
+            // Right-clicking the Remote header opens the popup menu with "Add remote…".
+            right_click_element(cx, sidebar_header(tab_id, "Remote"));
+            assert!(cx.update(|window, _| window.try_find("popup-menu").is_some()));
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            assert!(cx.update(|window, _| window.try_find("popup-menu").is_none()));
+
+            // Hovering the Remote header exposes the `+` button without toggling collapse.
+            let header_bounds = cx
+                .debug_bounds("sidebar-header-remote")
+                .expect("remote header laid out");
+            cx.simulate_mouse_move(header_bounds.center(), None, gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            let add_bounds = cx
+                .debug_bounds("sidebar-remote-add")
+                .expect("remote header + button laid out");
+            cx.simulate_click(add_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            // Submitting without a Fetch URL keeps the dialog open and shows validation inline.
+            click_label(cx, crate::t!("remote_dialog.add_submit").as_ref());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            assert!(cx.debug_bounds("remote-dialog-error").is_some());
+
+            clear_and_type_into(
+                cx,
+                "remote-fetch-url-input",
+                "https://example.invalid/org/repo.git",
+            );
+            clear_and_type_into(
+                cx,
+                "remote-push-url-input",
+                "git@example.invalid:org/repo.git",
+            );
+            click_label(cx, crate::t!("remote_dialog.add_submit").as_ref());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            with_app(cx, |cx| {
+                let tab = tab.read(cx);
+                assert!(!tab.is_sidebar_group_collapsed(SidebarGroup::Remote));
+                let snapshot = tab.snapshot.as_ref().expect("snapshot reloaded");
+                assert_eq!(snapshot.remotes.len(), 1);
+                assert_eq!(snapshot.remotes[0].name, "origin");
+                assert_eq!(
+                    snapshot.remotes[0].fetch_url,
+                    "https://example.invalid/org/repo.git"
+                );
+                assert_eq!(
+                    snapshot.remotes[0].push_url.as_deref(),
+                    Some("git@example.invalid:org/repo.git")
+                );
+            });
+            assert!(element_exists(
+                cx,
+                sidebar_entry(tab_id, "Remote", "remote-host:origin")
+            ));
+        });
+    }
+
+    #[test]
+    fn sidebar_remote_host_menu_edit_copy_visibility_and_remove() {
+        with_test_context("sidebar_remote_host_menu", |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo_with_remote();
+            let cli = GitCli::default();
+            cli.run(
+                &repo.path,
+                &[
+                    "remote",
+                    "set-url",
+                    "origin",
+                    "git@github.com:example/origin-repo.git",
+                ],
+            )
+            .expect("set https-convertible origin url");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+            let tab_id = with_app(cx, |cx| tab.read(cx).id);
+
+            cx.update(|window, cx| window.click(sidebar_header(tab_id, "Remote"), cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            let origin_entry = sidebar_entry(tab_id, "Remote", "folder:Remote:6:origin");
+            assert!(element_exists(cx, origin_entry.clone()));
+            right_click_element(cx, origin_entry.clone());
+
+            for expected in [
+                crate::t!("sidebar_menu.fetch_remote", name = "origin").to_string(),
+                crate::t!("sidebar_menu.edit_remote", name = "origin").to_string(),
+                crate::t!("sidebar_menu.remove_remote", name = "origin").to_string(),
+                crate::t!("sidebar_menu.hide").to_string(),
+                crate::t!("sidebar_menu.solo").to_string(),
+                crate::t!("sidebar_menu.copy_remote_link", name = "origin").to_string(),
+            ] {
+                assert!(menu_has_label(cx, &expected), "missing item {expected}");
+            }
+
+            // Copy link copies normalized web URL.
+            click_label(
+                cx,
+                crate::t!("sidebar_menu.copy_remote_link", name = "origin").as_ref(),
+            );
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|item| item.text()),
+                Some("https://github.com/example/origin-repo".to_owned())
+            );
+
+            // Solo origin displays banner, then exiting clears it.
+            right_click_element(cx, origin_entry.clone());
+            click_label(cx, crate::t!("sidebar_menu.solo").as_ref());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            assert!(cx.debug_bounds("graph-solo-banner").is_some());
+            with_app(cx, |cx| {
+                assert_eq!(
+                    tab.read(cx).history_visibility().solo,
+                    vec![git_core::VisibilityTarget::Remote("origin".into())]
+                );
+            });
+            cx.update(|window, cx| window.click("graph-solo-exit", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                assert!(tab.read(cx).history_visibility().is_empty());
+            });
+
+            // Hide origin hides remote commits cleanly.
+            right_click_element(cx, origin_entry.clone());
+            click_label(cx, crate::t!("sidebar_menu.hide").as_ref());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                assert_eq!(
+                    tab.read(cx).history_visibility().hidden,
+                    vec![git_core::VisibilityTarget::Remote("origin".into())]
+                );
+            });
+            cx.update(|window, cx| window.click("graph-solo-exit", cx));
+            cx.run_until_parked();
+
+            // Edit renames origin -> upstream and updates its fetch URL.
+            right_click_element(cx, origin_entry);
+            click_label(
+                cx,
+                crate::t!("sidebar_menu.edit_remote", name = "origin").as_ref(),
+            );
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            clear_and_type_into(cx, "remote-name-input", "upstream");
+            clear_and_type_into(
+                cx,
+                "remote-fetch-url-input",
+                "https://gitlab.com/example/upstream-repo.git",
+            );
+            click_label(cx, crate::t!("remote_dialog.save_submit").as_ref());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                let snapshot = tab.read(cx).snapshot.as_ref().unwrap();
+                assert_eq!(snapshot.remotes.len(), 1);
+                assert_eq!(snapshot.remotes[0].name, "upstream");
+                assert_eq!(
+                    snapshot.remotes[0].fetch_url,
+                    "https://gitlab.com/example/upstream-repo.git"
+                );
+            });
+
+            // Remove asks for confirmation before deleting the remote.
+            let upstream_entry = sidebar_entry(tab_id, "Remote", "folder:Remote:8:upstream");
+            right_click_element(cx, upstream_entry);
+            click_label(
+                cx,
+                crate::t!("sidebar_menu.remove_remote", name = "upstream").as_ref(),
+            );
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                assert_eq!(tab.read(cx).snapshot.as_ref().unwrap().remotes.len(), 1);
+            });
+            click_label(cx, crate::t!("sidebar_menu.remove_remote_confirm").as_ref());
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                assert!(tab.read(cx).snapshot.as_ref().unwrap().remotes.is_empty());
+            });
+        });
+    }
+
+    #[test]
+    fn commit_menu_solo_branch_with_associated_remote_and_hide() {
+        with_test_context("commit_menu_solo_associated_remote", |cx| {
+            rust_i18n::set_locale("en");
+            let mut repo = test_repo_with_remote();
+            let cli = GitCli::default();
+            let base_oid = repo.history.commits[1].oid;
+            let base_hex = git_core::oid_hex(&base_oid);
+
+            // Local branch `feature/pair` with a diverged commit.
+            cli.run(&repo.path, &["switch", "-c", "feature/pair", &base_hex])
+                .unwrap();
+            fs::write(repo.path.join("local-pair.txt"), "local\n").unwrap();
+            cli.run(&repo.path, &["add", "local-pair.txt"]).unwrap();
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "Local feature commit",
+                ],
+                None,
+            )
+            .unwrap();
+            let local_hex = String::from_utf8_lossy(
+                &cli.output(&repo.path, &["rev-parse", "HEAD"], None)
+                    .unwrap()
+                    .stdout,
+            )
+            .trim()
+            .to_owned();
+
+            // Diverged remote commit pointed to by `origin/feature/pair`.
+            cli.run(&repo.path, &["switch", "--detach", &base_hex])
+                .unwrap();
+            fs::write(repo.path.join("remote-pair.txt"), "remote\n").unwrap();
+            cli.run(&repo.path, &["add", "remote-pair.txt"]).unwrap();
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "Remote feature commit",
+                ],
+                None,
+            )
+            .unwrap();
+            let remote_hex = String::from_utf8_lossy(
+                &cli.output(&repo.path, &["rev-parse", "HEAD"], None)
+                    .unwrap()
+                    .stdout,
+            )
+            .trim()
+            .to_owned();
+            cli.run(
+                &repo.path,
+                &[
+                    "update-ref",
+                    "refs/remotes/origin/feature/pair",
+                    &remote_hex,
+                ],
+            )
+            .unwrap();
+            cli.run(&repo.path, &["switch", "main"]).unwrap();
+            fs::write(repo.path.join("main-local.txt"), "unpushed\n").unwrap();
+            cli.run(&repo.path, &["add", "main-local.txt"]).unwrap();
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "Unpushed main commit",
+                ],
+                None,
+            )
+            .unwrap();
+            let main_unpushed_oid = git_core::oid_hex(
+                &git_core::head_oid(&repo.snapshot.context, &cli)
+                    .unwrap()
+                    .unwrap(),
+            );
+            let main_oid = cli
+                .output(&repo.path, &["rev-parse", "main"], None)
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+                .unwrap();
+            assert_eq!(main_oid, main_unpushed_oid);
+            cli.run(
+                &repo.path,
+                &[
+                    "branch",
+                    "--set-upstream-to=origin/feature/pair",
+                    "feature/pair",
+                ],
+            )
+            .unwrap();
+            reload_test_repo(&mut repo);
+            let main_head_oid = repo.history.head.unwrap();
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+            cx.run_until_parked();
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+
+            let local_row = with_app(cx, |cx| {
+                tab.read(cx)
+                    .history()
+                    .unwrap()
+                    .commits
+                    .iter()
+                    .position(|commit| git_core::oid_hex(&commit.oid) == local_hex)
+                    .unwrap()
+            });
+            right_click_graph_row(cx, local_row);
+            hover_label(cx, crate::t!("commit_menu.solo").as_ref());
+            click_label(
+                cx,
+                crate::t!(
+                    "commit_menu.solo_with_remote",
+                    branch = "feature/pair",
+                    remote = "origin/feature/pair"
+                )
+                .as_ref(),
+            );
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            with_app(cx, |cx| {
+                let history = tab.read(cx).history().unwrap();
+                let oids: Vec<String> = history
+                    .commits
+                    .iter()
+                    .map(|commit| git_core::oid_hex(&commit.oid))
+                    .collect();
+                assert!(oids.contains(&local_hex));
+                assert!(oids.contains(&remote_hex));
+                assert!(!oids.contains(&main_unpushed_oid));
+            });
+
+            cx.update(|window, cx| window.click("graph-solo-exit", cx));
+            cx.run_until_parked();
+
+            // Hide `main` via commit menu and verify its unpushed commit disappears.
+            let main_row = with_app(cx, |cx| {
+                tab.read(cx)
+                    .history()
+                    .unwrap()
+                    .commits
+                    .iter()
+                    .position(|commit| commit.oid == main_head_oid)
+                    .unwrap()
+            });
+            right_click_graph_row(cx, main_row);
+            click_label(
+                cx,
+                crate::t!("commit_menu.hide_named", name = "main").as_ref(),
+            );
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            with_app(cx, |cx| {
+                let history = tab.read(cx).history().unwrap();
+                assert!(
+                    history
+                        .commits
+                        .iter()
+                        .all(|commit| commit.oid != main_head_oid)
+                );
+            });
+        });
+    }
+
+    fn run_wip_row_appears_only_with_changes_and_selects_working_tree(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let repo = test_repo();
+        assert!(
+            !repo.snapshot.changes.is_empty(),
+            "fixture test_repo starts with uncommitted changes"
+        );
+
+        let (app, cx) = mount_repo(cx, &repo);
+        assert!(
+            cx.debug_bounds("commit-history-wip-row").is_some(),
+            "dirty repo should render a WIP row at row 0"
+        );
+
+        click_graph_row(cx, 0, gpui_kit::Modifiers::default());
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap();
+            assert!(tab.read(cx).selected_commit().is_some());
+        });
+
+        click_graph_visual_row(cx, 0, gpui_kit::Modifiers::default());
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap();
+            assert_eq!(tab.read(cx).selected_commit(), None);
+        });
+
+        let cli = GitCli::default();
+        cli.run(&repo.path, &["reset", "--hard", "HEAD"])
+            .expect("reset fixture working tree");
+        cli.run(&repo.path, &["clean", "-fd"])
+            .expect("clean fixture untracked files");
+        let snapshot = load_snapshot(&repo.path, &cli).expect("reload clean snapshot");
+        assert!(snapshot.changes.is_empty());
+        let clean_app = app.clone();
+        clean_app.update(cx, |app, cx| {
+            let tab = app.active_tab().expect("active tab");
+            tab.update(cx, |tab, cx| {
+                tab.apply_snapshot(snapshot);
+                cx.notify();
+            });
+            app.sync_file_tree(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(
+            cx.debug_bounds("commit-history-wip-row"),
+            None,
+            "clean repo should not render a WIP row"
+        );
+    }
+
+    #[test]
+    fn wip_row_appears_only_with_changes_and_selects_working_tree() {
+        with_test_context(
+            "wip_row_appears_only_with_changes_and_selects_working_tree",
+            run_wip_row_appears_only_with_changes_and_selects_working_tree,
+        );
+    }
+
+    fn run_stash_changes_uses_commit_draft_message_and_clears_it(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let mut repo = test_repo();
+        let cli = GitCli::default();
+        fs::write(repo.path.join("notes.txt"), "one\nstash-me\n").expect("dirty working tree");
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload dirty snapshot");
+        let (app, cx) = mount_repo(cx, &repo);
+
+        app.update(cx, |app, cx| {
+            let tab = app.active_tab().expect("active tab");
+            tab.update(cx, |tab, cx| {
+                tab.set_commit_message("wip feature draft".into());
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| {
+            assert_eq!(
+                app.read(cx).commit_input.read(cx).value().as_ref(),
+                "wip feature draft"
+            );
+        });
+
+        app.update(cx, |app, cx| {
+            app.stash_changes(false, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().expect("active tab");
+            let tab = tab.read(cx);
+            assert!(tab.commit_message().is_empty());
+            assert!(app.read(cx).commit_input.read(cx).value().is_empty());
+            assert!(tab.changes().is_empty());
+            let stashes = &tab.snapshot.as_ref().expect("snapshot").stashes;
+            assert!(
+                stashes
+                    .iter()
+                    .any(|stash| stash.subject.contains("wip feature draft")),
+                "expected stash message containing draft, got {stashes:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn stash_changes_uses_commit_draft_message_and_clears_it() {
+        with_test_context(
+            "stash_changes_uses_commit_draft_message_and_clears_it",
+            run_stash_changes_uses_commit_draft_message_and_clears_it,
+        );
+    }
+
+    fn run_open_repository_opens_placeholder_tab_immediately_and_handles_worktree_and_error(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let mut repo = test_repo();
+        let cli = GitCli::default();
+        let worktree_dir = std::env::temp_dir().join(format!(
+            "githunk-open-wt-{}-{}",
+            std::process::id(),
+            NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+        ));
+        cli.run(
+            &repo.path,
+            &[
+                "worktree",
+                "add",
+                worktree_dir.to_str().expect("utf8 worktree path"),
+                "-b",
+                "linked-wt",
+            ],
+        )
+        .expect("create linked worktree");
+        repo.extra_paths.push(worktree_dir.clone());
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (app, cx) = cx.add_window_view(GitHunk::new);
+
+        app.update(cx, |app, cx| {
+            app.open_repository(repo.path.clone(), cx);
+            assert_eq!(app.tabs.len(), 1);
+            let tab = app.active_tab().expect("immediate placeholder tab");
+            assert!(tab.read(cx).loading);
+            assert!(tab.read(cx).snapshot.is_none());
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert_eq!(app.tabs.len(), 1);
+            let tab = app.active_tab().expect("populated repo tab").read(cx);
+            assert!(!tab.loading);
+            assert!(tab.snapshot.is_some());
+        });
+
+        app.update(cx, |app, cx| {
+            app.open_repository(worktree_dir.clone(), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert_eq!(
+                app.tabs.len(),
+                1,
+                "opening a linked worktree must reuse the existing repository tab"
+            );
+            let tab = app.active_tab().expect("active tab").read(cx);
+            let canonical_wt = fs::canonicalize(&worktree_dir).unwrap_or(worktree_dir.clone());
+            assert_eq!(tab.active_worktree, canonical_wt);
+        });
+
+        let missing = std::env::temp_dir().join(format!(
+            "githunk-missing-placeholder-{}-{}",
+            std::process::id(),
+            NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+        ));
+        app.update(cx, |app, cx| {
+            app.open_repository(missing, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert_eq!(app.tabs.len(), 1);
+            assert!(app.open_error.is_some());
+        });
+    }
+
+    #[test]
+    fn open_repository_opens_placeholder_tab_immediately_and_handles_worktree_and_error() {
+        with_test_context(
+            "open_repository_opens_placeholder_tab_immediately_and_handles_worktree_and_error",
+            run_open_repository_opens_placeholder_tab_immediately_and_handles_worktree_and_error,
+        );
+    }
+
+    fn run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let repo = test_repo();
+        let cli = GitCli::default();
+        git_core::oplog::repo_action(&repo.path, "ui-test", "repo opened");
+        let _ = cli.output(
+            &repo.path,
+            &["rev-parse", "--verify", "refs/heads/no-such-branch-for-log"],
+            None,
+        );
+
+        let (app, cx) = mount_repo(cx, &repo);
+        assert_eq!(cx.debug_bounds("log-panel"), None);
+
+        let toggle_bounds = cx
+            .debug_bounds("status-bar-log-toggle")
+            .expect("status bar log toggle button");
+        cx.simulate_click(toggle_bounds.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(cx.debug_bounds("log-panel").is_some());
+        with_app(cx, |cx| assert!(app.read(cx).log_panel_open));
+
+        let errors_btn = cx
+            .debug_bounds("log-panel-filter-errors")
+            .expect("errors filter button");
+        cx.simulate_click(errors_btn.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| assert!(app.read(cx).log_panel_errors_only));
+
+        let copy_btn = cx
+            .debug_bounds("log-panel-copy-all")
+            .expect("copy all button");
+        cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        with_app(cx, |cx| {
+            let copied = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default();
+            assert!(
+                copied.contains("no-such-branch-for-log"),
+                "expected copied failed command in {copied:?}"
+            );
+            assert!(!copied.contains("[action] ui-test"));
+        });
+
+        let clear_btn = cx.debug_bounds("log-panel-clear").expect("clear button");
+        cx.simulate_click(clear_btn.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            git_core::oplog::entries_for_directories(std::slice::from_ref(&repo.path)).is_empty()
+        );
+
+        let close_btn = cx.debug_bounds("log-panel-close").expect("close button");
+        cx.simulate_click(close_btn.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(cx.debug_bounds("log-panel"), None);
+    }
+
+    #[test]
+    fn status_bar_log_toggle_opens_filters_copies_and_clears_log_panel() {
+        with_test_context(
+            "status_bar_log_toggle_opens_filters_copies_and_clears_log_panel",
+            run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel,
+        );
+    }
+
+    fn run_sidebar_branch_rows_suppress_focus_ring_after_click_or_menu_dismiss(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        rust_i18n::set_locale("en");
+        let repo = sidebar_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+
+        let main_entry = sidebar_entry(tab_id, "Local", "main");
+        let bounds = cx.update(|window, _| window.find(main_entry.clone()).bounds());
+        cx.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(
+            cx.debug_bounds("focus-ring").is_none(),
+            "left-clicking a sidebar branch row must not paint a focus ring"
+        );
+
+        let feature_entry = sidebar_entry(tab_id, "Local", "feature/review");
+        right_click_element(cx, feature_entry);
+        assert!(cx.update(|window, _| window.try_find("popup-menu").is_some()));
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.update(|window, _| window.try_find("popup-menu").is_none()));
+        assert!(
+            cx.debug_bounds("focus-ring").is_none(),
+            "dismissing a sidebar context menu must not leave a focus ring on the row"
+        );
+    }
+
+    #[test]
+    fn sidebar_branch_rows_suppress_focus_ring_after_click_or_menu_dismiss() {
+        with_test_context(
+            "sidebar_branch_rows_suppress_focus_ring_after_click_or_menu_dismiss",
+            run_sidebar_branch_rows_suppress_focus_ring_after_click_or_menu_dismiss,
+        );
+    }
+
+    fn run_graph_stash_context_menu_matches_sidebar_and_menus_omit_top_title(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        rust_i18n::set_locale("en");
+        let mut repo = sidebar_repo();
+        reload_test_repo(&mut repo);
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+        let tab_id = with_app(cx, |cx| tab.read(cx).id);
+
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Stashes"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let stash_entry = sidebar_entry(tab_id, "Stashes", "stash@{0}");
+        let stash_row_bounds = cx.update(|window, _| window.find(stash_entry.clone()).bounds());
+        assert!(stash_row_bounds.size.width > gpui_kit::px(0.));
+
+        right_click_element(cx, stash_entry);
+        let apply_label =
+            crate::t!("sidebar_menu.apply_stash", reference = "stash@{0}").to_string();
+        let pop_label = crate::t!("sidebar_menu.pop_stash", reference = "stash@{0}").to_string();
+        let drop_label = crate::t!("sidebar_menu.drop_stash").to_string();
+        for expected in [&apply_label, &pop_label, &drop_label] {
+            assert!(
+                menu_has_label(cx, expected),
+                "sidebar menu missing {expected}"
+            );
+        }
+        assert!(
+            !menu_has_label(cx, "stash@{0}"),
+            "sidebar stash menu must not render a top title header"
+        );
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let stash_row = with_app(cx, |cx| {
+            tab.read(cx)
+                .history()
+                .expect("history loaded")
+                .commits
+                .iter()
+                .position(|commit| {
+                    commit
+                        .refs
+                        .iter()
+                        .any(|reference| reference == "refs/stash")
+                })
+                .expect("stash commit in graph")
+        });
+        right_click_graph_row(cx, stash_row);
+        for expected in [&apply_label, &pop_label, &drop_label] {
+            assert!(
+                menu_has_label(cx, expected),
+                "graph stash menu missing {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn graph_stash_context_menu_matches_sidebar_and_menus_omit_top_title() {
+        with_test_context(
+            "graph_stash_context_menu_matches_sidebar_and_menus_omit_top_title",
+            run_graph_stash_context_menu_matches_sidebar_and_menus_omit_top_title,
+        );
+    }
+
+    fn double_click_at(
+        cx: &mut gpui_kit::VisualTestContext,
+        position: gpui_kit::Point<gpui_kit::Pixels>,
+    ) {
+        let modifiers = gpui_kit::Modifiers::default();
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui_kit::MouseDownEvent {
+                    position,
+                    modifiers,
+                    button: gpui_kit::MouseButton::Left,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::MouseUpEvent {
+                    position,
+                    modifiers,
+                    button: gpui_kit::MouseButton::Left,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::MouseDownEvent {
+                    position,
+                    modifiers,
+                    button: gpui_kit::MouseButton::Left,
+                    click_count: 2,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::MouseUpEvent {
+                    position,
+                    modifiers,
+                    button: gpui_kit::MouseButton::Left,
+                    click_count: 2,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    fn run_remote_and_graph_double_click_checkout_and_status_dismiss(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo_with_remote();
+        let cli = GitCli::default();
+        cli.run(&repo.path, &["switch", "main"]).unwrap();
+        let base_oid = repo.history.commits[1].oid;
+        let base_hex = git_core::oid_hex(&base_oid);
+        cli.run(
+            &repo.path,
+            &[
+                "update-ref",
+                "refs/remotes/origin/20260101-dev-fixWindowTips",
+                &base_hex,
+            ],
+        )
+        .unwrap();
+        reload_test_repo(&mut repo);
+
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+        let tab_id = with_app(cx, |cx| tab.read(cx).id);
+
+        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Remote"), cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let remote_entry = sidebar_entry(tab_id, "Remote", "origin/20260101-dev-fixWindowTips");
+        double_click_element(cx, remote_entry);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let tab = tab.read(cx);
+            assert!(
+                tab.error.is_none(),
+                "sidebar remote checkout should succeed without error: {:?}",
+                tab.error
+            );
+            assert_eq!(
+                tab.snapshot.as_ref().map(|s| s.branch.as_str()),
+                Some("20260101-dev-fixWindowTips")
+            );
+        });
+
+        let main_row = with_app(cx, |cx| {
+            tab.read(cx)
+                .history()
+                .unwrap()
+                .commits
+                .iter()
+                .position(|commit| {
+                    commit
+                        .refs
+                        .iter()
+                        .any(|r| r == "main" || r == "HEAD -> main" || r == "refs/heads/main")
+                })
+                .expect("main commit in graph")
+        });
+        let visual_row = main_row + active_graph_wip_offset(cx);
+        let bounds = cx
+            .debug_bounds("commit-history-scroll")
+            .expect("graph viewport laid out");
+        let row_height = f32::from(rems(2.25).to_pixels(cx.update(|window, _| window.rem_size())));
+        let ref_pill_pos = bounds.origin
+            + gpui_kit::point(
+                gpui_kit::px(36.0),
+                gpui_kit::px(row_height * (visual_row as f32 + 0.5)),
+            );
+        double_click_at(cx, ref_pill_pos);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| {
+            let tab = tab.read(cx);
+            assert!(
+                tab.error.is_none(),
+                "graph double-click checkout should succeed without error: {:?}",
+                tab.error
+            );
+            assert_eq!(
+                tab.snapshot.as_ref().map(|s| s.branch.as_str()),
+                Some("main")
+            );
+        });
+
+        tab.update(cx, |tab, cx| {
+            tab.error = Some("fatal: simulated git error".into());
+            cx.notify();
+        });
+        app.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.debug_bounds("status-bar-status-message").is_some());
+        let dismiss_bounds = cx
+            .debug_bounds("status-bar-dismiss-status")
+            .expect("dismiss status button shown when error is active");
+        cx.simulate_click(dismiss_bounds.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| assert!(tab.read(cx).error.is_none()));
+        assert!(cx.debug_bounds("status-bar-dismiss-status").is_none());
+    }
+
+    #[test]
+    fn remote_and_graph_double_click_checkout_and_status_dismiss() {
+        with_test_context(
+            "remote_and_graph_double_click_checkout_and_status_dismiss",
+            run_remote_and_graph_double_click_checkout_and_status_dismiss,
+        );
+    }
+
+    fn run_dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        rust_i18n::set_locale("en");
+        let repo = test_repo();
+        let (_, cx) = mount_repo(cx, &repo);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(
+            cx.update(|window, _| window.try_find("dock-area").is_some()),
+            "workspace uses gpui-kit DockArea"
+        );
+        assert!(width(cx, "workspace-sidebar") > 0.0);
+        assert!(width(cx, "workspace-center") > 0.0);
+        assert!(width(cx, "workspace-inspector") > 0.0);
+
+        let log_toggle = cx
+            .debug_bounds("status-bar-log-toggle")
+            .expect("status bar log toggle");
+        assert!(
+            log_toggle.size.width <= log_toggle.size.height + gpui_kit::px(8.),
+            "status bar log toggle should be icon-only, got {:?}",
+            log_toggle.size
+        );
+
+        let add_repo = cx.update(|window, _| window.find("titlebar-add-repository").bounds());
+        let settings = cx.update(|window, _| window.find("titlebar-settings").bounds());
+        assert!(
+            settings.left() - add_repo.right() >= gpui_kit::px(12.),
+            "titlebar settings icon should have clear gap after add button: add={add_repo:?}, settings={settings:?}"
+        );
+    }
+
+    #[test]
+    fn dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing() {
+        with_test_context(
+            "dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing",
+            run_dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing,
+        );
+    }
+
+    fn run_status_bar_panel_toggles(cx: &mut gpui_kit::TestAppContext) {
+        let repo = test_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
+        assert!(element_exists(cx, "status-bar-inspector-toggle".into()));
+        assert!(width(cx, "workspace-inspector") > 0.0);
+
+        let center_before = width(cx, "workspace-center");
+        cx.update(|window, cx| window.click("status-bar-inspector-toggle", cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(cx.debug_bounds("workspace-inspector").is_none());
+        assert!(cx.debug_bounds("workspace-inspector-rail").is_none());
+        assert!(width(cx, "workspace-center") > center_before);
+        with_app(cx, |cx| assert!(app.read(cx).inspector_collapsed));
+
+        cx.update(|window, cx| window.click("status-bar-inspector-toggle", cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        assert!(cx.debug_bounds("workspace-inspector").is_some());
+        assert_eq!(width(cx, "workspace-center"), center_before);
+        with_app(cx, |cx| assert!(!app.read(cx).inspector_collapsed));
+    }
+
+    #[test]
+    fn status_bar_panel_toggles_collapse_and_expand_both_panels() {
+        with_test_context(
+            "status_bar_panel_toggles_collapse_and_expand_both_panels",
+            run_status_bar_panel_toggles,
+        );
+    }
+
+    fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::{BottomPanelTab, app_log};
+        use std::time::Instant;
+
+        rust_i18n::set_locale("en");
+        let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+        };
+
+        // 1. On Welcome tab (no open repository), log toggle still works and opens App Log.
+        let (app, cx) = mount_empty(cx);
+        draw_frames(cx);
+        let toggle = cx
+            .debug_bounds("status-bar-log-toggle")
+            .expect("status bar log toggle should be visible on Welcome tab");
+        cx.simulate_click(toggle.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        assert!(cx.debug_bounds("log-panel").is_some());
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert!(app.log_panel_open);
+            assert_eq!(app.bottom_panel_tab, BottomPanelTab::AppLog);
+        });
+
+        // 2. Open two repositories, switch bottom panel tabs, verify App Log timings/filters,
+        // and confirm Terminal sessions are isolated per repository tab and cleaned on close.
+        let repo_a = test_repo();
+        let repo_b = test_repo();
+        let repo_a_dir = repo_a.snapshot.context.work_dir.clone();
+        let repo_b_dir = repo_b.snapshot.context.work_dir.clone();
+        let marker = "bottom-panel-app-log-marker";
+        let started = Instant::now();
+        app_log::timed("repo", "load-snapshot", format!("{marker} ok"), started);
+        app_log::error("git", "fetch", format!("{marker} failed"));
+
+        app.update(cx, |app, cx| app.open_repository(repo_a.path.clone(), cx));
+        draw_frames(cx);
+        app.update(cx, |app, cx| app.open_repository(repo_b.path.clone(), cx));
+        draw_frames(cx);
+
+        let tab_b_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+        let tab_a_index = with_app(cx, |cx| {
+            app.read(cx)
+                .tabs
+                .iter()
+                .position(|tab| {
+                    tab.repository
+                        .as_ref()
+                        .is_some_and(|repo| repo.read(cx).active_worktree == repo_a_dir)
+                })
+                .expect("repo_a tab")
+        });
+        let tab_a_id = with_app(cx, |cx| {
+            app.read(cx).tabs[tab_a_index]
+                .repository
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .id
+        });
+
+        // Switch to Repo Log tab on active repository.
+        let repo_tab_btn = cx
+            .debug_bounds("bottom-panel-tab-repo")
+            .expect("repo log tab");
+        cx.simulate_click(repo_tab_btn.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        with_app(cx, |cx| {
+            assert_eq!(app.read(cx).bottom_panel_tab, BottomPanelTab::RepoLog);
+        });
+
+        // Switch to App Log tab, filter errors, copy all, clear.
+        let app_tab_btn = cx
+            .debug_bounds("bottom-panel-tab-app")
+            .expect("app log tab");
+        cx.simulate_click(app_tab_btn.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        with_app(cx, |cx| {
+            assert_eq!(app.read(cx).bottom_panel_tab, BottomPanelTab::AppLog);
+        });
+        let alerts_btn = cx
+            .debug_bounds("app-log-filter-errors")
+            .expect("app log alerts filter");
+        cx.simulate_click(alerts_btn.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        with_app(cx, |cx| assert!(app.read(cx).app_log_errors_only));
+
+        let copy_btn = cx
+            .debug_bounds("app-log-copy-all")
+            .expect("app log copy all");
+        cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        with_app(cx, |cx| {
+            let copied = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default();
+            assert!(
+                copied.contains(&format!("{marker} failed")),
+                "expected error marker in copied app log: {copied:?}"
+            );
+            assert!(!copied.contains(&format!("{marker} ok")));
+        });
+
+        // Disable filter to verify timed entry copies cleanly, then clear.
+        let all_btn = cx
+            .debug_bounds("app-log-filter-all")
+            .expect("app log all filter");
+        cx.simulate_click(all_btn.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        with_app(cx, |cx| {
+            let copied = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default();
+            assert!(
+                copied.contains(&format!("{marker} ok")) && copied.contains("ms)"),
+                "expected timed entry with ms duration in {copied:?}"
+            );
+        });
+
+        let clear_btn = cx.debug_bounds("app-log-clear").expect("app log clear");
+        cx.simulate_click(clear_btn.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        assert!(
+            !app_log::entries()
+                .iter()
+                .any(|entry| entry.detail.contains(marker)),
+            "expected app log entries to be cleared"
+        );
+
+        // Switch to Terminal tab and verify isolated sessions per tab + cleanup on close.
+        let term_tab_btn = cx
+            .debug_bounds("bottom-panel-tab-terminal")
+            .expect("terminal tab");
+        cx.simulate_click(term_tab_btn.center(), gpui_kit::Modifiers::default());
+        draw_frames(cx);
+        assert!(cx.debug_bounds("terminal-view").is_some());
+        let term_b = with_app(cx, |cx| {
+            app.read(cx)
+                .terminal_sessions
+                .get(&(tab_b_id, repo_b_dir.clone()))
+                .cloned()
+                .expect("terminal session for repo_b")
+        });
+
+        app.update(cx, |app, cx| app.activate_app_tab(tab_a_index, cx));
+        draw_frames(cx);
+        let term_a = with_app(cx, |cx| {
+            app.read(cx)
+                .terminal_sessions
+                .get(&(tab_a_id, repo_a_dir.clone()))
+                .cloned()
+                .expect("terminal session for repo_a")
+        });
+        assert_ne!(term_a.entity_id(), term_b.entity_id());
+        with_app(cx, |cx| {
+            assert_eq!(term_a.read(cx).working_dir(), repo_a_dir.as_path());
+            assert_eq!(term_b.read(cx).working_dir(), repo_b_dir.as_path());
+        });
+
+        let tab_b_index = with_app(cx, |cx| {
+            app.read(cx)
+                .tabs
+                .iter()
+                .position(|tab| {
+                    tab.repository
+                        .as_ref()
+                        .is_some_and(|repo| repo.read(cx).id == tab_b_id)
+                })
+                .expect("repo_b tab")
+        });
+        app.update(cx, |app, cx| app.close_tab(tab_b_index, cx));
+        draw_frames(cx);
+        with_app(cx, |cx| {
+            let app = app.read(cx);
+            assert!(
+                app.terminal_sessions
+                    .contains_key(&(tab_a_id, repo_a_dir.clone()))
+            );
+            assert!(
+                !app.terminal_sessions
+                    .contains_key(&(tab_b_id, repo_b_dir.clone()))
+            );
+        });
+    }
+
+    #[test]
+    fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_sessions() {
+        with_test_context(
+            "bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_sessions",
+            run_bottom_panel_switches_between_terminal_repo_log_and_app_log,
+        );
+    }
+
+    fn run_stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::ui::sidebar::{SidebarGitAction, SidebarStashAction};
+
+        rust_i18n::set_locale("en");
+        let repo = test_repo();
+        let cli = GitCli::default();
+        for (key, value) in [
+            ("user.name", "GitHunk Tests"),
+            ("user.email", "githunk@example.invalid"),
+            ("commit.gpgsign", "false"),
+        ] {
+            cli.run(&repo.path, &["config", key, value])
+                .expect("configure test repo");
+        }
+        let worktree = repo.snapshot.context.work_dir.clone();
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        let pump_and_draw = |cx: &mut gpui_kit::VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+        };
+        pump_and_draw(cx);
+
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+        assert!(cx.debug_bounds("commit-history-wip-row").is_some());
+        with_app(cx, |cx| {
+            assert!(tab.read(cx).snapshot.as_ref().unwrap().stashes.is_empty());
+        });
+
+        // 1. Stash changes: WIP row disappears and new stash commit appears in graph history.
+        app.update(cx, |app, cx| app.stash_changes(false, cx));
+        pump_and_draw(cx);
+
+        let stash_oid = with_app(cx, |cx| {
+            let tab = tab.read(cx);
+            assert!(tab.changes().is_empty(), "worktree clean after stash");
+            let snapshot = tab.snapshot.as_ref().expect("refreshed snapshot");
+            assert_eq!(snapshot.stashes.len(), 1);
+            let stash_oid = snapshot.stashes[0].oid;
+            let history = tab.history().expect("history reloaded after stash push");
+            assert!(
+                history.commits.iter().any(|commit| commit.oid == stash_oid),
+                "graph history should contain newly stashed commit"
+            );
+            stash_oid
+        });
+        assert_eq!(
+            cx.debug_bounds("commit-history-wip-row"),
+            None,
+            "WIP row should disappear from graph after stash push"
+        );
+
+        // 2. Apply stash: WIP row returns, stash commit stays in snapshot & graph history.
+        cx.update(|window, cx| {
+            let ran = app.update(cx, |app, cx| {
+                app.execute_sidebar_git_action(
+                    tab.clone(),
+                    SidebarGitAction::Stash {
+                        reference: "stash@{0}".into(),
+                        action: SidebarStashAction::Apply,
+                    },
+                    worktree.clone(),
+                    window,
+                    cx,
+                )
+            });
+            assert!(ran, "stash apply started");
+        });
+        pump_and_draw(cx);
+
+        assert!(
+            cx.debug_bounds("commit-history-wip-row").is_some(),
+            "WIP row should reappear on graph after stash apply"
+        );
+        with_app(cx, |cx| {
+            let tab = tab.read(cx);
+            assert!(!tab.changes().is_empty(), "changes restored after apply");
+            let snapshot = tab.snapshot.as_ref().expect("refreshed snapshot");
+            assert_eq!(snapshot.stashes.len(), 1, "apply must keep stash@{{0}}");
+            let history = tab.history().expect("graph history available after apply");
+            assert!(
+                history.commits.iter().any(|commit| commit.oid == stash_oid),
+                "apply must keep stash commit in graph"
+            );
+        });
+
+        // Clean working tree before popping so pop succeeds without conflict.
+        cli.run(&repo.path, &["checkout", "--", "notes.txt", "README.md"])
+            .expect("reset applied tracked files");
+        app.update(cx, |app, cx| app.refresh_tab(tab.clone(), cx));
+        pump_and_draw(cx);
+        assert_eq!(cx.debug_bounds("commit-history-wip-row"), None);
+
+        // 3. Pop stash: WIP row returns AND stash@{0} disappears from snapshot & graph history.
+        cx.update(|window, cx| {
+            let ran = app.update(cx, |app, cx| {
+                app.execute_sidebar_git_action(
+                    tab.clone(),
+                    SidebarGitAction::Stash {
+                        reference: "stash@{0}".into(),
+                        action: SidebarStashAction::Pop,
+                    },
+                    worktree.clone(),
+                    window,
+                    cx,
+                )
+            });
+            assert!(ran, "stash pop started");
+        });
+        pump_and_draw(cx);
+
+        assert!(
+            cx.debug_bounds("commit-history-wip-row").is_some(),
+            "WIP row should reappear on graph after stash pop"
+        );
+        with_app(cx, |cx| {
+            let tab = tab.read(cx);
+            assert!(!tab.changes().is_empty(), "changes restored after pop");
+            let snapshot = tab.snapshot.as_ref().expect("refreshed snapshot");
+            assert!(snapshot.stashes.is_empty(), "pop must remove stash@{{0}}");
+            let history = tab.history().expect("history reloaded after stash pop");
+            assert!(
+                !history.commits.iter().any(|commit| commit.oid == stash_oid),
+                "pop must remove popped stash commit from graph history"
+            );
+        });
+
+        // 4. Older stashes (stash@{1}) appear in graph history and snapshot reload keeps existing graph visible without blanking.
+        std::fs::write(repo.path.join("notes.txt"), "older stash content\n")
+            .expect("write older stash change");
+        cli.run(&repo.path, &["stash", "push", "-u", "-qm", "older stash"])
+            .expect("push older stash");
+        std::fs::write(repo.path.join("notes.txt"), "newer stash content\n")
+            .expect("write newer stash change");
+        cli.run(&repo.path, &["stash", "push", "-u", "-qm", "newer stash"])
+            .expect("push newer stash");
+        let multi_stash_snapshot =
+            git_core::load_snapshot(&repo.path, &cli).expect("load multi-stash snapshot");
+        assert_eq!(multi_stash_snapshot.stashes.len(), 2);
+        let newer_oid = multi_stash_snapshot.stashes[0].oid;
+        let older_oid = multi_stash_snapshot.stashes[1].oid;
+
+        let kept_visible = tab.update(cx, |tab, cx| {
+            tab.apply_snapshot(multi_stash_snapshot);
+            cx.notify();
+            tab.history().is_some() && tab.graph_layout().is_some() && tab.history_needs_load()
+        });
+        assert!(
+            kept_visible,
+            "applying a new snapshot must keep previous history & graph visible until reload finishes"
+        );
+        app.update(cx, |app, cx| {
+            assert!(app.load_history(tab.clone(), cx));
+        });
+        pump_and_draw(cx);
+        with_app(cx, |cx| {
+            let tab = tab.read(cx);
+            let history = tab.history().expect("multi-stash history reloaded");
+            assert!(history.commits.iter().any(|commit| commit.oid == newer_oid));
+            assert!(
+                history.commits.iter().any(|commit| commit.oid == older_oid
+                    && commit.refs.iter().any(|r| r == "refs/stash@{1}")),
+                "graph history must include older stash@{{1}} with its reflog tag"
+            );
+        });
+    }
+
+    #[test]
+    fn stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop() {
+        with_test_context(
+            "stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop",
+            run_stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop,
         );
     }
 }

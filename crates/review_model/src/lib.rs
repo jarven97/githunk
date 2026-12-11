@@ -5,5 +5,8 @@ pub mod session;
 
 pub use diff_engine::{BlobDiff, diff_blobs, diff_blobs_with_presence};
 pub use diff_row::{DiffRow, LineKind};
-pub use graph_layout::{GraphLayout, GraphRow, LaneIndex, LaneList, layout_graph};
+pub use graph_layout::{
+    GraphLayout, GraphRow, LaneIndex, LaneList, head_has_stash_above, layout_graph,
+    layout_graph_partial, layout_graph_with_head, layout_graph_with_head_and_colors,
+};
 pub use session::{ContentHash, ReviewSession};

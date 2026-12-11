@@ -16,6 +16,7 @@ pub(super) struct BranchRow {
     pub depth: usize,
     pub folder: Option<SidebarFolderId>,
     pub active: bool,
+    pub remote_host: Option<String>,
 }
 
 #[derive(Default)]
@@ -49,20 +50,21 @@ impl CompiledGroupingRules {
         }
     }
 
-    fn split(&self, name: &str) -> Vec<String> {
-        let mut segments = vec![name.to_owned()];
+    fn split_into(&self, name: &str, out: &mut Vec<String>) {
+        out.clear();
+        out.push(name.to_owned());
+        let mut next = Vec::new();
         for rule in &self.rules {
-            let mut next = Vec::new();
-            for segment in segments {
+            next.clear();
+            for segment in out.iter() {
                 next.extend(
-                    rule.split(&segment)
+                    rule.split(segment)
                         .filter(|segment| !segment.is_empty())
                         .map(str::to_owned),
                 );
             }
-            segments = next;
+            std::mem::swap(out, &mut next);
         }
-        segments
     }
 }
 
@@ -96,15 +98,17 @@ fn compiled_grouping_rules(separator: &str) -> Arc<CompiledGroupingRules> {
 }
 
 impl BranchNode {
-    fn insert(&mut self, segments: &[String], branch: &str) {
-        let Some((segment, remaining)) = segments.split_first() else {
+    fn insert<'a>(&mut self, mut segments: impl Iterator<Item = &'a str>, branch: &str) {
+        let Some(segment) = segments.next() else {
             self.branch.get_or_insert_with(|| branch.to_owned());
             return;
         };
-        self.children
-            .entry(segment.clone())
-            .or_default()
-            .insert(remaining, branch);
+        let child = if let Some(existing) = self.children.get_mut(segment) {
+            existing
+        } else {
+            self.children.entry(segment.to_owned()).or_default()
+        };
+        child.insert(segments, branch);
     }
 
     fn rows(&self, group: SidebarGroup, path: &mut Vec<String>, rows: &mut Vec<BranchRow>) {
@@ -116,10 +120,50 @@ impl BranchNode {
                 depth: path.len().saturating_sub(1),
                 folder: None,
                 active: false,
+                remote_host: None,
             });
         }
+        self.child_rows(group, path, rows);
+    }
+
+    fn child_rows(&self, group: SidebarGroup, path: &mut Vec<String>, rows: &mut Vec<BranchRow>) {
         for (name, child) in &self.children {
             path.push(name.clone());
+            let is_remote_host = group == SidebarGroup::Remote && path.len() == 1;
+            if is_remote_host {
+                let folder =
+                    (!child.children.is_empty()).then(|| SidebarFolderId::new(group, path.clone()));
+                rows.push(BranchRow {
+                    identity: folder
+                        .as_ref()
+                        .map(SidebarFolderId::identity)
+                        .unwrap_or_else(|| format!("remote-host:{name}")),
+                    label: name.clone(),
+                    accessibility_label: name.clone(),
+                    depth: 0,
+                    folder,
+                    active: false,
+                    remote_host: Some(name.clone()),
+                });
+                if !child.children.is_empty() {
+                    child.child_rows(group, path, rows);
+                }
+                path.pop();
+                continue;
+            }
+            // Emit a leaf branch before its same-named folder so collapsing the
+            // folder does not pop at the sibling leaf before reaching children.
+            if let Some(branch) = &child.branch {
+                rows.push(BranchRow {
+                    identity: branch.clone(),
+                    label: name.clone(),
+                    accessibility_label: branch.clone(),
+                    depth: path.len() - 1,
+                    folder: None,
+                    active: false,
+                    remote_host: None,
+                });
+            }
             if !child.children.is_empty() {
                 let folder = SidebarFolderId::new(group, path.clone());
                 rows.push(BranchRow {
@@ -129,10 +173,37 @@ impl BranchNode {
                     depth: path.len() - 1,
                     folder: Some(folder),
                     active: false,
+                    remote_host: None,
                 });
+                child.child_rows(group, path, rows);
             }
-            child.rows(group, path, rows);
             path.pop();
+        }
+    }
+}
+
+fn insert_grouped_branch(
+    grouping: &CompiledGroupingRules,
+    root: &mut BranchNode,
+    prefix: Option<&str>,
+    name: &str,
+    branch: &str,
+    scratch: &mut Vec<String>,
+) {
+    match grouping.rules.as_slice() {
+        [] => root.insert(prefix.into_iter().chain(std::iter::once(name)), branch),
+        [rule] => root.insert(
+            prefix
+                .into_iter()
+                .chain(rule.split(name).filter(|segment| !segment.is_empty())),
+            branch,
+        ),
+        _ => {
+            grouping.split_into(name, scratch);
+            root.insert(
+                prefix.into_iter().chain(scratch.iter().map(String::as_str)),
+                branch,
+            );
         }
     }
 }
@@ -140,12 +211,12 @@ impl BranchNode {
 pub(super) fn local_rows(branches: &[String], separator: &str, active: &str) -> Vec<BranchRow> {
     let grouping = compiled_grouping_rules(separator);
     let mut root = BranchNode::default();
+    let mut scratch = Vec::new();
     for branch in branches {
         if branch.is_empty() {
             continue;
         }
-        let segments = grouping.split(branch);
-        root.insert(&segments, branch);
+        insert_grouped_branch(&grouping, &mut root, None, branch, branch, &mut scratch);
     }
     let mut rows = Vec::new();
     root.rows(SidebarGroup::Local, &mut Vec::new(), &mut rows);
@@ -155,9 +226,19 @@ pub(super) fn local_rows(branches: &[String], separator: &str, active: &str) -> 
     rows
 }
 
-pub(super) fn remote_rows(branches: &[String], separator: &str) -> Vec<BranchRow> {
+pub(super) fn remote_rows(
+    branches: &[String],
+    remotes: &[String],
+    separator: &str,
+) -> Vec<BranchRow> {
     let grouping = compiled_grouping_rules(separator);
     let mut root = BranchNode::default();
+    for remote in remotes {
+        if !remote.is_empty() {
+            root.children.entry(remote.clone()).or_default();
+        }
+    }
+    let mut scratch = Vec::new();
     for branch in branches {
         let Some((remote, name)) = branch.split_once('/') else {
             continue;
@@ -165,9 +246,14 @@ pub(super) fn remote_rows(branches: &[String], separator: &str) -> Vec<BranchRow
         if remote.is_empty() || name.is_empty() {
             continue;
         }
-        let mut segments = vec![remote.to_owned()];
-        segments.extend(grouping.split(name));
-        root.insert(&segments, branch);
+        insert_grouped_branch(
+            &grouping,
+            &mut root,
+            Some(remote),
+            name,
+            branch,
+            &mut scratch,
+        );
     }
     let mut rows = Vec::new();
     root.rows(SidebarGroup::Remote, &mut Vec::new(), &mut rows);
@@ -276,6 +362,7 @@ mod tests {
                 "origin/feature::origin::login",
                 "upstream/release-origin-v1",
             ]),
+            &[],
             &grouping_key(&[r"origin|::|-"]),
         );
 
@@ -342,6 +429,7 @@ mod tests {
                 "upstream/release::v1",
                 "origin/main",
             ]),
+            &[],
             "::",
         );
         assert_eq!(
@@ -363,7 +451,7 @@ mod tests {
         assert_eq!(labels(&local), ["feature/auth/login", "main"]);
         assert!(local.iter().all(|row| row.folder.is_none()));
 
-        let remote = remote_rows(&branches(&["origin/feature/auth/login"]), "");
+        let remote = remote_rows(&branches(&["origin/feature/auth/login"]), &[], "");
         assert_eq!(labels(&remote), ["origin", "feature/auth/login"]);
         assert_eq!(remote[0].folder.as_ref().unwrap().path(), ["origin"]);
     }
@@ -388,7 +476,7 @@ mod tests {
     #[test]
     fn identities_are_unique_across_groups_and_stable_across_input_order() {
         let local = local_rows(&branches(&["same/path", "same/path/leaf"]), "/", "main");
-        let remote = remote_rows(&branches(&["origin/same/path"]), "/");
+        let remote = remote_rows(&branches(&["origin/same/path"]), &[], "/");
         let mut identities = local
             .iter()
             .chain(&remote)
@@ -426,5 +514,103 @@ mod tests {
             ["feature", "auth", "main"]
         );
         assert_eq!(rows[2].accessibility_label, "feature/auth/login");
+    }
+
+    #[test]
+    fn custom_dash_separator_groups_local_and_remote_branches_with_nested_depths() {
+        let separator = grouping_key(&["-"]);
+        let local = local_rows(
+            &branches(&["20260115-dev-featSampleItemsPanelSimpleBatchEdit"]),
+            &separator,
+            "20260115-dev-featSampleItemsPanelSimpleBatchEdit",
+        );
+        assert_eq!(
+            labels(&local),
+            ["20260115", "dev", "featSampleItemsPanelSimpleBatchEdit"]
+        );
+        assert_eq!(
+            local.iter().map(|row| row.depth).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert!(local[0].folder.is_some());
+        assert!(local[1].folder.is_some());
+        assert!(local[2].folder.is_none());
+        assert!(local[2].active);
+        assert_eq!(
+            local[2].accessibility_label,
+            "20260115-dev-featSampleItemsPanelSimpleBatchEdit"
+        );
+
+        let remote = remote_rows(
+            &branches(&["origin/20260115-dev-featSampleItemsPanelSimpleBatchEdit"]),
+            &[],
+            &separator,
+        );
+        assert_eq!(
+            labels(&remote),
+            [
+                "origin",
+                "20260115",
+                "dev",
+                "featSampleItemsPanelSimpleBatchEdit"
+            ]
+        );
+        assert_eq!(
+            remote.iter().map(|row| row.depth).collect::<Vec<_>>(),
+            [0, 1, 2, 3]
+        );
+        assert!(remote[0].folder.is_some());
+        assert!(remote[1].folder.is_some());
+        assert!(remote[2].folder.is_some());
+        assert!(remote[3].folder.is_none());
+        assert_eq!(
+            remote[3].accessibility_label,
+            "origin/20260115-dev-featSampleItemsPanelSimpleBatchEdit"
+        );
+    }
+
+    #[test]
+    fn collapsing_folder_hides_children_even_when_sibling_branch_shares_folder_name() {
+        let separator = grouping_key(&["-"]);
+        let rows = local_rows(
+            &branches(&[
+                "20260115-dev",
+                "20260115-dev-featSampleItemsPanelSimpleBatchEdit",
+            ]),
+            &separator,
+            "",
+        );
+        let root_folder = rows[0].folder.clone().expect("20260115 folder");
+        let dev_folder = rows[2].folder.clone().expect("dev folder");
+
+        let mut collapsed = std::collections::HashSet::new();
+        collapsed.insert(dev_folder);
+        let visible = visible_branch_rows(&rows, &collapsed);
+        assert_eq!(labels(&visible), ["20260115", "dev", "dev"]);
+        assert!(visible[1].folder.is_none());
+        assert_eq!(visible[1].accessibility_label, "20260115-dev");
+        assert!(visible[2].folder.is_some());
+
+        collapsed.clear();
+        collapsed.insert(root_folder);
+        assert_eq!(
+            labels(&visible_branch_rows(&rows, &collapsed)),
+            ["20260115"]
+        );
+    }
+
+    #[test]
+    fn empty_configured_remote_emits_host_row_without_folder() {
+        let rows = remote_rows(
+            &branches(&["origin/main"]),
+            &branches(&["empty", "origin"]),
+            "/",
+        );
+        assert_eq!(labels(&rows), ["empty", "origin", "main"]);
+        assert_eq!(rows[0].remote_host.as_deref(), Some("empty"));
+        assert!(rows[0].folder.is_none());
+        assert_eq!(rows[1].remote_host.as_deref(), Some("origin"));
+        assert!(rows[1].folder.is_some());
+        assert_eq!(rows[2].remote_host, None);
     }
 }

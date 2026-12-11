@@ -44,7 +44,7 @@ fn main() {
     let mut vec_bytes = 0usize;
     let mut vec_count = 0usize;
     for row in &layout.rows {
-        for lane_vec in [&row.incoming_lanes, &row.outgoing_lanes, &row.through_lanes] {
+        for lane_vec in [&row.incoming_lanes, &row.outgoing_lanes] {
             if lane_vec.spilled() {
                 vec_bytes += lane_vec.capacity() * std::mem::size_of::<review_model::LaneIndex>();
                 vec_count += 1;
@@ -53,8 +53,9 @@ fn main() {
     }
     println!("lanes: {}", layout.lane_count);
     println!(
-        "layout lane heap: {:.1} MiB across {vec_count} allocations",
-        vec_bytes as f64 / (1024.0 * 1024.0)
+        "layout lane heap: {:.1} MiB across {vec_count} allocations (checkpoints {:.2} MiB)",
+        vec_bytes as f64 / (1024.0 * 1024.0),
+        layout.checkpoint_heap_bytes() as f64 / (1024.0 * 1024.0)
     );
     println!(
         "layout rows: {:.1} MiB",

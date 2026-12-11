@@ -105,11 +105,11 @@ sidebar.collapse_group: Collapse
 sidebar.expand_group: Expand
 sidebar.group_action: "%{action} %{title}"
 sidebar.show_group: "Show %{title} (%{count})"
+sidebar.search_placeholder: Search branches, tags…
+sidebar.search_no_results: No matching items
+sidebar.more_actions: More actions
+sidebar.add_remote: "Add remote…"
 sidebar_menu.context_action: "%{name}, context menu"
-sidebar_menu.creating_branch: Creating branch…
-sidebar_menu.branch_created: "Created branch %{name}"
-sidebar_menu.deleting_branch: Deleting branch…
-sidebar_menu.branch_deleted: "Deleted branch %{name}"
 sidebar_menu.deleting_tag: Deleting tag…
 sidebar_menu.tag_deleted: "Deleted tag %{name}"
 sidebar_menu.applying_stash: Applying stash…
@@ -121,11 +121,6 @@ sidebar_menu.removing_worktree: Removing worktree…
 sidebar_menu.worktree_removed: Worktree removed
 sidebar_menu.updating_submodule: Updating submodule…
 sidebar_menu.submodule_updated: Submodule updated
-sidebar_menu.delete_remote_branch_title: Delete remote branch?
-sidebar_menu.delete_remote_branch_description: "Delete %{name} from the remote? This removes the branch for other users."
-sidebar_menu.delete_branch_title: Delete branch?
-sidebar_menu.delete_branch_description: "Force-delete local branch %{name}, including commits that are not merged."
-sidebar_menu.delete_branch: Delete branch
 sidebar_menu.delete_tag_title: Delete tag?
 sidebar_menu.delete_tag_description: "Delete tag %{name} from this repository."
 sidebar_menu.delete_tag: Delete tag
@@ -135,10 +130,6 @@ sidebar_menu.drop_stash: Drop stash
 sidebar_menu.remove_worktree_title: Remove worktree?
 sidebar_menu.remove_worktree_description: "Remove the worktree at %{path}? Git refuses dirty or locked worktrees."
 sidebar_menu.remove_worktree: Remove worktree
-sidebar_menu.checkout_branch: "Checkout %{name}"
-sidebar_menu.new_branch_from: "New branch from %{name}…"
-sidebar_menu.pull_branch: "Pull %{name}"
-sidebar_menu.push_branch: "Push %{name}"
 sidebar_menu.checkout_tag: "Checkout %{name}"
 sidebar_menu.view_tag_commit: "View commit for %{name}"
 sidebar_menu.apply_stash: "Apply %{reference}"
@@ -149,6 +140,41 @@ sidebar_menu.path_copied: Path copied
 sidebar_menu.open_submodule: "Open %{path}"
 sidebar_menu.update_submodule: "Initialize or update %{path}"
 sidebar_menu.invalid_ref: "Cannot resolve %{reference} to a commit"
+sidebar_menu.fetch_remote: "Fetch %{name}"
+sidebar_menu.edit_remote: "Edit %{name}…"
+sidebar_menu.remove_remote: "Remove %{name}…"
+sidebar_menu.copy_remote_link: "Copy link to remote: %{name}"
+sidebar_menu.remote_link_copied: Remote link copied
+sidebar_menu.fetching_remote: "Fetching %{name}…"
+sidebar_menu.remote_fetched: "Fetched %{name}"
+sidebar_menu.adding_remote: "Adding remote %{name}…"
+sidebar_menu.remote_added: "Added remote %{name}"
+sidebar_menu.editing_remote: "Updating remote %{name}…"
+sidebar_menu.remote_updated: "Updated remote %{name}"
+sidebar_menu.removing_remote: "Removing remote %{name}…"
+sidebar_menu.remote_removed: "Removed remote %{name}"
+sidebar_menu.remove_remote_title: "Remove remote %{name}?"
+sidebar_menu.remove_remote_description: "This removes the local remote configuration and remote-tracking branches for %{name}. The remote server is untouched."
+sidebar_menu.remove_remote_confirm: Remove
+sidebar_menu.hide: Hide
+sidebar_menu.show: Show
+sidebar_menu.solo: Solo
+sidebar_menu.stop_solo: Stop Soloing
+remote_dialog.add_title: Add remote
+remote_dialog.edit_title: "Edit remote %{name}"
+remote_dialog.name_label: Name
+remote_dialog.name_placeholder: origin
+remote_dialog.fetch_url_label: Fetch URL
+remote_dialog.fetch_url_placeholder: "https://github.com/org/repo.git"
+remote_dialog.push_url_label: Push URL (optional)
+remote_dialog.push_url_placeholder: Same as fetch URL
+remote_dialog.add_submit: Add
+remote_dialog.save_submit: Save
+remote_dialog.name_required: Enter a remote name.
+remote_dialog.name_invalid: "Remote name cannot contain spaces or start with '-'."
+remote_dialog.name_exists: "Remote %{name} already exists."
+remote_dialog.fetch_url_required: Enter a fetch URL.
+remote_dialog.url_invalid: "URL cannot start with '-'."
 graph.no_commits: No commits yet
 graph.loading_history: Loading history…
 graph.history_not_loaded: Commit history is not loaded
@@ -168,6 +194,9 @@ graph.author_commit_count: "%{name} · %{count} commits"
 graph.author_one_commit_detail: "%{name} · %{email} · 1 commit"
 graph.author_detail: "%{name} · %{email} · %{count} commits"
 graph.clear_author_filter: Clear author filter
+graph.solo_banner: "Soloing: %{name}"
+graph.hidden_banner: "Hidden: %{name}"
+graph.visibility_more: "%{names} +%{count}"
 graph.column_ref: Ref
 graph.column_description: Description
 graph.column_date: Date
@@ -224,6 +253,7 @@ common.refresh: Refresh
 welcome.tab: Welcome
 navigation.switch_worktree: Switch worktree
 navigation.switch_branch: Switch branch
+navigation.search_branch: Search branches
 titlebar.close_tab: "Close %{name}"
 toolbar.pull: Pull
 toolbar.pull_tooltip: Pull changes from the remote
@@ -250,15 +280,89 @@ commit.cannot_parse_diff: "Cannot parse diff: %{error}"
 commit.file_watcher: "File watcher: %{error}"
 common.cancel: Cancel
 common.create: Create
-commit_menu.commit: "Commit %{oid}"
-commit_menu.branch_actions: Branch actions
-commit_menu.checkout: Checkout this commit (detached)
+commit_menu.checkout: Checkout
 commit_menu.create_branch: Create branch here
+commit_menu.delete_branch: Delete branch
+commit_menu.delete_branch_named: "Delete %{name}"
+commit_menu.delete_branch_title: "Delete branch %{name}?"
+commit_menu.delete_branch_description: "This removes the local branch %{name} from the repository. GitHunk cannot restore it for you."
+commit_menu.delete_branch_is_current: Delete branch (the checked out branch cannot be deleted)
+commit_menu.delete_branch_no_local: Delete branch (no local branch at this commit)
+commit_menu.deleting_branch: Deleting branch…
+commit_menu.branch_deleted: "Branch %{name} deleted"
 commit_menu.cherry_pick: Cherry pick commit
 commit_menu.reset: Reset to this commit
-commit_menu.reset_soft: Soft — keep all changes
-commit_menu.reset_mixed: Mixed — keep working copy but reset index
-commit_menu.reset_hard: Hard — discard all changes
+commit_menu.reset_named: "Reset %{name} to this commit"
+commit_menu.pull: Pull (fast-forward if possible)
+commit_menu.push: Push
+commit_menu.set_upstream: Set Upstream
+commit_menu.checkout_named: "Checkout %{name}"
+commit_menu.checkout_detached: Checkout this commit
+commit_menu.worktree: Create worktree from
+commit_menu.worktree_named: "From %{name}"
+commit_menu.worktree_commit: From this commit
+commit_menu.worktree_title: Create worktree
+commit_menu.worktree_path_label: Directory
+commit_menu.worktree_path_required: Enter a directory path.
+commit_menu.worktree_branch_label: New branch name (empty detaches HEAD)
+commit_menu.worktree_branch_placeholder: feature/my-worktree
+commit_menu.edit_message: Edit commit message
+commit_menu.edit_message_title: "Edit the message of %{oid}"
+commit_menu.edit_message_description: Rewrites only this message; later commits are replayed onto the new hash.
+commit_menu.commit_message_label: Commit message
+commit_menu.commit_message_placeholder: Why this change was made
+commit_menu.text_required: Enter a value.
+commit_menu.drop_commit: Drop commit
+commit_menu.move_down: Move commit down
+commit_menu.apply_patch: Apply patch from clipboard
+commit_menu.rename_branch: Rename branch
+commit_menu.rename_named: "Rename %{name}"
+commit_menu.rename_branch_title: "Rename branch %{name}"
+commit_menu.rename_branch_description: Only the local branch is renamed; the remote is untouched.
+commit_menu.rename_branch_label: New name
+commit_menu.rename_branch_unavailable: Rename branch (no other local branch here)
+commit_menu.delete_remote_branch: Delete remote branch
+commit_menu.delete_remote_branch_unavailable: Delete remote branch (no remote branch here)
+commit_menu.delete_remote_branch_title: "Delete remote branch %{name}?"
+commit_menu.delete_remote_branch_description: "This deletes %{name} on %{remote}. Collaborators see it immediately."
+commit_menu.delete_both: Delete local and remote branch
+commit_menu.delete_both_named: "Delete %{name} and %{remote}"
+commit_menu.delete_both_unavailable: Delete local and remote branch (no matching remote branch)
+commit_menu.delete_both_title: "Delete %{name} and its remote branch?"
+commit_menu.delete_both_description: "This deletes both the local branch %{name} and the remote branch %{remote}."
+commit_menu.solo: Solo
+commit_menu.solo_named: "Solo %{name}"
+commit_menu.solo_stop_named: "Stop soloing %{name}"
+commit_menu.solo_with_remote: "Solo %{branch} + %{remote}"
+commit_menu.solo_more_hint: Use sidebar search to solo other branches
+commit_menu.solo_exit: Stop Soloing
+commit_menu.hide: Hide
+commit_menu.hide_named: "Hide %{name}"
+commit_menu.show_named: "Show %{name}"
+commit_menu.abort_rebase: Abort rebase
+commit_menu.aborting_rebase: Aborting rebase…
+commit_menu.rebase_aborted: Rebase aborted
+commit_menu.deleting_remote_branch: Deleting remote branch…
+commit_menu.renaming_branch: Renaming branch…
+commit_menu.setting_upstream: Setting upstream…
+commit_menu.creating_worktree: Creating worktree…
+commit_menu.applying_patch: Applying patch…
+commit_menu.editing_message: Rewriting commit message…
+commit_menu.dropping_commit: Dropping commit…
+commit_menu.moving_commit: Moving commit down…
+commit_menu.branch_checked_out: "Switched to branch %{name}"
+commit_menu.branch_renamed: "Renamed %{from} to %{to}"
+commit_menu.remote_branch_deleted: "Deleted remote branch %{name}"
+commit_menu.branch_deleted_everywhere: "Deleted %{name} and %{remote}"
+commit_menu.upstream_set: "Upstream set to %{name}"
+commit_menu.worktree_created: "Created worktree %{path}"
+commit_menu.patch_applied: Patch applied
+commit_menu.message_edited: Commit message rewritten
+commit_menu.commit_dropped: Commit dropped
+commit_menu.commit_moved: Commit moved down
+commit_menu.reset_soft: Soft - keep all changes
+commit_menu.reset_mixed: Mixed - keep working copy but reset index
+commit_menu.reset_hard: Hard - discard all changes
 commit_menu.revert: Revert commit
 commit_menu.create_tag: Create tag here
 commit_menu.create_annotated_tag: Create annotated tag here
@@ -311,9 +415,9 @@ custom_command.error.file_unavailable: "{file} is unavailable: right-click the s
 custom_command.error.empty_program: "Enter a program to run."
 custom_command.error.failed: "%{name} failed: %{error}"
 commit_menu.no_commit: No commit at this position
-commit_menu.copy_branch: Copy branch name
+commit_menu.copy_branch: Copy branch name to clipboard
 commit_menu.copy_branch_unavailable: Copy branch name (no branch ref)
-commit_menu.copy_sha: Copy commit SHA
+commit_menu.copy_sha: Copy commit SHA to clipboard
 commit_menu.copy_short_sha: Copy short SHA
 commit_menu.copy_remote_link: Copy link to this commit on remote
 commit_menu.copy_remote_link_unavailable: Copy link to this commit on remote (no supported remote)
@@ -326,3 +430,46 @@ commit_menu.short_sha_copied: Short SHA copied
 commit_menu.link_copied: Commit link copied
 commit_menu.format_patch_copied: format-patch copied to clipboard
 commit_menu.patch_copied: Parent-relative patch copied to clipboard
+graph.loading_repository: Loading repository…
+graph.wip_label: // WIP
+log_panel.button: Log
+log_panel.tooltip: Toggle terminal and log panel
+log_panel.title: Execution Log
+log_panel.tab_terminal: Terminal
+log_panel.tab_repo: Repo Log
+log_panel.tab_app: App Log
+log_panel.filter_all: All
+log_panel.filter_errors: Errors
+log_panel.app_filter_alerts: Warnings & Errors
+log_panel.copy_all: Copy All
+log_panel.copied: Log copied to clipboard
+log_panel.entry_copied: Log entry copied to clipboard
+log_panel.clear: Clear
+log_panel.close: Close Log Panel
+log_panel.empty: No operations recorded for this repository yet.
+log_panel.empty_errors: No failed commands recorded for this repository.
+log_panel.app_empty: No application log entries recorded yet.
+log_panel.app_empty_alerts: No warnings or errors recorded yet.
+log_panel.no_repo: Open a repository to view repository execution logs.
+log_panel.status_action: action
+log_panel.status_ok: ok
+log_panel.status_exit: "exit %{code}"
+log_panel.status_failed: failed
+terminal.restart: Restart
+terminal.clear: Clear
+terminal.exited: "Shell exited with status %{code}"
+terminal.exited_unknown: Shell exited
+terminal.spawn_failed: "Failed to start shell: %{error}"
+common.dismiss: Dismiss
+worktree.main: Main worktree
+worktree.linked: Linked worktree
+worktree.breadcrumb_main: "Main worktree"
+worktree.breadcrumb_linked: "Worktree: %{name}"
+worktree.status_uncommitted: "%{count} uncommitted changes"
+worktree.status_ahead: "%{count} ahead"
+worktree.status_behind: "%{count} behind"
+dock.sidebar: Sidebar
+dock.history: History
+dock.inspector: Inspector
+inspector.collapse: Collapse inspector
+inspector.expand: Expand inspector

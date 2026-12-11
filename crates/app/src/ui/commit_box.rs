@@ -1,9 +1,10 @@
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::Textarea;
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{ClickEvent, div};
+use gpui_kit::{ClickEvent, div, relative, rems};
 
 use crate::GitHunk;
 
@@ -43,6 +44,7 @@ pub fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> impl In
         .py_2()
         .child(
             div()
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_between()
@@ -61,17 +63,25 @@ pub fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> impl In
                 ),
         )
         .child(
-            Input::new(&app.commit_input)
+            div()
                 .id("commit-message")
-                .aria_label(crate::t!("commit.message_label").to_string())
-                .small()
-                .h_16()
-                .items_start()
-                .w_full(),
+                .debug_selector(|| "commit-message".into())
+                .test_support()
+                .flex_1()
+                .min_h(rems(3.5))
+                .w_full()
+                .child(
+                    Textarea::new(&app.commit_input)
+                        .aria_label(crate::t!("commit.message_label").to_string())
+                        .small()
+                        .h(relative(1.))
+                        .w_full(),
+                ),
         )
         .child(
             div()
                 .min_h_4()
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .gap_3()
@@ -105,13 +115,20 @@ pub fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> impl In
                 ),
         )
         .when_some(busy_message, |panel, message| {
-            panel.child(div().text_xs().text_color(colors.warning).child(message))
+            panel.child(
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(colors.warning)
+                    .child(message),
+            )
         })
         .child(
             Button::new(("commit", id))
                 .label(action)
                 .primary()
                 .disabled(!can_commit)
+                .flex_shrink_0()
                 .w_full()
                 .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx))),
         )

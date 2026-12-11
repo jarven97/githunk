@@ -4,6 +4,7 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use gpui_kit::component::diff::DiffMode;
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -235,6 +236,10 @@ pub(crate) struct AppSettings {
     pub branch_grouping_separator: BranchGroupingRules,
     #[serde(default)]
     pub custom_commands: Vec<CustomCommand>,
+    /// How the diff viewer lays out its two sides. Saved so the choice outlives
+    /// the window and the file the reader happened to toggle it on.
+    #[serde(default, serialize_with = "serialize_diff_mode")]
+    pub diff_mode: DiffMode,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +254,8 @@ struct AppSettingsWire {
     branch_grouping_separator: Option<String>,
     #[serde(default)]
     custom_commands: Vec<CustomCommand>,
+    #[serde(default)]
+    diff_mode: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -269,6 +276,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             language: wire.language,
             branch_grouping_separator,
             custom_commands: wire.custom_commands,
+            diff_mode: diff_mode_from_wire(wire.diff_mode.as_deref()),
         })
     }
 }
@@ -281,6 +289,7 @@ impl Default for AppSettings {
             language: LanguagePreference::Auto,
             branch_grouping_separator: BranchGroupingRules::default(),
             custom_commands: Vec::new(),
+            diff_mode: DiffMode::Unified,
         }
     }
 }
@@ -379,6 +388,27 @@ where
             log::warn!("Unknown language preference {value}; using auto");
             LanguagePreference::Auto
         }))
+}
+
+fn serialize_diff_mode<S>(mode: &DiffMode, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(match mode {
+        DiffMode::Split => "split",
+        _ => "unified",
+    })
+}
+
+fn diff_mode_from_wire(value: Option<&str>) -> DiffMode {
+    match value {
+        Some("split") => DiffMode::Split,
+        Some("unified") | None => DiffMode::Unified,
+        Some(unknown) => {
+            log::warn!("Unknown diff mode {unknown}; using unified");
+            DiffMode::Unified
+        }
+    }
 }
 
 fn create_unique_file(
@@ -616,6 +646,7 @@ mod tests {
                             },
                         ),
                         custom_commands: Vec::new(),
+                        diff_mode: DiffMode::Split,
                     };
                     save(&path, &settings).expect("save settings");
                     assert_eq!(AppSettings::load(&path), settings);
@@ -699,6 +730,7 @@ mod tests {
             language: LanguagePreference::SimplifiedChinese,
             branch_grouping_separator: BranchGroupingRules::migrated("::"),
             custom_commands: Vec::new(),
+            diff_mode: DiffMode::Unified,
         };
 
         save(&path, &settings).expect("save settings");
@@ -812,6 +844,29 @@ mod tests {
     }
 
     #[test]
+    fn diff_mode_round_trips_and_unknown_values_fall_back() {
+        let directory = TestDirectory::new();
+        let path = directory.path("settings.json");
+
+        let mut settings = AppSettings::default();
+        assert_eq!(settings.diff_mode, DiffMode::Unified);
+        save(&path, &settings).expect("save default settings");
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).expect("read settings"))
+                .expect("parse saved settings");
+        assert_eq!(json["diff_mode"], "unified");
+
+        settings.diff_mode = DiffMode::Split;
+        save(&path, &settings).expect("save split mode");
+        assert_eq!(AppSettings::load(&path).diff_mode, DiffMode::Split);
+
+        fs::write(&path, br#"{"theme":"dark","diff_mode":"sideways"}"#).expect("write settings");
+        let loaded = AppSettings::load(&path);
+        assert_eq!(loaded.diff_mode, DiffMode::Unified);
+        assert_eq!(loaded.theme, ThemePreference::Dark);
+    }
+
+    #[test]
     fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         let directory = TestDirectory::new();
         let path = directory.path("settings.json");
@@ -837,6 +892,7 @@ mod tests {
                     args: "{commit} {{literal}}".into(),
                 },
             ],
+            diff_mode: DiffMode::Split,
         };
         save(&path, &expected).expect("save custom commands");
         let loaded = AppSettings::load(&path);
