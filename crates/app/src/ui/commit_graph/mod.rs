@@ -189,6 +189,45 @@ pub(crate) fn commit_row_offset_for_tab(tab: &RepoTab) -> usize {
     usize::from(wip_row_for(history, layout, tab.changes().len(), tab.merge_head()).is_some())
 }
 
+pub(crate) fn commit_lane_color(
+    tab: &RepoTab,
+    oid: [u8; 20],
+    colors: ThemeColor,
+) -> gpui_kit::Hsla {
+    let Some(history) = tab.history() else {
+        return colors.info;
+    };
+    let Some(layout) = tab.graph_layout() else {
+        return colors.info;
+    };
+    let Some(index) = history.commits.iter().position(|commit| commit.oid == oid) else {
+        return colors.info;
+    };
+    let Some(row) = layout.rows.get(index) else {
+        return colors.info;
+    };
+    let palette = lane_palette(colors);
+    lane_color(usize::from(row.color), &palette)
+}
+
+pub(crate) fn commit_owner_badges(
+    tab: &RepoTab,
+    oid: [u8; 20],
+    ref_metadata: &RefSlotMetadata,
+) -> Option<Vec<RefSlotBadge>> {
+    let history = tab.history()?;
+    let layout = tab.graph_layout()?;
+    let index = history
+        .commits
+        .iter()
+        .position(|commit| commit.oid == oid)?;
+    let owners = compute_commit_branch_owners(history, layout, ref_metadata);
+    let tip_index = owners.get(index).copied().flatten()?;
+    let tip_commit = history.commits.get(tip_index)?;
+    let badges = build_ref_slot_badges(&tip_commit.refs, ref_metadata);
+    (!badges.is_empty()).then_some(badges)
+}
+
 struct DraggedColumn;
 
 #[derive(Clone, Copy)]

@@ -17,7 +17,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px, rems};
 
 use crate::state::{Comparison, RepoTab};
-use crate::ui::commit_graph::{RefSlotMetadata, build_ref_slot_badges};
+use crate::ui::commit_graph::{
+    RefSlotMetadata, build_ref_slot_badges, commit_lane_color, commit_owner_badges,
+};
 use githunk_file_tree::FileTreeView;
 
 pub(crate) type CommitPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
@@ -168,6 +170,7 @@ fn render_single_commit(
                 .child(commit_card(
                     None,
                     &commit,
+                    tab_state,
                     &ref_metadata,
                     colors.info,
                     colors,

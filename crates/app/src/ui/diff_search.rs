@@ -10,7 +10,7 @@ use gpui_kit::component::diff::{
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Disableable, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, Entity, Window, div, px, relative};
+use gpui_kit::{AnyElement, Entity, Window, div, px, relative};
 use regex::RegexBuilder;
 
 /// Rough half-window of visible lines used to avoid scrolling when the target
@@ -888,12 +888,8 @@ pub(crate) struct DiffSearchOverlayProps {
     pub(crate) has_right: bool,
     pub(crate) left: DiffSearchPaneProps,
     pub(crate) right: DiffSearchPaneProps,
-    pub(crate) selection_side: Option<DiffSide>,
-    pub(crate) selection_match_count: usize,
-    pub(crate) multi_selected_count: usize,
 }
 
-pub(crate) type DiffSearchClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
 pub(crate) type DiffSearchSideClickCallback = Rc<dyn Fn(DiffSide, &mut Window, &mut gpui_kit::App)>;
 pub(crate) type DiffSearchSideStepCallback =
     Rc<dyn Fn(DiffSide, bool, &mut Window, &mut gpui_kit::App)>;
@@ -904,8 +900,6 @@ pub(crate) struct DiffSearchBarCallbacks {
     pub(crate) on_toggle_regex: DiffSearchSideClickCallback,
     pub(crate) on_step: DiffSearchSideStepCallback,
     pub(crate) on_close: DiffSearchSideClickCallback,
-    pub(crate) on_select_next_occurrence: DiffSearchClickCallback,
-    pub(crate) on_clear_multi_selection: DiffSearchClickCallback,
 }
 
 fn render_single_search_bar(
@@ -1079,82 +1073,6 @@ pub(crate) fn render_diff_search_overlays(
             &callbacks,
             colors,
         ));
-    }
-
-    let badge_side = if props.split_mode {
-        props.selection_side.unwrap_or(DiffSide::Modified)
-    } else {
-        DiffSide::Modified
-    };
-    let badge_side_has_bar = match badge_side {
-        DiffSide::Original => show_left,
-        DiffSide::Modified => show_right,
-    };
-    if !badge_side_has_bar && (props.multi_selected_count > 0 || props.selection_match_count > 1) {
-        let label = if props.multi_selected_count > 0 {
-            crate::t!(
-                "diff.selection_multi_count",
-                selected = props.multi_selected_count,
-                total = props.selection_match_count
-            )
-            .to_string()
-        } else {
-            crate::t!(
-                "diff.selection_match_count",
-                total = props.selection_match_count
-            )
-            .to_string()
-        };
-        let on_next = callbacks.on_select_next_occurrence.clone();
-        let on_clear = callbacks.on_clear_multi_selection.clone();
-        overlays.push(
-            div()
-                .debug_selector(|| "diff-selection-match-badge".into())
-                .absolute()
-                .top_2()
-                .when(props.split_mode && badge_side == DiffSide::Original, |el| {
-                    el.right(relative(0.5)).mr_3()
-                })
-                .when(
-                    !props.split_mode || badge_side == DiffSide::Modified,
-                    |el| el.right_4(),
-                )
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(colors.sidebar)
-                .border_1()
-                .border_color(colors.border)
-                .shadow_sm()
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(colors.muted_foreground)
-                        .child(label),
-                )
-                .child(
-                    Button::new("diff-selection-next-match")
-                        .icon(Icon::new(AssetIconName::ArrowDown).size_3p5())
-                        .small()
-                        .ghost()
-                        .tooltip(crate::t!("diff.select_next_match").to_string())
-                        .on_click(move |event, window, cx| on_next(event, window, cx)),
-                )
-                .when(props.multi_selected_count > 0, |row| {
-                    row.child(
-                        Button::new("diff-selection-clear-multi")
-                            .icon(Icon::new(AssetIconName::X).size_3p5())
-                            .small()
-                            .ghost()
-                            .tooltip(crate::t!("diff.clear_selection_matches").to_string())
-                            .on_click(move |event, window, cx| on_clear(event, window, cx)),
-                    )
-                })
-                .into_any_element(),
-        );
     }
 
     overlays

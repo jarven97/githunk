@@ -44,7 +44,7 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
 
   packaging:
     name: Validate release scripts

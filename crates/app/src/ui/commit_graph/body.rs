@@ -269,6 +269,8 @@ pub(crate) struct CommitGraphBodyView {
     pub(super) horizontal_scroll: ScrollHandle,
     pub(super) hover: CommitGraphHover,
     pub(super) expanded_ref_stack: Option<ExpandedRefStack>,
+    pub(super) ref_stack_menu_open: bool,
+    pub(super) ref_stack_menu_sub: Option<gpui_kit::Subscription>,
     pub(super) text_cache: CommitTextCacheHandle,
     pub(super) scroll_gesture: GraphScrollGesture,
     pub(super) last_scroll_offset: Point<Pixels>,
@@ -291,6 +293,8 @@ impl CommitGraphBodyView {
             horizontal_scroll,
             hover: CommitGraphHover::default(),
             expanded_ref_stack: None,
+            ref_stack_menu_open: false,
+            ref_stack_menu_sub: None,
             text_cache: CommitTextCacheHandle::default(),
             scroll_gesture: GraphScrollGesture::default(),
             last_scroll_offset: point(px(0.0), px(0.0)),
@@ -458,6 +462,8 @@ pub(super) fn sync_body(
         if context_changed {
             view.hover = CommitGraphHover::default();
             view.expanded_ref_stack = None;
+            view.ref_stack_menu_open = false;
+            view.ref_stack_menu_sub = None;
             view.scroll_gesture = GraphScrollGesture::default();
         }
         view.host = Some(host);
@@ -1133,20 +1139,24 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         column_widths,
                         hover_rem_size,
                     );
-                    let stack_changed = view.update_expanded_ref_stack(
-                        Some(event.position),
-                        &move_commits,
-                        &move_layout,
-                        &move_ref_metadata,
-                        wip_offset,
-                        viewport,
-                        offset_y,
-                        row_height,
-                        &move_visible_columns,
-                        column_widths,
-                        hover_rem_size,
-                        colors,
-                    );
+                    let stack_changed = if view.ref_stack_menu_open {
+                        false
+                    } else {
+                        view.update_expanded_ref_stack(
+                            Some(event.position),
+                            &move_commits,
+                            &move_layout,
+                            &move_ref_metadata,
+                            wip_offset,
+                            viewport,
+                            offset_y,
+                            row_height,
+                            &move_visible_columns,
+                            column_widths,
+                            hover_rem_size,
+                            colors,
+                        )
+                    };
                     if hover_changed || stack_changed {
                         cx.notify();
                     }
@@ -1167,20 +1177,24 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     column_widths,
                     hover_rem_size,
                 );
-                let stack_changed = view.update_expanded_ref_stack(
-                    pos,
-                    &hover_commits,
-                    &hover_layout,
-                    &hover_ref_metadata,
-                    wip_offset,
-                    viewport,
-                    offset_y,
-                    row_height,
-                    &hover_visible_columns,
-                    column_widths,
-                    hover_rem_size,
-                    colors,
-                );
+                let stack_changed = if view.ref_stack_menu_open {
+                    false
+                } else {
+                    view.update_expanded_ref_stack(
+                        pos,
+                        &hover_commits,
+                        &hover_layout,
+                        &hover_ref_metadata,
+                        wip_offset,
+                        viewport,
+                        offset_y,
+                        row_height,
+                        &hover_visible_columns,
+                        column_widths,
+                        hover_rem_size,
+                        colors,
+                    )
+                };
                 if hover_changed || stack_changed {
                     cx.notify();
                 }
@@ -1196,15 +1210,43 @@ impl gpui_kit::Render for CommitGraphBodyView {
             .vertical_scrollbar(&self.scroll_handle)
             .context_menu(move |menu, window, cx| {
                 let mouse_pos = window.mouse_position();
+                let menu_entity = cx.entity();
+                let dismiss_view = context_view.downgrade();
                 let (viewport, offset_y, dropdown_hit) = context_view.update(cx, |view, cx| {
-                    let hit = view.expanded_ref_stack.as_ref().and_then(|stack| {
+                    let hit = view.expanded_ref_stack.as_mut().and_then(|stack| {
                         let idx = stack.badge_index_at(mouse_pos)?;
+                        stack.hovered_index = Some(idx);
                         let target = stack.badges.get(idx)?.menu_target.clone()?;
                         Some((stack.oid, target))
                     });
-                    if view.hover.position.is_some() || view.expanded_ref_stack.is_some() {
+                    if hit.is_some() {
+                        view.hover.position = None;
+                        view.ref_stack_menu_open = true;
+                        view.ref_stack_menu_sub = Some(window.subscribe(
+                            &menu_entity,
+                            cx,
+                            move |_, _: &gpui_kit::DismissEvent, window, cx| {
+                                let mouse = window.mouse_position();
+                                let _ = dismiss_view.update(cx, |view, cx| {
+                                    view.ref_stack_menu_open = false;
+                                    view.ref_stack_menu_sub = None;
+                                    if view
+                                        .expanded_ref_stack
+                                        .as_ref()
+                                        .is_some_and(|stack| !stack.contains(mouse))
+                                    {
+                                        view.expanded_ref_stack = None;
+                                    }
+                                    cx.notify();
+                                });
+                            },
+                        ));
+                        cx.notify();
+                    } else if view.hover.position.is_some() || view.expanded_ref_stack.is_some() {
                         view.hover.position = None;
                         view.expanded_ref_stack = None;
+                        view.ref_stack_menu_open = false;
+                        view.ref_stack_menu_sub = None;
                         cx.notify();
                     }
                     (

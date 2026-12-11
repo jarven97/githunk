@@ -415,9 +415,6 @@ impl GitHunk {
                     active_index: self.search_inputs.diff_search.right.active_index,
                     regex_error: self.search_inputs.diff_search.right.regex_error.clone(),
                 },
-                selection_side: self.search_inputs.diff_search.selection_side,
-                selection_match_count: self.search_inputs.diff_search.selection_matches.len(),
-                multi_selected_count: self.search_inputs.diff_search.multi_selected.len(),
             },
             ui::DiffSearchBarCallbacks {
                 on_toggle_case_sensitive: std::rc::Rc::new({
@@ -448,23 +445,9 @@ impl GitHunk {
                             .ok();
                     }
                 }),
-                on_close: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |side, window, cx| {
-                        app.update(cx, |app, cx| app.close_diff_search_side(side, window, cx))
-                            .ok();
-                    }
-                }),
-                on_select_next_occurrence: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |_, _, cx| {
-                        app.update(cx, |app, cx| app.diff_select_next_occurrence(cx))
-                            .ok();
-                    }
-                }),
-                on_clear_multi_selection: std::rc::Rc::new(move |_, _, cx| {
+                on_close: std::rc::Rc::new(move |side, window, cx| {
                     app_weak
-                        .update(cx, |app, cx| app.clear_diff_multi_selection(cx))
+                        .update(cx, |app, cx| app.close_diff_search_side(side, window, cx))
                         .ok();
                 }),
             },
@@ -2510,6 +2493,9 @@ impl GitHunk {
 
 impl Render for GitHunk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(pending) = self.pending_push_rejected.take() {
+            self.open_push_rejected_dialog(pending, window, cx);
+        }
         if !cx.has_active_drag() {
             self.tab_state.tab_drag_indicator = None;
             self.tab_state.tab_drag_cursor_x = None;

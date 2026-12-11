@@ -787,6 +787,13 @@ impl SettingsFormState {
     }
 }
 
+pub(crate) struct PendingPushRejected {
+    pub(crate) tab: Entity<RepoTab>,
+    /// `Some((remote, local_branch, remote_branch))` for an explicit branch push,
+    /// or `None` for the active branch `git push`.
+    pub(crate) branch_target: Option<(String, String, String)>,
+}
+
 pub(crate) struct GitHunk {
     pub(crate) tab_state: TabState,
     pub(crate) graph_ui: CommitGraphUiState,
@@ -808,6 +815,7 @@ pub(crate) struct GitHunk {
     pub(crate) reviews_dir: PathBuf,
     pub(crate) review: review::ReviewWorkspace,
     pub(crate) command_palette_open: bool,
+    pub(crate) pending_push_rejected: Option<PendingPushRejected>,
     pub(crate) git_slots: GitTaskSlots,
 }
 
@@ -1147,6 +1155,7 @@ impl GitHunk {
             review: review::ReviewWorkspace::new(reviews_dir.clone()),
             reviews_dir,
             command_palette_open: false,
+            pending_push_rejected: None,
             git_slots: GitTaskSlots::default(),
         }
     }
