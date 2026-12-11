@@ -32,7 +32,9 @@ pub(crate) use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
     files_fingerprint, normalize_selection_term, render_diff_search_overlays,
 };
-pub(crate) use diff_viewer::{DiffViewerCallbacks, DiffViewerProps, render_diff};
+pub(crate) use diff_viewer::{
+    DiffViewerCallbacks, DiffViewerProps, first_diff_change_position, render_diff,
+};
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use image_viewer::{
     ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,

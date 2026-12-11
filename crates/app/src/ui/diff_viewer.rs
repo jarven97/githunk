@@ -154,36 +154,28 @@ pub(crate) fn render_diff(
             .or(patch.as_deref())
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
         div()
-            .flex()
-            .flex_row()
+            .relative()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .children(overview_strip)
             .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .child(
-                        Diff::new(&diff_state)
-                            .size_full()
-                            .header_visible(show_file_headers)
-                            .span_highlights(span_highlights)
-                            .decorations(decorations)
-                            .on_text_hover(move |pos, _, window, cx| {
-                                if let Some(pos) = pos {
-                                    on_text_hover(pos, window, cx);
-                                }
-                            })
-                            .on_line_click(move |pos, _, window, cx| {
-                                on_line_click(pos, window, cx);
-                            }),
-                    )
-                    .child(horizontal_selection_auto_scroll(mode == DiffMode::Split))
-                    .children(search_overlays),
+                Diff::new(&diff_state)
+                    .size_full()
+                    .header_visible(show_file_headers)
+                    .span_highlights(span_highlights)
+                    .decorations(decorations)
+                    .on_text_hover(move |pos, _, window, cx| {
+                        if let Some(pos) = pos {
+                            on_text_hover(pos, window, cx);
+                        }
+                    })
+                    .on_line_click(move |pos, _, window, cx| {
+                        on_line_click(pos, window, cx);
+                    }),
             )
+            .children(overview_strip)
+            .child(horizontal_selection_auto_scroll(mode == DiffMode::Split))
+            .children(search_overlays)
             .into_any_element()
     } else if selected_path.is_some()
         && let Some(error) = error
@@ -756,6 +748,14 @@ fn cached_diff_overview(
     })
 }
 
+pub(crate) fn first_diff_change_position(
+    patch: &str,
+    files: &[DiffFile],
+) -> Option<DiffLinePosition> {
+    let (_, markers) = extract_diff_overview_markers(patch, files);
+    markers.into_iter().next().map(|m| m.jump_pos)
+}
+
 fn render_diff_overview_strip(
     patch: &str,
     diff_state: &Entity<DiffState>,
@@ -773,13 +773,11 @@ fn render_diff_overview_strip(
     Some(
         div()
             .debug_selector(|| "diff-overview-ruler".into())
-            .relative()
-            .w(px(10.0))
-            .h_full()
-            .flex_shrink_0()
-            .bg(colors.sidebar.opacity(0.6))
-            .border_r_1()
-            .border_color(colors.border.opacity(0.6))
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right_0()
+            .w(px(12.0))
             .children(markers.iter().map(|marker| {
                 let top_frac = (marker.start_row as f32 / denom).clamp(0.0, 0.99);
                 let height_frac =
@@ -800,7 +798,7 @@ fn render_diff_overview_strip(
                     .h(relative(height_frac))
                     .min_h(px(3.0))
                     .rounded_xs()
-                    .bg(color.opacity(0.85))
+                    .bg(color.opacity(0.75))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         state.update(cx, |s, cx| s.scroll_to_line(jump_pos.clone(), cx));
@@ -1593,6 +1591,36 @@ mod tests {
     use gpui_kit::AppContext;
     use gpui_kit::component::diff::{DiffFile, DiffMode, DiffState};
     use std::path::Path;
+
+    #[test]
+    fn first_diff_change_position_locates_first_hunk_in_full_context_patch() {
+        let mut before = String::new();
+        let mut after = String::new();
+        for i in 1..=30 {
+            before.push_str(&format!("line {i}\n"));
+            if i == 20 {
+                after.push_str("line 20 changed\n");
+            } else {
+                after.push_str(&format!("line {i}\n"));
+            }
+        }
+        let diff = githunk_git_core::diff_contents(
+            Path::new("src/demo.rs"),
+            before.as_bytes(),
+            after.as_bytes(),
+        )
+        .unwrap();
+        let source = if !diff.full_patch.is_empty() {
+            diff.full_patch.as_str()
+        } else {
+            diff.patch.as_str()
+        };
+        let files = DiffFile::parse(source).unwrap();
+        let pos = super::first_diff_change_position(source, &files)
+            .expect("should locate first change");
+        assert_eq!(pos.path(), "src/demo.rs");
+        assert_eq!(pos.line(), 20);
+    }
 
     #[test]
     fn horizontal_auto_scroll_delta_has_dead_zone_and_ramps_at_edges() {
