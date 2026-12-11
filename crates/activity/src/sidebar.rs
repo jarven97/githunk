@@ -602,12 +602,14 @@ fn render_repo_multi_list(
         .gap_1p5()
         .child(
             h_flex()
-                .px_2p5()
+                .pl_4()
+                .pr_3p5()
                 .items_center()
                 .justify_between()
                 .gap_1()
                 .child(
                     Checkbox::new("activity-repos-toggle-all")
+                        .small()
                         .checked(all_selected)
                         .indeterminate(some_selected)
                         .disabled(ready_count == 0)
@@ -763,12 +765,14 @@ fn render_author_multi_list(
         .gap_1p5()
         .child(
             h_flex()
-                .px_2p5()
+                .pl_4()
+                .pr_3p5()
                 .items_center()
                 .justify_between()
                 .gap_1()
                 .child(
                     Checkbox::new("activity-authors-toggle-all")
+                        .small()
                         .checked(all_authors_selected)
                         .indeterminate(some_authors_selected)
                         .disabled(total_authors == 0)
