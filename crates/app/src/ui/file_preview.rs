@@ -154,6 +154,7 @@ pub(crate) fn render_file_preview(
                     let on_line_click = callbacks.on_line_click.clone();
                     let mut diff_el = Diff::new(&props.diff_state)
                         .size_full()
+                        .border_0()
                         .header_visible(false)
                         .span_highlights(props.span_highlights)
                         .decorations(props.decorations);
@@ -201,6 +202,7 @@ pub(crate) fn render_file_preview(
                             "file-preview",
                             spacer_bounds,
                             colors.background,
+                            None,
                         ))
                         .child(crate::ui::diff_viewer::selection_auto_scroll(false, 0.5))
                         .children(props.search_overlays)

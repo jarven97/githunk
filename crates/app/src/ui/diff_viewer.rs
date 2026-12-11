@@ -202,13 +202,15 @@ pub(crate) fn render_bottom_spacer(
 }
 
 /// Covers the 1px top and bottom borders painted by `gpui-component`'s
-/// `DiffAnnotation` wrapper after its children, keeping `Diff`'s outer 1px
-/// frame and split divider intact, while also measuring the inner viewport
-/// height for VS Code-style `viewport_height - row_height` scroll space.
+/// `DiffAnnotation` wrapper after its children, extends the split-view center
+/// divider to the bottom edge during macOS rubber-band overscroll (or on short
+/// files), and measures the viewport height for VS Code-style
+/// `viewport_height - row_height` scroll space.
 pub(crate) fn render_bottom_spacer_border_mask(
     surface_key: &'static str,
     bounds_slot: BottomSpacerBounds,
     background: gpui_kit::Hsla,
+    split_divider: Option<(f32, gpui_kit::Hsla)>,
 ) -> AnyElement {
     gpui_kit::canvas(|_, _, _| {}, move |clip_bounds, _, window, cx| {
         let row_height = diff_row_height(window, cx);
@@ -218,27 +220,43 @@ pub(crate) fn render_bottom_spacer_border_mask(
         };
         let left = spacer.left().max(clip_bounds.left());
         let right = spacer.right().min(clip_bounds.right());
-        if right <= left {
-            return;
+        if right > left {
+            let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
+                let top = y_start.max(clip_bounds.top());
+                let bottom = y_end.min(clip_bounds.bottom());
+                if bottom > top {
+                    window.paint_quad(gpui_kit::fill(
+                        Bounds::new(point(left, top), size(right - left, bottom - top)),
+                        background,
+                    ));
+                }
+            };
+            paint_strip(spacer.top(), spacer.top() + px(2.0), window);
+            paint_strip(spacer.bottom() - px(2.0), spacer.bottom(), window);
         }
-        let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
-            let top = y_start.max(clip_bounds.top());
-            let bottom = y_end.min(clip_bounds.bottom());
-            if bottom > top {
-                window.paint_quad(gpui_kit::fill(
-                    Bounds::new(point(left, top), size(right - left, bottom - top)),
-                    background,
-                ));
-            }
-        };
-        paint_strip(spacer.top(), spacer.top() + px(2.0), window);
-        paint_strip(spacer.bottom() - px(2.0), spacer.bottom(), window);
+        if let Some((split_ratio, border_color)) = split_divider
+            && clip_bounds.size.width > px(1.0)
+        {
+            let seam_x = clip_bounds.left() + clip_bounds.size.width * split_ratio - px(1.0);
+            let paint_seam = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
+                let top = y_start.max(clip_bounds.top());
+                let bottom = y_end.min(clip_bounds.bottom());
+                if bottom > top {
+                    window.paint_quad(gpui_kit::fill(
+                        Bounds::new(point(seam_x, top), size(px(1.0), bottom - top)),
+                        border_color,
+                    ));
+                }
+            };
+            // Keep the 1px vertical seam intact across the top mask strip and
+            // extend it continuously to the bottom edge when macOS ScrollBounce
+            // pulls the list upward (or when a short file stops above bottom).
+            paint_seam(spacer.top(), spacer.top() + px(2.0), window);
+            paint_seam(spacer.bottom() - px(2.0), clip_bounds.bottom(), window);
+        }
     })
     .absolute()
-    .top_px()
-    .bottom_px()
-    .left_px()
-    .right_px()
+    .inset_0()
     .into_any_element()
 }
 
@@ -850,8 +868,16 @@ pub(crate) fn render_diff(
             .as_deref()
             .or(patch.as_deref())
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
+        let split_has_center_divider = mode == DiffMode::Split
+            && diff_state.read(cx).files().last().is_some_and(|file| {
+                !matches!(
+                    file.status(),
+                    DiffFileStatus::Unchanged | DiffFileStatus::Conflicted
+                )
+            });
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
+            .border_0()
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
             .span_highlights(span_highlights);
@@ -934,6 +960,7 @@ pub(crate) fn render_diff(
                 "diff",
                 spacer_bounds,
                 colors.background,
+                split_has_center_divider.then_some((split_ratio, colors.border)),
             ))
             .children(overview_strip)
             .child(selection_auto_scroll(mode == DiffMode::Split, split_ratio))
@@ -941,15 +968,12 @@ pub(crate) fn render_diff(
                 let on_set_split_ratio = callbacks.on_set_split_ratio.clone();
                 container
                     .child(
-                        // Match Diff's outer 1px border so the interactive handle
-                        // straddles Diff's own built-in split border without painting
+                        // Span the borderless Diff viewport so the interactive handle
+                        // straddles Diff's built-in split border without painting
                         // a second resting hairline.
                         div()
                             .absolute()
-                            .top_px()
-                            .bottom_px()
-                            .left_px()
-                            .right_px()
+                            .inset_0()
                             .child(
                                 div()
                                     .id("diff-split-divider")
@@ -2224,8 +2248,6 @@ pub(crate) fn render_idea_blame_container(
         .min_w_0()
         .h_full()
         .overflow_hidden()
-        .border_1()
-        .border_color(colors.border)
         .flex()
         .items_center()
         .justify_center()
@@ -2530,8 +2552,6 @@ pub(crate) fn render_idea_blame_view(
         .min_w_0()
         .h_full()
         .overflow_hidden()
-        .border_1()
-        .border_color(colors.border)
         .flex()
         .flex_col()
         .bg(colors.background)
