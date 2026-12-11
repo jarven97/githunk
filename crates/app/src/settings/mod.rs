@@ -728,6 +728,10 @@ impl ActivitySettings {
     }
 }
 
+pub(crate) const DEFAULT_DIFF_SPLIT_RATIO: f32 = 0.5;
+pub(crate) const DIFF_SPLIT_RATIO_MIN: f32 = 0.15;
+pub(crate) const DIFF_SPLIT_RATIO_MAX: f32 = 0.85;
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "settings_version")]
@@ -747,6 +751,8 @@ pub(crate) struct AppSettings {
     /// the window and the file the reader happened to toggle it on.
     #[serde(default, serialize_with = "serialize_diff_mode")]
     pub(crate) diff_mode: DiffMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) diff_split_ratio: Option<f32>,
     #[serde(default)]
     pub(crate) diff_full_context: bool,
     #[serde(default)]
@@ -787,6 +793,8 @@ struct AppSettingsWire {
     custom_commands: Vec<CustomCommand>,
     #[serde(default)]
     diff_mode: Option<String>,
+    #[serde(default)]
+    diff_split_ratio: Option<f32>,
     #[serde(default)]
     diff_full_context: bool,
     #[serde(default)]
@@ -832,6 +840,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             branch_grouping_separator,
             custom_commands: wire.custom_commands,
             diff_mode: diff_mode_from_wire(wire.diff_mode.as_deref()),
+            diff_split_ratio: sanitize_diff_split_ratio(wire.diff_split_ratio),
             diff_full_context: wire.diff_full_context,
             diff_char_inline: wire.diff_char_inline,
             diff_markdown_preview: wire.diff_markdown_preview,
@@ -866,6 +875,7 @@ impl Default for AppSettings {
             branch_grouping_separator: BranchGroupingRules::default(),
             custom_commands: Vec::new(),
             diff_mode: DiffMode::Unified,
+            diff_split_ratio: None,
             diff_full_context: false,
             diff_char_inline: false,
             diff_markdown_preview: false,
@@ -1010,6 +1020,12 @@ fn diff_mode_from_wire(value: Option<&str>) -> DiffMode {
 
 fn sanitize_positive_f32(value: Option<f32>) -> Option<f32> {
     value.filter(|v| v.is_finite() && *v > 0.0)
+}
+
+fn sanitize_diff_split_ratio(value: Option<f32>) -> Option<f32> {
+    value
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(DIFF_SPLIT_RATIO_MIN, DIFF_SPLIT_RATIO_MAX))
 }
 
 fn sanitize_column_widths(widths: Option<[f32; 6]>) -> Option<[f32; 6]> {
