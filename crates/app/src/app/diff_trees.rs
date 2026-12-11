@@ -636,11 +636,7 @@ impl GitHunk {
             .file_tree_diff
             .expanded_tree_items
             .iter()
-            .filter(|id| {
-                id.starts_with("group:")
-                    || id.starts_with("dir:unstaged:")
-                    || id.starts_with("dir:staged:")
-            })
+            .filter(|id| id.starts_with("group:") || id.starts_with("dir:"))
             .map(ToString::to_string)
             .collect();
         items.sort();
@@ -659,16 +655,18 @@ impl GitHunk {
     }
 
     pub(crate) fn set_all_file_items_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
-        let ids = self
-            .active_tab()
-            .map(|tab| ui::change_expansion_ids(tab.read(cx).changes()))
-            .unwrap_or_default();
-        for id in ids {
-            if expanded {
-                self.file_tree_diff.expanded_tree_items.insert(id);
-            } else {
-                self.file_tree_diff.expanded_tree_items.remove(&id);
-            }
+        if expanded {
+            let ids = self
+                .active_tab()
+                .map(|tab| ui::change_expansion_ids(tab.read(cx).changes()))
+                .unwrap_or_default();
+            self.file_tree_diff.expanded_tree_items.extend(ids);
+        } else {
+            self.file_tree_diff.expanded_tree_items.retain(|id| {
+                !id.starts_with("group:")
+                    && !id.starts_with("dir:unstaged:")
+                    && !id.starts_with("dir:staged:")
+            });
         }
         self.file_tree_diff.tree_expansion_generation += 1;
         self.save_file_tree_expanded_items();
@@ -695,28 +693,31 @@ impl GitHunk {
         expanded: bool,
         cx: &mut Context<Self>,
     ) {
-        let ids = self
-            .active_tab()
-            .map(|tab| {
-                let tab = tab.read(cx);
-                let files = match tab.comparison_target() {
-                    Some(target) => tab.comparison_files(target).unwrap_or_default(),
-                    None => tab
-                        .selected_commit()
-                        .and_then(|oid| tab.commit_files(oid))
-                        .unwrap_or_default(),
-                };
-                ui::commit_expansion_ids(files)
-            })
-            .unwrap_or_default();
-        for id in ids {
-            if expanded {
-                self.file_tree_diff.expanded_tree_items.insert(id);
-            } else {
-                self.file_tree_diff.expanded_tree_items.remove(&id);
-            }
+        if expanded {
+            let ids = self
+                .active_tab()
+                .map(|tab| {
+                    let tab = tab.read(cx);
+                    let files = match tab.comparison_target() {
+                        Some(target) => tab.comparison_files(target).unwrap_or_default(),
+                        None => tab
+                            .selected_commit()
+                            .and_then(|oid| tab.commit_files(oid))
+                            .unwrap_or_default(),
+                    };
+                    ui::commit_expansion_ids(files)
+                })
+                .unwrap_or_default();
+            self.file_tree_diff.expanded_tree_items.extend(ids);
+        } else {
+            self.file_tree_diff.expanded_tree_items.retain(|id| {
+                !id.starts_with("dir:")
+                    || id.starts_with("dir:unstaged:")
+                    || id.starts_with("dir:staged:")
+            });
         }
         self.file_tree_diff.tree_expansion_generation += 1;
+        self.save_file_tree_expanded_items();
         self.sync_commit_file_tree(cx);
         cx.notify();
     }
