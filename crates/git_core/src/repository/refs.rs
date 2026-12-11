@@ -92,12 +92,18 @@ pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, Snapsh
             }
         } else if let Some(name) = name.strip_prefix("refs/tags/") {
             let name = name.to_owned();
-            // A tag ref may point at a tag object; the row it belongs to in the
-            // graph is the commit it peels to. Resolving that here costs one
-            // object read for annotated tags and lets a click on the sidebar
-            // select the commit without another git call.
-            let mut peeled = reference.clone();
-            if let Some(oid) = peeled.peel_to_id().ok().and_then(|id| oid_bytes(&id)) {
+            // Prefer the pre-peeled commit OID stored in packed-refs before
+            // opening the tag object on disk.
+            let peeled_oid = reference
+                .inner()
+                .peeled
+                .as_ref()
+                .and_then(|id| oid_bytes(id.as_ref()))
+                .or_else(|| {
+                    let mut peeled = reference.clone();
+                    peeled.peel_to_id().ok().and_then(|id| oid_bytes(&id))
+                });
+            if let Some(oid) = peeled_oid {
                 refs.tag_tips.push((name.clone(), oid));
             }
             refs.tags.push(name);
@@ -113,14 +119,14 @@ pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, Snapsh
         &mut refs.remote_branches,
         &mut refs.tags,
     ] {
-        names.sort();
+        names.sort_unstable();
         names.dedup();
     }
-    refs.branch_tips.sort();
+    refs.branch_tips.sort_unstable();
     refs.branch_tips.dedup();
-    refs.tag_tips.sort();
+    refs.tag_tips.sort_unstable();
     refs.tag_tips.dedup();
-    refs.branch_upstreams.sort();
+    refs.branch_upstreams.sort_unstable();
     refs.branch_upstreams.dedup();
     Ok(refs)
 }
