@@ -1,16 +1,15 @@
 use super::*;
+use crate::BottomPanelTab;
 use crate::settings::{PullAction, ThemePreference};
 use crate::ui::{
-    CommandPaletteAction, CommandPaletteCatalog, CommandPaletteRepoSnapshot,
-    CommandPaletteSnapshot, CommandPaletteWorktree,
+    CommandPaletteAction, CommandPaletteCatalog, CommandPaletteExternalApp, CommandPaletteOpenTab,
+    CommandPaletteRepoSnapshot, CommandPaletteSnapshot, CommandPaletteWorktree, PaletteQueryMode,
 };
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::WindowExt as _;
 
-#[test]
-fn command_palette_catalog_maps_index_paths_across_groups() {
-    rust_i18n::set_locale("en");
-    let snapshot = CommandPaletteSnapshot {
+fn sample_snapshot() -> CommandPaletteSnapshot {
+    CommandPaletteSnapshot {
         repo: Some(CommandPaletteRepoSnapshot {
             tab_id: 1,
             busy: false,
@@ -38,34 +37,147 @@ fn command_palette_catalog_maps_index_paths_across_groups() {
             can_commit: false,
             sidebar_collapsed: false,
             center_view: CenterView::Graph,
+            diff_search_open: false,
             active_worktree: PathBuf::from("/tmp/repo"),
         }),
+        open_tabs: vec![
+            CommandPaletteOpenTab {
+                id: AppTabId::Repository(1),
+                label: "githunk".into(),
+                detail: Some("main".into()),
+                is_active: true,
+            },
+            CommandPaletteOpenTab {
+                id: AppTabId::Settings,
+                label: "Settings".into(),
+                detail: None,
+                is_active: false,
+            },
+        ],
+        active_tab_index: Some(0),
         default_pull: PullAction::FastForwardIfPossible,
-        external_app_label: "Finder".into(),
+        external_apps: vec![
+            CommandPaletteExternalApp {
+                id: "vscode".into(),
+                label: "Visual Studio Code".into(),
+                is_default: true,
+            },
+            CommandPaletteExternalApp {
+                id: "finder".into(),
+                label: "Finder".into(),
+                is_default: false,
+            },
+        ],
         inspector_collapsed: false,
         log_panel_open: false,
+        bottom_panel_tab: BottomPanelTab::RepoLog,
+        terminal_session_count: 0,
         diff_mode: DiffMode::Split,
         recent_repositories: vec![PathBuf::from("/tmp/repo")],
         current_theme: ThemePreference::Dark,
-    };
+        mru_keys: vec!["git.push".into(), "terminal.open".into()],
+    }
+}
 
-    let catalog = CommandPaletteCatalog::build(&snapshot);
+#[test]
+fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
+    rust_i18n::set_locale("en");
+    let catalog = CommandPaletteCatalog::build(&sample_snapshot());
+
+    // Empty query places Recently Used first and Unavailable last.
+    let empty = catalog.filter("");
+    assert_eq!(empty.mode(), PaletteQueryMode::Unified);
     assert_eq!(
-        catalog.action_at(IndexPath::new(0).section(0)),
-        Some(CommandPaletteAction::FetchAll)
+        empty.action_at(IndexPath::new(0).section(0)),
+        Some(CommandPaletteAction::Push)
     );
     assert_eq!(
-        catalog.action_at(IndexPath::new(1).section(1)),
+        empty.action_at(IndexPath::new(1).section(0)),
+        Some(CommandPaletteAction::OpenTerminal)
+    );
+    let labels = empty.group_labels();
+    assert_eq!(labels.first().and_then(|s| s.as_deref()), Some("Recently Used"));
+    assert_eq!(labels.last().and_then(|s| s.as_deref()), Some("Unavailable"));
+    assert_eq!(empty.action_at(IndexPath::new(99).section(99)), None);
+
+    // Multi-token search matches "close tab" and puts enabled results before disabled ones.
+    let close_tab = catalog.filter("close tab");
+    let actions = close_tab.all_actions();
+    assert!(
+        actions
+            .iter()
+            .any(|(action, disabled)| *action == CommandPaletteAction::CloseCurrentTab && !disabled)
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|(action, disabled)| *action == CommandPaletteAction::CloseOtherTabs && !disabled)
+    );
+
+    // "close" includes disabled commands (like Close Diff / Close Terminal) strictly at the bottom.
+    let close_all = catalog.filter("close");
+    let close_actions = close_all.all_actions();
+    let first_disabled = close_actions.iter().position(|(_, disabled)| *disabled);
+    let last_enabled = close_actions.iter().rposition(|(_, disabled)| !disabled);
+    assert!(first_disabled.is_some());
+    assert!(last_enabled.is_some());
+    assert!(last_enabled.unwrap() < first_disabled.unwrap());
+
+    // Quick prefixes filter by mode: @ branches, w: worktrees, > commands only.
+    let branches = catalog.filter("@palette");
+    assert_eq!(branches.mode(), PaletteQueryMode::BranchesOnly);
+    assert_eq!(
+        branches.action_at(IndexPath::new(0).section(0)),
         Some(CommandPaletteAction::SwitchBranch("feat/palette".into()))
     );
+
+    let worktrees = catalog.filter("w:palette");
+    assert_eq!(worktrees.mode(), PaletteQueryMode::WorktreesOnly);
     assert_eq!(
-        catalog.action_at(IndexPath::new(1).section(2)),
+        worktrees.action_at(IndexPath::new(0).section(0)),
         Some(CommandPaletteAction::SwitchWorktree {
             tab_id: 1,
             path: PathBuf::from("/tmp/repo/.worktrees/palette"),
         })
     );
-    assert_eq!(catalog.action_at(IndexPath::new(99).section(99)), None);
+
+    let commands_only = catalog.filter(">palette");
+    assert_eq!(commands_only.mode(), PaletteQueryMode::CommandsOnly);
+    assert!(
+        !commands_only
+            .all_actions()
+            .iter()
+            .any(|(a, _)| matches!(a, CommandPaletteAction::SwitchBranch(_)))
+    );
+
+    // External app search works by app name ("open vscode").
+    let open_vscode = catalog.filter("open vscode");
+    assert_eq!(
+        open_vscode.action_at(IndexPath::new(0).section(0)),
+        Some(CommandPaletteAction::OpenInExternalApp("vscode".into()))
+    );
+}
+
+#[test]
+fn command_palette_matches_english_open_close_keywords_in_zh_cn_locale() {
+    rust_i18n::set_locale("zh-CN");
+    let catalog = CommandPaletteCatalog::build(&sample_snapshot());
+
+    let open_terminal = catalog.filter("open terminal");
+    assert!(
+        open_terminal
+            .all_actions()
+            .iter()
+            .any(|(a, disabled)| *a == CommandPaletteAction::OpenTerminal && !disabled)
+    );
+
+    let close_sidebar = catalog.filter("close sidebar");
+    assert!(
+        close_sidebar
+            .all_actions()
+            .iter()
+            .any(|(a, disabled)| *a == CommandPaletteAction::SetSidebarCollapsed(true) && !disabled)
+    );
 }
 
 #[test]
@@ -77,9 +189,9 @@ fn command_palette_opens_filters_and_executes_action_via_keyboard() {
         cx.update(|_, cx| cx.set_reduce_motion(true));
 
         #[cfg(target_os = "macos")]
-        cx.simulate_keystrokes("cmd-k");
+        cx.simulate_keystrokes("cmd-shift-p");
         #[cfg(not(target_os = "macos"))]
-        cx.simulate_keystrokes("ctrl-k");
+        cx.simulate_keystrokes("ctrl-shift-p");
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -110,6 +222,10 @@ fn command_palette_opens_filters_and_executes_action_via_keyboard() {
         );
         let active_tab_id = with_app(cx, |cx| app.read(cx).active_app_tab().map(|tab| tab.id));
         assert_eq!(active_tab_id, Some(AppTabId::Settings));
+        let mru = with_app(cx, |cx| {
+            app.read(cx).settings_form.settings.command_palette_mru.clone()
+        });
+        assert_eq!(mru.first().map(String::as_str), Some("settings.open"));
     });
 }
 
@@ -176,9 +292,9 @@ fn command_palette_toggles_inspector_panel() {
         });
 
         let query = if initial_collapsed {
-            "Expand inspector"
+            "open inspector"
         } else {
-            "Collapse inspector"
+            "close inspector"
         };
         cx.simulate_input(query);
         cx.run_until_parked();

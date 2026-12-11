@@ -16,9 +16,10 @@ mod welcome;
 mod workspace_dock;
 
 #[cfg(test)]
-pub(crate) use command_palette::CommandPaletteCatalog;
+pub(crate) use command_palette::{CommandPaletteCatalog, PaletteQueryMode};
 pub(crate) use command_palette::{
-    CommandPaletteAction, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
+    COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
+    CommandPaletteOpenTab, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
     CommandPaletteWorktree, open_command_palette,
 };
 pub(crate) use commit_box::{
