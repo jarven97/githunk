@@ -1,0 +1,522 @@
+use std::path::Path;
+use std::sync::Arc;
+
+use gix::diff::blob::{
+    Algorithm, InternedInput, UnifiedDiff, diff_with_slider_heuristics,
+    unified_diff::{ConsumeHunk, ContextSize, DiffLineKind, HunkHeader},
+};
+use smallvec::SmallVec;
+
+use crate::diff_row::{DiffRow, LineKind};
+
+pub const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug)]
+pub struct BlobDiff {
+    pub rows: Arc<Vec<DiffRow>>,
+    pub patch: String,
+    pub added: u32,
+    pub removed: u32,
+    pub size_bytes: u64,
+    pub is_binary: bool,
+}
+
+#[derive(Default)]
+struct HunkCollector {
+    rows: Vec<DiffRow>,
+    patch: String,
+    added: u32,
+    removed: u32,
+}
+
+impl ConsumeHunk for HunkCollector {
+    type Out = Self;
+
+    fn consume_hunk(
+        &mut self,
+        header: HunkHeader,
+        lines: &[(DiffLineKind, &[u8])],
+    ) -> std::io::Result<()> {
+        self.rows.push(DiffRow::HunkHeader {
+            hunk_idx: self.rows.len(),
+            header_text: format!(
+                "@@ -{},{} +{},{} @@",
+                header.before_hunk_start,
+                header.before_hunk_len,
+                header.after_hunk_start,
+                header.after_hunk_len
+            ),
+            can_stage: false,
+        });
+        self.patch.push_str(&format!(
+            "@@ -{},{} +{},{} @@\n",
+            header.before_hunk_start,
+            header.before_hunk_len,
+            header.after_hunk_start,
+            header.after_hunk_len
+        ));
+        let mut old_line = header.before_hunk_start;
+        let mut new_line = header.after_hunk_start;
+        for (kind, content) in lines {
+            let (old, new, kind) = match kind {
+                DiffLineKind::Context => (Some(old_line), Some(new_line), LineKind::Context),
+                DiffLineKind::Add => (None, Some(new_line), LineKind::Added),
+                DiffLineKind::Remove => (Some(old_line), None, LineKind::Removed),
+            };
+            if old.is_some() {
+                old_line += 1;
+            }
+            if new.is_some() {
+                new_line += 1;
+            }
+            let prefix = match kind {
+                LineKind::Context => b' ',
+                LineKind::Added => b'+',
+                LineKind::Removed => b'-',
+            };
+            let text = String::from_utf8_lossy(content);
+            self.patch.push(prefix as char);
+            self.patch.push_str(&text);
+            if !text.ends_with('\n') {
+                self.patch.push_str("\n\\ No newline at end of file\n");
+            }
+            if kind == LineKind::Added {
+                self.added += 1;
+            } else if kind == LineKind::Removed {
+                self.removed += 1;
+            }
+            self.rows.push(DiffRow::CodeLine {
+                old_line: old,
+                new_line: new,
+                kind,
+                content: Arc::from(text.trim_end_matches(['\r', '\n'])),
+                word_highlights: SmallVec::new(),
+            });
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Self::Out {
+        self
+    }
+}
+
+pub fn diff_blobs(path: &Path, before: &[u8], after: &[u8]) -> std::io::Result<BlobDiff> {
+    diff_blobs_with_presence(path, Some(before), Some(after))
+}
+
+pub fn diff_blobs_with_presence(
+    path: &Path,
+    before: Option<&[u8]>,
+    after: Option<&[u8]>,
+) -> std::io::Result<BlobDiff> {
+    let added = before.is_none();
+    let deleted = after.is_none();
+    let before = before.unwrap_or_default();
+    let after = after.unwrap_or_default();
+    let size_bytes = before.len().max(after.len()) as u64;
+    let is_binary = before[..before.len().min(8000)].contains(&0)
+        || after[..after.len().min(8000)].contains(&0);
+    if size_bytes > MAX_DIFF_BYTES as u64 || is_binary {
+        return Ok(skipped_file_diff(
+            path, size_bytes, is_binary, added, deleted,
+        ));
+    }
+    let mut patch = patch_header(path, added, deleted);
+    let mut rows = vec![DiffRow::FileHeader {
+        path: path.to_path_buf(),
+        added: 0,
+        removed: 0,
+        is_viewed: false,
+    }];
+
+    let input = InternedInput::new(before, after);
+    let diff = diff_with_slider_heuristics(Algorithm::Histogram, &input);
+    let collected = UnifiedDiff::new(
+        &diff,
+        &input,
+        HunkCollector::default(),
+        ContextSize::symmetrical(3),
+    )
+    .consume()?;
+    rows[0] = DiffRow::FileHeader {
+        path: path.to_path_buf(),
+        added: collected.added,
+        removed: collected.removed,
+        is_viewed: false,
+    };
+    rows.extend(collected.rows);
+    patch.push_str(&collected.patch);
+    Ok(BlobDiff {
+        rows: Arc::new(rows),
+        patch,
+        added: collected.added,
+        removed: collected.removed,
+        size_bytes,
+        is_binary,
+    })
+}
+
+pub fn skipped_file_diff(
+    path: &Path,
+    size_bytes: u64,
+    is_binary: bool,
+    added: bool,
+    deleted: bool,
+) -> BlobDiff {
+    let mut patch = patch_header(path, added, deleted);
+    patch.push_str(if is_binary {
+        "Binary files differ\n"
+    } else {
+        "Large file skipped\n"
+    });
+    let rows = vec![
+        DiffRow::FileHeader {
+            path: path.to_path_buf(),
+            added: 0,
+            removed: 0,
+            is_viewed: false,
+        },
+        DiffRow::LargeFileNotice {
+            size_bytes,
+            is_binary,
+        },
+    ];
+    BlobDiff {
+        rows: Arc::new(rows),
+        patch,
+        added: 0,
+        removed: 0,
+        size_bytes,
+        is_binary,
+    }
+}
+
+fn patch_header(path: &Path, added: bool, deleted: bool) -> String {
+    let path = path.to_string_lossy();
+    let old = patch_path("a/", &path);
+    let new = patch_path("b/", &path);
+    let mut patch = format!("diff --git {old} {new}\n");
+    if added {
+        patch.push_str("new file mode 100644\n");
+    } else if deleted {
+        patch.push_str("deleted file mode 100644\n");
+    }
+    patch.push_str(if added { "--- /dev/null\n" } else { "--- " });
+    if !added {
+        patch.push_str(&old);
+        patch.push('\n');
+    }
+    patch.push_str(if deleted { "+++ /dev/null\n" } else { "+++ " });
+    if !deleted {
+        patch.push_str(&new);
+        patch.push('\n');
+    }
+    patch
+}
+
+fn patch_path(prefix: &str, path: &str) -> String {
+    quote_patch_path(&format!("{prefix}{path}"))
+}
+
+fn quote_patch_path(path: &str) -> String {
+    if path
+        .bytes()
+        .all(|byte| (0x20..=0x7e).contains(&byte) && byte != b'"' && byte != b'\\')
+    {
+        return path.to_owned();
+    }
+    let mut quoted = String::from("\"");
+    for byte in path.bytes() {
+        match byte {
+            b'"' => quoted.push_str("\\\""),
+            b'\\' => quoted.push_str("\\\\"),
+            b'\n' => quoted.push_str("\\n"),
+            b'\r' => quoted.push_str("\\r"),
+            b'\t' => quoted.push_str("\\t"),
+            byte if byte.is_ascii_graphic() || byte == b' ' => quoted.push(byte as char),
+            byte => quoted.push_str(&format!("\\{byte:03o}")),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emits_line_numbers_and_hunk_header() {
+        let diff = diff_blobs(Path::new("a.rs"), b"one\ntwo\n", b"one\nthree\n").unwrap();
+        assert_eq!(diff.added, 1);
+        assert_eq!(diff.removed, 1);
+        assert!(diff.patch.contains("@@ -1,2 +1,2 @@\n one\n-two\n+three\n"));
+        assert!(matches!(&diff.rows[1], DiffRow::HunkHeader { .. }));
+        assert!(diff.rows.iter().any(|row| matches!(
+            row,
+            DiffRow::CodeLine {
+                old_line: Some(2),
+                new_line: None,
+                kind: LineKind::Removed,
+                ..
+            }
+        )));
+        assert!(diff.rows.iter().any(|row| matches!(
+            row,
+            DiffRow::CodeLine {
+                old_line: None,
+                new_line: Some(2),
+                kind: LineKind::Added,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn binary_content_short_circuits() {
+        let diff = diff_blobs(Path::new("image.png"), b"abc", b"a\0c").unwrap();
+        assert!(matches!(
+            diff.rows[1],
+            DiffRow::LargeFileNotice {
+                is_binary: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn skipped_diff_reports_the_original_size_without_content() {
+        let diff = skipped_file_diff(Path::new("large.bin"), u64::MAX, false, false, false);
+        assert!(diff.patch.contains("Large file skipped\n"));
+        assert!(matches!(
+            diff.rows[1],
+            DiffRow::LargeFileNotice {
+                size_bytes: u64::MAX,
+                is_binary: false,
+            }
+        ));
+        let added = skipped_file_diff(Path::new("large.bin"), u64::MAX, false, true, false);
+        assert!(
+            added
+                .patch
+                .contains("new file mode 100644\n--- /dev/null\n")
+        );
+        let deleted = skipped_file_diff(Path::new("large.bin"), u64::MAX, false, false, true);
+        assert!(
+            deleted
+                .patch
+                .contains("deleted file mode 100644\n--- a/large.bin\n+++ /dev/null\n")
+        );
+    }
+
+    #[test]
+    fn empty_additions_and_deletions_keep_their_file_headers() {
+        let added = diff_blobs_with_presence(Path::new("empty.txt"), None, Some(b"")).unwrap();
+        assert!(
+            added
+                .patch
+                .contains("new file mode 100644\n--- /dev/null\n")
+        );
+        assert!(!added.patch.contains("+++ /dev/null"));
+
+        let deleted = diff_blobs_with_presence(Path::new("empty.txt"), Some(b""), None).unwrap();
+        assert!(deleted.patch.contains("deleted file mode 100644\n"));
+        assert!(deleted.patch.contains("+++ /dev/null\n"));
+        assert!(!deleted.patch.contains("--- /dev/null"));
+    }
+
+    #[test]
+    fn identical_content_has_only_file_header() {
+        let diff = diff_blobs(Path::new("a.rs"), b"same\n", b"same\n").unwrap();
+        assert_eq!(diff.rows.len(), 1);
+        assert_eq!(diff.added, 0);
+        assert_eq!(diff.removed, 0);
+    }
+
+    #[test]
+    fn multiple_hunks_keep_line_numbers_and_statistics() {
+        let before =
+            b"alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\niota\nkappa\nlambda\nmu\n";
+        let after =
+            b"ALPHA\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\niota\nkappa\nLAMBDA\nmu\n";
+        let diff = diff_blobs(Path::new("multi.rs"), before, after).unwrap();
+
+        assert_eq!(diff.added, 2);
+        assert_eq!(diff.removed, 2);
+        assert!(matches!(
+            &diff.rows[0],
+            DiffRow::FileHeader {
+                added: 2,
+                removed: 2,
+                ..
+            }
+        ));
+        let headers: Vec<_> = diff
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                DiffRow::HunkHeader {
+                    hunk_idx,
+                    header_text,
+                    ..
+                } => Some((*hunk_idx, header_text.as_str())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            headers,
+            vec![(0, "@@ -1,4 +1,4 @@"), (6, "@@ -8,5 +8,5 @@")]
+        );
+
+        let code_lines: Vec<_> = diff
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                DiffRow::CodeLine {
+                    old_line,
+                    new_line,
+                    kind,
+                    content,
+                    ..
+                } => Some((*old_line, *new_line, *kind, content.as_ref())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(code_lines.len(), 11);
+        for expected in [
+            (Some(1), None, LineKind::Removed, "alpha"),
+            (None, Some(1), LineKind::Added, "ALPHA"),
+            (Some(2), Some(2), LineKind::Context, "beta"),
+            (Some(11), None, LineKind::Removed, "lambda"),
+            (None, Some(11), LineKind::Added, "LAMBDA"),
+            (Some(12), Some(12), LineKind::Context, "mu"),
+        ] {
+            assert!(code_lines.contains(&expected), "missing {expected:?}");
+        }
+    }
+
+    #[test]
+    fn no_trailing_newlines_emit_markers_for_both_sides() {
+        let diff = diff_blobs(Path::new("eof.txt"), b"one\ntwo", b"one\nthree").unwrap();
+
+        assert_eq!(diff.added, 1);
+        assert_eq!(diff.removed, 1);
+        assert!(diff.patch.contains(
+            "-two\n\\ No newline at end of file\n+three\n\\ No newline at end of file\n"
+        ));
+        assert_eq!(
+            diff.patch.matches("\\ No newline at end of file\n").count(),
+            2
+        );
+        let contents: Vec<_> = diff
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                DiffRow::CodeLine { content, .. } => Some(content.as_ref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(contents, ["one", "two", "three"]);
+    }
+
+    #[test]
+    fn invalid_utf8_is_lossy_without_panicking() {
+        let diff = diff_blobs(Path::new("invalid.txt"), b"same\n\xff\n", b"same\n\xfe\n").unwrap();
+
+        assert_eq!(diff.added, 1);
+        assert_eq!(diff.removed, 1);
+        assert!(diff.patch.contains("-\u{fffd}\n+\u{fffd}\n"));
+        let changed: Vec<_> = diff
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                DiffRow::CodeLine { kind, content, .. } if *kind != LineKind::Context => {
+                    Some(content.as_ref())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(changed, ["\u{fffd}", "\u{fffd}"]);
+    }
+
+    #[test]
+    fn binary_detection_stops_at_the_probe_window_boundary() {
+        let mut inside = vec![b'x'; 8000];
+        inside[7999] = 0;
+        let binary = diff_blobs(Path::new("inside.bin"), b"old", &inside).unwrap();
+        assert!(binary.is_binary);
+        assert!(matches!(
+            binary.rows[1],
+            DiffRow::LargeFileNotice {
+                is_binary: true,
+                ..
+            }
+        ));
+
+        let mut outside = vec![b'x'; 8001];
+        outside[8000] = 0;
+        let text = diff_blobs(Path::new("outside.bin"), b"old", &outside).unwrap();
+        assert!(!text.is_binary);
+        assert_eq!(text.size_bytes, 8001);
+        assert_eq!(text.added, 1);
+        assert_eq!(text.removed, 1);
+        assert!(text.rows.len() > 2);
+        assert!(!text.patch.contains("Binary files differ\n"));
+    }
+
+    #[test]
+    fn diff_size_limit_is_inclusive() {
+        let at_limit = vec![b'x'; MAX_DIFF_BYTES];
+        let allowed = diff_blobs(Path::new("limit.txt"), b"old", &at_limit).unwrap();
+        assert!(!allowed.is_binary);
+        assert_eq!(allowed.size_bytes, MAX_DIFF_BYTES as u64);
+        assert_eq!(allowed.added, 1);
+        assert_eq!(allowed.removed, 1);
+        assert!(matches!(allowed.rows[1], DiffRow::HunkHeader { .. }));
+        assert!(!allowed.patch.contains("Large file skipped\n"));
+
+        let over_limit = vec![b'x'; MAX_DIFF_BYTES + 1];
+        let skipped = diff_blobs(Path::new("limit.txt"), b"old", &over_limit).unwrap();
+        assert!(!skipped.is_binary);
+        assert_eq!(skipped.size_bytes, MAX_DIFF_BYTES as u64 + 1);
+        assert_eq!(skipped.added, 0);
+        assert_eq!(skipped.removed, 0);
+        assert_eq!(skipped.rows.len(), 2);
+        assert!(matches!(
+            skipped.rows[1],
+            DiffRow::LargeFileNotice {
+                size_bytes,
+                is_binary: false,
+            } if size_bytes == MAX_DIFF_BYTES as u64 + 1
+        ));
+        assert!(skipped.patch.ends_with("Large file skipped\n"));
+    }
+
+    #[test]
+    fn patch_headers_quote_spaces_and_special_path_characters() {
+        let spaced = diff_blobs(
+            Path::new("dir with space/file name.txt"),
+            b"old\n",
+            b"new\n",
+        )
+        .unwrap();
+        assert!(spaced.patch.starts_with(concat!(
+            "diff --git a/dir with space/file name.txt b/dir with space/file name.txt\n",
+            "--- a/dir with space/file name.txt\n",
+            "+++ b/dir with space/file name.txt\n",
+        )));
+
+        let special = diff_blobs(
+            Path::new("dir with space/quote\"back\\slash\nname.txt"),
+            b"old\n",
+            b"new\n",
+        )
+        .unwrap();
+        let quoted_old = r#""a/dir with space/quote\"back\\slash\nname.txt""#;
+        let quoted_new = r#""b/dir with space/quote\"back\\slash\nname.txt""#;
+        let expected =
+            format!("diff --git {quoted_old} {quoted_new}\n--- {quoted_old}\n+++ {quoted_new}\n");
+        assert!(special.patch.starts_with(&expected), "{:?}", special.patch);
+    }
+}

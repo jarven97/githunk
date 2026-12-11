@@ -1,0 +1,328 @@
+_version: 1
+welcome.title: 欢迎使用 GitHunk
+welcome.subtitle: 在快速、专注的工作区中审阅 Git 历史和改动。
+welcome.open: 打开仓库
+welcome.drop_hint: 也可以将仓库文件夹拖入此窗口
+welcome.recent: 最近仓库
+welcome.empty_recent: 最近打开的仓库会显示在这里。
+welcome.open_error: 无法打开 %{error}
+settings.title: 设置
+settings.general: 通用
+settings.appearance: 外观
+settings.appearance.description: 选择 GitHunk 的外观。
+settings.theme.system: 跟随系统
+settings.theme.light: 浅色
+settings.theme.dark: 深色
+settings.language: 语言
+settings.language.description: 选择 GitHunk 使用的语言。
+settings.language.auto: 自动
+settings.language.zh_cn: 简体中文
+settings.language.en: English
+settings.branch_grouping.label: 分支分组规则
+settings.branch_grouping.description: 规则按顺序应用于本地分支路径及每个远程内的分支路径。可使用正则表达式；空规则和非法规则会被忽略。
+settings.branch_grouping.placeholder: "/"
+settings.branch_grouping.rule_label: 规则 %{position}
+settings.branch_grouping.add_rule: 添加规则
+settings.branch_grouping.remove_rule: 删除规则
+settings.branch_grouping.empty: 暂无分组规则。分支路径将显示为平铺名称。
+settings.branch_grouping.invalid_regex: "非法正则表达式：%{error}。此规则已被忽略。"
+common.loading: 加载中…
+files.title: 文件
+files.reviewed: 已审阅 %{reviewed}/%{total}
+files.changed_count: "%{count} 个文件改动"
+files.view_list: 列表
+files.view_tree: 树
+files.unstaged: 未暂存文件
+files.staged: 已暂存文件
+files.expand_all: 全部展开
+files.collapse_all: 全部折叠
+files.stage_all: 全部暂存
+files.unstage_all: 取消全部暂存
+files.stage_file: 暂存 %{path}
+files.unstage_file: 取消暂存 %{path}
+files.open_file: 打开文件
+files.list_view: 列表视图
+files.tree_view: 树视图
+commit.title: 提交
+commit.action: 提交
+commit.amend: 修改上次提交
+commit.amend_action: 修改提交
+commit.staged_count: 已暂存 %{count} 个
+commit.message_label: 提交信息
+commit.no_verify: 跳过 Git hook
+commit.amend_draft_kept: 已保留现有草稿，未载入 HEAD 提交信息。
+commit.amend_no_head: HEAD 不存在，无法修改提交。
+commit.loading_head_message: 正在载入 HEAD 提交信息…
+commit.amending: 正在修改提交…
+commit.staging: 正在暂存…
+commit.unstaging: 正在取消暂存…
+commit.committing: 正在提交…
+commit.switching_branch: 正在切换分支…
+commit.popping_stash: 正在恢复 stash…
+commit.stashing_changes: 正在 stash 改动…
+commit.pulling: 正在拉取…
+commit.pushing: 正在推送…
+diff.no_file_selected: 未选择文件
+diff.loading: 正在加载差异…
+diff.load_failed: "无法加载差异：%{error}"
+diff.select_file_hint: 选择文件以查看改动
+diff.mode_split: 并排
+diff.mode_unified: 统一
+diff.close: 关闭差异视图
+diff.previous_change: 上一处变更
+diff.next_change: 下一处变更
+diff.reviewed: 已审阅
+diff.mark_reviewed: 标记为已审阅
+diff.stage: 暂存
+diff.unstage: 取消暂存
+commit_detail.title: 提交详情
+commit_detail.one_selected: 已选择 1 个提交
+commit_detail.two_selected: 已选择 2 个提交
+commit_detail.worktree_comparison: 提交与工作树比较
+commit_detail.working_tree: 工作树
+commit_detail.commit: 提交
+commit_detail.author: 作者
+commit_detail.authored: 编写时间
+commit_detail.parent: 父提交
+commit_detail.none: 无
+commit_detail.compact_meta: "%{date} · %{author}"
+commit_detail.swap_comparison: 交换比较方向
+commit_detail.select_another: 选择另一个提交进行比较
+commit_detail.select_file: 选择文件进行比较
+commit_detail.changed_files: 改动文件
+commit_detail.loading_files: 正在加载文件…
+commit_detail.no_changed_files: 没有改动文件
+commit_detail.select_commit: 选择提交以查看详情
+sidebar.tags: 标签
+sidebar.stashes: Stash
+sidebar.remote: 远程
+sidebar.local: 本地
+sidebar.worktrees: 工作树
+sidebar.submodules: 子模块
+sidebar.collapse: 收起侧栏
+sidebar.expand: 展开侧栏
+sidebar.collapse_group: 收起
+sidebar.expand_group: 展开
+sidebar.group_action: "%{action}%{title}"
+sidebar.show_group: "显示%{title}（%{count}）"
+sidebar_menu.context_action: "%{name}，右键菜单"
+sidebar_menu.creating_branch: 正在创建分支…
+sidebar_menu.branch_created: "已创建分支 %{name}"
+sidebar_menu.deleting_branch: 正在删除分支…
+sidebar_menu.branch_deleted: "已删除分支 %{name}"
+sidebar_menu.deleting_tag: 正在删除标签…
+sidebar_menu.tag_deleted: "已删除标签 %{name}"
+sidebar_menu.applying_stash: 正在应用 stash…
+sidebar_menu.stash_applied: 已应用 stash
+sidebar_menu.popping_stash: 正在弹出 stash…
+sidebar_menu.dropping_stash: 正在丢弃 stash…
+sidebar_menu.stash_dropped: 已丢弃 stash
+sidebar_menu.removing_worktree: 正在移除工作树…
+sidebar_menu.worktree_removed: 已移除工作树
+sidebar_menu.updating_submodule: 正在更新子模块…
+sidebar_menu.submodule_updated: 已更新子模块
+sidebar_menu.delete_remote_branch_title: 删除远程分支？
+sidebar_menu.delete_remote_branch_description: "从远程删除 %{name}？其他用户也将无法使用该分支。"
+sidebar_menu.delete_branch_title: 删除分支？
+sidebar_menu.delete_branch_description: "强制删除本地分支 %{name}，包括尚未合并的提交。"
+sidebar_menu.delete_branch: 删除分支
+sidebar_menu.delete_tag_title: 删除标签？
+sidebar_menu.delete_tag_description: "从当前仓库删除标签 %{name}。"
+sidebar_menu.delete_tag: 删除标签
+sidebar_menu.drop_stash_title: 丢弃 stash？
+sidebar_menu.drop_stash_description: "丢弃 %{reference}？GitHunk 将无法恢复其中保存的改动。"
+sidebar_menu.drop_stash: 丢弃 stash
+sidebar_menu.remove_worktree_title: 移除工作树？
+sidebar_menu.remove_worktree_description: "移除位于 %{path} 的工作树？Git 会拒绝移除有改动或锁定的工作树。"
+sidebar_menu.remove_worktree: 移除工作树
+sidebar_menu.checkout_branch: "检出 %{name}"
+sidebar_menu.new_branch_from: "从 %{name} 新建分支…"
+sidebar_menu.pull_branch: "拉取 %{name}"
+sidebar_menu.push_branch: "推送 %{name}"
+sidebar_menu.checkout_tag: "检出 %{name}"
+sidebar_menu.view_tag_commit: "查看 %{name} 的提交"
+sidebar_menu.apply_stash: "应用 %{reference}"
+sidebar_menu.pop_stash: "弹出 %{reference}"
+sidebar_menu.open_worktree: "打开 %{path}"
+sidebar_menu.copy_path: 复制路径
+sidebar_menu.path_copied: 已复制路径
+sidebar_menu.open_submodule: "打开 %{path}"
+sidebar_menu.update_submodule: "初始化或更新 %{path}"
+sidebar_menu.invalid_ref: "无法将 %{reference} 解析为提交"
+graph.no_commits: 暂无提交
+graph.loading_history: 正在加载历史…
+graph.history_not_loaded: 提交历史尚未加载
+graph.search_commits: 搜索提交
+graph.search_empty: 0/0
+graph.search_position: "%{position}/%{count}"
+graph.previous_match: 上一个提交匹配项
+graph.previous_match_tooltip: 上一个匹配项（Shift+Enter）
+graph.next_match: 下一个提交匹配项
+graph.next_match_tooltip: 下一个匹配项（Enter）
+graph.author: 作者
+graph.filter_authors: 筛选作者
+graph.no_authors: 未找到作者
+graph.unknown_author: 未知作者
+graph.author_one_commit: "%{name} · 1 次提交"
+graph.author_commit_count: "%{name} · %{count} 次提交"
+graph.author_one_commit_detail: "%{name} · %{email} · 1 次提交"
+graph.author_detail: "%{name} · %{email} · %{count} 次提交"
+graph.clear_author_filter: 清除作者筛选
+graph.column_ref: 引用
+graph.column_description: 描述
+graph.column_date: 日期
+graph.column_author: 作者
+graph.column_commit: 提交
+graph.month.jan: "1"
+graph.month.feb: "2"
+graph.month.mar: "3"
+graph.month.apr: "4"
+graph.month.may: "5"
+graph.month.jun: "6"
+graph.month.jul: "7"
+graph.month.aug: "8"
+graph.month.sep: "9"
+graph.month.oct: "10"
+graph.month.nov: "11"
+graph.month.dec: "12"
+graph.date: "%{year}年%{month}月%{day}日"
+update.title: 更新
+update.window_title: GitHunk 更新
+update.check: 检查更新
+update.close: 关闭
+update.cancel: 取消
+update.cancel_download: 取消下载
+update.not_now: 暂不
+update.update_now: 立即更新
+update.download_prerelease: 下载预发布版
+update.reveal_finder: 在 Finder 中显示
+update.install_restart: 安装并重启
+update.open_release_page: 打开发布页面
+update.checking: 正在检查 GitHub 发布…
+update.check_failed: 无法检查更新
+update.check_failed_hint: 请检查网络连接后重试。已安装的版本未发生更改。
+update.check_description: 检查 GitHub 上的新版本。
+update.up_to_date: GitHunk %{version} 已是最新版本。
+update.installed_version: 已安装版本 %{version}
+update.available: GitHunk %{version} 可更新
+update.prerelease: 预发布版
+update.prerelease_warning: "%{version} 是预发布版，可能不如当前版本稳定。"
+update.downloading: "正在下载 — %{downloaded} MB / %{total} MB（%{percent}%）"
+update.download_complete: 下载完成并已验证。
+update.finder_handoff: 磁盘映像将在 Finder 中显示，安装由你手动完成。
+update.waiting_installer: 正在等待安装程序…
+update.failed: "更新失败：%{error}"
+update.no_release_notes: 未提供发布说明。
+update.no_asset: 此发布版本没有适用于你平台的已验证安装包。请打开发布页面手动下载。
+update.not_configured: 此构建未配置更新仓库。请在构建时设置 GITHUNK_UPDATE_REPO。
+tray.open_repository: 打开仓库
+tray.refresh: 刷新
+tray.check_updates: 检查更新
+tray.quit: 退出
+common.open_repository: 打开 Git 仓库
+common.refresh: 刷新
+welcome.tab: 欢迎
+navigation.switch_worktree: 切换工作树
+navigation.switch_branch: 切换分支
+titlebar.close_tab: "关闭%{name}"
+toolbar.pull: 拉取
+toolbar.pull_tooltip: 从远程拉取改动
+toolbar.push: 推送
+toolbar.push_tooltip: 将提交推送到远程
+toolbar.branch: 分支
+toolbar.stash: Stash
+toolbar.stash_tooltip: 暂存当前工作树的改动
+toolbar.pop: 恢复
+toolbar.pop_tooltip: 恢复当前工作树中最新的 stash
+toolbar.open: 打开
+footer.changed: "%{count} 个改动"
+graph.filter_by_author: 按作者姓名或邮箱筛选
+commit.created: 提交已创建
+commit.amended: 提交已修改
+commit.no_stash: 没有可恢复的 stash
+commit.stash_popped: Stash 已恢复
+commit.no_changes_to_stash: 没有可暂存的改动
+commit.changes_stashed: 改动已 stash
+commit.branch_switched: 分支已切换
+commit.pull_complete: 拉取完成
+commit.push_complete: 推送完成
+commit.cannot_parse_diff: "无法解析差异：%{error}"
+commit.file_watcher: "文件监听：%{error}"
+common.cancel: 取消
+common.create: 创建
+commit_menu.commit: "提交 %{oid}"
+commit_menu.branch_actions: 分支操作
+commit_menu.checkout: 检出此提交（分离 HEAD）
+commit_menu.create_branch: 在此创建分支
+commit_menu.cherry_pick: Cherry pick 此提交
+commit_menu.reset: 重置到此提交
+commit_menu.reset_soft: Soft — 保留全部改动
+commit_menu.reset_mixed: Mixed — 保留工作区改动，重置暂存区
+commit_menu.reset_hard: Hard — 丢弃全部改动
+commit_menu.revert: 还原提交
+commit_menu.create_tag: 在此创建标签
+commit_menu.create_annotated_tag: 在此创建附注标签
+commit_menu.branch_name_label: 分支名称
+commit_menu.branch_name_placeholder: feature/my-branch
+commit_menu.tag_name_label: 标签名称
+commit_menu.tag_name_placeholder: v1.0.0
+commit_menu.tag_message_label: 附注信息
+commit_menu.tag_message_placeholder: 发布 v1.0.0
+commit_menu.from_commit: "基于提交 %{oid}"
+commit_menu.branch_name_required: 请输入分支名称。
+commit_menu.tag_name_required: 请输入标签名称。
+commit_menu.tag_message_required: 请输入附注信息。
+commit_menu.hard_reset_title: 确定硬重置当前工作树？
+commit_menu.hard_reset_description: "将重置到 %{oid}，并丢弃所有已暂存和未暂存改动。GitHunk 无法为你撤销此操作。"
+commit_menu.hard_reset_confirm: 丢弃改动并硬重置
+commit_menu.checking_out: 正在检出提交…
+commit_menu.creating_branch: 正在创建分支…
+commit_menu.creating_tag: 正在创建标签…
+commit_menu.cherry_picking: 正在 Cherry pick 提交…
+commit_menu.resetting: 正在重置到提交…
+commit_menu.reverting: 正在还原提交…
+commit_menu.checked_out: 已检出提交，当前为分离 HEAD
+commit_menu.branch_created: "已创建分支 %{name}"
+commit_menu.tag_created: "已创建标签 %{name}"
+commit_menu.cherry_picked: 已完成 Cherry pick
+commit_menu.reset_complete: 重置完成
+commit_menu.reverted: 已创建还原提交
+custom_command.settings_title: 自定义命令
+custom_command.settings_description: 此处添加的命令会显示在提交右键菜单中。
+custom_command.section: 自定义命令
+custom_command.add: 添加命令
+custom_command.remove: 移除
+custom_command.empty: 尚未配置自定义命令。
+custom_command.name_label: 名称
+custom_command.program_label: 程序
+custom_command.args_label: 参数
+custom_command.name_placeholder: 在编辑器中打开
+custom_command.program_placeholder: /usr/bin/true
+custom_command.args_placeholder: "\"{file}\" {short_commit}"
+custom_command.help: "占位符：{commit}、{short_commit}、{repo}、{worktree}、{branch}、{file}。使用 {{ 和 }} 表示字面大括号。"
+custom_command.running: "正在运行 %{name}…"
+custom_command.completed: "%{name} 已完成"
+custom_command.error.unterminated_quote: "参数中的 %{quote} 引号未闭合。"
+custom_command.error.dangling_escape: "参数以反斜杠结尾。"
+custom_command.error.unclosed_placeholder: "参数中的占位符未闭合。"
+custom_command.error.unexpected_brace: "参数中出现多余的 }，字面大括号请使用 }}。"
+custom_command.error.unknown_placeholder: "未知占位符 {%{name}}。"
+custom_command.error.file_unavailable: "{file} 不可用：请右键当前选中的提交并先选中文件。"
+custom_command.error.empty_program: "请填写要运行的程序。"
+custom_command.error.failed: "%{name} 失败：%{error}"
+commit_menu.no_commit: 此位置没有提交
+commit_menu.copy_branch: 复制分支名
+commit_menu.copy_branch_unavailable: 复制分支名（无分支引用）
+commit_menu.copy_sha: 复制提交 SHA
+commit_menu.copy_short_sha: 复制短 SHA
+commit_menu.copy_remote_link: 复制此提交在远程上的链接
+commit_menu.copy_remote_link_unavailable: 复制此提交在远程上的链接（无受支持的远程）
+commit_menu.create_patch_from_commit: 从提交创建补丁
+commit_menu.create_patch: 创建补丁
+commit_menu.compare_worktree: 比较提交与工作目录
+commit_menu.branch_copied: 已复制分支名
+commit_menu.sha_copied: 已复制提交 SHA
+commit_menu.short_sha_copied: 已复制短 SHA
+commit_menu.link_copied: 已复制提交链接
+commit_menu.format_patch_copied: format-patch 已复制到剪贴板
+commit_menu.patch_copied: 相对父提交的补丁已复制到剪贴板

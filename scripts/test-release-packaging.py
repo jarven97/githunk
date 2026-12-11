@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Deterministic smoke tests for release scripts; no macOS/Windows toolchain needed."""
+
+import hashlib
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+
+
+def load_manifest():
+    spec = importlib.util.spec_from_file_location("release_manifest", SCRIPTS / "release-manifest.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class PackagingTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.directory = pathlib.Path(self.temporary.name)
+        self.manifest = load_manifest()
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def run_manifest(self, version="1.2.3-beta.1"):
+        return subprocess.run(
+            [sys.executable, str(SCRIPTS / "release-manifest.py"), "--dir", str(self.directory),
+             "--version", version, "--repo", "jarven97/githunk"],
+            text=True, capture_output=True,
+        )
+
+    def packages(self):
+        suffixes = [
+            "macos-aarch64.zip", "macos-aarch64.dmg",
+            "macos-x86_64.zip", "macos-x86_64.dmg",
+            "windows-x86_64-setup.exe", "windows-aarch64-setup.exe",
+        ]
+        for suffix in suffixes:
+            (self.directory / f"GitHunk-1.2.3-beta.1-{suffix}").write_bytes(b"package\x00" + suffix.encode())
+
+    def test_manifest_keys_urls_sizes_and_checksums(self):
+        self.packages()
+        (self.directory / "README.txt").write_text("not an updater package", encoding="utf-8")
+        result = self.run_manifest()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads((self.directory / "latest.json").read_text())
+        self.assertEqual(set(manifest["assets"]), self.manifest.EXPECTED_KEYS)
+        sums = dict(line.split("  ", 1)[::-1] for line in (self.directory / "SHA256SUMS.txt").read_text().splitlines())
+        self.assertIn("latest.json", sums)
+        self.assertIn("README.txt", sums)
+        for key, asset in manifest["assets"].items():
+            name = asset["url"].rsplit("/", 1)[1]
+            data = (self.directory / name).read_bytes()
+            self.assertEqual(asset["size"], len(data))
+            self.assertEqual(asset["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(asset["sha256"], sums[name])
+            self.assertTrue(asset["url"].startswith("https://github.com/jarven97/githunk/releases/download/v1.2.3-beta.1/"))
+        self.assertEqual(sums["latest.json"], hashlib.sha256((self.directory / "latest.json").read_bytes()).hexdigest())
+
+    def test_manifest_rejects_missing_duplicate_and_empty_assets(self):
+        self.assertNotEqual(self.run_manifest().returncode, 0)
+        self.packages()
+        (self.directory / "GitHunk-1.2.3-beta.1-macos-aarch64-dmg.dmg").write_bytes(b"duplicate")
+        result = self.run_manifest()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("duplicate", result.stderr)
+        (self.directory / "GitHunk-1.2.3-beta.1-macos-aarch64-dmg.dmg").unlink()
+        (self.directory / "GitHunk-1.2.3-beta.1-macos-aarch64.zip").write_bytes(b"")
+        self.assertNotEqual(self.run_manifest().returncode, 0)
+
+    def test_windows_staging_infers_pe_architecture_and_calls_nsis(self):
+        import struct
+        fake_bin = self.directory / "bin"
+        fake_bin.mkdir()
+        pe = bytearray(256)
+        pe[:2] = b"MZ"
+        struct.pack_into("<I", pe, 0x3C, 64)
+        pe[64:68] = b"PE\0\0"
+        struct.pack_into("<H", pe, 68, 0xAA64)
+        executable = self.directory / "GitHunk.exe"
+        executable.write_bytes(pe)
+        makensis = fake_bin / "makensis"
+        makensis.write_text(
+            "#!/usr/bin/env python3\n"
+            "import pathlib, sys\n"
+            "out = next(arg.split('=', 1)[1] for arg in sys.argv if arg.lstrip('/-').startswith('DOUT='))\n"
+            "pathlib.Path(out).write_bytes(b'MZ installer')\n"
+        )
+        makensis.chmod(0o755)
+        environment = dict(os.environ, PATH=f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+        result = subprocess.run(
+            ["bash", str(SCRIPTS / "bundle-windows.sh"), "--bin", str(executable),
+             "--out", str(self.directory / "stage"), "--setup-out", str(self.directory / "out"),
+             "--require-installer"], env=environment, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.directory / "stage/GitHunk/GitHunk.exe").read_bytes(), bytes(pe))
+        self.assertTrue((self.directory / "stage/GitHunk/LICENSE.txt").is_file())
+        workspace_version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+        self.assertTrue((self.directory / f"out/GitHunk-{workspace_version}-windows-aarch64-setup.exe").is_file())
+        makensis.unlink()
+        result = subprocess.run(
+            ["bash", str(SCRIPTS / "bundle-windows.sh"), "--bin", str(executable),
+             "--out", str(self.directory / "stage"), "--setup-out", str(self.directory / "out"),
+             "--require-installer"], env=environment, text=True, capture_output=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("makensis", result.stderr)
+
+    def test_macos_bundle_version_is_three_numeric_segments(self):
+        fake_bin = self.directory / "bin"
+        fake_bin.mkdir()
+        cargo = fake_bin / "cargo"
+        cargo.write_text(
+            '#!/usr/bin/env python3\n'
+            'import json\n'
+            'print(json.dumps({"packages": [{"name": "githunk", "version": "9.8.7-beta.1+build.5"}]}))\n'
+        )
+        cargo.chmod(0o755)
+        environment = dict(os.environ, PATH=f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+        result = subprocess.run(
+            ["bash", str(SCRIPTS / "bundle-macos.sh"), "--bundle-version"],
+            env=environment, text=True, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "9.8.7")
+
+    def test_windows_release_builds_each_target_before_packaging(self):
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text()
+        build_job = workflow.split("\n  release:", 1)[0]
+        build_step = 'run: cargo build --release --locked --target "${{ matrix.target }}"'
+        package_step = "- name: Package Windows"
+        self.assertIn(build_step, build_job)
+        self.assertLess(build_job.index(build_step), build_job.index(package_step))
+        self.assertIn('target/${{ matrix.target }}/release/githunk.exe', build_job)
+        arm = re.search(
+            r"- key: windows-aarch64\n\s+os: ([^\n]+)\n\s+target: ([^\n]+)",
+            build_job,
+        )
+        self.assertIsNotNone(arm)
+        self.assertEqual(arm.group(1).strip(), "windows-11-arm")
+        self.assertEqual(arm.group(2).strip(), "aarch64-pc-windows-msvc")
+
+    def test_version_comes_from_cargo_and_failures_propagate(self):
+        fake_bin = self.directory / "bin"
+        fake_bin.mkdir()
+        cargo = fake_bin / "cargo"
+        scripts = ["bundle-macos.sh", "package-macos.sh", "bundle-windows.sh"]
+        cargo.write_text('#!/usr/bin/env python3\nprint(\'{"packages":[{"name":"githunk","version":"9.8.7-beta.1"}]}\')\n')
+        cargo.chmod(0o755)
+        environment = dict(os.environ, PATH=f"{fake_bin}{os.pathsep}{os.environ['PATH']}")
+        for script in scripts:
+            result = subprocess.run(["bash", str(SCRIPTS / script), "--version"], env=environment, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), "9.8.7-beta.1")
+        cargo.write_text("#!/usr/bin/env python3\nraise SystemExit(42)\n")
+        for script in scripts:
+            result = subprocess.run(["bash", str(SCRIPTS / script), "--version"], env=environment, capture_output=True)
+            self.assertNotEqual(result.returncode, 0, script)
+        cargo.write_text('#!/usr/bin/env python3\nprint(\'{"packages":[]}\')\n')
+        for script in scripts:
+            result = subprocess.run(["bash", str(SCRIPTS / script), "--version"], env=environment, capture_output=True)
+            self.assertNotEqual(result.returncode, 0, script)
+
+
+if __name__ == "__main__":
+    unittest.main()

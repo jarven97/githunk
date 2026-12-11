@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  GITHUNK_UPDATE_REPO: jarven97/githunk
+
+jobs:
+  test:
+    name: Test and clippy (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          echo "rust-toolchain.toml channel=$channel"
+          rustup toolchain install "$channel" --profile minimal
+          rustup component add clippy --toolchain "$channel"
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+  packaging:
+    name: Validate release scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate shell syntax
+        run: |
+          for script in scripts/*.sh; do bash -n "$script"; done
+      - name: Validate and test Python scripts
+        run: |
+          cache="$(mktemp -d)"
+          trap 'rm -rf "$cache"' EXIT
+          export PYTHONPYCACHEPREFIX="$cache"
+          python3 -m py_compile scripts/*.py
+          python3 scripts/test-release-packaging.py

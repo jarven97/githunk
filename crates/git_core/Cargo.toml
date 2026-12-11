@@ -1,0 +1,17 @@
+[package]
+name = "git-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gix.workspace = true
+review-model = { path = "../review_model" }
+notify.workspace = true
+parking_lot.workspace = true
+smallvec.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
