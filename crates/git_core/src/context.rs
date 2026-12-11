@@ -69,6 +69,14 @@ mod tests {
 
     struct TestRepo(PathBuf);
 
+    fn git_path(path: &Path) -> PathBuf {
+        #[cfg(windows)]
+        if let Some(stripped) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+            return PathBuf::from(stripped);
+        }
+        path.to_path_buf()
+    }
+
     impl TestRepo {
         fn new() -> Self {
             let nonce = SystemTime::now()
@@ -78,13 +86,13 @@ mod tests {
             let path =
                 std::env::temp_dir().join(format!("githunk-test-{}-{nonce}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
-            let path = std::fs::canonicalize(path).unwrap();
             let status = Command::new("git")
                 .args(["init", "-q"])
                 .arg(&path)
                 .status()
                 .unwrap();
             assert!(status.success());
+            let path = std::fs::canonicalize(path).unwrap();
             Self(path)
         }
     }
@@ -132,7 +140,7 @@ mod tests {
         let worktree = repo.0.join("linked");
         let status = Command::new("git")
             .args(["worktree", "add", "-qb", "linked"])
-            .arg(&worktree)
+            .arg(git_path(&worktree))
             .current_dir(&repo.0)
             .status()
             .unwrap();
@@ -157,7 +165,7 @@ mod tests {
         assert!(
             Command::new("git")
                 .args(["init", "--bare", "-q"])
-                .arg(&bare)
+                .arg(git_path(&bare))
                 .status()
                 .unwrap()
                 .success()
@@ -197,7 +205,7 @@ mod tests {
         assert!(
             Command::new("git")
                 .args(["-c", "protocol.file.allow=always", "submodule", "add", "-q",])
-                .arg(&child.0)
+                .arg(git_path(&child.0))
                 .arg("modules/child")
                 .current_dir(&parent.0)
                 .status()

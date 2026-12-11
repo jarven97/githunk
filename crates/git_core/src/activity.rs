@@ -995,6 +995,14 @@ mod tests {
         }
     }
 
+    fn git_path(path: &Path) -> PathBuf {
+        #[cfg(windows)]
+        if let Some(stripped) = path.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+            return PathBuf::from(stripped);
+        }
+        path.to_path_buf()
+    }
+
     #[test]
     fn deduplicates_linked_worktrees_preferring_main_worktree() {
         let repo = TestRepo::new("worktree");
@@ -1007,7 +1015,8 @@ mod tests {
             "hello\n",
         );
         let wt_path = repo.0.join("linked-wt");
-        let wt_str = wt_path.to_str().unwrap();
+        let wt_git = git_path(&wt_path);
+        let wt_str = wt_git.to_str().unwrap();
         repo.git(&["worktree", "add", "-qb", "feat", wt_str]);
 
         let missing = repo.0.join("does-not-exist");
