@@ -846,6 +846,11 @@ pub(crate) struct PendingPushRejected {
     pub(crate) branch_target: Option<(String, String, String)>,
 }
 
+pub(crate) struct PendingPullNoTracking {
+    pub(crate) tab: Entity<RepoTab>,
+    pub(crate) mode: githunk_git_core::PullMode,
+}
+
 pub(crate) struct GitHunk {
     pub(crate) tab_state: TabState,
     pub(crate) graph_ui: CommitGraphUiState,
@@ -868,6 +873,7 @@ pub(crate) struct GitHunk {
     pub(crate) review: review::ReviewWorkspace,
     pub(crate) command_palette_open: bool,
     pub(crate) pending_push_rejected: Option<PendingPushRejected>,
+    pub(crate) pending_pull_no_tracking: Option<PendingPullNoTracking>,
     pub(crate) git_slots: GitTaskSlots,
 }
 
@@ -1208,6 +1214,7 @@ impl GitHunk {
             reviews_dir,
             command_palette_open: false,
             pending_push_rejected: None,
+            pending_pull_no_tracking: None,
             git_slots: GitTaskSlots::default(),
         }
     }

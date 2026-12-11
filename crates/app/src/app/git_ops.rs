@@ -165,6 +165,73 @@ pub(crate) fn custom_command_result_is_stale(
         || !tab.accepts_operation(operation_generation)
 }
 
+pub(crate) fn default_pull_remote_name(remotes: &[githunk_git_core::RemoteInfo]) -> Option<String> {
+    remotes
+        .iter()
+        .find(|remote| remote.name == "origin")
+        .or_else(|| remotes.first())
+        .map(|remote| remote.name.clone())
+}
+
+pub(crate) fn remote_branch_names_for_remote(
+    remote_branches: &[String],
+    remote: &str,
+) -> Vec<String> {
+    let prefix = format!("{remote}/");
+    remote_branches
+        .iter()
+        .filter_map(|full| full.strip_prefix(&prefix))
+        .filter(|branch| !branch.is_empty() && *branch != "HEAD")
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+mod pull_no_tracking_tests {
+    use super::{default_pull_remote_name, remote_branch_names_for_remote};
+    use githunk_git_core::RemoteInfo;
+
+    fn remote(name: &str) -> RemoteInfo {
+        RemoteInfo {
+            name: name.to_owned(),
+            fetch_url: format!("https://example.com/{name}.git"),
+            push_url: None,
+        }
+    }
+
+    #[test]
+    fn default_pull_remote_prefers_origin_then_first() {
+        assert_eq!(default_pull_remote_name(&[]), None);
+        assert_eq!(
+            default_pull_remote_name(&[remote("upstream"), remote("fork")]),
+            Some("upstream".to_owned())
+        );
+        assert_eq!(
+            default_pull_remote_name(&[remote("upstream"), remote("origin")]),
+            Some("origin".to_owned())
+        );
+    }
+
+    #[test]
+    fn remote_branch_names_filters_by_remote_and_skips_head() {
+        let branches = vec![
+            "origin/HEAD".to_owned(),
+            "origin/main".to_owned(),
+            "origin/feature/foo".to_owned(),
+            "upstream/dev".to_owned(),
+        ];
+        assert_eq!(
+            remote_branch_names_for_remote(&branches, "origin"),
+            vec!["main".to_owned(), "feature/foo".to_owned()]
+        );
+        assert_eq!(
+            remote_branch_names_for_remote(&branches, "upstream"),
+            vec!["dev".to_owned()]
+        );
+        assert!(remote_branch_names_for_remote(&branches, "missing").is_empty());
+    }
+}
+
 impl GitHunk {
     pub(crate) fn commit_context_menu(
         &mut self,
@@ -1748,6 +1815,7 @@ impl GitHunk {
         let started = Instant::now();
         let log_action = format!("{action:?}");
         let log_oid = githunk_git_core::oid_hex(&oid);
+        let is_pull_action = matches!(&action, CommitHistoryAction::Pull);
         let push_branch_target = match &action {
             CommitHistoryAction::Push => Some(None),
             CommitHistoryAction::PushBranch {
@@ -2064,6 +2132,23 @@ impl GitHunk {
                             tab: current.clone(),
                             branch_target,
                         });
+                    } else if let Err(error) = &result
+                        && is_pull_action
+                        && githunk_git_core::is_pull_no_tracking_information(error)
+                        && current
+                            .read(cx)
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| !s.remotes.is_empty())
+                    {
+                        current.update(cx, |tab, cx| {
+                            tab.error = None;
+                            cx.notify();
+                        });
+                        app.pending_pull_no_tracking = Some(PendingPullNoTracking {
+                            tab: current.clone(),
+                            mode: githunk_git_core::PullMode::FastForwardIfPossible,
+                        });
                     }
                     app.refresh_tab_after_failure(current, cx);
                 }
@@ -2292,6 +2377,352 @@ impl GitHunk {
         });
     }
 
+    pub(crate) fn run_pull_with_remote_branch(
+        &mut self,
+        tab: Entity<RepoTab>,
+        mode: githunk_git_core::PullMode,
+        remote: String,
+        remote_branch: String,
+        local_branch: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let log_detail = format!("pull {remote} {remote_branch}");
+        self.run_toolbar_git_operation_with_kind(
+            tab,
+            Some(state::ActiveToolbarOperation::Pull),
+            t!("commit.pulling").to_string(),
+            log_detail,
+            move |cli, context| {
+                githunk_git_core::pull_from_remote_branch_and_track(
+                    cli,
+                    context,
+                    mode,
+                    &remote,
+                    &remote_branch,
+                    local_branch.as_deref(),
+                )
+            },
+            Some(t!("commit.pull_complete").to_string()),
+            cx,
+        );
+    }
+
+    pub(crate) fn open_pull_no_tracking_dialog(
+        &mut self,
+        pending: PendingPullNoTracking,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+        use gpui_kit::component::input::Input;
+
+        let tab = pending.tab;
+        let mode = pending.mode;
+        let (remotes, remote_branches, local_branch, is_local_branch) = {
+            let tab_ref = tab.read(cx);
+            let Some(snapshot) = tab_ref.snapshot.as_ref() else {
+                return;
+            };
+            let local_branch = snapshot.branch.clone();
+            let is_local_branch = !local_branch.is_empty()
+                && local_branch != "HEAD"
+                && snapshot.branches.iter().any(|b| b == &local_branch);
+            (
+                snapshot.remotes.clone(),
+                snapshot.remote_branches.clone(),
+                local_branch,
+                is_local_branch,
+            )
+        };
+        let Some(default_remote) = default_pull_remote_name(&remotes) else {
+            return;
+        };
+
+        let remote_names: Vec<String> = remotes.iter().map(|r| r.name.clone()).collect();
+        let remote_items = branch_switcher_items(&remote_names);
+        let default_remote_index = remote_names
+            .iter()
+            .position(|name| name == &default_remote)
+            .map(|index| IndexPath::default().row(index))
+            .into_iter()
+            .collect::<Vec<_>>();
+        let remote_combobox = cx.new(|cx| {
+            ComboboxState::new(
+                SearchableVec::new(remote_items),
+                default_remote_index,
+                window,
+                cx,
+            )
+            .multiple(false)
+            .searchable(remote_names.len() > 5)
+        });
+
+        let branch_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("pull_no_tracking.branch_placeholder").to_string())
+        });
+        if is_local_branch {
+            branch_input.update(cx, |input, cx| {
+                input.set_value(local_branch.clone(), window, cx);
+            });
+        }
+
+        let selected_remote = cx.new(|_| default_remote.clone());
+        let initial_existing = remote_branch_names_for_remote(&remote_branches, &default_remote);
+        let branch_picker = cx.new(|cx| {
+            ComboboxState::new(
+                SearchableVec::new(branch_switcher_items(&initial_existing)),
+                Vec::new(),
+                window,
+                cx,
+            )
+            .multiple(false)
+            .searchable(true)
+        });
+
+        let remote_sub = cx.subscribe(&remote_combobox, {
+            let selected_remote = selected_remote.clone();
+            let branch_picker = branch_picker.clone();
+            let remote_branches = remote_branches.clone();
+            let window_handle = window.window_handle();
+            move |_, _, event: &ComboboxEvent<SearchableVec<BranchSwitcherItem>>, cx| {
+                if let ComboboxEvent::Change(values) = event
+                    && let Some(next_remote) = values.first()
+                {
+                    let next_remote = next_remote.clone();
+                    selected_remote.update(cx, |slot, cx| {
+                        *slot = next_remote.clone();
+                        cx.notify();
+                    });
+                    let branches = remote_branch_names_for_remote(&remote_branches, &next_remote);
+                    let branch_picker = branch_picker.clone();
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        branch_picker.update(cx, |state, cx| {
+                            state.set_items(
+                                SearchableVec::new(branch_switcher_items(&branches)),
+                                window,
+                                cx,
+                            );
+                            state.set_selected_values(&[], window, cx);
+                        });
+                    });
+                }
+            }
+        });
+
+        let branch_sub = cx.subscribe(&branch_picker, {
+            let branch_input = branch_input.clone();
+            let window_handle = window.window_handle();
+            move |_, _, event: &ComboboxEvent<SearchableVec<BranchSwitcherItem>>, cx| {
+                if let ComboboxEvent::Change(values) = event
+                    && let Some(picked) = values.first()
+                {
+                    let picked = picked.clone();
+                    let branch_input = branch_input.clone();
+                    let _ = window_handle.update(cx, |_, window, cx| {
+                        branch_input.update(cx, |input, cx| {
+                            input.set_value(picked, window, cx);
+                        });
+                    });
+                }
+            }
+        });
+
+        let validation_error: Entity<Option<String>> = cx.new(|_| None);
+        let app = cx.weak_entity();
+        let title = t!("pull_no_tracking.title").to_string();
+        let description = if is_local_branch {
+            t!("pull_no_tracking.description", local = &local_branch).to_string()
+        } else {
+            t!("pull_no_tracking.description_detached").to_string()
+        };
+        let remote_label = t!("pull_no_tracking.remote_label").to_string();
+        let branch_label = t!("pull_no_tracking.branch_label").to_string();
+        let existing_branches_tooltip = t!("pull_no_tracking.existing_branches").to_string();
+        let submit_label = if is_local_branch {
+            t!("pull_no_tracking.submit").to_string()
+        } else {
+            t!("pull_no_tracking.submit_detached").to_string()
+        };
+        let cancel_label = t!("common.cancel").to_string();
+        let branch_required = t!("pull_no_tracking.branch_required").to_string();
+
+        window.defer(cx, move |window, cx| {
+            let focus_target = branch_input.clone();
+            window.defer(cx, move |window, cx| {
+                focus_target.read(cx).focus_handle(cx).focus(window, cx);
+                if is_local_branch {
+                    focus_target.update(cx, |input, cx| input.select_all(window, cx));
+                }
+            });
+            let subs = std::rc::Rc::new((remote_sub, branch_sub));
+            window.open_dialog(cx, move |dialog, window, cx| {
+                let colors = cx.theme().colors;
+                let current_remote = selected_remote.read(cx).clone();
+                let current_branch = branch_input.read(cx).value().trim().to_string();
+                let current_existing =
+                    remote_branch_names_for_remote(&remote_branches, &current_remote);
+                let error_message = validation_error.read(cx).clone();
+                let submit_app = app.clone();
+                let submit_tab = tab.clone();
+                let submit_remote = selected_remote.clone();
+                let submit_branch = branch_input.clone();
+                let submit_error = validation_error.clone();
+                let submit_local = local_branch.clone();
+                let submit_required = branch_required.clone();
+                let keep_subs = subs.clone();
+
+                dialog
+                    .title(title.clone())
+                    .child(
+                        div()
+                            .debug_selector(|| "pull-no-tracking-dialog".into())
+                            .w(rems(26.).to_pixels(window.rem_size()))
+                            .max_w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .text_sm()
+                            .child(
+                                div()
+                                    .text_color(colors.muted_foreground)
+                                    .child(description.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_color(colors.foreground)
+                                            .child(remote_label.clone()),
+                                    )
+                                    .child(Combobox::new(&remote_combobox).w_full()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_color(colors.foreground)
+                                            .child(branch_label.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .min_w_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .child(
+                                                Input::new(&branch_input)
+                                                    .id("pull-no-tracking-branch-input")
+                                                    .aria_label(branch_label.clone())
+                                                    .prefix(Icon::new(AssetIconName::GitBranch))
+                                                    .cleanable(true)
+                                                    .flex_1()
+                                                    .min_w_0(),
+                                            )
+                                            .when(!current_existing.is_empty(), |row| {
+                                                let tooltip = existing_branches_tooltip.clone();
+                                                row.child(
+                                                    Combobox::new(&branch_picker)
+                                                        .appearance(false)
+                                                        .menu_width(px(260.))
+                                                        .menu_max_h(px(280.))
+                                                        .search_placeholder(
+                                                            t!("navigation.search_branch")
+                                                                .to_string(),
+                                                        )
+                                                        .render_trigger(move |_, _, _| {
+                                                            Button::new(
+                                                                "pull-no-tracking-branch-picker",
+                                                            )
+                                                            .outline()
+                                                            .icon(Icon::new(
+                                                                AssetIconName::GitBranch,
+                                                            ))
+                                                            .dropdown_caret(true)
+                                                            .tooltip(tooltip.clone())
+                                                            .accessibility_label(tooltip.clone())
+                                                            .on_click(|_, _, _| {})
+                                                            .into_any_element()
+                                                        }),
+                                                )
+                                            }),
+                                    ),
+                            )
+                            .when(is_local_branch && !current_branch.is_empty(), |container| {
+                                container.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(
+                                            t!(
+                                                "pull_no_tracking.tracking_hint",
+                                                remote = &current_remote,
+                                                branch = &current_branch,
+                                                local = &local_branch
+                                            )
+                                            .to_string(),
+                                        ),
+                                )
+                            })
+                            .when_some(error_message, |container, message| {
+                                container.child(
+                                    div()
+                                        .text_color(colors.danger)
+                                        .child(message),
+                                )
+                            }),
+                    )
+                    .footer(
+                        DialogFooter::new()
+                            .child(DialogClose::new().trigger({
+                                let cancel_label = cancel_label.clone();
+                                move |button| button.label(cancel_label.clone())
+                            }))
+                            .child(
+                                DialogAction::new().child(
+                                    Button::new("pull-no-tracking-submit")
+                                        .primary()
+                                        .label(submit_label.clone())
+                                        .debug_selector(|| "pull-no-tracking-submit".into()),
+                                ),
+                            ),
+                    )
+                    .on_ok(move |_, window, cx| {
+                        let _ = &keep_subs;
+                        let branch = submit_branch.read(cx).value().trim().to_string();
+                        if branch.is_empty() {
+                            submit_error.update(cx, |slot, cx| {
+                                *slot = Some(submit_required.clone());
+                                cx.notify();
+                            });
+                            window.refresh();
+                            return false;
+                        }
+                        let remote = submit_remote.read(cx).clone();
+                        submit_app
+                            .update(cx, |app, cx| {
+                                app.run_pull_with_remote_branch(
+                                    submit_tab.clone(),
+                                    mode,
+                                    remote,
+                                    branch,
+                                    is_local_branch.then(|| submit_local.clone()),
+                                    cx,
+                                );
+                            })
+                            .is_ok()
+                    })
+            });
+        });
+    }
+
     pub(crate) fn select_and_run_pull_action(
         &mut self,
         action: settings::PullAction,
@@ -2439,6 +2870,16 @@ impl GitHunk {
         cx.notify();
         let started = Instant::now();
         let cli = self.cli.clone();
+        let pull_mode = if toolbar_op == Some(state::ActiveToolbarOperation::Pull) {
+            match log_detail.as_str() {
+                "pull-ff" => Some(githunk_git_core::PullMode::FastForwardIfPossible),
+                "pull-ff-only" => Some(githunk_git_core::PullMode::FastForwardOnly),
+                "pull-rebase" => Some(githunk_git_core::PullMode::Rebase),
+                _ => None,
+            }
+        } else {
+            None
+        };
         githunk_git_core::oplog::repo_action(&worktree, "git-op", &log_detail);
         let app = cx.entity();
         spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
@@ -2506,6 +2947,22 @@ impl GitHunk {
                         app.pending_push_rejected = Some(PendingPushRejected {
                             tab: current.clone(),
                             branch_target: None,
+                        });
+                    } else if let (Err(error), Some(mode)) = (&result, pull_mode)
+                        && githunk_git_core::is_pull_no_tracking_information(error)
+                        && current
+                            .read(cx)
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| !s.remotes.is_empty())
+                    {
+                        current.update(cx, |tab, cx| {
+                            tab.error = None;
+                            cx.notify();
+                        });
+                        app.pending_pull_no_tracking = Some(PendingPullNoTracking {
+                            tab: current.clone(),
+                            mode,
                         });
                     }
                     app.refresh_tab_after_failure(current, cx);
