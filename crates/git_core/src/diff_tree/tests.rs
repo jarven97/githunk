@@ -25,6 +25,7 @@ impl TestRepo {
         let cli = crate::cli_runner::GitCli::default();
         let repo = Self { path, cli };
         repo.git(&["init", "-q", "-b", "main"]);
+        repo.git(&["config", "core.autocrlf", "false"]);
         repo.git(&["config", "user.name", "GitHunk Tests"]);
         repo.git(&["config", "user.email", "githunk@example.invalid"]);
         std::fs::write(repo.path.join("tracked.txt"), "one\ntwo\n").unwrap();
@@ -125,6 +126,7 @@ fn loads_worktree_diff_against_index() {
     std::fs::create_dir_all(&dir).unwrap();
     for args in [
         vec!["init", "-q"],
+        vec!["config", "core.autocrlf", "false"],
         vec!["config", "user.name", "GitHunk Test"],
         vec!["config", "user.email", "test@example.com"],
     ] {
@@ -246,6 +248,7 @@ fn preserves_empty_file_addition_and_deletion_headers() {
     std::fs::create_dir(&dir).unwrap();
     for args in [
         vec!["init", "-q", "-b", "main"],
+        vec!["config", "core.autocrlf", "false"],
         vec!["config", "user.name", "GitHunk Tests"],
         vec!["config", "user.email", "githunk@example.invalid"],
     ] {
@@ -367,6 +370,7 @@ fn compares_a_committed_rename_against_its_old_path() {
     std::fs::create_dir(&dir).unwrap();
     for args in [
         vec!["init", "-q", "-b", "main"],
+        vec!["config", "core.autocrlf", "false"],
         vec!["config", "user.name", "GitHunk Tests"],
         vec!["config", "user.email", "githunk@example.invalid"],
     ] {
@@ -559,6 +563,7 @@ fn handles_oversized_untracked_staged_and_committed_files() {
 
     std::fs::write(dir.join("base.txt"), "base\n").unwrap();
     for args in [
+        vec!["config", "core.autocrlf", "false"],
         vec!["config", "user.name", "GitHunk Tests"],
         vec!["config", "user.email", "githunk@example.invalid"],
         vec!["add", "base.txt"],

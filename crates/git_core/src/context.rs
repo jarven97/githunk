@@ -65,7 +65,10 @@ fn canonical(path: &std::path::Path) -> Result<std::path::PathBuf, ContextError>
 mod tests {
     use super::*;
     use std::process::Command;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_REPO: AtomicU64 = AtomicU64::new(0);
 
     struct TestRepo(PathBuf);
 
@@ -83,12 +86,19 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path =
-                std::env::temp_dir().join(format!("githunk-test-{}-{nonce}", std::process::id()));
+            let id = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("githunk-test-{}-{nonce}-{id}", std::process::id()));
             std::fs::create_dir_all(&path).unwrap();
             let status = Command::new("git")
                 .args(["init", "-q"])
                 .arg(&path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let status = Command::new("git")
+                .args(["config", "core.autocrlf", "false"])
+                .current_dir(&path)
                 .status()
                 .unwrap();
             assert!(status.success());
