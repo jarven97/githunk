@@ -10,17 +10,19 @@ use githunk_git_core::{ChangeKind, CommitInfo, CommitPair};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::tag::Tag;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{Tree, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div};
+use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
 
 use crate::state::{Comparison, RepoTab};
+use crate::ui::commit_graph::{RefSlotMetadata, build_ref_slot_badges};
 use githunk_file_tree::FileTreeView;
 
 pub(crate) type CommitPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub(crate) type CommitActionCallback = Rc<dyn Fn(&mut App)>;
+pub(crate) type CommitOidCallback = Rc<dyn Fn([u8; 20], &mut App)>;
 pub(crate) type CommitFileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub(crate) type CommitBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 
@@ -30,6 +32,8 @@ pub(crate) struct CommitDetailProps<'a> {
     pub(crate) comparison_file_tree: Entity<TreeState>,
     pub(crate) file_tree_view: FileTreeView,
     pub(crate) expanded_tree_items: &'a HashSet<SharedString>,
+    pub(crate) commit_message_expanded: &'a HashSet<[u8; 20]>,
+    pub(crate) files_collapsed: bool,
     pub(crate) review_bar: Option<AnyElement>,
 }
 
@@ -39,6 +43,8 @@ pub(crate) struct CommitDetailCallbacks {
     pub(crate) on_swap_comparison: CommitActionCallback,
     pub(crate) on_set_file_tree_view: CommitFileTreeViewCallback,
     pub(crate) on_set_all_expanded: CommitBoolCallback,
+    pub(crate) on_toggle_commit_message: CommitOidCallback,
+    pub(crate) on_toggle_files_collapsed: CommitActionCallback,
     pub(crate) on_close: CommitActionCallback,
 }
 
@@ -86,6 +92,7 @@ pub(crate) fn render(
 
     div()
         .size_full()
+        .min_h_0()
         .bg(colors.sidebar)
         .text_color(colors.sidebar_foreground)
         .flex()
@@ -118,8 +125,23 @@ pub(crate) fn render(
                     )
                 }),
         )
-        .children(props.review_bar)
-        .child(content)
+        .child(
+            div()
+                .id("commit-detail-scroll")
+                .debug_selector(|| "commit-detail-scroll".into())
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .w_full()
+                        .min_h_full()
+                        .flex()
+                        .flex_col()
+                        .child(content)
+                        .children(props.review_bar),
+                ),
+        )
 }
 
 fn render_single_commit(
@@ -130,14 +152,17 @@ fn render_single_commit(
 ) -> AnyElement {
     let oid = commit.oid;
     let tab_state = props.tab.read(cx);
+    let ref_metadata = RefSlotMetadata::from_snapshot(tab_state.snapshot.as_ref());
     let files = tab_state.commit_files(oid).unwrap_or_default();
     let loading = tab_state.commit_files_loading(oid);
     let colors = cx.theme().colors;
     let all_expanded =
         githunk_file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
+    let message_expanded = props.commit_message_expanded.contains(&oid);
 
     div()
-        .size_full()
+        .w_full()
+        .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
@@ -150,7 +175,15 @@ fn render_single_commit(
                 .gap_2()
                 .border_b_1()
                 .border_color(colors.sidebar_border)
-                .child(commit_card(None, &commit, colors.info, colors)),
+                .child(commit_card(
+                    None,
+                    &commit,
+                    &ref_metadata,
+                    message_expanded,
+                    callbacks.on_toggle_commit_message.clone(),
+                    colors.info,
+                    colors,
+                )),
         )
         .child(file_tree_section(
             CommitFilesSection {
@@ -159,12 +192,15 @@ fn render_single_commit(
                 loading,
                 view: props.file_tree_view,
                 all_expanded,
+                collapsed: props.files_collapsed,
+                on_toggle_collapsed: callbacks.on_toggle_files_collapsed.clone(),
                 on_set_view: callbacks.on_set_file_tree_view.clone(),
                 on_set_all_expanded: callbacks.on_set_all_expanded.clone(),
             },
             colors,
             callbacks.on_select_commit_path.clone(),
         ))
+        .when(props.files_collapsed, |col| col.child(div().flex_1()))
         .into_any_element()
 }
 
@@ -175,6 +211,7 @@ pub(crate) use review_bar::*;
 fn centered_message(message: &str, colors: ThemeColor) -> AnyElement {
     div()
         .flex_1()
+        .min_h(px(80.0))
         .flex()
         .items_center()
         .justify_center()

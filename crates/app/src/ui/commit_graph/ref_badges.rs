@@ -1,14 +1,14 @@
 use super::*;
 
 #[derive(Clone, Debug, Default)]
-pub(super) struct RefSlotMetadata {
+pub(crate) struct RefSlotMetadata {
     pub(super) branch_upstreams: Vec<(String, String)>,
     pub(super) remote_names_longest_first: Vec<String>,
     pub(super) fingerprint: u64,
 }
 
 impl RefSlotMetadata {
-    pub(super) fn from_snapshot(snapshot: Option<&githunk_git_core::RepoSnapshot>) -> Self {
+    pub(crate) fn from_snapshot(snapshot: Option<&githunk_git_core::RepoSnapshot>) -> Self {
         let Some(snapshot) = snapshot else {
             return Self::default();
         };
@@ -266,14 +266,14 @@ pub(super) enum GraphBranchCheckout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct RefSlotBadge {
-    pub(super) label: String,
-    pub(super) is_head: bool,
-    pub(super) leading_icon: Option<AssetIconName>,
-    pub(super) has_local: bool,
-    pub(super) has_remote: bool,
+pub(crate) struct RefSlotBadge {
+    pub(crate) label: String,
+    pub(crate) is_head: bool,
+    pub(crate) leading_icon: Option<AssetIconName>,
+    pub(crate) has_local: bool,
+    pub(crate) has_remote: bool,
     pub(super) raw_refs: Vec<String>,
-    pub(super) tooltip_lines: Vec<String>,
+    pub(crate) tooltip_lines: Vec<String>,
     pub(super) checkout_target: Option<GraphBranchCheckout>,
 }
 
@@ -392,7 +392,7 @@ pub(super) fn parse_commit_ref(
     })
 }
 
-pub(super) fn build_ref_slot_badges(
+pub(crate) fn build_ref_slot_badges(
     refs: &[String],
     metadata: &RefSlotMetadata,
 ) -> Vec<RefSlotBadge> {
