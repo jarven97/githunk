@@ -166,6 +166,11 @@ blame.unavailable: 当前文件暂无可用的 Blame 信息
 blame.uncommitted: 未提交改动
 blame.hover_hint: 悬停或点击代码行查看 Blame 信息
 blame.open_commit: 在提交图谱中查看此提交
+blame.annotate_previous: 追溯上一版本
+blame.back: 返回上一级
+blame.reset_current: 回到当前版本
+blame.revision_label: "Blame @ %{rev}"
+blame.open_full_view: 打开完整 Blame 视图
 preview.loading: 正在加载文件…
 preview.load_failed: "无法加载文件：%{error}"
 preview.close: 关闭预览

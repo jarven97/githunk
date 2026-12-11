@@ -122,6 +122,20 @@ pub(crate) fn render_file_preview(
                                 ),
                         )
                         .into_any_element()
+                } else if let Some((blame_layer, file_blame)) = props
+                    .blame
+                    .as_ref()
+                    .filter(|b| b.enabled)
+                    .and_then(|b| b.modified.as_ref().map(|fb| (b, fb)))
+                    && !file_blame.is_empty()
+                    && let Some(path) = props.path
+                {
+                    crate::ui::diff_viewer::render_idea_blame_view(
+                        path,
+                        file_blame,
+                        blame_layer,
+                        colors,
+                    )
                 } else {
                     let on_text_hover = callbacks.on_text_hover.clone();
                     let on_line_click = callbacks.on_line_click.clone();
@@ -130,69 +144,20 @@ pub(crate) fn render_file_preview(
                     let spacer_id = gpui_kit::ElementId::Name(
                         crate::ui::diff_viewer::DIFF_BOTTOM_SPACER_ID.into(),
                     );
-                    let blame_detail_id = gpui_kit::ElementId::Name(
-                        crate::ui::diff_viewer::BLAME_DETAIL_ANNOTATION_ID.into(),
-                    );
                     let mut diff_el = Diff::new(&props.diff_state)
                         .size_full()
                         .header_visible(false)
                         .span_highlights(props.span_highlights)
                         .decorations(props.decorations);
-                    let mut annotations = Vec::new();
-                    let blame_detail = props.blame.as_ref().and_then(|b| {
-                        crate::ui::diff_viewer::blame_detail_annotation(&files_snapshot, b)
-                    });
-                    let blame_detail_line = blame_detail.as_ref().map(|(_, line)| line.clone());
-                    if let Some((ann, _)) = blame_detail {
-                        annotations.push(ann);
-                    }
                     if let Some(spacer) = spacer {
-                        annotations.push(spacer);
-                    }
-                    if !annotations.is_empty() {
-                        let blame_for_ann = props.blame.clone();
-                        diff_el = diff_el.annotations(annotations).render_annotation(
-                            move |annotation, _, cx| {
+                        diff_el = diff_el.annotations(vec![spacer]).render_annotation(
+                            move |annotation, _, _| {
                                 if annotation.id() == &spacer_id {
                                     return crate::ui::diff_viewer::render_bottom_spacer();
-                                }
-                                if annotation.id() == &blame_detail_id
-                                    && let (Some(line), Some(layer)) =
-                                        (blame_detail_line.as_ref(), blame_for_ann.as_ref())
-                                {
-                                    return crate::ui::diff_viewer::render_blame_annotation(
-                                        line,
-                                        layer,
-                                        cx.theme().colors,
-                                    );
                                 }
                                 div().into_any_element()
                             },
                         );
-                    }
-                    if let Some(blame_layer) = props.blame.as_ref() {
-                        let (blame_markers, blame_marker_meta) =
-                            crate::ui::diff_viewer::build_blame_gutter_markers(
-                                &files_snapshot,
-                                blame_layer,
-                            );
-                        if !blame_markers.is_empty() {
-                            let on_toggle_line = blame_layer.on_toggle_line.clone();
-                            diff_el = diff_el.gutter_markers(blame_markers).render_gutter_marker(
-                                move |marker, _, cx| {
-                                    if let Some(meta) = blame_marker_meta.get(marker.id()) {
-                                        crate::ui::diff_viewer::render_blame_gutter_marker(
-                                            marker.id().clone(),
-                                            meta,
-                                            Some(&on_toggle_line),
-                                            cx,
-                                        )
-                                    } else {
-                                        div().into_any_element()
-                                    }
-                                },
-                            );
-                        }
                     }
                     div()
                         .debug_selector(|| "file-preview-text".into())
@@ -434,10 +399,9 @@ pub(crate) fn render_file_preview(
         .children(
             showing_text_source
                 .then(|| {
-                    props
-                        .blame
-                        .as_ref()
-                        .and_then(|b| crate::ui::diff_viewer::render_blame_status_banner(b, colors))
+                    props.blame.as_ref().and_then(|b| {
+                        crate::ui::diff_viewer::render_blame_status_banner(b, None, colors)
+                    })
                 })
                 .flatten(),
         )
