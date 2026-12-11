@@ -13,9 +13,9 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{div, px, AnyElement, App, ClickEvent, Entity, Window};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div, px};
 
-use crate::ui::image_viewer::{render_single_image_view, ImageViewCallbacks, ImageViewState};
+use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_single_image_view};
 
 pub(crate) struct FilePreviewProps<'a> {
     pub(crate) path: Option<&'a Path>,
@@ -28,6 +28,7 @@ pub(crate) struct FilePreviewProps<'a> {
     pub(crate) decorations: Vec<DiffDecoration>,
     pub(crate) search_overlays: Vec<AnyElement>,
     pub(crate) image_view: &'a ImageViewState,
+    pub(crate) blame: Option<crate::ui::diff_viewer::BlameViewLayer>,
 }
 
 pub(crate) type PreviewClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -124,18 +125,74 @@ pub(crate) fn render_file_preview(
                 } else {
                     let on_text_hover = callbacks.on_text_hover.clone();
                     let on_line_click = callbacks.on_line_click.clone();
-                    let spacer = crate::ui::diff_viewer::bottom_spacer_annotation(
-                        props.diff_state.read(cx).files(),
+                    let files_snapshot = props.diff_state.read(cx).files().to_vec();
+                    let spacer = crate::ui::diff_viewer::bottom_spacer_annotation(&files_snapshot);
+                    let spacer_id = gpui_kit::ElementId::Name(
+                        crate::ui::diff_viewer::DIFF_BOTTOM_SPACER_ID.into(),
+                    );
+                    let blame_detail_id = gpui_kit::ElementId::Name(
+                        crate::ui::diff_viewer::BLAME_DETAIL_ANNOTATION_ID.into(),
                     );
                     let mut diff_el = Diff::new(&props.diff_state)
                         .size_full()
                         .header_visible(false)
                         .span_highlights(props.span_highlights)
                         .decorations(props.decorations);
+                    let mut annotations = Vec::new();
+                    let blame_detail = props.blame.as_ref().and_then(|b| {
+                        crate::ui::diff_viewer::blame_detail_annotation(&files_snapshot, b)
+                    });
+                    let blame_detail_line = blame_detail.as_ref().map(|(_, line)| line.clone());
+                    if let Some((ann, _)) = blame_detail {
+                        annotations.push(ann);
+                    }
                     if let Some(spacer) = spacer {
-                        diff_el = diff_el.annotations([spacer]).render_annotation(|_, _, _| {
-                            crate::ui::diff_viewer::render_bottom_spacer()
-                        });
+                        annotations.push(spacer);
+                    }
+                    if !annotations.is_empty() {
+                        let blame_for_ann = props.blame.clone();
+                        diff_el = diff_el.annotations(annotations).render_annotation(
+                            move |annotation, _, cx| {
+                                if annotation.id() == &spacer_id {
+                                    return crate::ui::diff_viewer::render_bottom_spacer();
+                                }
+                                if annotation.id() == &blame_detail_id
+                                    && let (Some(line), Some(layer)) =
+                                        (blame_detail_line.as_ref(), blame_for_ann.as_ref())
+                                {
+                                    return crate::ui::diff_viewer::render_blame_annotation(
+                                        line,
+                                        layer,
+                                        cx.theme().colors,
+                                    );
+                                }
+                                div().into_any_element()
+                            },
+                        );
+                    }
+                    if let Some(blame_layer) = props.blame.as_ref() {
+                        let (blame_markers, blame_marker_meta) =
+                            crate::ui::diff_viewer::build_blame_gutter_markers(
+                                &files_snapshot,
+                                blame_layer,
+                            );
+                        if !blame_markers.is_empty() {
+                            let on_toggle_line = blame_layer.on_toggle_line.clone();
+                            diff_el = diff_el.gutter_markers(blame_markers).render_gutter_marker(
+                                move |marker, _, cx| {
+                                    if let Some(meta) = blame_marker_meta.get(marker.id()) {
+                                        crate::ui::diff_viewer::render_blame_gutter_marker(
+                                            marker.id().clone(),
+                                            meta,
+                                            Some(&on_toggle_line),
+                                            cx,
+                                        )
+                                    } else {
+                                        div().into_any_element()
+                                    }
+                                },
+                            );
+                        }
                     }
                     div()
                         .debug_selector(|| "file-preview-text".into())
@@ -269,19 +326,39 @@ pub(crate) fn render_file_preview(
                 )
                 .when(showing_text_source, |header| {
                     let on_toggle_search = callbacks.on_toggle_search.clone();
-                    header.child(
-                        Button::new("file-preview-toggle-search")
-                            .icon(Icon::new(AssetIconName::Search))
-                            .when(props.search_open, |b| b.secondary())
-                            .when(!props.search_open, |b| b.ghost())
-                            .toggled(props.search_open)
-                            .tooltip(crate::t!("diff.search").to_string())
-                            .accessibility_label(crate::t!("diff.search").to_string())
-                            .debug_selector(|| "file-preview-toggle-search".into())
-                            .on_click(move |event, window, cx| {
-                                on_toggle_search(event, window, cx);
-                            }),
-                    )
+                    let blame_toggle = props
+                        .blame
+                        .as_ref()
+                        .map(|b| (b.enabled, b.on_toggle.clone()));
+                    header
+                        .when_some(blame_toggle, |header, (blame_enabled, on_toggle_blame)| {
+                            header.child(
+                                Button::new("file-preview-toggle-blame")
+                                    .label(crate::t!("blame.toggle").to_string())
+                                    .when(blame_enabled, |b| b.secondary())
+                                    .when(!blame_enabled, |b| b.ghost())
+                                    .toggled(blame_enabled)
+                                    .tooltip(crate::t!("blame.tooltip").to_string())
+                                    .accessibility_label(crate::t!("blame.tooltip").to_string())
+                                    .debug_selector(|| "file-preview-toggle-blame".into())
+                                    .on_click(move |event, window, cx| {
+                                        on_toggle_blame(event, window, cx);
+                                    }),
+                            )
+                        })
+                        .child(
+                            Button::new("file-preview-toggle-search")
+                                .icon(Icon::new(AssetIconName::Search))
+                                .when(props.search_open, |b| b.secondary())
+                                .when(!props.search_open, |b| b.ghost())
+                                .toggled(props.search_open)
+                                .tooltip(crate::t!("diff.search").to_string())
+                                .accessibility_label(crate::t!("diff.search").to_string())
+                                .debug_selector(|| "file-preview-toggle-search".into())
+                                .on_click(move |event, window, cx| {
+                                    on_toggle_search(event, window, cx);
+                                }),
+                        )
                 })
                 .when(is_markdown, |header| {
                     let on_toggle = callbacks.on_toggle_markdown_rendered.clone();
@@ -353,6 +430,16 @@ pub(crate) fn render_file_preview(
                         .debug_selector(|| "file-preview-close".into())
                         .on_click(move |event, window, cx| (callbacks.on_close)(event, window, cx)),
                 ),
+        )
+        .children(
+            showing_text_source
+                .then(|| {
+                    props
+                        .blame
+                        .as_ref()
+                        .and_then(|b| crate::ui::diff_viewer::render_blame_status_banner(b, colors))
+                })
+                .flatten(),
         )
         .child(body)
 }

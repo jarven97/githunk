@@ -1061,6 +1061,225 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn toggle_diff_blame(&mut self, cx: &mut Context<Self>) {
+        self.file_tree_diff.diff_blame_enabled = !self.file_tree_diff.diff_blame_enabled;
+        if self.file_tree_diff.diff_blame_enabled {
+            self.ensure_active_blame_loaded(cx);
+        } else {
+            self.file_tree_diff.blame_expanded_line = None;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_blame_line(
+        &mut self,
+        pos: gpui_kit::component::diff::DiffLinePosition,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.file_tree_diff.diff_blame_enabled {
+            return;
+        }
+        if self.file_tree_diff.blame_expanded_line.as_ref() == Some(&pos) {
+            self.file_tree_diff.blame_expanded_line = None;
+        } else {
+            self.file_tree_diff.blame_expanded_line = Some(pos);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_blame_line(&mut self, cx: &mut Context<Self>) {
+        if self.file_tree_diff.blame_expanded_line.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn active_blame_keys(
+        &self,
+        cx: &App,
+    ) -> Option<(Option<BlameCacheKey>, Option<BlameCacheKey>)> {
+        let tab = self.active_tab()?;
+        let tab_ref = tab.read(cx);
+        let tab_id = tab_ref.id;
+        let worktree = tab_ref.active_worktree.clone();
+        match tab_ref.center_view() {
+            CenterView::FilePreview => {
+                let path = tab_ref.file_preview_path()?.to_path_buf();
+                Some((None, Some((tab_id, worktree, path, None))))
+            }
+            CenterView::Diff => match tab_ref.active_diff_target()? {
+                ActiveDiff::Worktree { path } => Some((
+                    Some((
+                        tab_id,
+                        worktree.clone(),
+                        path.clone(),
+                        Some("HEAD".to_owned()),
+                    )),
+                    Some((tab_id, worktree, path, None)),
+                )),
+                ActiveDiff::Commit { oid, path } => {
+                    let hex = githunk_git_core::oid_hex(&oid);
+                    Some((
+                        Some((
+                            tab_id,
+                            worktree.clone(),
+                            path.clone(),
+                            Some(format!("{hex}^")),
+                        )),
+                        Some((tab_id, worktree, path, Some(hex))),
+                    ))
+                }
+                ActiveDiff::Comparison { comparison, path } => match comparison {
+                    Comparison::Commits(pair) => Some((
+                        Some((
+                            tab_id,
+                            worktree.clone(),
+                            path.clone(),
+                            Some(githunk_git_core::oid_hex(&pair.base)),
+                        )),
+                        Some((
+                            tab_id,
+                            worktree,
+                            path,
+                            Some(githunk_git_core::oid_hex(&pair.target)),
+                        )),
+                    )),
+                    Comparison::Worktree { oid } => Some((
+                        Some((
+                            tab_id,
+                            worktree.clone(),
+                            path.clone(),
+                            Some(githunk_git_core::oid_hex(&oid)),
+                        )),
+                        Some((tab_id, worktree, path, None)),
+                    )),
+                },
+            },
+            CenterView::Graph => None,
+        }
+    }
+
+    pub(crate) fn ensure_active_blame_loaded(&mut self, cx: &mut Context<Self>) {
+        if !self.file_tree_diff.diff_blame_enabled {
+            return;
+        }
+        let Some((orig_key, mod_key)) = self.active_blame_keys(cx) else {
+            return;
+        };
+        let Some(context) = self
+            .active_tab()
+            .and_then(|tab| tab.read(cx).snapshot.as_ref().map(|s| s.context.clone()))
+        else {
+            return;
+        };
+        for key in [orig_key, mod_key].into_iter().flatten() {
+            if self.file_tree_diff.blame_cache.contains(&key) {
+                continue;
+            }
+            self.file_tree_diff
+                .blame_cache
+                .put(key.clone(), BlameCacheEntry::Loading);
+            let context = context.clone();
+            let cli = self.cli.clone();
+            let path = key.2.clone();
+            let rev = key.3.clone();
+            let app = cx.entity();
+            cx.spawn(async move |_, cx| {
+                let Some(result) = run_git_task(
+                    cx,
+                    githunk_executor::GitExecutorPool::DiffAndMetadata,
+                    move || {
+                        githunk_git_core::load_file_blame(&context, &cli, rev.as_deref(), &path)
+                    },
+                )
+                .await
+                else {
+                    return;
+                };
+                app.update(cx, |app, cx| {
+                    let entry = match result {
+                        Ok(blame) => BlameCacheEntry::Loaded(Arc::new(blame)),
+                        Err(err) => BlameCacheEntry::Failed(err.to_string()),
+                    };
+                    app.file_tree_diff.blame_cache.put(key, entry);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    pub(crate) fn open_blame_commit(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        let Some(tab_id) = self.active_tab().map(|tab| tab.read(cx).id) else {
+            return;
+        };
+        self.show_graph(cx);
+        self.reveal_sidebar_commit(tab_id, oid, cx);
+    }
+
+    pub(crate) fn blame_view_layer(&mut self, cx: &mut Context<Self>) -> ui::BlameViewLayer {
+        let enabled = self.file_tree_diff.diff_blame_enabled;
+        if enabled {
+            self.ensure_active_blame_loaded(cx);
+        }
+        let mut loading = false;
+        let mut error = None;
+        let mut original = None;
+        let mut modified = None;
+        if enabled && let Some((orig_key, mod_key)) = self.active_blame_keys(cx) {
+            if let Some(key) = orig_key.as_ref() {
+                match self.file_tree_diff.blame_cache.peek(key) {
+                    Some(BlameCacheEntry::Loading) => loading = true,
+                    Some(BlameCacheEntry::Loaded(blame)) => original = Some(Arc::clone(blame)),
+                    Some(BlameCacheEntry::Failed(err)) => error = Some(err.clone()),
+                    None => {}
+                }
+            }
+            if let Some(key) = mod_key.as_ref() {
+                match self.file_tree_diff.blame_cache.peek(key) {
+                    Some(BlameCacheEntry::Loading) => loading = true,
+                    Some(BlameCacheEntry::Loaded(blame)) => modified = Some(Arc::clone(blame)),
+                    Some(BlameCacheEntry::Failed(err)) if original.is_none() => {
+                        error = Some(err.clone());
+                    }
+                    Some(BlameCacheEntry::Failed(_)) | None => {}
+                }
+            }
+        }
+        let app_weak = cx.weak_entity();
+        ui::BlameViewLayer {
+            enabled,
+            loading,
+            error,
+            original,
+            modified,
+            expanded_line: self.file_tree_diff.blame_expanded_line.clone(),
+            on_toggle: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, _, cx| {
+                    app.update(cx, |app, cx| app.toggle_diff_blame(cx)).ok();
+                }
+            }),
+            on_toggle_line: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |pos, _, cx| {
+                    app.update(cx, |app, cx| app.toggle_blame_line(pos, cx))
+                        .ok();
+                }
+            }),
+            on_close_detail: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| app.close_blame_line(cx)).ok();
+                }
+            }),
+            on_open_commit: std::rc::Rc::new(move |oid, _, cx| {
+                app_weak
+                    .update(cx, |app, cx| app.open_blame_commit(oid, cx))
+                    .ok();
+            }),
+        }
+    }
+
     pub(crate) fn active_diff_state(
         &mut self,
         cx: &mut Context<Self>,
@@ -1153,6 +1372,9 @@ impl GitHunk {
         self.search_inputs
             .diff_search
             .record_clicked_position(pos.clone(), mode);
+        if self.file_tree_diff.diff_blame_enabled {
+            self.toggle_blame_line(pos.clone(), cx);
+        }
     }
 
     pub(crate) fn focused_diff_search_side(

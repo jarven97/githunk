@@ -822,6 +822,7 @@ impl GitHunk {
                         search_overlays,
                         image_view,
                         review: self.review_diff_layer(cx),
+                        blame: Some(self.blame_view_layer(cx)),
                     },
                     ui::DiffViewerCallbacks {
                         on_set_mode: std::rc::Rc::new({
@@ -974,6 +975,7 @@ impl GitHunk {
                         decorations,
                         search_overlays,
                         image_view: &image_view,
+                        blame: Some(self.blame_view_layer(cx)),
                     },
                     ui::FilePreviewCallbacks {
                         on_toggle_markdown_rendered: std::rc::Rc::new({

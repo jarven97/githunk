@@ -159,6 +159,13 @@ diff.select_next_match: Add Next Occurrence (Cmd/Ctrl+D)
 diff.clear_selection_matches: Clear Selection Matches (Esc)
 diff.search_side_before: Before
 diff.search_side_after: After
+blame.toggle: Blame
+blame.tooltip: Toggle Git Blame annotations
+blame.loading: Loading Git Blame…
+blame.unavailable: Blame information is unavailable for this file
+blame.uncommitted: Uncommitted
+blame.hover_hint: Hover or click a line to inspect Git Blame
+blame.open_commit: View commit in graph
 preview.loading: Loading file…
 preview.load_failed: "Could not load file: %{error}"
 preview.close: Close preview
