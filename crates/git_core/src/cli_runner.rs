@@ -387,11 +387,6 @@ impl GitCli {
                 );
             }
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
         command
     }
 }

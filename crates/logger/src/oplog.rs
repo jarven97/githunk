@@ -341,9 +341,12 @@ pub fn cancel_command(id: u64) -> bool {
     };
     #[cfg(unix)]
     {
-        let pgid = format!("-{pid}");
+        let pid_str = pid.to_string();
+        let _ = std::process::Command::new("pkill")
+            .args(["-TERM", "-P", &pid_str])
+            .status();
         let _ = std::process::Command::new("kill")
-            .args(["-TERM", &pgid])
+            .args(["-TERM", &pid_str])
             .status();
         true
     }
