@@ -1,0 +1,279 @@
+use super::*;
+
+#[derive(Clone)]
+pub(crate) struct CommitMenuScope {
+    pub(super) tab_id: u64,
+    pub(super) worktree: PathBuf,
+}
+
+impl CommitMenuScope {
+    pub(crate) fn new(tab: &RepoTab) -> Self {
+        Self {
+            tab_id: tab.id,
+            worktree: tab.active_worktree.clone(),
+        }
+    }
+
+    pub(super) fn is_active(&self, app: &GitHunk, cx: &gpui_kit::App) -> bool {
+        app.active_tab().is_some_and(|tab| {
+            let tab = tab.read(cx);
+            tab.id == self.tab_id && tab.active_worktree == self.worktree
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct CommitMenuTarget {
+    pub(super) app: Entity<GitHunk>,
+    pub(super) tab: Entity<RepoTab>,
+    pub(super) scope: CommitMenuScope,
+    pub(super) oid: [u8; 20],
+}
+
+/// What this commit means for the branches around it, resolved once so every
+/// menu section is a plain decision instead of repeated snapshot walking.
+#[derive(Clone, Default)]
+pub(super) struct CommitMenuFacts {
+    /// Local branches pointing at this commit, minus the checked out one.
+    pub(super) branches: Vec<String>,
+    /// The checked out branch, but only when this commit is its tip: pulling,
+    /// pushing and setting an upstream all act on that branch.
+    pub(super) current_branch: Option<String>,
+    /// Remote branches (`origin/main`) whose tip is this commit.
+    pub(super) remote_branches: Vec<String>,
+    /// Local branches pointing at the owning branch tip when the clicked commit
+    /// has no direct branch label of its own.
+    pub(super) owner_branches: Vec<String>,
+    /// Remote branches pointing at the owning branch tip when the clicked commit
+    /// has no direct branch label of its own.
+    pub(super) owner_remote_branches: Vec<String>,
+    /// Every local branch, used to resolve associated local counterparts.
+    pub(super) all_branches: Vec<String>,
+    /// Every remote branch, used to resolve associated remote counterparts.
+    pub(super) all_remote_branches: Vec<String>,
+    /// Configured remote names (`origin`, `upstream`, ...).
+    pub(super) remotes: Vec<String>,
+    /// Configured local-to-remote upstream pairs.
+    pub(super) branch_upstreams: Vec<(String, String)>,
+    /// Specific branch that opened this menu from the sidebar, when applicable.
+    pub(super) focused_branch: Option<String>,
+    pub(super) remote: Option<String>,
+    /// The branch HEAD points at, if it is not detached.
+    pub(super) checked_out: Option<String>,
+    pub(super) visibility: HistoryVisibility,
+    /// A rewrite stopped on a conflict and is waiting for the user.
+    pub(super) mid_rebase: bool,
+}
+
+impl CommitMenuFacts {
+    pub(super) fn tip_of_current(&self) -> bool {
+        self.current_branch.is_some()
+    }
+
+    pub(super) fn tracking_of(&self, branch: &str) -> Option<String> {
+        if let Some((_, tracking)) = self
+            .branch_upstreams
+            .iter()
+            .find(|(local, _)| local == branch)
+            && self.remote_branches.iter().any(|name| name == tracking)
+        {
+            return Some(tracking.clone());
+        }
+        let remote = self.remote.as_ref()?;
+        let tracking = format!("{remote}/{branch}");
+        self.remote_branches
+            .iter()
+            .any(|name| name == &tracking)
+            .then_some(tracking)
+    }
+
+    pub(super) fn associated_remotes_for(&self, local_branch: &str) -> Vec<String> {
+        let mut associated = Vec::new();
+        if let Some((_, tracking)) = self
+            .branch_upstreams
+            .iter()
+            .find(|(local, _)| local == local_branch)
+            && self.all_remote_branches.iter().any(|name| name == tracking)
+        {
+            associated.push(tracking.clone());
+        }
+        for remote in &self.remotes {
+            let candidate = format!("{remote}/{local_branch}");
+            if self
+                .all_remote_branches
+                .iter()
+                .any(|name| name == &candidate)
+                && !associated.contains(&candidate)
+            {
+                associated.push(candidate);
+            }
+        }
+        if self.remotes.is_empty()
+            && let Some(remote) = &self.remote
+        {
+            let candidate = format!("{remote}/{local_branch}");
+            if self
+                .all_remote_branches
+                .iter()
+                .any(|name| name == &candidate)
+                && !associated.contains(&candidate)
+            {
+                associated.push(candidate);
+            }
+        }
+        associated
+    }
+
+    pub(super) fn associated_locals_for(&self, remote_branch: &str) -> Vec<String> {
+        let mut associated = Vec::new();
+        for (local, tracking) in &self.branch_upstreams {
+            if tracking == remote_branch
+                && self.all_branches.iter().any(|branch| branch == local)
+                && !associated.contains(local)
+            {
+                associated.push(local.clone());
+            }
+        }
+        for remote in &self.remotes {
+            let Some(local) = remote_branch
+                .strip_prefix(remote)
+                .and_then(|rest| rest.strip_prefix('/'))
+            else {
+                continue;
+            };
+            if self.all_branches.iter().any(|branch| branch == local)
+                && !associated.iter().any(|name| name == local)
+            {
+                associated.push(local.to_owned());
+            }
+        }
+        if self.remotes.is_empty()
+            && let Some(remote) = &self.remote
+            && let Some(local) = remote_branch
+                .strip_prefix(remote)
+                .and_then(|rest| rest.strip_prefix('/'))
+            && self.all_branches.iter().any(|branch| branch == local)
+            && !associated.iter().any(|name| name == local)
+        {
+            associated.push(local.to_owned());
+        }
+        associated
+    }
+
+    pub(super) fn visibility_target_for_branch(&self, name: &str) -> VisibilityTarget {
+        if self.all_remote_branches.iter().any(|branch| branch == name) {
+            VisibilityTarget::RemoteBranch(name.to_owned())
+        } else {
+            VisibilityTarget::LocalBranch(name.to_owned())
+        }
+    }
+}
+
+pub(super) fn facts(
+    target: &CommitMenuTarget,
+    focused_branch: Option<String>,
+    fallback_owner_oid: Option<[u8; 20]>,
+    cx: &gpui_kit::App,
+) -> CommitMenuFacts {
+    let tab = target.tab.read(cx);
+    let mut facts = CommitMenuFacts {
+        focused_branch,
+        visibility: tab.history_visibility().clone(),
+        mid_rebase: tab
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| git_core::rebase_in_progress(&snapshot.context)),
+        ..CommitMenuFacts::default()
+    };
+    let Some(snapshot) = tab.snapshot.as_ref() else {
+        return facts;
+    };
+    let checked_out = (snapshot.branch != "HEAD").then(|| snapshot.branch.clone());
+    facts.checked_out = checked_out.clone();
+    facts.current_branch = checked_out
+        .clone()
+        .filter(|branch| branch_tip_is(snapshot, branch, target.oid));
+    facts.branches = snapshot
+        .branch_tips
+        .iter()
+        .filter(|(name, tip)| {
+            *tip == target.oid
+                && snapshot.branches.iter().any(|branch| branch == name)
+                && checked_out.as_ref() != Some(name)
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    facts.remote_branches = snapshot
+        .branch_tips
+        .iter()
+        .filter(|(name, tip)| {
+            *tip == target.oid && snapshot.remote_branches.iter().any(|branch| branch == name)
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    if facts.current_branch.is_none()
+        && facts.branches.is_empty()
+        && facts.remote_branches.is_empty()
+        && let Some(owner_oid) = fallback_owner_oid.filter(|owner_oid| *owner_oid != target.oid)
+    {
+        if let Some(branch) = checked_out
+            .as_ref()
+            .filter(|branch| branch_tip_is(snapshot, branch, owner_oid))
+        {
+            facts.owner_branches.push(branch.clone());
+        }
+        for (name, tip) in &snapshot.branch_tips {
+            if *tip == owner_oid
+                && snapshot.branches.iter().any(|branch| branch == name)
+                && checked_out.as_ref() != Some(name)
+            {
+                facts.owner_branches.push(name.clone());
+            }
+        }
+        facts.owner_remote_branches = snapshot
+            .branch_tips
+            .iter()
+            .filter(|(name, tip)| {
+                *tip == owner_oid && snapshot.remote_branches.iter().any(|branch| branch == name)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+    }
+    facts.all_branches = snapshot.branches.clone();
+    facts.all_remote_branches = snapshot.remote_branches.clone();
+    facts.remotes = snapshot
+        .remotes
+        .iter()
+        .map(|remote| remote.name.clone())
+        .collect();
+    facts.branch_upstreams = snapshot.branch_upstreams.clone();
+    facts.remote = snapshot
+        .remotes
+        .first()
+        .map(|remote| remote.name.clone())
+        .or_else(|| {
+            snapshot
+                .remote_branches
+                .iter()
+                .filter_map(|name| name.split_once('/').map(|(remote, _)| remote.to_owned()))
+                .next()
+        });
+    facts
+}
+
+pub(super) fn branch_tip_is(
+    snapshot: &git_core::RepoSnapshot,
+    branch: &str,
+    oid: [u8; 20],
+) -> bool {
+    snapshot
+        .branch_tips
+        .iter()
+        .any(|(name, tip)| name == branch && *tip == oid)
+}
+
+pub(super) fn split_remote(name: &str) -> (String, String) {
+    name.split_once('/')
+        .map(|(remote, branch)| (remote.to_owned(), branch.to_owned()))
+        .unwrap_or_else(|| ("origin".to_owned(), name.to_owned()))
+}
