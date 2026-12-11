@@ -194,22 +194,18 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
         });
     };
 
-    // 1. On Welcome tab (no open repository), log toggle still works and opens App Log.
+    // 1. On Welcome tab (no open repository), Console and its status-bar toggle are hidden.
     let (app, cx) = mount_empty(cx);
     draw_frames(cx);
-    let toggle = cx
-        .debug_bounds("status-bar-log-toggle")
-        .expect("status bar log toggle should be visible on Welcome tab");
-    cx.simulate_click(toggle.center(), gpui_kit::Modifiers::default());
-    draw_frames(cx);
-    assert!(cx.debug_bounds("log-panel").is_some());
-    with_app(cx, |cx| {
-        let app = app.read(cx);
-        assert!(app.bottom_panel.log_panel_open);
-        assert_eq!(app.bottom_panel.bottom_panel_tab, BottomPanelTab::AppLog);
-    });
+    assert_eq!(
+        cx.debug_bounds("status-bar-log-toggle"),
+        None,
+        "status bar log toggle should be hidden on Welcome tab"
+    );
+    assert_eq!(cx.debug_bounds("log-panel"), None);
 
-    // 2. Open two repositories, switch bottom panel tabs, verify App Log timings/filters,
+    // 2. Open two repositories, open Console, verify Welcome/Settings hide it,
+    // switch bottom panel tabs, verify App Log timings/filters,
     // and confirm Terminal sessions are isolated per repository tab and cleaned on close.
     let repo_a = test_repo();
     let repo_b = test_repo();
@@ -225,6 +221,40 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     draw_frames(cx);
     app.update(cx, |app, cx| app.open_repository(repo_b.path.clone(), cx));
     draw_frames(cx);
+
+    let toggle = cx
+        .debug_bounds("status-bar-log-toggle")
+        .expect("status bar log toggle should be visible on repository tab");
+    cx.simulate_click(toggle.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    assert!(cx.debug_bounds("log-panel").is_some());
+
+    // Switching to Settings or Welcome hides Console even while it remains open for repo tabs.
+    app.update(cx, |app, cx| app.open_settings(cx));
+    draw_frames(cx);
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+    assert_eq!(cx.debug_bounds("status-bar-log-toggle"), None);
+
+    app.update(cx, |app, cx| app.open_welcome(cx));
+    draw_frames(cx);
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+    assert_eq!(cx.debug_bounds("status-bar-log-toggle"), None);
+
+    let tab_b_index_initial = with_app(cx, |cx| {
+        app.read(cx)
+            .tab_state
+            .tabs
+            .iter()
+            .position(|tab| {
+                tab.repository
+                    .as_ref()
+                    .is_some_and(|repo| repo.read(cx).active_worktree == repo_b_dir)
+            })
+            .expect("repo_b tab")
+    });
+    app.update(cx, |app, cx| app.activate_app_tab(tab_b_index_initial, cx));
+    draw_frames(cx);
+    assert!(cx.debug_bounds("log-panel").is_some());
 
     let tab_b_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
     let tab_a_index = with_app(cx, |cx| {

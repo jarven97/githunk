@@ -115,23 +115,19 @@ pub(super) fn render_repo_log_view(
                         } else {
                             Some(format!("{duration_ms}ms"))
                         };
-                        let (preview, preview_is_err) = if *running {
+                        let preview = if *running {
                             let live = if !stderr.is_empty() {
                                 stderr.as_str()
                             } else {
                                 stdout.as_str()
                             };
-                            let tail = (!live.trim().is_empty()).then(|| {
+                            (!live.trim().is_empty()).then(|| {
                                 let lines: Vec<&str> = live.lines().collect();
                                 let start = lines.len().saturating_sub(3);
                                 lines[start..].join("\n")
-                            });
-                            (tail, false)
-                        } else if !*succeeded && !stderr.is_empty() {
-                            let head = stderr.lines().take(3).collect::<Vec<_>>().join("\n");
-                            (Some(head), true)
+                            })
                         } else {
-                            (None, false)
+                            None
                         };
                         let meta = Some(format!(
                             "{} · {}ms · stdout {}B",
@@ -151,7 +147,7 @@ pub(super) fn render_repo_log_view(
                             *running,
                             !*running && !*succeeded,
                             preview,
-                            preview_is_err,
+                            false,
                             stdout.clone(),
                             stderr.clone(),
                             meta,
