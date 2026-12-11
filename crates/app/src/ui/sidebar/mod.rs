@@ -151,12 +151,15 @@ impl SidebarView {
 
 pub(crate) fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: &mut App) -> bool {
     let tab = props.tab;
+    let active_group = props.active_group;
     let separator = props.grouping_separator;
     let search_input = props.search_input;
     let matches_current = {
         let current_view = view.read(cx);
         let key_matches = match (current_view.key.as_ref(), tab.as_ref()) {
-            (Some(current), Some(tab)) => current.matches(tab.read(cx), separator, cx),
+            (Some(current), Some(tab)) => {
+                current.matches(tab.read(cx), active_group, separator, cx)
+            }
             (None, None) => true,
             _ => false,
         };
@@ -169,7 +172,7 @@ pub(crate) fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: 
     }
     let key = tab
         .as_ref()
-        .map(|tab| SidebarKey::new(tab.read(cx), separator, cx));
+        .map(|tab| SidebarKey::new(tab.read(cx), active_group, separator, cx));
     let host = props.host;
     view.update(cx, |view, cx| {
         if view.host.is_none() {

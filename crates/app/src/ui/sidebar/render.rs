@@ -76,13 +76,15 @@ pub(super) fn render_sidebar<V: Render>(
     cx: &mut Context<V>,
 ) -> gpui_kit::AnyElement {
     let colors = cx.theme().colors;
+    let group = data.key.active_group;
+    let cached = &data.groups[group.index()];
     let search_query = data.key.search_query.trim();
     let search_active = !search_query.is_empty();
-    let total_matches: usize = data
-        .groups
-        .iter()
-        .map(|group| group.filtered_leaf_count)
-        .sum();
+    let match_count = if search_active {
+        cached.filtered_leaf_count
+    } else {
+        cached.leaf_count
+    };
     let on_clear_search = host.on_clear_search.clone();
     let search_input = data.search_input;
     let selection_view = view_entity.clone();
@@ -90,24 +92,85 @@ pub(super) fn render_sidebar<V: Render>(
         let tab = tab_entity.read(cx);
         tab.loading && tab.snapshot.is_none()
     };
+    let actions = SidebarActions {
+        tab: tab_entity.clone(),
+        host: host.clone(),
+        on_select: Rc::new(move |id, cx: &mut App| {
+            selection_view.update(cx, |view, cx| {
+                view.select_entry(id, false, cx);
+            });
+        }),
+        compact: false,
+    };
+    let header = render_panel_header(
+        header_id(data.key.tab_id, group),
+        group,
+        match_count,
+        actions.clone(),
+        view_entity.clone(),
+        data.context_menu_entry.clone(),
+        window,
+        cx,
+    );
     let body = if tab_loading {
         sidebar_skeleton()
+    } else if search_active && cached.filtered_leaf_count == 0 {
+        div()
+            .id(("sidebar-groups", data.key.tab_id))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .px_3()
+            .child(
+                div()
+                    .debug_selector(|| "sidebar-search-empty".into())
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(crate::t!("sidebar.search_no_results").to_string()),
+            )
+            .into_any_element()
+    } else if cached.visible_entries.is_empty() {
+        div()
+            .id(("sidebar-groups", data.key.tab_id))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .px_3()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(colors.muted_foreground.opacity(0.75))
+                    .child(crate::t!("sidebar.empty_group").to_string()),
+            )
+            .into_any_element()
     } else {
-        render_groups(
-            view_entity,
-            tab_entity,
-            host,
-            Rc::new(move |id, cx: &mut App| {
-                selection_view.update(cx, |view, cx| {
-                    view.select_entry(id, false, cx);
-                });
-            }),
-            data,
-            SidebarScope::Inline,
-            window,
-            cx,
-        )
-        .into_any_element()
+        div()
+            .id(("sidebar-groups", data.key.tab_id))
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .py_1()
+            .child(render_entries(
+                data.key,
+                group,
+                cached.visible_entries.clone(),
+                cached.visible_sizes.clone(),
+                cached.scroll_handle.clone(),
+                data.selected_id.clone(),
+                actions,
+                view_entity,
+                data.context_menu_entry.clone(),
+                SidebarScope::Inline,
+                cx,
+            ))
+            .into_any_element()
     };
     div()
         .debug_selector(|| "workspace-sidebar".into())
@@ -119,6 +182,7 @@ pub(super) fn render_sidebar<V: Render>(
         .bg(colors.sidebar)
         .border_r_1()
         .border_color(colors.border)
+        .child(header)
         .child(
             div()
                 .flex_shrink_0()
@@ -126,8 +190,10 @@ pub(super) fn render_sidebar<V: Render>(
                 .flex()
                 .items_center()
                 .gap_2()
-                .py_2()
-                .px_1()
+                .py_1p5()
+                .px_2()
+                .border_b_1()
+                .border_color(colors.sidebar_border)
                 .child(
                     div()
                         .flex_1()
@@ -157,7 +223,7 @@ pub(super) fn render_sidebar<V: Render>(
                                                 .text_xs()
                                                 .text_color(colors.muted_foreground)
                                                 .whitespace_nowrap()
-                                                .child(total_matches.to_string()),
+                                                .child(match_count.to_string()),
                                         )
                                     }),
                             )
@@ -166,135 +232,6 @@ pub(super) fn render_sidebar<V: Render>(
         )
         .child(body)
         .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn render_groups<V: Render>(
-    owner: Entity<SidebarView>,
-    tab: Entity<RepoTab>,
-    host: SidebarHost,
-    on_select: SelectSidebarEntry,
-    data: SidebarRenderData<'_>,
-    scope: SidebarScope,
-    window: &mut Window,
-    cx: &mut Context<V>,
-) -> impl IntoElement {
-    let key = data.key;
-    let search_active = !key.search_query.trim().is_empty();
-    let total_matches: usize = data
-        .groups
-        .iter()
-        .map(|group| group.filtered_leaf_count)
-        .sum();
-    if search_active && total_matches == 0 {
-        let colors = cx.theme().colors;
-        return div()
-            .id(scope.id(("sidebar-groups", key.tab_id).into()))
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .items_center()
-            .justify_center()
-            .px_3()
-            .child(
-                div()
-                    .debug_selector(|| "sidebar-search-empty".into())
-                    .text_xs()
-                    .text_color(colors.muted_foreground)
-                    .child(crate::t!("sidebar.search_no_results").to_string()),
-            );
-    }
-
-    let actions = SidebarActions {
-        tab: tab.clone(),
-        host,
-        on_select,
-        compact: false,
-    };
-    let mut groups = div()
-        .id(scope.id(("sidebar-groups", key.tab_id).into()))
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .py_1()
-        .px_0()
-        .gap_0();
-    let header_px = rems(HEADER_HEIGHT).to_pixels(window.rem_size());
-    let row_px = rems(ROW_HEIGHT).to_pixels(window.rem_size());
-    for group in GROUPS {
-        let index = group.index();
-        let cached = &data.groups[index];
-        if search_active && cached.filtered_leaf_count == 0 {
-            continue;
-        }
-        let collapsed = if search_active {
-            false
-        } else {
-            key.collapsed_groups[index]
-        };
-        let count = if search_active {
-            cached.filtered_leaf_count
-        } else {
-            cached.leaf_count
-        };
-        let mut section = div()
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .min_w_0()
-            .debug_selector(|| header_selector(group).to_string())
-            .child(render_expanded_header(
-                scope.id(header_id(key.tab_id, group)),
-                group,
-                count,
-                collapsed,
-                actions.clone(),
-                owner.clone(),
-                data.context_menu_entry.clone(),
-                window,
-                cx,
-            ));
-        if !collapsed && !cached.visible_entries.is_empty() {
-            let max_height = header_px + row_px * cached.visible_entries.len() as f32;
-            section = section
-                .child(render_entries(
-                    key,
-                    group,
-                    cached.visible_entries.clone(),
-                    cached.visible_sizes.clone(),
-                    cached.scroll_handle.clone(),
-                    data.selected_id.clone(),
-                    actions.clone(),
-                    owner.clone(),
-                    data.context_menu_entry.clone(),
-                    scope,
-                    cx,
-                ))
-                .flex_1()
-                .max_h(max_height);
-        } else if !collapsed {
-            let colors = cx.theme().colors;
-            section = section
-                .flex_none()
-                .child(
-                    div()
-                        .h(row_px)
-                        .pl(rems(TREE_BASE_LEAF_INDENT))
-                        .pr_2()
-                        .flex()
-                        .items_center()
-                        .text_xs()
-                        .text_color(colors.muted_foreground.opacity(0.75))
-                        .child(crate::t!("sidebar.empty_group").to_string()),
-                );
-        } else {
-            section = section.flex_none();
-        }
-        groups = groups.child(section);
-    }
-    groups
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -603,140 +540,148 @@ fn open_add_submodule_dialog(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn render_expanded_header<V: Render>(
+fn render_panel_header<V: Render>(
     id: ElementId,
     group: SidebarGroup,
     count: usize,
-    collapsed: bool,
     actions: SidebarActions,
     owner: Entity<SidebarView>,
     context_menu_entry: Option<ElementId>,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> gpui_kit::AnyElement {
+    let colors = cx.theme().colors;
     let tab = actions.tab.clone();
     let host = actions.host.clone();
-    let has_add_action = matches!(
-        group,
-        SidebarGroup::Remote | SidebarGroup::Worktrees | SidebarGroup::Submodules
-    );
-    if !has_add_action {
-        return render_header(id, group, count, collapsed, actions, None, cx).into_any_element();
-    }
-    let header_group: SharedString = format!("sidebar-header:{id:?}").into();
-    let entry_id = namespaced_id(&id, "sidebar-header-menu");
-    let open = group == SidebarGroup::Remote && context_menu_entry.as_ref() == Some(&entry_id);
-    let button = render_header(
-        id.clone(),
-        group,
-        count,
-        collapsed,
-        actions,
-        Some((header_group.clone(), open)),
-        cx,
-    )
-    .relative()
-    .group(header_group.clone());
     let add_button = match group {
         SidebarGroup::Remote => {
             let add_label = crate::t!("sidebar.add_remote").to_string();
             let on_add_remote = host.on_add_remote.clone();
             let add_tab = tab.clone();
-            Button::new(namespaced_id(&id, "add-remote"))
-                .icon(Icon::new(AssetIconName::Plus))
-                .xsmall()
-                .ghost()
-                .w_4()
-                .h_5()
-                .p_0()
-                .focus_ring(false)
-                .flex_none()
-                .opacity(if open { 1. } else { 0. })
-                .group_hover(header_group.clone(), |this| this.opacity(1.))
-                .focus_visible(|this| this.opacity(1.))
-                .debug_selector(|| "sidebar-remote-add".into())
-                .accessibility_label(add_label.clone())
-                .tooltip(add_label)
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    let on_add_remote = on_add_remote.clone();
-                    let tab = add_tab.clone();
-                    crate::ui::remote_dialog::open_add_remote_dialog(
-                        &add_tab,
-                        Rc::new(move |name, fetch_url, push_url, cx| {
-                            on_add_remote(tab.clone(), name, fetch_url, push_url, cx);
-                        }),
-                        window,
-                        cx,
-                    );
-                })
+            Some(
+                Button::new(namespaced_id(&id, "add-remote"))
+                    .icon(Icon::new(AssetIconName::Plus))
+                    .xsmall()
+                    .ghost()
+                    .w_5()
+                    .h_5()
+                    .p_0()
+                    .focus_ring(false)
+                    .flex_none()
+                    .debug_selector(|| "sidebar-remote-add".into())
+                    .accessibility_label(add_label.clone())
+                    .tooltip(add_label)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        let on_add_remote = on_add_remote.clone();
+                        let tab = add_tab.clone();
+                        crate::ui::remote_dialog::open_add_remote_dialog(
+                            &add_tab,
+                            Rc::new(move |name, fetch_url, push_url, cx| {
+                                on_add_remote(tab.clone(), name, fetch_url, push_url, cx);
+                            }),
+                            window,
+                            cx,
+                        );
+                    }),
+            )
         }
         SidebarGroup::Worktrees => {
             let add_label = crate::t!("sidebar.add_worktree").to_string();
             let commit_menu_host = host.commit_menu_host.clone();
             let add_tab = tab.clone();
-            Button::new(namespaced_id(&id, "add-worktree"))
-                .icon(Icon::new(AssetIconName::Plus))
-                .xsmall()
-                .ghost()
-                .w_4()
-                .h_5()
-                .p_0()
-                .focus_ring(false)
-                .flex_none()
-                .opacity(0.)
-                .group_hover(header_group.clone(), |this| this.opacity(1.))
-                .focus_visible(|this| this.opacity(1.))
-                .debug_selector(|| "sidebar-worktree-add".into())
-                .accessibility_label(add_label.clone())
-                .tooltip(add_label)
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    crate::ui::commit_menu::open_worktree_dialog_for_tab(
-                        &add_tab,
-                        &commit_menu_host,
-                        window,
-                        cx,
-                    );
-                })
+            Some(
+                Button::new(namespaced_id(&id, "add-worktree"))
+                    .icon(Icon::new(AssetIconName::Plus))
+                    .xsmall()
+                    .ghost()
+                    .w_5()
+                    .h_5()
+                    .p_0()
+                    .focus_ring(false)
+                    .flex_none()
+                    .debug_selector(|| "sidebar-worktree-add".into())
+                    .accessibility_label(add_label.clone())
+                    .tooltip(add_label)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        crate::ui::commit_menu::open_worktree_dialog_for_tab(
+                            &add_tab,
+                            &commit_menu_host,
+                            window,
+                            cx,
+                        );
+                    }),
+            )
         }
         SidebarGroup::Submodules => {
             let add_label = crate::t!("sidebar.add_submodule").to_string();
             let on_run_git_action = host.on_run_git_action.clone();
             let add_tab = tab.clone();
-            Button::new(namespaced_id(&id, "add-submodule"))
-                .icon(Icon::new(AssetIconName::Plus))
-                .xsmall()
-                .ghost()
-                .w_4()
-                .h_5()
-                .p_0()
-                .focus_ring(false)
-                .flex_none()
-                .opacity(0.)
-                .group_hover(header_group.clone(), |this| this.opacity(1.))
-                .focus_visible(|this| this.opacity(1.))
-                .debug_selector(|| "sidebar-submodule-add".into())
-                .accessibility_label(add_label.clone())
-                .tooltip(add_label)
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    open_add_submodule_dialog(&add_tab, on_run_git_action.clone(), window, cx);
-                })
+            Some(
+                Button::new(namespaced_id(&id, "add-submodule"))
+                    .icon(Icon::new(AssetIconName::Plus))
+                    .xsmall()
+                    .ghost()
+                    .w_5()
+                    .h_5()
+                    .p_0()
+                    .focus_ring(false)
+                    .flex_none()
+                    .debug_selector(|| "sidebar-submodule-add".into())
+                    .accessibility_label(add_label.clone())
+                    .tooltip(add_label)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        open_add_submodule_dialog(&add_tab, on_run_git_action.clone(), window, cx);
+                    }),
+            )
         }
-        _ => unreachable!(),
+        _ => None,
     };
-    let add_overlay = div()
-        .absolute()
-        .right(px(-2.))
-        .top_0()
-        .bottom_0()
+
+    let header = div()
+        .id(id.clone())
+        .debug_selector(move || header_selector(group).to_string())
+        .h_9()
+        .flex_shrink_0()
+        .px_3()
         .flex()
         .items_center()
-        .child(add_button);
+        .gap_1p5()
+        .border_b_1()
+        .border_color(colors.sidebar_border)
+        .child(
+            Icon::new(group.icon())
+                .size_3p5()
+                .flex_none()
+                .text_color(colors.muted_foreground),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colors.foreground)
+                .child(group.title()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(count.to_string()),
+        )
+        .when_some(add_button, |this, button| this.child(button));
+
     if group != SidebarGroup::Remote {
-        return button.child(add_overlay).into_any_element();
+        return header.into_any_element();
     }
+
+    let entry_id = namespaced_id(&id, "sidebar-header-menu");
+    let open = context_menu_entry.as_ref() == Some(&entry_id);
     let ui_state = window.use_keyed_state(namespaced_id(&id, "sidebar-header-ui"), cx, |_, cx| {
         let focus = cx.new(|cx| SidebarEntryFocus(cx.focus_handle()));
         SidebarEntryUiState {
@@ -750,17 +695,18 @@ pub(super) fn render_expanded_header<V: Render>(
         }
     });
     let focus = ui_state.read(cx).focus.clone();
-    let row_bounds = ui_state.read(cx).bounds.clone();
-    let bounds_slot = row_bounds;
+    let bounds_slot = ui_state.read(cx).bounds.clone();
     let pointer_owner = owner.downgrade();
     let pointer_entry = entry_id.clone();
     let pointer_state = ui_state.clone();
     let pointer_target = menu_target_for(&tab, &host, SidebarTarget::RemoteGroup);
     let keyboard_owner = owner.downgrade();
-    let keyboard_entry = entry_id.clone();
+    let keyboard_entry = entry_id;
     let keyboard_state = ui_state.clone();
     let keyboard_target = menu_target_for(&tab, &host, SidebarTarget::RemoteGroup);
-    let button = button
+
+    let header = header
+        .relative()
         .track_focus(&focus)
         .child(
             canvas(move |bounds, _, _| bounds_slot.set(bounds), |_, _, _, _| {})
@@ -769,7 +715,6 @@ pub(super) fn render_expanded_header<V: Render>(
                 .top_0()
                 .left_0(),
         )
-        .child(add_overlay)
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             cx.stop_propagation();
             window.prevent_default();
@@ -821,7 +766,7 @@ pub(super) fn render_expanded_header<V: Render>(
     let menu = ui_state.read(cx).menu.clone();
     let menu_at = ui_state.read(cx).menu_at;
     if open && let Some(menu) = menu {
-        return button
+        return header
             .child(
                 deferred(
                     anchored()
@@ -835,7 +780,7 @@ pub(super) fn render_expanded_header<V: Render>(
             )
             .into_any_element();
     }
-    button.into_any_element()
+    header.into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -1389,6 +1389,10 @@ impl Render for GitHunk {
             &self.sidebar_view,
             ui::sidebar::SidebarSyncProps {
                 tab: self.active_tab(),
+                active_group: self
+                    .active_sidebar_panel
+                    .sidebar_group()
+                    .unwrap_or(SidebarGroup::Local),
                 grouping_separator: self
                     .settings_form
                     .settings
@@ -2024,8 +2028,15 @@ impl Render for GitHunk {
                         sidebar_collapsed,
                         sidebar_expanded_width: self.sidebar_expanded_width,
                         sidebar_panel: active_panel,
-                        git_refs_tooltip: t!("sidebar.activity_git_refs").to_string(),
-                        file_tree_tooltip: t!("sidebar.activity_file_tree").to_string(),
+                        activity_tooltips: [
+                            t!("sidebar.local").to_string(),
+                            t!("sidebar.remote").to_string(),
+                            t!("sidebar.stashes").to_string(),
+                            t!("sidebar.tags").to_string(),
+                            t!("sidebar.worktrees").to_string(),
+                            t!("sidebar.submodules").to_string(),
+                            t!("sidebar.activity_file_tree").to_string(),
+                        ],
                         log_panel_open: self.bottom_panel.log_panel_open,
                         inspector_collapsed: self.inspector_collapsed,
                         on_notify: std::rc::Rc::new({

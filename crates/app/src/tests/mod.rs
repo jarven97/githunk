@@ -697,10 +697,6 @@ fn with_app<R>(cx: &mut gpui_kit::VisualTestContext, read: impl FnOnce(&gpui_kit
     cx.update(|_, cx| read(cx))
 }
 
-fn sidebar_header(tab_id: u64, group: &str) -> gpui_kit::ElementId {
-    gpui_kit::ElementId::NamedInteger(format!("sidebar-header-{group}").into(), tab_id)
-}
-
 
 
 fn element_exists(cx: &mut gpui_kit::VisualTestContext, id: gpui_kit::ElementId) -> bool {
