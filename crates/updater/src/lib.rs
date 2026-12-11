@@ -34,7 +34,7 @@ use download::{
 use installer::UPDATE_INSTALL_ARG;
 #[cfg(target_os = "windows")]
 use installer::run_update_installer_helper;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(target_os = "windows", test, feature = "test-support"))]
 use source::Asset;
 pub use source::{Release, is_configured};
 use source::{Source, evaluate, fetch_manifest, platform_key, resolve_source};
