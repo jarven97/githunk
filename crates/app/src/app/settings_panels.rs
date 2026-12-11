@@ -1350,24 +1350,6 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn dismiss_active_status(&mut self, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        let changed = tab.update(cx, |tab, cx| {
-            let had_error = tab.error.take().is_some();
-            let had_notice = tab.notice.take().is_some();
-            let had_status = had_error || had_notice;
-            if had_status {
-                cx.notify();
-            }
-            had_status
-        });
-        if changed {
-            cx.notify();
-        }
-    }
-
     pub(crate) fn toggle_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_log_panel_open(!self.bottom_panel.log_panel_open, window, cx);
     }
