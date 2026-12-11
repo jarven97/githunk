@@ -2295,7 +2295,7 @@ impl Render for GitHunk {
             .child(
                 div()
                     .debug_selector(|| "app-status-bar".into())
-                    .py_1()
+                    .py_0p5()
                     .flex_shrink_0()
                     .px_3()
                     .flex()
@@ -2325,6 +2325,7 @@ impl Render for GitHunk {
                                         })
                                         .size_3p5(),
                                     )
+                                    .small()
                                     .when(collapsed, |button| button.ghost())
                                     .when(!collapsed, |button| button.secondary())
                                     .selected(!collapsed)
@@ -2366,6 +2367,7 @@ impl Render for GitHunk {
                                             .child(
                                                 Button::new("status-bar-dismiss-status")
                                                     .icon(Icon::new(AssetIconName::X).size_3())
+                                                    .small()
                                                     .ghost()
                                                     .tooltip(t!("common.dismiss").to_string())
                                                     .accessibility_label(
@@ -2384,6 +2386,7 @@ impl Render for GitHunk {
                                     .child(
                                         Button::new("status-bar-log-toggle")
                                             .icon(Icon::new(AssetIconName::Terminal).size_3p5())
+                                            .small()
                                             .when(open, |button| button.secondary())
                                             .when(!open, |button| button.ghost())
                                             .selected(open)
@@ -2417,6 +2420,7 @@ impl Render for GitHunk {
                                                     })
                                                     .size_3p5(),
                                                 )
+                                                .small()
                                                 .when(collapsed, |button| button.ghost())
                                                 .when(!collapsed, |button| button.secondary())
                                                 .selected(!collapsed)
