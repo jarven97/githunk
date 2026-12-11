@@ -801,7 +801,8 @@ fn render_markdown_preview(
                             .scrollable(true)
                             .selectable(true)
                             .size_full()
-                            .p_5(),
+                            .px_3()
+                            .py_2(),
                     )
                     .into_any_element(),
                 None => div()
