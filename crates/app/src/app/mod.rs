@@ -595,6 +595,11 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         let config = spec.to_theme_config();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.apply_config(&config);
+            theme.highlight_theme = if spec.is_dark {
+                gpui_kit::component::highlighter::HighlightTheme::default_dark()
+            } else {
+                gpui_kit::component::highlighter::HighlightTheme::default_light()
+            };
             theme.focus_ring = false;
         });
         let _ = window;
