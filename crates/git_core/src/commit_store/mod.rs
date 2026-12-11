@@ -79,7 +79,10 @@ impl CommitPair {
 /// avoids walking the entire object graph before the history view is usable.
 pub const HISTORY_FIRST_PAGE_SIZE: usize = 200;
 
-const HISTORY_FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1f%D%x1e";
+/// Compact `git log` format omitting `%b` (commit body) so 100k+ commit
+/// repositories do not stream and retain tens of megabytes of unused commit
+/// bodies in memory. Individual commit bodies are read on demand via `gix`.
+const HISTORY_FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%D%x1e";
 
 pub fn load_history(context: &RepoContext, cli: &GitCli) -> Result<CommitHistory, HistoryError> {
     let empty = HistoryVisibility::default();
@@ -695,6 +698,17 @@ pub fn load_commit_pair_files(
 
 pub fn head_oid(context: &RepoContext, cli: &GitCli) -> Result<Option<[u8; 20]>, CliError> {
     resolve_head_oid_fast(context, cli)
+}
+
+/// Reads the trimmed commit message body (everything after the subject line)
+/// for a single commit directly from the object database via `gix`.
+pub fn load_commit_body(context: &RepoContext, oid: [u8; 20]) -> Option<String> {
+    let repo = crate::open_repo_cached(&context.work_dir).ok()?;
+    let commit = repo.find_object(oid).ok()?.try_into_commit().ok()?;
+    let msg = commit.message().ok()?;
+    let body = msg.body()?;
+    let trimmed = String::from_utf8_lossy(body.as_ref()).trim().to_owned();
+    (!trimmed.is_empty()).then_some(trimmed)
 }
 
 #[cfg(test)]
