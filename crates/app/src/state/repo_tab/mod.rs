@@ -723,41 +723,6 @@ impl RepoTab {
                 .is_some_and(|snapshot| snapshot.context.common_dir == common_dir)
     }
 
-    /// Applies the cheap half of a snapshot to a tab that has never been read.
-    ///
-    /// Only the repository identity and the refs are known at this point. The
-    /// working tree — changes, worktrees, stashes, submodules — arrives later
-    /// through [`Self::apply_snapshot`], which replaces this snapshot with the
-    /// complete one. Nothing that depends on the working tree is touched here,
-    /// so a tab that was already showing something keeps showing it.
-    pub(crate) fn apply_fast_snapshot(&mut self, snapshot: RepoSnapshot) {
-        self.active_worktree = snapshot.context.work_dir.clone();
-        self.parent_stack = snapshot.context.parent_stack.clone();
-        if self.common_dir.is_none() {
-            self.common_dir = Some(snapshot.context.common_dir.clone());
-        }
-        let review = self.review_mut();
-        review.history_visibility.prune(
-            &snapshot.branches,
-            &snapshot.remote_branches,
-            &snapshot.remotes,
-            &snapshot.tags,
-        );
-        // The graph is loaded against this snapshot right after this call.
-        // Recording the head and refs it was built from keeps the working-tree
-        // half — which arrives later with the same head and the same refs — from
-        // treating the in-flight history load as stale.
-        review.history_head = snapshot.head;
-        review.history_refs = Some(snapshot.refs_fingerprint);
-        self.snapshot = Some(snapshot);
-        self.sidebar_revision += 1;
-        self.loading = false;
-        // The working tree is read after the graph's first history page; until
-        // then the change list is unknown rather than empty.
-        self.working_tree_loading = true;
-        self.error = None;
-    }
-
     /// Applies the minimal head-only bootstrap snapshot (< 5ms even on 100k+ ref
     /// repos) so the commit graph can start immediately while local refs,
     /// remote/tag refs, and working-tree status load behind skeleton placeholders.
