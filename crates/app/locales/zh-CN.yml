@@ -577,6 +577,10 @@ commit_menu.copy_remote_link_unavailable: 复制此提交在远程上的链接�
 commit_menu.create_patch_from_commit: 从提交创建补丁
 commit_menu.create_patch: 创建补丁
 commit_menu.compare_worktree: 比较提交与工作目录
+commit_menu.compare_default_branch: "与默认分支 %{branch} 对比"
+commit_menu.compare_merge_base: "与 %{branch} 分叉基点对比"
+commit_menu.compare_already_at_base: "当前提交已是与 %{branch} 的分叉基点"
+commit_menu.compare_no_merge_base: "未找到与 %{branch} 的共同祖先"
 commit_menu.branch_copied: 已复制分支名
 commit_menu.sha_copied: 已复制提交 SHA
 commit_menu.short_sha_copied: 已复制短 SHA

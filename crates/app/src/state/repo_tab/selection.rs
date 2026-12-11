@@ -110,6 +110,18 @@ impl RepoTab {
         review.clear_active_diff();
     }
 
+    pub(crate) fn compare_commit_pair(&mut self, base: [u8; 20], target: [u8; 20]) {
+        self.diff_generation += 1;
+        let review = self.review_mut();
+        review.selected_commits = vec![base, target];
+        review.active_commit = Some(target);
+        review.selected_commit_path = None;
+        review.comparison_pair = Some(CommitPair::new(base, target));
+        review.comparison_worktree_oid = None;
+        review.comparison_selected_path = None;
+        review.clear_active_diff();
+    }
+
     pub(crate) fn swap_comparison(&mut self) {
         self.diff_generation += 1;
         let review = self.review_mut();

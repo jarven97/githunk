@@ -307,24 +307,86 @@ impl GitHunk {
             );
         }
 
+        let default_base = tab_state.snapshot.as_ref().and_then(|snapshot| {
+            let branch = githunk_git_core::default_review_base_branch(&snapshot.branches)?;
+            let oid = snapshot.ref_tip(&branch)?;
+            Some((branch, oid))
+        });
         let app_for_compare = app.clone();
+        let tab_for_worktree = tab.clone();
         let scope_for_compare = scope.clone();
         let author_email = commit.author_email.to_string();
         let author_name = commit.author_name.to_string();
-        menu.item(
+        menu = menu.item(
             PopupMenuItem::new(t!("commit_menu.compare_worktree").to_string())
                 .icon(AssetIconName::GitCompareArrows)
                 .on_click(move |_, _, cx| {
                     let scope = scope_for_compare.clone();
                     app_for_compare
                         .update(cx, |app, cx| {
-                            app.compare_commit_with_worktree(&tab, commit.oid, scope, cx)
+                            app.compare_commit_with_worktree(&tab_for_worktree, commit.oid, scope, cx)
                         })
                         .ok();
                 }),
-        )
-        .separator()
-        .item(
+        );
+
+        if let Some((base_branch, base_oid)) = default_base {
+            let same_as_base = base_oid == commit.oid;
+            let app_branch = app.clone();
+            let tab_branch = tab.clone();
+            let scope_branch = scope.clone();
+            menu = menu.item(
+                PopupMenuItem::new(
+                    t!("commit_menu.compare_default_branch", branch = &base_branch).to_string(),
+                )
+                .icon(AssetIconName::GitCompareArrows)
+                .disabled(same_as_base)
+                .on_click(move |_, _, cx| {
+                    let scope = scope_branch.clone();
+                    app_branch
+                        .update(cx, |app, cx| {
+                            app.compare_commit_with_base(
+                                &tab_branch,
+                                base_oid,
+                                commit.oid,
+                                scope,
+                                cx,
+                            )
+                        })
+                        .ok();
+                }),
+            );
+
+            let app_merge_base = app.clone();
+            let tab_merge_base = tab.clone();
+            let scope_merge_base = scope;
+            let merge_base_branch = base_branch.clone();
+            menu = menu.item(
+                PopupMenuItem::new(
+                    t!("commit_menu.compare_merge_base", branch = &base_branch).to_string(),
+                )
+                .icon(AssetIconName::GitCompareArrows)
+                .disabled(same_as_base)
+                .on_click(move |_, _, cx| {
+                    let scope = scope_merge_base.clone();
+                    let branch = merge_base_branch.clone();
+                    app_merge_base
+                        .update(cx, |app, cx| {
+                            app.compare_commit_with_merge_base(
+                                &tab_merge_base,
+                                commit.oid,
+                                branch,
+                                base_oid,
+                                scope,
+                                cx,
+                            )
+                        })
+                        .ok();
+                }),
+            );
+        }
+
+        menu.separator().item(
             PopupMenuItem::new(t!("commit_menu.view_author_activity").to_string())
                 .icon(AssetIconName::Activity)
                 .on_click(move |_, window, cx| {
@@ -439,6 +501,124 @@ impl GitHunk {
         self.load_comparison_files(tab.clone(), target, cx);
         self.load_comparison_diff(tab.clone(), cx);
         cx.notify();
+    }
+
+    pub(crate) fn compare_commit_with_base(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        base_oid: [u8; 20],
+        target_oid: [u8; 20],
+        scope: (u64, PathBuf, u64),
+        cx: &mut Context<Self>,
+    ) {
+        if base_oid == target_oid {
+            return;
+        }
+        let current = self
+            .active_tab()
+            .is_some_and(|active| active.read(cx).id == scope.0);
+        let applied = tab.update(cx, |tab, cx| {
+            if !current || tab.active_worktree != scope.1 || tab.generation != scope.2 {
+                return false;
+            }
+            tab.compare_commit_pair(base_oid, target_oid);
+            tab.error = None;
+            tab.notice = None;
+            cx.notify();
+            true
+        });
+        if !applied {
+            return;
+        }
+        let target = Comparison::Commits(githunk_git_core::CommitPair::new(base_oid, target_oid));
+        self.sync_commit_file_tree(cx);
+        self.load_comparison_files(tab.clone(), target, cx);
+        self.load_comparison_diff(tab.clone(), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn compare_commit_with_merge_base(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        target_oid: [u8; 20],
+        base_branch: String,
+        base_oid: [u8; 20],
+        scope: (u64, PathBuf, u64),
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = tab
+            .read(cx)
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.context.clone())
+        else {
+            return;
+        };
+        let cli = self.cli.clone();
+        let tab = tab.clone();
+        let app = cx.weak_entity();
+        let base_hex = githunk_git_core::oid_hex(&base_oid);
+        let target_hex = githunk_git_core::oid_hex(&target_oid);
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || githunk_git_core::merge_base_oid(&context, &cli, &base_hex, &target_hex),
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let current = app
+                    .active_tab()
+                    .is_some_and(|active| active.read(cx).id == scope.0);
+                if !current {
+                    return;
+                }
+                let matches_scope = {
+                    let tab_ref = tab.read(cx);
+                    tab_ref.active_worktree == scope.1 && tab_ref.generation == scope.2
+                };
+                if !matches_scope {
+                    return;
+                }
+                match result {
+                    Ok(Some(mb_oid)) if mb_oid == target_oid => {
+                        tab.update(cx, |tab, cx| {
+                            tab.error = None;
+                            tab.notice = Some(
+                                t!("commit_menu.compare_already_at_base", branch = &base_branch)
+                                    .to_string(),
+                            );
+                            cx.notify();
+                        });
+                    }
+                    Ok(Some(mb_oid)) => {
+                        app.compare_commit_with_base(&tab, mb_oid, target_oid, scope, cx);
+                    }
+                    Ok(None) => {
+                        tab.update(cx, |tab, cx| {
+                            tab.error = None;
+                            tab.notice = Some(
+                                t!("commit_menu.compare_no_merge_base", branch = &base_branch)
+                                    .to_string(),
+                            );
+                            cx.notify();
+                        });
+                    }
+                    Err(error) => {
+                        tab.update(cx, |tab, cx| {
+                            tab.notice = None;
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                        });
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Leaves a rewrite that stopped on a conflict, putting the branch back.
