@@ -120,6 +120,10 @@ diff.image_before: 修改前
 diff.image_after: 修改后
 diff.image_deleted: 图片已删除
 diff.not_present: 此版本不存在
+image.zoom_out: 缩小
+image.zoom_in: 放大
+image.reset_zoom: 重置缩放与位置
+image.fit: 重置
 diff.search: 在差异中搜索
 diff.search_placeholder: 查找…
 diff.search_match_case: 区分大小写

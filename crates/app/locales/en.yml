@@ -120,6 +120,10 @@ diff.image_before: Before
 diff.image_after: After
 diff.image_deleted: Image deleted
 diff.not_present: Not present
+image.zoom_out: Zoom out
+image.zoom_in: Zoom in
+image.reset_zoom: Reset zoom & pan
+image.fit: Reset
 diff.search: Find in diff
 diff.search_placeholder: Find…
 diff.search_match_case: Match Case

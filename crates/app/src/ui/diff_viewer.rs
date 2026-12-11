@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_git_core::{DiffImageFormat, ImageDiff, ImageDiffSide, SubmoduleDiff};
+use githunk_git_core::{ImageDiff, SubmoduleDiff};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
@@ -15,10 +15,9 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, Image, ImageFormat, ObjectFit, SharedString, Window, div,
-    img, px,
-};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, SharedString, Window, div, px};
+
+use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
 
 pub(crate) struct DiffViewerProps {
     pub(crate) selected_path: Option<PathBuf>,
@@ -45,6 +44,7 @@ pub(crate) struct DiffViewerProps {
     pub(crate) span_highlights: Vec<DiffSpanHighlight>,
     pub(crate) decorations: Vec<DiffDecoration>,
     pub(crate) search_overlays: Vec<AnyElement>,
+    pub(crate) image_view: ImageViewState,
 }
 
 pub(crate) type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
@@ -68,6 +68,7 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_toggle_viewed: DiffClickCallback,
     pub(crate) on_stage_selected: DiffClickCallback,
     pub(crate) on_close: DiffClickCallback,
+    pub(crate) image_view: ImageViewCallbacks,
 }
 
 pub(crate) fn render_diff(
@@ -100,6 +101,7 @@ pub(crate) fn render_diff(
         span_highlights,
         decorations,
         search_overlays,
+        image_view,
     } = props;
     let mode = diff_state.read(cx).mode();
     let colors = cx.theme().colors;
@@ -130,7 +132,7 @@ pub(crate) fn render_diff(
         )
     } else if showing_image_visual {
         if let Some(image_diff) = image {
-            render_image_diff(&image_diff, colors)
+            render_image_diff_view(&image_diff, &image_view, callbacks.image_view, colors)
         } else {
             div().into_any_element()
         }
@@ -650,94 +652,6 @@ fn render_submodule_diff(
         .into_any_element()
 }
 
-fn render_image_diff(image: &ImageDiff, colors: ThemeColor) -> AnyElement {
-    let side_card = |selector: &'static str,
-                     label: String,
-                     side: Option<&ImageDiffSide>,
-                     empty_label: String,
-                     accent: gpui_kit::Hsla| {
-        div()
-            .debug_selector(move || selector.into())
-            .flex_1()
-            .min_w_0()
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(accent.opacity(0.45))
-            .bg(colors.sidebar)
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(accent)
-                            .child(label),
-                    )
-                    .when_some(side, |row, side| {
-                        row.child(
-                            div()
-                                .text_color(colors.muted_foreground)
-                                .child(format_bytes(side.size_bytes)),
-                        )
-                    }),
-            )
-            .child(match side.and_then(to_gpui_image) {
-                Some(gpui_img) => div()
-                    .w_full()
-                    .min_h(px(160.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        img(gpui_img)
-                            .max_w_full()
-                            .max_h(px(440.0))
-                            .object_fit(ObjectFit::Contain),
-                    )
-                    .into_any_element(),
-                None => div()
-                    .min_h(px(160.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(colors.muted_foreground)
-                    .child(empty_label)
-                    .into_any_element(),
-            })
-    };
-
-    div()
-        .debug_selector(|| "diff-image-view".into())
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scrollbar()
-        .p_4()
-        .flex()
-        .flex_row()
-        .gap_4()
-        .child(side_card(
-            "diff-image-before",
-            crate::t!("diff.image_before").to_string(),
-            image.before.as_ref(),
-            crate::t!("diff.not_present").to_string(),
-            colors.danger,
-        ))
-        .child(side_card(
-            "diff-image-after",
-            crate::t!("diff.image_after").to_string(),
-            image.after.as_ref(),
-            crate::t!("diff.image_deleted").to_string(),
-            colors.success,
-        ))
-        .into_any_element()
-}
-
 struct CachedSharedMarkdown {
     ptr: usize,
     len: usize,
@@ -1156,64 +1070,6 @@ fn render_markdown_preview(
         .into_any_element()
 }
 
-struct CachedGpuiImage {
-    bytes_ptr: usize,
-    bytes_len: usize,
-    format: DiffImageFormat,
-    image: Arc<Image>,
-}
-
-thread_local! {
-    static IMAGE_CACHE: RefCell<Vec<CachedGpuiImage>> = const { RefCell::new(Vec::new()) };
-}
-
-fn to_gpui_image(side: &ImageDiffSide) -> Option<Arc<Image>> {
-    let bytes_ptr = Arc::as_ptr(&side.bytes) as usize;
-    let bytes_len = side.bytes.len();
-    let format = side.format;
-
-    IMAGE_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if let Some(entry) = cache
-            .iter()
-            .find(|e| e.bytes_ptr == bytes_ptr && e.bytes_len == bytes_len && e.format == format)
-        {
-            return Some(Arc::clone(&entry.image));
-        }
-        let gpui_format = match format {
-            DiffImageFormat::Png => ImageFormat::Png,
-            DiffImageFormat::Jpeg => ImageFormat::Jpeg,
-            DiffImageFormat::Webp => ImageFormat::Webp,
-            DiffImageFormat::Gif => ImageFormat::Gif,
-            DiffImageFormat::Svg => ImageFormat::Svg,
-            DiffImageFormat::Bmp => ImageFormat::Bmp,
-            DiffImageFormat::Tiff => ImageFormat::Tiff,
-            DiffImageFormat::Ico => ImageFormat::Ico,
-        };
-        let image = Arc::new(Image::from_bytes(gpui_format, side.bytes.as_ref().clone()));
-        if cache.len() >= 4 {
-            cache.remove(0);
-        }
-        cache.push(CachedGpuiImage {
-            bytes_ptr,
-            bytes_len,
-            format,
-            image: Arc::clone(&image),
-        });
-        Some(image)
-    })
-}
-
-fn format_bytes(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use gpui_kit::AppContext;
@@ -1305,10 +1161,20 @@ mod tests {
                         super::Rc::new(|_, _, _| {}),
                         colors,
                     ),
-                    ResourceFixture::Image => super::render_image_diff(
+                    ResourceFixture::Image => super::render_image_diff_view(
                         &super::ImageDiff {
                             before: None,
                             after: None,
+                        },
+                        &super::ImageViewState::default(),
+                        super::ImageViewCallbacks {
+                            on_zoom_in: super::Rc::new(|_, _| {}),
+                            on_zoom_out: super::Rc::new(|_, _| {}),
+                            on_reset: super::Rc::new(|_, _| {}),
+                            on_wheel_zoom: super::Rc::new(|_, _, _| {}),
+                            on_drag_start: super::Rc::new(|_, _, _, _| {}),
+                            on_drag_move: super::Rc::new(|_, _, _, _| {}),
+                            on_drag_end: super::Rc::new(|_, _| {}),
                         },
                         colors,
                     ),

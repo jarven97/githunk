@@ -5,6 +5,7 @@ mod commit_menu;
 mod diff_search;
 mod diff_viewer;
 mod file_preview;
+mod image_viewer;
 mod log_panel;
 mod remote_dialog;
 mod settings;
@@ -33,6 +34,9 @@ pub(crate) use diff_search::{
 };
 pub(crate) use diff_viewer::{DiffViewerCallbacks, DiffViewerProps, render_diff};
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
+pub(crate) use image_viewer::{
+    ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,
+};
 pub(crate) use githunk_file_tree::{
     FileTreeCallbacks, FileTreeLabels, FileTreeProps, FileTreeView, build_change_items,
     build_commit_items, change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
