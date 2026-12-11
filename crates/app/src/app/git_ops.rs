@@ -1,5 +1,125 @@
 use super::*;
 
+fn resolve_head_hex(cli: &GitCli, context: &githunk_git_core::RepoContext) -> Option<String> {
+    cli.output(&context.work_dir, &["rev-parse", "HEAD"], None)
+        .ok()
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn resolve_branch_oid(
+    cli: &GitCli,
+    context: &githunk_git_core::RepoContext,
+    branch: &str,
+) -> Option<String> {
+    let reference = format!("refs/heads/{branch}");
+    cli.output(
+        &context.work_dir,
+        &["rev-parse", "--verify", &reference],
+        None,
+    )
+    .ok()
+    .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    .filter(|s| !s.is_empty())
+}
+
+fn current_checkout_target(
+    snapshot: &githunk_git_core::RepoSnapshot,
+) -> Option<state::CheckoutTarget> {
+    if snapshot.branches.iter().any(|b| b == &snapshot.branch) {
+        Some(state::CheckoutTarget::Branch(snapshot.branch.clone()))
+    } else {
+        snapshot
+            .head
+            .map(|oid| state::CheckoutTarget::Detached(githunk_git_core::oid_hex(&oid)))
+    }
+}
+
+fn execute_checkout_target(
+    cli: &GitCli,
+    context: &githunk_git_core::RepoContext,
+    target: &state::CheckoutTarget,
+) -> Result<(), CliError> {
+    match target {
+        state::CheckoutTarget::Branch(branch) => checkout_branch(cli, context, branch),
+        state::CheckoutTarget::Detached(oid) => checkout_commit(cli, context, oid),
+    }
+}
+
+fn execute_undo_action(
+    cli: &GitCli,
+    context: &githunk_git_core::RepoContext,
+    action: &state::RepoUndoAction,
+    is_undo: bool,
+) -> Result<(), CliError> {
+    use state::RepoUndoAction;
+    match action {
+        RepoUndoAction::Checkout {
+            prev_target,
+            next_target,
+        } => execute_checkout_target(
+            cli,
+            context,
+            if is_undo { prev_target } else { next_target },
+        ),
+        RepoUndoAction::Commit {
+            prev_head,
+            next_head,
+            ..
+        } => reset_commit(
+            cli,
+            context,
+            if is_undo { prev_head } else { next_head },
+            githunk_git_core::ResetMode::Soft,
+        ),
+        RepoUndoAction::CreateBranch { name, oid } => {
+            if is_undo {
+                delete_branch(cli, context, name)
+            } else {
+                create_branch(cli, context, name, oid)
+            }
+        }
+        RepoUndoAction::DeleteBranch { name, oid } => {
+            if is_undo {
+                create_branch(cli, context, name, oid)
+            } else {
+                delete_branch(cli, context, name)
+            }
+        }
+        RepoUndoAction::RenameBranch { from, to } => {
+            if is_undo {
+                rename_branch(cli, context, to, from)
+            } else {
+                rename_branch(cli, context, from, to)
+            }
+        }
+        RepoUndoAction::HeadMove {
+            prev_head,
+            next_head,
+            mode,
+        } => reset_commit(
+            cli,
+            context,
+            if is_undo { prev_head } else { next_head },
+            *mode,
+        ),
+        RepoUndoAction::StashPush { message } => {
+            if is_undo {
+                stash_pop(cli, context, None)
+            } else {
+                stash_push(cli, context, message.as_deref())
+            }
+        }
+        RepoUndoAction::StashPop { message } => {
+            if is_undo {
+                stash_push(cli, context, message.as_deref())
+            } else {
+                stash_pop(cli, context, None)
+            }
+        }
+    }
+}
+
 pub(crate) fn spawn_log_refresh_while_busy(
     tab_id: u64,
     operation_generation: u64,
@@ -705,13 +825,38 @@ impl GitHunk {
         let started = Instant::now();
         let cli = self.cli.clone();
         let app = cx.entity();
+        let undo_message = message.clone();
         cx.spawn(async move |_, cx| {
-            let Some(result) = run_git_task(
+            let Some((result, undo_entry)) = run_git_task(
                 cx,
                 githunk_executor::GitExecutorPool::Interactive,
                 move || {
                     githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
-                        commit(&cli, &context, &message, no_verify, amend)
+                        let prev_head = resolve_head_hex(&cli, &context);
+                        let res = commit(&cli, &context, &message, no_verify, amend);
+                        let undo_entry = if res.is_ok() {
+                            let next_head = resolve_head_hex(&cli, &context);
+                            match (prev_head, next_head) {
+                                (Some(prev_head), Some(next_head)) if prev_head != next_head => {
+                                    Some(state::RepoUndoEntry {
+                                        label: if amend {
+                                            t!("commit.amend").to_string()
+                                        } else {
+                                            t!("commit.submit").to_string()
+                                        },
+                                        action: state::RepoUndoAction::Commit {
+                                            prev_head,
+                                            next_head,
+                                            message: undo_message,
+                                        },
+                                    })
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        (res, undo_entry)
                     })
                 },
             )
@@ -735,6 +880,9 @@ impl GitHunk {
                             app_log::timed("git", op, worktree.display().to_string(), started);
                             if !tab.finish_operation(operation_generation) {
                                 return false;
+                            }
+                            if let Some(entry) = undo_entry {
+                                tab.push_undo_entry(entry);
                             }
                             tab.clear_commit_draft();
                             tab.notice = Some(if amend {
@@ -1370,7 +1518,7 @@ impl GitHunk {
         action: CommitHistoryAction,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((id, context, worktree)) = tab.update(cx, |tab, cx| {
+        let Some((id, context, worktree, prev_checkout)) = tab.update(cx, |tab, cx| {
             // Deleting a branch is about the branch, not the commit being on
             // screen: a branch whose tip sits past the loaded page of history
             // is still a branch the sidebar row can name.
@@ -1381,13 +1529,15 @@ impl GitHunk {
             if tab.busy.is_some() || (needs_commit && !commit_loaded) {
                 return None;
             }
-            let context = tab.snapshot.as_ref()?.context.clone();
+            let snapshot = tab.snapshot.as_ref()?;
+            let context = snapshot.context.clone();
+            let prev_checkout = current_checkout_target(snapshot);
             let worktree = tab.active_worktree.clone();
             tab.busy = Some(action.busy_message());
             tab.error = None;
             tab.notice = None;
             cx.notify();
-            Some((tab.id, context, worktree))
+            Some((tab.id, context, worktree, prev_checkout))
         }) else {
             return false;
         };
@@ -1407,17 +1557,24 @@ impl GitHunk {
         let app = cx.entity();
         spawn_log_refresh_while_busy(id, operation_generation, app.clone(), cx);
         cx.spawn(async move |_, cx| {
-            let Some(result) = run_git_task(
+            let Some((result, undo_entry)) = run_git_task(
                 cx,
                 githunk_executor::GitExecutorPool::Interactive,
                 move || {
                     let context = context;
                     let oid = operation_oid;
                     githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
-                        match action {
+                        let prev_head = resolve_head_hex(&cli, &context);
+                        let deleted_branch_oid = match &action {
+                            CommitHistoryAction::DeleteBranch(name) => {
+                                resolve_branch_oid(&cli, &context, name)
+                            }
+                            _ => None,
+                        };
+                        let res = match &action {
                             CommitHistoryAction::Checkout => checkout_commit(&cli, &context, &oid),
                             CommitHistoryAction::CheckoutBranch(branch) => {
-                                checkout_branch(&cli, &context, &branch)
+                                checkout_branch(&cli, &context, branch)
                             }
                             CommitHistoryAction::CheckoutRemoteBranch {
                                 remote_branch,
@@ -1426,34 +1583,34 @@ impl GitHunk {
                             } => checkout_remote_branch(
                                 &cli,
                                 &context,
-                                &remote_branch,
-                                &local_branch,
-                                create_tracking,
+                                remote_branch,
+                                local_branch,
+                                *create_tracking,
                             ),
                             CommitHistoryAction::CreateBranch(name) => {
-                                create_branch(&cli, &context, &name, &oid)
+                                create_branch(&cli, &context, name, &oid)
                             }
                             CommitHistoryAction::DeleteBranch(name) => {
-                                delete_branch(&cli, &context, &name)
+                                delete_branch(&cli, &context, name)
                             }
                             CommitHistoryAction::DeleteRemoteBranch { remote, branch } => {
-                                delete_remote_branch(&cli, &context, &remote, &branch)
+                                delete_remote_branch(&cli, &context, remote, branch)
                             }
                             CommitHistoryAction::DeleteBranchEverywhere { remote, branch } => {
-                                delete_remote_branch(&cli, &context, &remote, &branch)
-                                    .and_then(|()| delete_branch(&cli, &context, &branch))
+                                delete_remote_branch(&cli, &context, remote, branch)
+                                    .and_then(|()| delete_branch(&cli, &context, branch))
                             }
                             CommitHistoryAction::RenameBranch { from, to } => {
-                                rename_branch(&cli, &context, &from, &to)
+                                rename_branch(&cli, &context, from, to)
                             }
                             CommitHistoryAction::CreateTag { name, message } => {
-                                create_tag(&cli, &context, &name, &oid, message.as_deref())
+                                create_tag(&cli, &context, name, &oid, message.as_deref())
                             }
                             CommitHistoryAction::CherryPick => {
                                 cherry_pick_commit(&cli, &context, &oid)
                             }
                             CommitHistoryAction::Reset(mode) => {
-                                reset_commit(&cli, &context, &oid, mode)
+                                reset_commit(&cli, &context, &oid, *mode)
                             }
                             CommitHistoryAction::Revert => revert_commit(&cli, &context, &oid),
                             CommitHistoryAction::Pull => pull(&cli, &context),
@@ -1461,33 +1618,29 @@ impl GitHunk {
                                 remote,
                                 remote_branch,
                                 local_branch,
-                            } => {
-                                pull_branch(&cli, &context, &remote, &remote_branch, &local_branch)
-                            }
+                            } => pull_branch(&cli, &context, remote, remote_branch, local_branch),
                             CommitHistoryAction::Push => push(&cli, &context),
                             CommitHistoryAction::PushBranch {
                                 remote,
                                 local_branch,
                                 remote_branch,
-                            } => {
-                                push_branch(&cli, &context, &remote, &local_branch, &remote_branch)
-                            }
+                            } => push_branch(&cli, &context, remote, local_branch, remote_branch),
                             CommitHistoryAction::MergeBranch(branch) => {
-                                merge_branch(&cli, &context, &branch)
+                                merge_branch(&cli, &context, branch)
                             }
                             CommitHistoryAction::SetUpstream { tracking, branch } => {
-                                set_upstream(&cli, &context, &tracking, &branch)
+                                set_upstream(&cli, &context, tracking, branch)
                             }
                             CommitHistoryAction::AddWorktree {
                                 path,
                                 branch,
                                 start,
-                            } => add_worktree(&cli, &context, &path, branch.as_deref(), &start),
+                            } => add_worktree(&cli, &context, path, branch.as_deref(), start),
                             CommitHistoryAction::ApplyPatch(patch) => {
-                                apply_patch(&cli, &context, &patch)
+                                apply_patch(&cli, &context, patch)
                             }
                             CommitHistoryAction::EditMessage(message) => {
-                                rewrite(&cli, &context, &oid, Rewrite::Message, Some(&message))
+                                rewrite(&cli, &context, &oid, Rewrite::Message, Some(message))
                                     .map_err(|error| match error {
                                         githunk_git_core::RewriteError::Cli(error) => error,
                                         _ => CliError::Spawn {
@@ -1518,7 +1671,111 @@ impl GitHunk {
                                     },
                                 )
                             }
-                        }
+                        };
+                        let undo_entry = if res.is_ok() {
+                            let next_head = resolve_head_hex(&cli, &context);
+                            match action {
+                                CommitHistoryAction::Checkout => {
+                                    prev_checkout.map(|prev_target| state::RepoUndoEntry {
+                                        label: t!("commit_menu.checkout").to_string(),
+                                        action: state::RepoUndoAction::Checkout {
+                                            prev_target,
+                                            next_target: state::CheckoutTarget::Detached(oid),
+                                        },
+                                    })
+                                }
+                                CommitHistoryAction::CheckoutBranch(branch) => {
+                                    prev_checkout.map(|prev_target| state::RepoUndoEntry {
+                                        label: format!("{} {branch}", t!("toolbar.branch")),
+                                        action: state::RepoUndoAction::Checkout {
+                                            prev_target,
+                                            next_target: state::CheckoutTarget::Branch(branch),
+                                        },
+                                    })
+                                }
+                                CommitHistoryAction::CreateBranch(name) => {
+                                    Some(state::RepoUndoEntry {
+                                        label: t!("commit_menu.create_branch").to_string(),
+                                        action: state::RepoUndoAction::CreateBranch { name, oid },
+                                    })
+                                }
+                                CommitHistoryAction::DeleteBranch(name) => {
+                                    deleted_branch_oid.map(|branch_oid| state::RepoUndoEntry {
+                                        label: t!("commit_menu.delete_branch").to_string(),
+                                        action: state::RepoUndoAction::DeleteBranch {
+                                            name,
+                                            oid: branch_oid,
+                                        },
+                                    })
+                                }
+                                CommitHistoryAction::RenameBranch { from, to } => {
+                                    Some(state::RepoUndoEntry {
+                                        label: t!("commit_menu.rename_branch").to_string(),
+                                        action: state::RepoUndoAction::RenameBranch { from, to },
+                                    })
+                                }
+                                CommitHistoryAction::Reset(mode) => match (prev_head, next_head) {
+                                    (Some(prev_head), Some(next_head))
+                                        if prev_head != next_head =>
+                                    {
+                                        Some(state::RepoUndoEntry {
+                                            label: t!("commit_menu.reset").to_string(),
+                                            action: state::RepoUndoAction::HeadMove {
+                                                prev_head,
+                                                next_head,
+                                                mode,
+                                            },
+                                        })
+                                    }
+                                    _ => None,
+                                },
+                                CommitHistoryAction::CherryPick
+                                | CommitHistoryAction::Revert
+                                | CommitHistoryAction::MergeBranch(_)
+                                | CommitHistoryAction::EditMessage(_)
+                                | CommitHistoryAction::DropCommit
+                                | CommitHistoryAction::MoveDown => match (prev_head, next_head) {
+                                    (Some(prev_head), Some(next_head))
+                                        if prev_head != next_head =>
+                                    {
+                                        let label = match action {
+                                            CommitHistoryAction::CherryPick => {
+                                                t!("commit_menu.cherry_pick").to_string()
+                                            }
+                                            CommitHistoryAction::Revert => {
+                                                t!("commit_menu.revert").to_string()
+                                            }
+                                            CommitHistoryAction::MergeBranch(branch) => {
+                                                format!("Merge {branch}")
+                                            }
+                                            CommitHistoryAction::EditMessage(_) => {
+                                                t!("commit_menu.edit_message").to_string()
+                                            }
+                                            CommitHistoryAction::DropCommit => {
+                                                t!("commit_menu.drop_commit").to_string()
+                                            }
+                                            CommitHistoryAction::MoveDown => {
+                                                t!("commit_menu.move_down").to_string()
+                                            }
+                                            _ => unreachable!(),
+                                        };
+                                        Some(state::RepoUndoEntry {
+                                            label,
+                                            action: state::RepoUndoAction::HeadMove {
+                                                prev_head,
+                                                next_head,
+                                                mode: githunk_git_core::ResetMode::Mixed,
+                                            },
+                                        })
+                                    }
+                                    _ => None,
+                                },
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        };
+                        (res, undo_entry)
                     })
                 },
             )
@@ -1550,6 +1807,9 @@ impl GitHunk {
                                 format!("{log_action} oid={log_oid}"),
                                 started,
                             );
+                            if let Some(entry) = undo_entry {
+                                tab.push_undo_entry(entry);
+                            }
                             tab.notice = Some(success_message);
                             cx.notify();
                             true
@@ -1659,6 +1919,32 @@ impl GitHunk {
         clear_commit_draft: bool,
         cx: &mut Context<Self>,
     ) {
+        self.run_toolbar_git_operation_with_undo(
+            tab,
+            busy_message,
+            log_detail,
+            operation,
+            success,
+            clear_commit_draft,
+            None,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_toolbar_git_operation_with_undo(
+        &mut self,
+        tab: Entity<RepoTab>,
+        busy_message: String,
+        log_detail: String,
+        operation: impl FnOnce(&GitCli, &githunk_git_core::RepoContext) -> Result<(), CliError>
+        + Send
+        + 'static,
+        success: Option<String>,
+        clear_commit_draft: bool,
+        undo_entry: Option<state::RepoUndoEntry>,
+        cx: &mut Context<Self>,
+    ) {
         let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
             if tab.busy.is_some() {
                 return None;
@@ -1708,6 +1994,9 @@ impl GitHunk {
                     match result {
                         Ok(()) => {
                             app_log::timed("git", "git-op", &log_detail, started);
+                            if let Some(entry) = undo_entry {
+                                tab.push_undo_entry(entry);
+                            }
                             if clear_commit_draft {
                                 tab.clear_commit_draft();
                             }
@@ -1742,26 +2031,162 @@ impl GitHunk {
         .detach();
     }
 
+    pub(crate) fn undo_active(&mut self, cx: &mut Context<Self>) {
+        self.run_undo_or_redo(true, cx);
+    }
+
+    pub(crate) fn redo_active(&mut self, cx: &mut Context<Self>) {
+        self.run_undo_or_redo(false, cx);
+    }
+
+    fn run_undo_or_redo(&mut self, is_undo: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree, generation, entry)) = tab.update(cx, |tab, cx| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            let context = tab.snapshot.as_ref()?.context.clone();
+            let entry = if is_undo {
+                tab.pop_undo()?
+            } else {
+                tab.pop_redo()?
+            };
+            let worktree = tab.active_worktree.clone();
+            tab.busy = Some(if is_undo {
+                t!("toolbar.undoing", action = &entry.label).to_string()
+            } else {
+                t!("toolbar.redoing", action = &entry.label).to_string()
+            });
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            cx.notify();
+            Some((tab.id, context, worktree, tab.begin_operation(), entry))
+        }) else {
+            return;
+        };
+        cx.notify();
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        let op_name = if is_undo { "undo" } else { "redo" };
+        let log_detail = format!("{op_name} {}", entry.label);
+        githunk_git_core::oplog::repo_action(&worktree, op_name, &log_detail);
+        let app = cx.entity();
+        spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
+        let action = entry.action.clone();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        execute_undo_action(&cli, &context, &action, is_undo)
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut failed = false;
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
+                        return false;
+                    }
+                    if !tab.finish_operation(generation) {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", op_name, &log_detail, started);
+                            let label = entry.label.clone();
+                            if is_undo {
+                                if let state::RepoUndoAction::Commit { ref message, .. } =
+                                    entry.action
+                                    && !message.trim().is_empty()
+                                {
+                                    tab.set_commit_message(message.clone());
+                                }
+                                tab.push_redo_entry(entry);
+                                tab.notice = Some(t!("toolbar.undone", action = label).to_string());
+                            } else {
+                                if matches!(entry.action, state::RepoUndoAction::Commit { .. }) {
+                                    tab.clear_commit_draft();
+                                }
+                                tab.push_undo_only(entry);
+                                tab.notice = Some(t!("toolbar.redone", action = label).to_string());
+                            }
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op_name,
+                                format!("{log_detail}: {error}"),
+                                started,
+                            );
+                            if is_undo {
+                                tab.push_undo_only(entry);
+                            } else {
+                                tab.push_redo_entry(entry);
+                            }
+                            tab.error = Some(error.to_string());
+                            failed = true;
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn switch_branch(&mut self, branch: String, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        if tab
-            .read(cx)
-            .snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.branch.as_str())
-            == Some(branch.as_str())
-        {
-            return;
-        }
+        let prev_target = {
+            let tab = tab.read(cx);
+            let Some(snapshot) = tab.snapshot.as_ref() else {
+                return;
+            };
+            if snapshot.branch.as_str() == branch.as_str() {
+                return;
+            }
+            current_checkout_target(snapshot)
+        };
         let log_detail = format!("switch {branch}");
-        self.run_toolbar_git_operation(
+        let undo_entry = prev_target.map(|prev_target| state::RepoUndoEntry {
+            label: format!("{} {branch}", t!("toolbar.branch")),
+            action: state::RepoUndoAction::Checkout {
+                prev_target,
+                next_target: state::CheckoutTarget::Branch(branch.clone()),
+            },
+        });
+        self.run_toolbar_git_operation_with_undo(
             tab,
             t!("commit.switching_branch").to_string(),
             log_detail,
             move |cli, context| checkout_branch(cli, context, &branch),
             Some(t!("commit.branch_switched").to_string()),
+            false,
+            undo_entry,
             cx,
         );
     }
@@ -2400,24 +2825,32 @@ impl GitHunk {
             return;
         };
         if pop {
-            if tab
+            let stash_message = tab
                 .read(cx)
                 .snapshot
                 .as_ref()
-                .is_none_or(|snapshot| snapshot.stashes.is_empty())
-            {
+                .and_then(|snapshot| snapshot.stashes.first().map(|s| s.subject.clone()));
+            if stash_message.is_none() {
                 tab.update(cx, |tab, cx| {
                     tab.notice = Some(t!("commit.no_stash").to_string());
                     cx.notify();
                 });
                 return;
             }
-            self.run_toolbar_git_operation(
+            let undo_entry = Some(state::RepoUndoEntry {
+                label: t!("toolbar.pop").to_string(),
+                action: state::RepoUndoAction::StashPop {
+                    message: stash_message,
+                },
+            });
+            self.run_toolbar_git_operation_with_undo(
                 tab,
                 t!("commit.popping_stash").to_string(),
                 "stash pop".to_owned(),
                 |cli, context| stash_pop(cli, context, None),
                 Some(t!("commit.stash_popped").to_string()),
+                false,
+                undo_entry,
                 cx,
             );
         } else {
@@ -2437,13 +2870,20 @@ impl GitHunk {
             }
             let clear_commit_draft = !draft.is_empty();
             let message = (!draft.is_empty()).then_some(draft);
-            self.run_toolbar_git_operation_inner(
+            let undo_entry = Some(state::RepoUndoEntry {
+                label: t!("toolbar.stash").to_string(),
+                action: state::RepoUndoAction::StashPush {
+                    message: message.clone(),
+                },
+            });
+            self.run_toolbar_git_operation_with_undo(
                 tab,
                 t!("commit.stashing_changes").to_string(),
                 "stash push".to_owned(),
                 move |cli, context| stash_push(cli, context, message.as_deref()),
                 Some(t!("commit.changes_stashed").to_string()),
                 clear_commit_draft,
+                undo_entry,
                 cx,
             );
         }

@@ -182,3 +182,51 @@ pub(crate) fn compute_commit_authors(history: &CommitHistory) -> Vec<CommitAutho
     });
     authors
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CheckoutTarget {
+    Branch(String),
+    Detached(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RepoUndoAction {
+    Checkout {
+        prev_target: CheckoutTarget,
+        next_target: CheckoutTarget,
+    },
+    Commit {
+        prev_head: String,
+        next_head: String,
+        message: String,
+    },
+    CreateBranch {
+        name: String,
+        oid: String,
+    },
+    DeleteBranch {
+        name: String,
+        oid: String,
+    },
+    RenameBranch {
+        from: String,
+        to: String,
+    },
+    HeadMove {
+        prev_head: String,
+        next_head: String,
+        mode: githunk_git_core::ResetMode,
+    },
+    StashPush {
+        message: Option<String>,
+    },
+    StashPop {
+        message: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RepoUndoEntry {
+    pub(crate) label: String,
+    pub(crate) action: RepoUndoAction,
+}

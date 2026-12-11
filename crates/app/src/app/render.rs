@@ -2767,6 +2767,28 @@ impl Render for GitHunk {
         };
         let pill_group = || div().flex().items_center().gap_0p5().flex_shrink_0();
         let has_active_tab = self.active_tab().is_some();
+        let (can_undo, undo_tooltip, can_redo, redo_tooltip) = self
+            .active_tab()
+            .map(|tab| {
+                let tab = tab.read(cx);
+                let undo_tip = tab
+                    .peek_undo()
+                    .map(|entry| t!("toolbar.undo_action", action = &entry.label).to_string())
+                    .unwrap_or_else(|| t!("toolbar.undo_empty").to_string());
+                let redo_tip = tab
+                    .peek_redo()
+                    .map(|entry| t!("toolbar.redo_action", action = &entry.label).to_string())
+                    .unwrap_or_else(|| t!("toolbar.redo_empty").to_string());
+                (tab.can_undo(), undo_tip, tab.can_redo(), redo_tip)
+            })
+            .unwrap_or_else(|| {
+                (
+                    false,
+                    t!("toolbar.undo_empty").to_string(),
+                    false,
+                    t!("toolbar.redo_empty").to_string(),
+                )
+            });
         let toolbar = Toolbar::new("app-toolbar")
             .size_full()
             .min_h_0()
@@ -2786,6 +2808,33 @@ impl Render for GitHunk {
             .content(div().flex_1().min_w_2())
             .content(
                 pill_group()
+                    .child(
+                        Button::new("toolbar-undo")
+                            .ghost()
+                            .px_2()
+                            .rounded_sm()
+                            .icon(Icon::new(AssetIconName::Undo2).size_3p5())
+                            .label(t!("toolbar.undo").to_string())
+                            .tooltip(undo_tooltip)
+                            .disabled(busy || !has_active_tab || !can_undo)
+                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                app.undo_active(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("toolbar-redo")
+                            .ghost()
+                            .px_2()
+                            .rounded_sm()
+                            .icon(Icon::new(AssetIconName::Redo2).size_3p5())
+                            .label(t!("toolbar.redo").to_string())
+                            .tooltip(redo_tooltip)
+                            .disabled(busy || !has_active_tab || !can_redo)
+                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                app.redo_active(cx);
+                            })),
+                    )
+                    .child(pill_divider())
                     .child({
                         let default_pull = self.settings_form.settings.pull_action;
                         DropdownButton::new("toolbar-pull")

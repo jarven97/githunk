@@ -393,6 +393,18 @@ toolbar.stash: 储藏
 toolbar.stash_tooltip: 储藏当前工作树的改动
 toolbar.pop: 恢复
 toolbar.pop_tooltip: 恢复当前工作树中最新的储藏
+toolbar.undo: 撤销
+toolbar.undo_tooltip: 撤销上一次 Git 操作
+toolbar.undo_action: "撤销：%{action}"
+toolbar.undo_empty: 没有可撤销的操作
+toolbar.undoing: "正在撤销 %{action}…"
+toolbar.undone: "已撤销 %{action}"
+toolbar.redo: 重做
+toolbar.redo_tooltip: 重做上一次撤销的 Git 操作
+toolbar.redo_action: "重做：%{action}"
+toolbar.redo_empty: 没有可重做的操作
+toolbar.redoing: "正在重做 %{action}…"
+toolbar.redone: "已重做 %{action}"
 toolbar.open: 打开
 open_in.finder: 访达
 open_in.terminal: 终端

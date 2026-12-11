@@ -393,6 +393,18 @@ toolbar.stash: Stash
 toolbar.stash_tooltip: Stash changes in the active worktree
 toolbar.pop: Pop
 toolbar.pop_tooltip: Pop the latest stash in the active worktree
+toolbar.undo: Undo
+toolbar.undo_tooltip: Undo the last Git operation
+toolbar.undo_action: "Undo: %{action}"
+toolbar.undo_empty: Nothing to undo
+toolbar.undoing: "Undoing %{action}…"
+toolbar.undone: "Undid %{action}"
+toolbar.redo: Redo
+toolbar.redo_tooltip: Redo the last undone Git operation
+toolbar.redo_action: "Redo: %{action}"
+toolbar.redo_empty: Nothing to redo
+toolbar.redoing: "Redoing %{action}…"
+toolbar.redone: "Redid %{action}"
 toolbar.open: Open
 open_in.finder: Finder
 open_in.terminal: Terminal
