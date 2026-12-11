@@ -732,6 +732,27 @@ pub(crate) const DEFAULT_DIFF_SPLIT_RATIO: f32 = 0.5;
 pub(crate) const DIFF_SPLIT_RATIO_MIN: f32 = 0.15;
 pub(crate) const DIFF_SPLIT_RATIO_MAX: f32 = 0.85;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) enum ConflictViewMode {
+    #[default]
+    #[serde(rename = "inline")]
+    Inline,
+    #[serde(rename = "two_plus_one")]
+    TwoPlusOne,
+    #[serde(rename = "three_column")]
+    ThreeColumn,
+}
+
+impl ConflictViewMode {
+    pub(crate) fn from_wire(value: Option<&str>) -> Self {
+        match value {
+            Some("two_plus_one") => Self::TwoPlusOne,
+            Some("three_column") => Self::ThreeColumn,
+            _ => Self::Inline,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "settings_version")]
@@ -751,6 +772,10 @@ pub(crate) struct AppSettings {
     /// the window and the file the reader happened to toggle it on.
     #[serde(default, serialize_with = "serialize_diff_mode")]
     pub(crate) diff_mode: DiffMode,
+    #[serde(default)]
+    pub(crate) conflict_view_mode: ConflictViewMode,
+    #[serde(default)]
+    pub(crate) conflict_show_base: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) diff_split_ratio: Option<f32>,
     #[serde(default)]
@@ -793,6 +818,10 @@ struct AppSettingsWire {
     custom_commands: Vec<CustomCommand>,
     #[serde(default)]
     diff_mode: Option<String>,
+    #[serde(default)]
+    conflict_view_mode: Option<String>,
+    #[serde(default)]
+    conflict_show_base: bool,
     #[serde(default)]
     diff_split_ratio: Option<f32>,
     #[serde(default)]
@@ -840,6 +869,8 @@ impl<'de> Deserialize<'de> for AppSettings {
             branch_grouping_separator,
             custom_commands: wire.custom_commands,
             diff_mode: diff_mode_from_wire(wire.diff_mode.as_deref()),
+            conflict_view_mode: ConflictViewMode::from_wire(wire.conflict_view_mode.as_deref()),
+            conflict_show_base: wire.conflict_show_base,
             diff_split_ratio: sanitize_diff_split_ratio(wire.diff_split_ratio),
             diff_full_context: wire.diff_full_context,
             diff_char_inline: wire.diff_char_inline,
@@ -875,6 +906,8 @@ impl Default for AppSettings {
             branch_grouping_separator: BranchGroupingRules::default(),
             custom_commands: Vec::new(),
             diff_mode: DiffMode::Unified,
+            conflict_view_mode: ConflictViewMode::Inline,
+            conflict_show_base: false,
             diff_split_ratio: None,
             diff_full_context: false,
             diff_char_inline: false,

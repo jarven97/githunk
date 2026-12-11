@@ -3,6 +3,7 @@ mod commit_box;
 mod commit_detail;
 mod commit_graph;
 mod commit_menu;
+mod conflict_editor;
 mod diff_search;
 mod diff_viewer;
 mod file_preview;
@@ -42,14 +43,20 @@ pub(crate) use commit_graph::{
     resize_column_widths_for, reveal_commit_lane,
 };
 pub(crate) use commit_menu::CommitMenuHost;
+pub(crate) use conflict_editor::{
+    ConflictActionCallback, ConflictHunkChoice, ConflictHunkChoiceCallback,
+    ConflictHunkSideCallback, ConflictSide, ConflictWorkspaceCallbacks, ConflictWorkspaceProps,
+    ThreeWayConflictModel, render_conflict_workspace,
+};
 pub(crate) use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
     files_fingerprint, normalize_selection_term, render_diff_search_overlays,
 };
 pub(crate) use diff_viewer::{
-    AddAnnotationCallback, BlameViewLayer, DeleteAnnotationCallback, DiffViewerCallbacks,
-    DiffViewerProps, FileHistoryViewLayer, ReviewAnnotationData, ReviewDiffLayer,
-    clear_blame_render_cache, clear_diff_viewer_caches, first_diff_change_position, render_diff,
+    AddAnnotationCallback, BlameViewLayer, ConflictViewLayer, DeleteAnnotationCallback,
+    DiffViewerCallbacks, DiffViewerProps, FileHistoryViewLayer, ReviewAnnotationData,
+    ReviewDiffLayer, clear_blame_render_cache, clear_diff_viewer_caches,
+    first_diff_change_position, render_diff,
 };
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{

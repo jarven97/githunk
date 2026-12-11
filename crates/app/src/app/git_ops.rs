@@ -678,6 +678,9 @@ impl GitHunk {
         };
         let log_detail = format!("resolve {}", path.display());
         let notice = t!("conflict.file_resolved", path = path.display().to_string()).to_string();
+        self.file_tree_diff.conflict_advance_after_resolve = true;
+        self.file_tree_diff.conflict_model_key = None;
+        self.file_tree_diff.conflict_model = None;
         self.run_toolbar_git_operation(
             tab,
             t!("conflict.saving_resolved").to_string(),

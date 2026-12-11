@@ -983,6 +983,214 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn set_conflict_view_mode(
+        &mut self,
+        mode: settings::ConflictViewMode,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_tree_diff.conflict_view_mode == mode {
+            return;
+        }
+        self.file_tree_diff.conflict_view_mode = mode;
+        self.settings_form.settings.conflict_view_mode = mode;
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_conflict_show_base(&mut self, cx: &mut Context<Self>) {
+        let next = !self.file_tree_diff.conflict_show_base;
+        self.file_tree_diff.conflict_show_base = next;
+        self.settings_form.settings.conflict_show_base = next;
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn sync_conflict_editor_state(
+        &mut self,
+        tab_id: u64,
+        worktree: &Path,
+        diff: &FileDiff,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = (
+            tab_id,
+            worktree.to_path_buf(),
+            diff.path.clone(),
+            diff.fingerprint,
+        );
+        if self.file_tree_diff.conflict_model_key.as_ref() == Some(&key)
+            && self.file_tree_diff.conflict_model.is_some()
+        {
+            return;
+        }
+        let working = diff
+            .conflict_stages
+            .as_ref()
+            .map(|s| s.working.as_str())
+            .unwrap_or("");
+        let model = ui::ThreeWayConflictModel::parse(working, diff.conflict_stages.as_ref());
+        let initial_result = model.live_result();
+        self.file_tree_diff.conflict_model_key = Some(key);
+        self.file_tree_diff.conflict_model = Some(model);
+        self.file_tree_diff.conflict_result_last_synced = initial_result.clone();
+        self.file_tree_diff
+            .conflict_result_textarea
+            .update(cx, |input, cx| {
+                input.set_value(initial_result, window, cx);
+            });
+    }
+
+    fn sync_conflict_textarea_from_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self
+            .file_tree_diff
+            .conflict_model
+            .as_ref()
+            .map(ui::ThreeWayConflictModel::live_result)
+        else {
+            return;
+        };
+        if self.file_tree_diff.conflict_result_last_synced != text {
+            self.file_tree_diff.conflict_result_last_synced = text.clone();
+            self.file_tree_diff
+                .conflict_result_textarea
+                .update(cx, |input, cx| {
+                    input.set_value(text, window, cx);
+                });
+        }
+    }
+
+    pub(crate) fn conflict_toggle_hunk_side(
+        &mut self,
+        hunk_index: usize,
+        side: ui::ConflictSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(model) = self.file_tree_diff.conflict_model.as_mut() {
+            model.toggle_side(hunk_index, side);
+            self.sync_conflict_textarea_from_model(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn conflict_set_hunk_choice(
+        &mut self,
+        hunk_index: usize,
+        choice: ui::ConflictHunkChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(model) = self.file_tree_diff.conflict_model.as_mut() {
+            model.set_choice(hunk_index, choice);
+            self.sync_conflict_textarea_from_model(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn conflict_apply_all_choice(
+        &mut self,
+        choice: ui::ConflictHunkChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(model) = self.file_tree_diff.conflict_model.as_mut() {
+            model.apply_all(choice);
+            self.sync_conflict_textarea_from_model(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn conflict_sync_result_from_choices(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(model) = self.file_tree_diff.conflict_model.as_mut() {
+            model.manual_override = None;
+            self.sync_conflict_textarea_from_model(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn conflict_step_unresolved(
+        &mut self,
+        diff_state: &Entity<DiffState>,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = self.file_tree_diff.conflict_view_mode;
+        if mode == settings::ConflictViewMode::Inline {
+            let target_line = {
+                let state_ref = diff_state.read(cx);
+                let file = state_ref.files().first().filter(|f| {
+                    f.status() == gpui_kit::component::diff::DiffFileStatus::Conflicted
+                });
+                file.and_then(|file| {
+                    let path = file.path().clone();
+                    let unresolved: Vec<usize> = (0..file.conflicts().len())
+                        .filter(|&ix| state_ref.conflict_resolution(&path, ix).is_none())
+                        .collect();
+                    if unresolved.is_empty() {
+                        return None;
+                    }
+                    let current = self
+                        .file_tree_diff
+                        .conflict_model
+                        .as_ref()
+                        .and_then(|m| m.active_hunk);
+                    let next_ix = match current {
+                        None => {
+                            if forward {
+                                unresolved[0]
+                            } else {
+                                *unresolved.last().unwrap()
+                            }
+                        }
+                        Some(cur) => {
+                            if forward {
+                                unresolved
+                                    .iter()
+                                    .copied()
+                                    .find(|&ix| ix > cur)
+                                    .unwrap_or(unresolved[0])
+                            } else {
+                                unresolved
+                                    .iter()
+                                    .copied()
+                                    .rev()
+                                    .find(|&ix| ix < cur)
+                                    .unwrap_or(*unresolved.last().unwrap())
+                            }
+                        }
+                    };
+                    let start_line = file
+                        .conflicts()
+                        .get(next_ix)
+                        .map(|c| c.lines().start)
+                        .unwrap_or(1);
+                    Some((next_ix, path, start_line))
+                })
+            };
+            if let Some((next_ix, path, line)) = target_line {
+                if let Some(model) = self.file_tree_diff.conflict_model.as_mut() {
+                    model.active_hunk = Some(next_ix);
+                }
+                let pos = gpui_kit::component::diff::DiffLinePosition::new(
+                    path,
+                    gpui_kit::component::diff::DiffSide::Modified,
+                    line.max(1),
+                );
+                diff_state.update(cx, |s, cx| s.scroll_to_line(pos, cx));
+                cx.notify();
+            }
+        } else if let Some(model) = self.file_tree_diff.conflict_model.as_mut()
+            && model.next_unresolved(forward).is_some()
+        {
+            cx.notify();
+        }
+    }
+
     pub(crate) fn set_diff_split_ratio(
         &mut self,
         ratio: f32,
@@ -3235,6 +3443,7 @@ pub(crate) fn load_worktree_changes_diff(
         let preview = githunk_git_core::load_repo_file_content(context, &change.path)
             .map_err(|error| error.to_string())?;
         if let githunk_git_core::RepoFilePreviewContent::Text { text, .. } = preview.content {
+            let stages = githunk_git_core::load_conflict_stages(context, &change.path).ok();
             let path_str = change.path.display().to_string();
             let diff_file = match DiffFile::parse_conflicts(path_str.clone(), &text) {
                 Ok(parsed) if !parsed.conflicts().is_empty() => {
@@ -3258,6 +3467,7 @@ pub(crate) fn load_worktree_changes_diff(
                     image: None,
                     markdown_preview: None,
                     markdown_before: None,
+                    conflict_stages: stages,
                 },
                 vec![diff_file],
             ));
@@ -3393,6 +3603,7 @@ pub(crate) fn combine_change_diffs(
             image,
             markdown_preview,
             markdown_before,
+            conflict_stages: None,
         },
         files,
     ))

@@ -82,6 +82,29 @@ pub(crate) struct DiffViewerProps {
     pub(crate) review: Option<ReviewDiffLayer>,
     pub(crate) blame: Option<BlameViewLayer>,
     pub(crate) file_history: Option<FileHistoryViewLayer>,
+    pub(crate) conflict: Option<ConflictViewLayer>,
+}
+
+pub(crate) type ConflictModeCallback =
+    Rc<dyn Fn(crate::settings::ConflictViewMode, &mut Window, &mut App)>;
+pub(crate) type ConflictStepCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub(crate) type ConflictApplyAllCallback =
+    Rc<dyn Fn(crate::ui::ConflictHunkChoice, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct ConflictViewLayer {
+    pub(crate) mode: crate::settings::ConflictViewMode,
+    pub(crate) show_base: bool,
+    pub(crate) remaining_conflicted_files: usize,
+    pub(crate) model: Option<crate::ui::ThreeWayConflictModel>,
+    pub(crate) result_textarea: Entity<gpui_kit::component::input::TextareaState>,
+    pub(crate) on_set_mode: ConflictModeCallback,
+    pub(crate) on_toggle_show_base: DiffClickCallback,
+    pub(crate) on_step_unresolved: ConflictStepCallback,
+    pub(crate) on_toggle_side: crate::ui::ConflictHunkSideCallback,
+    pub(crate) on_set_choice: crate::ui::ConflictHunkChoiceCallback,
+    pub(crate) on_apply_all: ConflictApplyAllCallback,
+    pub(crate) on_sync_result_from_choices: crate::ui::ConflictActionCallback,
 }
 
 pub(crate) type BlameOpenCommitCallback = Rc<dyn Fn([u8; 20], &mut Window, &mut App)>;
@@ -225,6 +248,7 @@ pub(crate) fn render_diff(
         review,
         blame,
         file_history,
+        conflict,
     } = props;
     let mode = diff_state.read(cx).mode();
     let colors = cx.theme().colors;
@@ -243,11 +267,21 @@ pub(crate) fn render_diff(
     let is_submodule = submodule.is_some();
     let is_conflict_view =
         is_worktree && change_is_conflict && has_diff && !is_submodule && !has_image;
+    let conflict_mode = conflict
+        .as_ref()
+        .map(|c| c.mode)
+        .unwrap_or(crate::settings::ConflictViewMode::Inline);
+    let showing_structured_conflict = is_conflict_view
+        && conflict_mode != crate::settings::ConflictViewMode::Inline
+        && conflict.as_ref().and_then(|c| c.model.as_ref()).is_some();
     let showing_markdown_preview =
         has_diff && has_markdown && markdown_preview_active && !is_conflict_view;
     let showing_image_visual = has_diff && has_image;
-    let showing_text_diff =
-        has_diff && !is_submodule && !showing_markdown_preview && !showing_image_visual;
+    let showing_text_diff = has_diff
+        && !is_submodule
+        && !showing_markdown_preview
+        && !showing_image_visual
+        && !showing_structured_conflict;
     let showing_blame_view = showing_text_diff && blame.as_ref().is_some_and(|b| b.enabled);
 
     let conflict_bar = is_conflict_view.then(|| {
@@ -259,22 +293,35 @@ pub(crate) fn render_diff(
         let conflict_path_str = conflict_file
             .map(|file| file.path().clone())
             .unwrap_or_default();
-        let total_conflicts = conflict_file.map_or(0, |file| file.conflicts().len());
-        let resolved_conflicts = if total_conflicts > 0 {
-            (0..total_conflicts)
-                .filter(|&ix| {
-                    state_ref
-                        .conflict_resolution(&conflict_path_str, ix)
-                        .is_some()
-                })
-                .count()
-        } else {
-            0
-        };
-        let all_resolved = total_conflicts == 0 || resolved_conflicts == total_conflicts;
-        let resolved_text = (total_conflicts > 0 && all_resolved)
-            .then(|| state_ref.resolved_text(&conflict_path_str))
-            .flatten();
+
+        let (total_conflicts, resolved_conflicts, all_resolved, resolved_text) =
+            if showing_structured_conflict
+                && let Some(model) = conflict.as_ref().and_then(|c| c.model.as_ref())
+            {
+                let total = model.total_conflicts();
+                let resolved = model.resolved_conflicts();
+                let ready = model.is_ready_to_save();
+                let text = ready.then(|| model.live_result());
+                (total, resolved, ready, text)
+            } else {
+                let total = conflict_file.map_or(0, |file| file.conflicts().len());
+                let resolved = if total > 0 {
+                    (0..total)
+                        .filter(|&ix| {
+                            state_ref
+                                .conflict_resolution(&conflict_path_str, ix)
+                                .is_some()
+                        })
+                        .count()
+                } else {
+                    0
+                };
+                let all = total == 0 || resolved == total;
+                let text = (total > 0 && all)
+                    .then(|| state_ref.resolved_text(&conflict_path_str))
+                    .flatten();
+                (total, resolved, all, text)
+            };
 
         let status_color = if all_resolved {
             colors.success
@@ -299,15 +346,31 @@ pub(crate) fn render_diff(
             .to_string()
         };
 
-        let apply_all = |resolution: Option<DiffConflictResolution>| {
+        let remaining_files = conflict
+            .as_ref()
+            .map(|c| c.remaining_conflicted_files)
+            .unwrap_or(0);
+        let show_base = conflict.as_ref().is_some_and(|c| c.show_base);
+        let has_base_stage = conflict
+            .as_ref()
+            .and_then(|c| c.model.as_ref())
+            .is_some_and(|m| m.has_base_stage);
+
+        let apply_all = |resolution: Option<DiffConflictResolution>,
+                         choice: crate::ui::ConflictHunkChoice| {
             let state = diff_state.clone();
             let path = conflict_path_str.clone();
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                state.update(cx, |state, cx| {
-                    for ix in 0..total_conflicts {
-                        state.resolve_conflict(&path, ix, resolution, cx);
-                    }
-                });
+            let on_apply = conflict.as_ref().map(|c| c.on_apply_all.clone());
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                if showing_structured_conflict && let Some(on_apply) = on_apply.as_ref() {
+                    on_apply(choice, window, cx);
+                } else {
+                    state.update(cx, |state, cx| {
+                        for ix in 0..total_conflicts {
+                            state.resolve_conflict(&path, ix, resolution, cx);
+                        }
+                    });
+                }
             }
         };
 
@@ -334,6 +397,138 @@ pub(crate) fn render_diff(
                     .child(Icon::new(status_icon).size_3p5().text_color(status_color))
                     .child(status_text),
             )
+            .when(remaining_files > 1, |bar| {
+                bar.child(
+                    Tag::new().text_color(colors.muted_foreground).child(
+                        crate::t!("conflict.queue_badge", count = remaining_files).to_string(),
+                    ),
+                )
+            })
+            .when_some(conflict.as_ref(), |bar, layer| {
+                let on_mode_inline = layer.on_set_mode.clone();
+                let on_mode_2plus1 = layer.on_set_mode.clone();
+                let on_mode_3col = layer.on_set_mode.clone();
+                let on_toggle_base = layer.on_toggle_show_base.clone();
+                let on_prev_unresolved = layer.on_step_unresolved.clone();
+                let on_next_unresolved = layer.on_step_unresolved.clone();
+                bar.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_0p5()
+                        .child(
+                            Button::new("conflict-mode-inline")
+                                .debug_selector(|| "conflict-mode-inline".into())
+                                .label(crate::t!("conflict.mode_inline").to_string())
+                                .when(
+                                    conflict_mode == crate::settings::ConflictViewMode::Inline,
+                                    |b| b.secondary(),
+                                )
+                                .when(
+                                    conflict_mode != crate::settings::ConflictViewMode::Inline,
+                                    |b| b.ghost(),
+                                )
+                                .compact()
+                                .on_click(move |_, window, cx| {
+                                    on_mode_inline(
+                                        crate::settings::ConflictViewMode::Inline,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        )
+                        .child(
+                            Button::new("conflict-mode-2plus1")
+                                .debug_selector(|| "conflict-mode-2plus1".into())
+                                .label(crate::t!("conflict.mode_2plus1").to_string())
+                                .when(
+                                    conflict_mode == crate::settings::ConflictViewMode::TwoPlusOne,
+                                    |b| b.secondary(),
+                                )
+                                .when(
+                                    conflict_mode != crate::settings::ConflictViewMode::TwoPlusOne,
+                                    |b| b.ghost(),
+                                )
+                                .compact()
+                                .on_click(move |_, window, cx| {
+                                    on_mode_2plus1(
+                                        crate::settings::ConflictViewMode::TwoPlusOne,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        )
+                        .child(
+                            Button::new("conflict-mode-3col")
+                                .debug_selector(|| "conflict-mode-3col".into())
+                                .label(crate::t!("conflict.mode_3col").to_string())
+                                .when(
+                                    conflict_mode == crate::settings::ConflictViewMode::ThreeColumn,
+                                    |b| b.secondary(),
+                                )
+                                .when(
+                                    conflict_mode != crate::settings::ConflictViewMode::ThreeColumn,
+                                    |b| b.ghost(),
+                                )
+                                .compact()
+                                .on_click(move |_, window, cx| {
+                                    on_mode_3col(
+                                        crate::settings::ConflictViewMode::ThreeColumn,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        ),
+                )
+                .when(showing_structured_conflict, |bar| {
+                    bar.child(
+                        Button::new("conflict-toggle-base")
+                            .debug_selector(|| "conflict-toggle-base".into())
+                            .label(crate::t!("conflict.show_base").to_string())
+                            .when(show_base, |b| b.secondary())
+                            .when(!show_base, |b| b.ghost())
+                            .toggled(show_base)
+                            .compact()
+                            .disabled(!has_base_stage)
+                            .tooltip(crate::t!("conflict.show_base_tooltip").to_string())
+                            .on_click(move |event, window, cx| {
+                                on_toggle_base(event, window, cx);
+                            }),
+                    )
+                })
+                .when(total_conflicts > 0, |bar| {
+                    bar.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_0p5()
+                            .child(
+                                Button::new("conflict-prev-unresolved")
+                                    .debug_selector(|| "conflict-prev-unresolved".into())
+                                    .icon(Icon::new(AssetIconName::ChevronUp).size_3())
+                                    .ghost()
+                                    .compact()
+                                    .disabled(busy || all_resolved)
+                                    .tooltip(crate::t!("conflict.prev_unresolved").to_string())
+                                    .on_click(move |_, window, cx| {
+                                        on_prev_unresolved(false, window, cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("conflict-next-unresolved")
+                                    .debug_selector(|| "conflict-next-unresolved".into())
+                                    .icon(Icon::new(AssetIconName::ChevronDown).size_3())
+                                    .ghost()
+                                    .compact()
+                                    .disabled(busy || all_resolved)
+                                    .tooltip(crate::t!("conflict.next_unresolved").to_string())
+                                    .on_click(move |_, window, cx| {
+                                        on_next_unresolved(true, window, cx);
+                                    }),
+                            ),
+                    )
+                })
+            })
             .child(div().flex_1())
             .when(total_conflicts > 0, |bar| {
                 bar.child(
@@ -342,7 +537,10 @@ pub(crate) fn render_diff(
                         .secondary()
                         .compact()
                         .disabled(busy)
-                        .on_click(apply_all(Some(DiffConflictResolution::Current))),
+                        .on_click(apply_all(
+                            Some(DiffConflictResolution::Current),
+                            crate::ui::ConflictHunkChoice::Current,
+                        )),
                 )
                 .child(
                     Button::new("conflict-accept-all-incoming")
@@ -350,7 +548,10 @@ pub(crate) fn render_diff(
                         .secondary()
                         .compact()
                         .disabled(busy)
-                        .on_click(apply_all(Some(DiffConflictResolution::Incoming))),
+                        .on_click(apply_all(
+                            Some(DiffConflictResolution::Incoming),
+                            crate::ui::ConflictHunkChoice::Incoming,
+                        )),
                 )
                 .child(
                     Button::new("conflict-accept-all-both")
@@ -358,7 +559,10 @@ pub(crate) fn render_diff(
                         .ghost()
                         .compact()
                         .disabled(busy)
-                        .on_click(apply_all(Some(DiffConflictResolution::Both))),
+                        .on_click(apply_all(
+                            Some(DiffConflictResolution::Both),
+                            crate::ui::ConflictHunkChoice::BothCurrentFirst,
+                        )),
                 )
                 .child(
                     Button::new("conflict-reset-all")
@@ -366,7 +570,7 @@ pub(crate) fn render_diff(
                         .ghost()
                         .compact()
                         .disabled(busy || resolved_conflicts == 0)
-                        .on_click(apply_all(None)),
+                        .on_click(apply_all(None, crate::ui::ConflictHunkChoice::Unresolved)),
                 )
             })
             .child({
@@ -405,6 +609,25 @@ pub(crate) fn render_diff(
         }
     } else if showing_markdown_preview {
         render_markdown_preview(markdown_before.as_ref(), markdown_preview.as_ref(), colors)
+    } else if showing_structured_conflict
+        && let Some(layer) = conflict.as_ref()
+        && let Some(model) = layer.model.as_ref()
+    {
+        crate::ui::render_conflict_workspace(
+            crate::ui::ConflictWorkspaceProps {
+                mode: layer.mode,
+                show_base: layer.show_base,
+                busy,
+                model,
+                result_textarea: &layer.result_textarea,
+            },
+            crate::ui::ConflictWorkspaceCallbacks {
+                on_toggle_side: layer.on_toggle_side.clone(),
+                on_set_choice: layer.on_set_choice.clone(),
+                on_sync_result_from_choices: layer.on_sync_result_from_choices.clone(),
+            },
+            colors,
+        )
     } else if showing_blame_view && let Some(blame_layer) = blame.as_ref() {
         render_idea_blame_container(
             selected_path.as_deref(),
@@ -4054,6 +4277,7 @@ mod tests {
                             review: None,
                             blame: None,
                             file_history: None,
+                            conflict: None,
                         },
                         super::DiffViewerCallbacks {
                             on_set_mode: super::Rc::new(|_, _, _, _| {}),
@@ -4286,6 +4510,7 @@ mod tests {
                             review: None,
                             blame: Some(blame),
                             file_history: None,
+                            conflict: None,
                         },
                         super::DiffViewerCallbacks {
                             on_set_mode: super::Rc::new(|_, _, _, _| {}),

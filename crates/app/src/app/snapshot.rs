@@ -588,7 +588,22 @@ impl GitHunk {
                     app.watch_active(cx);
                     app.sync_file_tree(cx);
                     app.sync_commit_file_tree(cx);
-                    app.load_active_diff(current.clone(), cx);
+                    if app.file_tree_diff.conflict_advance_after_resolve {
+                        app.file_tree_diff.conflict_advance_after_resolve = false;
+                        let next_conflict = current
+                            .read(cx)
+                            .changes()
+                            .iter()
+                            .find(|c| c.is_conflict())
+                            .map(|c| c.path.clone());
+                        if let Some(next_path) = next_conflict {
+                            app.select_path(next_path, false, cx);
+                        } else {
+                            app.load_active_diff(current.clone(), cx);
+                        }
+                    } else {
+                        app.load_active_diff(current.clone(), cx);
+                    }
                     if current.read(cx).history_needs_load() {
                         app.load_history(current, cx);
                     }

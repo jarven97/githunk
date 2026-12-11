@@ -1,0 +1,1167 @@
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use githunk_git_core::ConflictStages;
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Disableable, Icon, ThemeColor};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, ClickEvent, Entity, Window, div, px};
+
+use crate::settings::ConflictViewMode;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConflictSide {
+    Current,
+    Incoming,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ConflictHunkChoice {
+    #[default]
+    Unresolved,
+    Current,
+    Incoming,
+    BothCurrentFirst,
+    BothIncomingFirst,
+}
+
+impl ConflictHunkChoice {
+    pub(crate) fn is_resolved(self) -> bool {
+        !matches!(self, Self::Unresolved)
+    }
+
+    pub(crate) fn includes_current(self) -> bool {
+        matches!(
+            self,
+            Self::Current | Self::BothCurrentFirst | Self::BothIncomingFirst
+        )
+    }
+
+    pub(crate) fn includes_incoming(self) -> bool {
+        matches!(
+            self,
+            Self::Incoming | Self::BothCurrentFirst | Self::BothIncomingFirst
+        )
+    }
+
+    /// Toggles `side` while preserving the order in which sides were selected:
+    /// - Current then Incoming -> `BothCurrentFirst`
+    /// - Incoming then Current -> `BothIncomingFirst`
+    pub(crate) fn toggle(self, side: ConflictSide) -> Self {
+        match (self, side) {
+            (Self::Unresolved, ConflictSide::Current) => Self::Current,
+            (Self::Unresolved, ConflictSide::Incoming) => Self::Incoming,
+            (Self::Current, ConflictSide::Current) => Self::Unresolved,
+            (Self::Current, ConflictSide::Incoming) => Self::BothCurrentFirst,
+            (Self::Incoming, ConflictSide::Incoming) => Self::Unresolved,
+            (Self::Incoming, ConflictSide::Current) => Self::BothIncomingFirst,
+            (Self::BothCurrentFirst | Self::BothIncomingFirst, ConflictSide::Current) => {
+                Self::Incoming
+            }
+            (Self::BothCurrentFirst | Self::BothIncomingFirst, ConflictSide::Incoming) => {
+                Self::Current
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConflictHunk {
+    pub(crate) index: usize,
+    pub(crate) current_label: String,
+    pub(crate) base_label: Option<String>,
+    pub(crate) incoming_label: String,
+    pub(crate) current_lines: Vec<String>,
+    pub(crate) base_lines: Option<Vec<String>>,
+    pub(crate) incoming_lines: Vec<String>,
+    pub(crate) current_start_line: usize,
+    pub(crate) incoming_start_line: usize,
+    pub(crate) choice: ConflictHunkChoice,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ConflictSegment {
+    Common {
+        lines: Vec<String>,
+        current_start_line: usize,
+        incoming_start_line: usize,
+    },
+    Conflict(ConflictHunk),
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ThreeWayConflictModel {
+    pub(crate) segments: Vec<ConflictSegment>,
+    pub(crate) trailing_newline: bool,
+    pub(crate) has_base_stage: bool,
+    pub(crate) active_hunk: Option<usize>,
+    pub(crate) manual_override: Option<String>,
+}
+
+impl ThreeWayConflictModel {
+    pub(crate) fn parse(working_text: &str, stages: Option<&ConflictStages>) -> Self {
+        let trailing_newline = working_text.ends_with('\n');
+        let raw_lines: Vec<String> = working_text
+            .lines()
+            .map(|l| l.strip_suffix('\r').unwrap_or(l).to_owned())
+            .collect();
+
+        let mut segments = Vec::new();
+        let mut common_buf: Vec<String> = Vec::new();
+        let mut current_line_no = 1usize;
+        let mut incoming_line_no = 1usize;
+        let mut common_curr_start = 1usize;
+        let mut common_inc_start = 1usize;
+        let mut hunk_index = 0usize;
+
+        let flush_common = |segments: &mut Vec<ConflictSegment>,
+                            buf: &mut Vec<String>,
+                            curr_start: usize,
+                            inc_start: usize| {
+            if !buf.is_empty() {
+                segments.push(ConflictSegment::Common {
+                    lines: std::mem::take(buf),
+                    current_start_line: curr_start,
+                    incoming_start_line: inc_start,
+                });
+            }
+        };
+
+        let mut i = 0;
+        while i < raw_lines.len() {
+            let line = &raw_lines[i];
+            if line.starts_with("<<<<<<<") {
+                let start_i = i;
+                let current_label = line.trim_start_matches('<').trim().to_owned();
+                let mut current_lines = Vec::new();
+                let mut base_label = None;
+                let mut base_lines: Option<Vec<String>> = None;
+                let mut incoming_lines = Vec::new();
+                let mut incoming_label = String::new();
+
+                #[derive(Clone, Copy, PartialEq, Eq)]
+                enum ParsePhase {
+                    Current,
+                    Base,
+                    Incoming,
+                }
+                let mut phase = ParsePhase::Current;
+                let mut closed = false;
+                i += 1;
+                while i < raw_lines.len() {
+                    let l = &raw_lines[i];
+                    if phase == ParsePhase::Current && l.starts_with("|||||||") {
+                        base_label = Some(l.trim_start_matches('|').trim().to_owned());
+                        base_lines = Some(Vec::new());
+                        phase = ParsePhase::Base;
+                    } else if (phase == ParsePhase::Current || phase == ParsePhase::Base)
+                        && l.starts_with("=======")
+                        && l.trim_start_matches('=').trim().is_empty()
+                    {
+                        phase = ParsePhase::Incoming;
+                    } else if phase == ParsePhase::Incoming && l.starts_with(">>>>>>>") {
+                        incoming_label = l.trim_start_matches('>').trim().to_owned();
+                        closed = true;
+                        i += 1;
+                        break;
+                    } else {
+                        match phase {
+                            ParsePhase::Current => current_lines.push(l.clone()),
+                            ParsePhase::Base => {
+                                if let Some(b) = base_lines.as_mut() {
+                                    b.push(l.clone());
+                                }
+                            }
+                            ParsePhase::Incoming => incoming_lines.push(l.clone()),
+                        }
+                    }
+                    i += 1;
+                }
+
+                if closed {
+                    flush_common(
+                        &mut segments,
+                        &mut common_buf,
+                        common_curr_start,
+                        common_inc_start,
+                    );
+                    let hunk_curr_start = current_line_no;
+                    let hunk_inc_start = incoming_line_no;
+                    current_line_no += current_lines.len();
+                    incoming_line_no += incoming_lines.len();
+                    segments.push(ConflictSegment::Conflict(ConflictHunk {
+                        index: hunk_index,
+                        current_label: if current_label.is_empty() {
+                            "HEAD".to_owned()
+                        } else {
+                            current_label
+                        },
+                        base_label,
+                        incoming_label: if incoming_label.is_empty() {
+                            "Incoming".to_owned()
+                        } else {
+                            incoming_label
+                        },
+                        current_lines,
+                        base_lines,
+                        incoming_lines,
+                        current_start_line: hunk_curr_start,
+                        incoming_start_line: hunk_inc_start,
+                        choice: ConflictHunkChoice::Unresolved,
+                    }));
+                    hunk_index += 1;
+                    common_curr_start = current_line_no;
+                    common_inc_start = incoming_line_no;
+                    continue;
+                } else {
+                    // Malformed / unclosed conflict block: treat as common text.
+                    i = start_i;
+                }
+            }
+
+            if common_buf.is_empty() {
+                common_curr_start = current_line_no;
+                common_inc_start = incoming_line_no;
+            }
+            common_buf.push(raw_lines[i].clone());
+            current_line_no += 1;
+            incoming_line_no += 1;
+            i += 1;
+        }
+        flush_common(
+            &mut segments,
+            &mut common_buf,
+            common_curr_start,
+            common_inc_start,
+        );
+
+        let has_base_stage = stages.and_then(|s| s.base.as_ref()).is_some()
+            || segments.iter().any(|seg| {
+                matches!(
+                    seg,
+                    ConflictSegment::Conflict(h) if h.base_lines.is_some()
+                )
+            });
+
+        if let Some(base_text) = stages.and_then(|s| s.base.as_deref()) {
+            populate_missing_base_hunks(&mut segments, base_text);
+        }
+
+        let active_hunk = (hunk_index > 0).then_some(0);
+        Self {
+            segments,
+            trailing_newline,
+            has_base_stage,
+            active_hunk,
+            manual_override: None,
+        }
+    }
+
+    pub(crate) fn total_conflicts(&self) -> usize {
+        self.segments
+            .iter()
+            .filter(|s| matches!(s, ConflictSegment::Conflict(_)))
+            .count()
+    }
+
+    pub(crate) fn resolved_conflicts(&self) -> usize {
+        self.segments
+            .iter()
+            .filter(|s| matches!(s, ConflictSegment::Conflict(h) if h.choice.is_resolved()))
+            .count()
+    }
+
+    pub(crate) fn toggle_side(&mut self, hunk_index: usize, side: ConflictSide) {
+        for seg in &mut self.segments {
+            if let ConflictSegment::Conflict(hunk) = seg
+                && hunk.index == hunk_index
+            {
+                hunk.choice = hunk.choice.toggle(side);
+                self.active_hunk = Some(hunk_index);
+                self.manual_override = None;
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn set_choice(&mut self, hunk_index: usize, choice: ConflictHunkChoice) {
+        for seg in &mut self.segments {
+            if let ConflictSegment::Conflict(hunk) = seg
+                && hunk.index == hunk_index
+            {
+                hunk.choice = choice;
+                self.active_hunk = Some(hunk_index);
+                self.manual_override = None;
+                break;
+            }
+        }
+    }
+
+    pub(crate) fn apply_all(&mut self, choice: ConflictHunkChoice) {
+        for seg in &mut self.segments {
+            if let ConflictSegment::Conflict(hunk) = seg {
+                hunk.choice = choice;
+            }
+        }
+        self.manual_override = None;
+    }
+
+    pub(crate) fn next_unresolved(&mut self, forward: bool) -> Option<usize> {
+        let unresolved: Vec<usize> = self
+            .segments
+            .iter()
+            .filter_map(|seg| match seg {
+                ConflictSegment::Conflict(h) if !h.choice.is_resolved() => Some(h.index),
+                _ => None,
+            })
+            .collect();
+        if unresolved.is_empty() {
+            return None;
+        }
+        let target = match self.active_hunk {
+            None => {
+                if forward {
+                    unresolved[0]
+                } else {
+                    *unresolved.last().unwrap()
+                }
+            }
+            Some(current) => {
+                if forward {
+                    unresolved
+                        .iter()
+                        .copied()
+                        .find(|&ix| ix > current)
+                        .unwrap_or(unresolved[0])
+                } else {
+                    unresolved
+                        .iter()
+                        .copied()
+                        .rev()
+                        .find(|&ix| ix < current)
+                        .unwrap_or(*unresolved.last().unwrap())
+                }
+            }
+        };
+        self.active_hunk = Some(target);
+        Some(target)
+    }
+
+    pub(crate) fn assemble_result(&self) -> String {
+        let mut out: Vec<String> = Vec::new();
+        for seg in &self.segments {
+            match seg {
+                ConflictSegment::Common { lines, .. } => out.extend(lines.iter().cloned()),
+                ConflictSegment::Conflict(hunk) => match hunk.choice {
+                    ConflictHunkChoice::Unresolved => {
+                        out.push(format!("<<<<<<< {}", hunk.current_label));
+                        out.extend(hunk.current_lines.iter().cloned());
+                        if let Some(base) = &hunk.base_lines {
+                            out.push(format!(
+                                "||||||| {}",
+                                hunk.base_label.as_deref().unwrap_or("base")
+                            ));
+                            out.extend(base.iter().cloned());
+                        }
+                        out.push("=======".to_owned());
+                        out.extend(hunk.incoming_lines.iter().cloned());
+                        out.push(format!(">>>>>>> {}", hunk.incoming_label));
+                    }
+                    ConflictHunkChoice::Current => {
+                        out.extend(hunk.current_lines.iter().cloned());
+                    }
+                    ConflictHunkChoice::Incoming => {
+                        out.extend(hunk.incoming_lines.iter().cloned());
+                    }
+                    ConflictHunkChoice::BothCurrentFirst => {
+                        out.extend(hunk.current_lines.iter().cloned());
+                        out.extend(hunk.incoming_lines.iter().cloned());
+                    }
+                    ConflictHunkChoice::BothIncomingFirst => {
+                        out.extend(hunk.incoming_lines.iter().cloned());
+                        out.extend(hunk.current_lines.iter().cloned());
+                    }
+                },
+            }
+        }
+        let mut joined = out.join("\n");
+        if self.trailing_newline && !joined.is_empty() {
+            joined.push('\n');
+        }
+        joined
+    }
+
+    pub(crate) fn live_result(&self) -> String {
+        self.manual_override
+            .clone()
+            .unwrap_or_else(|| self.assemble_result())
+    }
+
+    pub(crate) fn has_conflict_markers(text: &str) -> bool {
+        text.lines().any(|line| {
+            let l = line.strip_suffix('\r').unwrap_or(line);
+            l.starts_with("<<<<<<<")
+                || (l.starts_with("=======") && l.trim_start_matches('=').trim().is_empty())
+                || l.starts_with(">>>>>>>")
+        })
+    }
+
+    pub(crate) fn is_ready_to_save(&self) -> bool {
+        let text = self.live_result();
+        !Self::has_conflict_markers(&text)
+    }
+}
+
+/// Aligns each conflict hunk without inline `|||||||` markers against the Git
+/// stage-1 (`:1:`) Base text by matching surrounding unchanged context lines.
+fn populate_missing_base_hunks(segments: &mut [ConflictSegment], base_text: &str) {
+    let base_lines: Vec<String> = base_text
+        .lines()
+        .map(|l| l.strip_suffix('\r').unwrap_or(l).to_owned())
+        .collect();
+    if base_lines.is_empty() {
+        return;
+    }
+
+    let mut base_cursor = 0usize;
+    let len = segments.len();
+    for idx in 0..len {
+        if let ConflictSegment::Common { lines, .. } = &segments[idx] {
+            if let Some(pos) = find_subslice(&base_lines, base_cursor, lines) {
+                base_cursor = pos + lines.len();
+            } else if let Some(last) = lines.last()
+                && let Some(rel) = base_lines[base_cursor..].iter().position(|l| l == last)
+            {
+                base_cursor += rel + 1;
+            }
+            continue;
+        }
+
+        let needs_base = matches!(
+            &segments[idx],
+            ConflictSegment::Conflict(h) if h.base_lines.is_none()
+        );
+        if !needs_base {
+            continue;
+        }
+
+        let next_common_lines = segments.get(idx + 1).and_then(|seg| match seg {
+            ConflictSegment::Common { lines, .. } => Some(lines.as_slice()),
+            _ => None,
+        });
+
+        let end_in_base = match next_common_lines {
+            Some(next_lines) => find_subslice(&base_lines, base_cursor, next_lines)
+                .or_else(|| {
+                    next_lines.first().and_then(|first| {
+                        base_lines[base_cursor..]
+                            .iter()
+                            .position(|l| l == first)
+                            .map(|rel| base_cursor + rel)
+                    })
+                })
+                .unwrap_or(base_lines.len()),
+            None => base_lines.len(),
+        };
+
+        if let ConflictSegment::Conflict(hunk) = &mut segments[idx] {
+            hunk.base_lines = Some(base_lines[base_cursor..end_in_base].to_vec());
+            hunk.base_label = Some("Base".to_owned());
+        }
+        base_cursor = end_in_base;
+    }
+}
+
+fn find_subslice(haystack: &[String], start: usize, needle: &[String]) -> Option<usize> {
+    if needle.is_empty() || start > haystack.len() {
+        return None;
+    }
+    let anchor_len = needle.len().min(6);
+    let anchor = &needle[..anchor_len];
+    if anchor.len() > haystack.len().saturating_sub(start) {
+        return None;
+    }
+    (start..=haystack.len() - anchor.len())
+        .find(|&pos| haystack[pos..pos + anchor.len()] == *anchor)
+}
+
+/// Marks lines in `side_lines` that do not appear in `base_lines` so the UI can
+/// visually highlight what each branch added or changed relative to Base.
+pub(crate) fn changed_relative_to_base(base_lines: &[String], side_lines: &[String]) -> Vec<bool> {
+    let base_set: HashSet<&str> = base_lines.iter().map(String::as_str).collect();
+    side_lines
+        .iter()
+        .map(|line| !base_set.contains(line.as_str()))
+        .collect()
+}
+
+pub(crate) type ConflictHunkSideCallback =
+    Rc<dyn Fn(usize, ConflictSide, &mut Window, &mut gpui_kit::App)>;
+pub(crate) type ConflictHunkChoiceCallback =
+    Rc<dyn Fn(usize, ConflictHunkChoice, &mut Window, &mut gpui_kit::App)>;
+pub(crate) type ConflictActionCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
+
+pub(crate) struct ConflictWorkspaceProps<'a> {
+    pub(crate) mode: ConflictViewMode,
+    pub(crate) show_base: bool,
+    pub(crate) busy: bool,
+    pub(crate) model: &'a ThreeWayConflictModel,
+    pub(crate) result_textarea: &'a Entity<TextareaState>,
+}
+
+pub(crate) struct ConflictWorkspaceCallbacks {
+    pub(crate) on_toggle_side: ConflictHunkSideCallback,
+    pub(crate) on_set_choice: ConflictHunkChoiceCallback,
+    pub(crate) on_sync_result_from_choices: ConflictActionCallback,
+}
+
+pub(crate) fn render_conflict_workspace(
+    props: ConflictWorkspaceProps<'_>,
+    callbacks: ConflictWorkspaceCallbacks,
+    colors: ThemeColor,
+) -> AnyElement {
+    let current_pane = render_side_pane(
+        ConflictSide::Current,
+        props.mode,
+        props.show_base,
+        props.busy,
+        props.model,
+        &callbacks,
+        colors,
+    );
+    let incoming_pane = render_side_pane(
+        ConflictSide::Incoming,
+        props.mode,
+        props.show_base,
+        props.busy,
+        props.model,
+        &callbacks,
+        colors,
+    );
+    let result_pane = render_result_pane(
+        props.busy,
+        props.model,
+        props.result_textarea,
+        &callbacks,
+        colors,
+    );
+
+    match props.mode {
+        ConflictViewMode::TwoPlusOne => div()
+            .debug_selector(|| "conflict-workspace-2plus1".into())
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(colors.background)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(current_pane)
+                    .child(div().w_px().flex_shrink_0().bg(colors.border))
+                    .child(incoming_pane),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(result_pane),
+            )
+            .into_any_element(),
+        ConflictViewMode::ThreeColumn => div()
+            .debug_selector(|| "conflict-workspace-3col".into())
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_row()
+            .bg(colors.background)
+            .child(current_pane)
+            .child(div().w_px().flex_shrink_0().bg(colors.border))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(result_pane),
+            )
+            .child(div().w_px().flex_shrink_0().bg(colors.border))
+            .child(incoming_pane)
+            .into_any_element(),
+        ConflictViewMode::Inline => div().into_any_element(),
+    }
+}
+
+fn render_side_pane(
+    side: ConflictSide,
+    mode: ConflictViewMode,
+    show_base: bool,
+    busy: bool,
+    model: &ThreeWayConflictModel,
+    callbacks: &ConflictWorkspaceCallbacks,
+    colors: ThemeColor,
+) -> AnyElement {
+    let (pane_id, title, accent) = match side {
+        ConflictSide::Current => (
+            "conflict-pane-current",
+            crate::t!("conflict.pane_current").to_string(),
+            colors.info,
+        ),
+        ConflictSide::Incoming => (
+            "conflict-pane-incoming",
+            crate::t!("conflict.pane_incoming").to_string(),
+            colors.success,
+        ),
+    };
+
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for (seg_ix, seg) in model.segments.iter().enumerate() {
+        match seg {
+            ConflictSegment::Common {
+                lines,
+                current_start_line,
+                incoming_start_line,
+            } => {
+                let start_no = match side {
+                    ConflictSide::Current => *current_start_line,
+                    ConflictSide::Incoming => *incoming_start_line,
+                };
+                for (offset, line) in lines.iter().enumerate() {
+                    rows.push(render_code_line(
+                        start_no + offset,
+                        line,
+                        None,
+                        None,
+                        colors,
+                    ));
+                }
+            }
+            ConflictSegment::Conflict(hunk) => {
+                let is_active = model.active_hunk == Some(hunk.index);
+                let included = match side {
+                    ConflictSide::Current => hunk.choice.includes_current(),
+                    ConflictSide::Incoming => hunk.choice.includes_incoming(),
+                };
+                let (hunk_lines, start_no, side_label) = match side {
+                    ConflictSide::Current => (
+                        &hunk.current_lines,
+                        hunk.current_start_line,
+                        hunk.current_label.as_str(),
+                    ),
+                    ConflictSide::Incoming => (
+                        &hunk.incoming_lines,
+                        hunk.incoming_start_line,
+                        hunk.incoming_label.as_str(),
+                    ),
+                };
+                let base_diff = hunk
+                    .base_lines
+                    .as_deref()
+                    .map(|base| changed_relative_to_base(base, hunk_lines));
+
+                let on_toggle = callbacks.on_toggle_side.clone();
+                let on_both_ci = callbacks.on_set_choice.clone();
+                let on_both_ic = callbacks.on_set_choice.clone();
+                let hunk_ix = hunk.index;
+
+                let accept_label = match (mode, side, included) {
+                    (ConflictViewMode::ThreeColumn, ConflictSide::Current, false) => {
+                        format!("{} >>", crate::t!("conflict.accept_current"))
+                    }
+                    (ConflictViewMode::ThreeColumn, ConflictSide::Incoming, false) => {
+                        format!("<< {}", crate::t!("conflict.accept_incoming"))
+                    }
+                    (_, ConflictSide::Current, true) => {
+                        crate::t!("conflict.accepted_current").to_string()
+                    }
+                    (_, ConflictSide::Incoming, true) => {
+                        crate::t!("conflict.accepted_incoming").to_string()
+                    }
+                    (_, ConflictSide::Current, false) => {
+                        crate::t!("conflict.accept_current").to_string()
+                    }
+                    (_, ConflictSide::Incoming, false) => {
+                        crate::t!("conflict.accept_incoming").to_string()
+                    }
+                };
+
+                let mut hunk_box = div()
+                    .id((pane_id, seg_ix))
+                    .my_1()
+                    .mx_1()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(if is_active {
+                        accent
+                    } else if hunk.choice.is_resolved() {
+                        colors.border
+                    } else {
+                        colors.warning.opacity(0.65)
+                    })
+                    .bg(if included {
+                        accent.opacity(0.10)
+                    } else {
+                        colors.sidebar.opacity(0.35)
+                    })
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .bg(if is_active {
+                                accent.opacity(0.18)
+                            } else {
+                                colors.sidebar.opacity(0.7)
+                            })
+                            .border_b_1()
+                            .border_color(colors.border.opacity(0.7))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1p5()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .text_color(if hunk.choice.is_resolved() {
+                                        accent
+                                    } else {
+                                        colors.warning
+                                    })
+                                    .child(format!("#{} · {side_label}", hunk.index + 1)),
+                            )
+                            .child(div().flex_1())
+                            .child(
+                                Button::new(format!("{pane_id}-toggle-{hunk_ix}"))
+                                    .label(accept_label)
+                                    .when(included, |b| b.primary())
+                                    .when(!included, |b| b.secondary())
+                                    .compact()
+                                    .disabled(busy)
+                                    .on_click(move |_, window, cx| {
+                                        on_toggle(hunk_ix, side, window, cx);
+                                    }),
+                            )
+                            .when(side == ConflictSide::Current, |hdr| {
+                                hdr.child(
+                                    Button::new(format!("{pane_id}-both-ci-{hunk_ix}"))
+                                        .label(crate::t!("conflict.both_current_first").to_string())
+                                        .when(
+                                            hunk.choice == ConflictHunkChoice::BothCurrentFirst,
+                                            |b| b.secondary(),
+                                        )
+                                        .when(
+                                            hunk.choice != ConflictHunkChoice::BothCurrentFirst,
+                                            |b| b.ghost(),
+                                        )
+                                        .compact()
+                                        .disabled(busy)
+                                        .on_click(move |_, window, cx| {
+                                            on_both_ci(
+                                                hunk_ix,
+                                                ConflictHunkChoice::BothCurrentFirst,
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                )
+                            })
+                            .when(side == ConflictSide::Incoming, |hdr| {
+                                hdr.child(
+                                    Button::new(format!("{pane_id}-both-ic-{hunk_ix}"))
+                                        .label(
+                                            crate::t!("conflict.both_incoming_first").to_string(),
+                                        )
+                                        .when(
+                                            hunk.choice == ConflictHunkChoice::BothIncomingFirst,
+                                            |b| b.secondary(),
+                                        )
+                                        .when(
+                                            hunk.choice != ConflictHunkChoice::BothIncomingFirst,
+                                            |b| b.ghost(),
+                                        )
+                                        .compact()
+                                        .disabled(busy)
+                                        .on_click(move |_, window, cx| {
+                                            on_both_ic(
+                                                hunk_ix,
+                                                ConflictHunkChoice::BothIncomingFirst,
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                )
+                            }),
+                    );
+
+                if show_base && let Some(base_lines) = hunk.base_lines.as_deref() {
+                    hunk_box = hunk_box.child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .bg(colors.muted.opacity(0.35))
+                            .border_b_1()
+                            .border_color(colors.border.opacity(0.6))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(colors.muted_foreground)
+                                    .child(crate::t!("conflict.base_ancestor").to_string()),
+                            )
+                            .children(if base_lines.is_empty() {
+                                vec![
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(crate::t!("conflict.base_empty").to_string())
+                                        .into_any_element(),
+                                ]
+                            } else {
+                                base_lines
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(b_ix, b_line)| {
+                                        render_code_line(
+                                            b_ix + 1,
+                                            b_line,
+                                            None,
+                                            Some(colors.muted_foreground),
+                                            colors,
+                                        )
+                                    })
+                                    .collect()
+                            }),
+                    );
+                }
+
+                if hunk_lines.is_empty() {
+                    hunk_box = hunk_box.child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(crate::t!("conflict.empty_side").to_string()),
+                    );
+                } else {
+                    for (l_ix, line) in hunk_lines.iter().enumerate() {
+                        let changed = base_diff
+                            .as_ref()
+                            .and_then(|flags| flags.get(l_ix).copied())
+                            .unwrap_or(false);
+                        let line_bg = if changed {
+                            Some(accent.opacity(0.18))
+                        } else {
+                            None
+                        };
+                        let marker = if changed { Some(accent) } else { None };
+                        hunk_box = hunk_box.child(render_code_line(
+                            start_no + l_ix,
+                            line,
+                            line_bg,
+                            marker,
+                            colors,
+                        ));
+                    }
+                }
+
+                rows.push(hunk_box.into_any_element());
+            }
+        }
+    }
+
+    div()
+        .debug_selector(move || pane_id.into())
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .h_7()
+                .flex_shrink_0()
+                .px_2p5()
+                .bg(colors.sidebar)
+                .border_b_1()
+                .border_color(colors.border)
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(accent)
+                .child(div().size(px(7.0)).rounded_full().bg(accent))
+                .child(title),
+        )
+        .child(
+            div()
+                .id(format!("{pane_id}-scroll"))
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .overflow_y_scrollbar()
+                .py_1()
+                .flex()
+                .flex_col()
+                .children(rows),
+        )
+        .into_any_element()
+}
+
+fn render_result_pane(
+    busy: bool,
+    model: &ThreeWayConflictModel,
+    result_textarea: &Entity<TextareaState>,
+    callbacks: &ConflictWorkspaceCallbacks,
+    colors: ThemeColor,
+) -> AnyElement {
+    let ready = model.is_ready_to_save();
+    let is_manual = model.manual_override.is_some();
+    let on_sync = callbacks.on_sync_result_from_choices.clone();
+    let status_color = if ready {
+        colors.success
+    } else {
+        colors.warning
+    };
+
+    div()
+        .debug_selector(|| "conflict-pane-result".into())
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .h_7()
+                .flex_shrink_0()
+                .px_2p5()
+                .bg(colors.sidebar)
+                .border_b_1()
+                .border_color(colors.border)
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .child(
+                    div()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(status_color)
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            Icon::new(if ready {
+                                AssetIconName::Check
+                            } else {
+                                AssetIconName::Pencil
+                            })
+                            .size_3()
+                            .text_color(status_color),
+                        )
+                        .child(crate::t!("conflict.pane_result").to_string()),
+                )
+                .when(is_manual, |hdr| {
+                    hdr.child(
+                        div()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_xs()
+                            .bg(colors.info.opacity(0.15))
+                            .text_color(colors.info)
+                            .child(crate::t!("conflict.manual_edited").to_string()),
+                    )
+                })
+                .child(div().flex_1())
+                .when(is_manual, |hdr| {
+                    hdr.child(
+                        Button::new("conflict-sync-from-choices")
+                            .label(crate::t!("conflict.sync_from_choices").to_string())
+                            .ghost()
+                            .compact()
+                            .disabled(busy)
+                            .on_click(move |event, window, cx| on_sync(event, window, cx)),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .p_1p5()
+                .flex()
+                .flex_col()
+                .child(
+                    Textarea::new(result_textarea)
+                        .appearance(false)
+                        .h_full()
+                        .w_full()
+                        .flex_1()
+                        .font_family(
+                            "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                        )
+                        .text_xs(),
+                ),
+        )
+        .into_any_element()
+}
+
+fn render_code_line(
+    line_no: usize,
+    text: &str,
+    bg: Option<gpui_kit::Hsla>,
+    accent_bar: Option<gpui_kit::Hsla>,
+    colors: ThemeColor,
+) -> AnyElement {
+    div()
+        .w_full()
+        .min_h(px(19.0))
+        .flex()
+        .items_center()
+        .when_some(bg, |row, bg| row.bg(bg))
+        .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
+        .text_xs()
+        .child(
+            div()
+                .w(px(3.0))
+                .h_full()
+                .flex_shrink_0()
+                .when_some(accent_bar, |bar, color| bar.bg(color)),
+        )
+        .child(
+            div()
+                .w(px(36.0))
+                .flex_shrink_0()
+                .pr_2()
+                .text_right()
+                .text_color(colors.muted_foreground.opacity(0.75))
+                .child(line_no.to_string()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .px_1p5()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_color(colors.foreground)
+                .child(if text.is_empty() {
+                    " ".to_owned()
+                } else {
+                    text.to_owned()
+                }),
+        )
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    const SAMPLE_CONFLICT: &str = concat!(
+        "fn main() {\n",
+        "<<<<<<< HEAD\n",
+        "    let x = 1;\n",
+        "=======\n",
+        "    let x = 2;\n",
+        ">>>>>>> feature\n",
+        "    println!(\"{x}\");\n",
+        "}\n",
+    );
+
+    #[test]
+    fn parses_conflicts_aligns_base_and_preserves_selection_order() {
+        let stages = ConflictStages {
+            base: Some(Arc::new(
+                "fn main() {\n    let x = 0;\n    println!(\"{x}\");\n}\n".to_owned(),
+            )),
+            current: None,
+            incoming: None,
+            working: Arc::new(SAMPLE_CONFLICT.to_owned()),
+        };
+        let mut model = ThreeWayConflictModel::parse(SAMPLE_CONFLICT, Some(&stages));
+        assert_eq!(model.total_conflicts(), 1);
+        assert_eq!(model.resolved_conflicts(), 0);
+        assert!(!model.is_ready_to_save());
+
+        // Base alignment extracts `    let x = 0;`.
+        let hunk = match &model.segments[1] {
+            ConflictSegment::Conflict(h) => h,
+            _ => panic!("expected conflict hunk"),
+        };
+        assert_eq!(
+            hunk.base_lines.as_deref(),
+            Some(&["    let x = 0;".to_owned()][..])
+        );
+
+        // Toggle Current then Incoming -> BothCurrentFirst.
+        model.toggle_side(0, ConflictSide::Current);
+        model.toggle_side(0, ConflictSide::Incoming);
+        assert_eq!(
+            model.assemble_result(),
+            "fn main() {\n    let x = 1;\n    let x = 2;\n    println!(\"{x}\");\n}\n"
+        );
+        assert!(model.is_ready_to_save());
+
+        // Reset and toggle Incoming then Current -> BothIncomingFirst.
+        model.apply_all(ConflictHunkChoice::Unresolved);
+        model.toggle_side(0, ConflictSide::Incoming);
+        model.toggle_side(0, ConflictSide::Current);
+        assert_eq!(
+            model.assemble_result(),
+            "fn main() {\n    let x = 2;\n    let x = 1;\n    println!(\"{x}\");\n}\n"
+        );
+    }
+
+    #[test]
+    fn manual_override_unlocks_save_when_markers_removed() {
+        let mut model = ThreeWayConflictModel::parse(SAMPLE_CONFLICT, None);
+        assert!(!model.is_ready_to_save());
+        model.manual_override = Some("fn main() {\n    let x = 3;\n}\n".to_owned());
+        assert!(model.is_ready_to_save());
+    }
+
+    #[test]
+    fn next_unresolved_cycles_only_unresolved_hunks() {
+        let two_hunks = concat!(
+            "a\n",
+            "<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> b\n",
+            "mid\n",
+            "<<<<<<< HEAD\n3\n=======\n4\n>>>>>>> b\n",
+            "z\n",
+        );
+        let mut model = ThreeWayConflictModel::parse(two_hunks, None);
+        assert_eq!(model.active_hunk, Some(0));
+        assert_eq!(model.next_unresolved(true), Some(1));
+        assert_eq!(model.next_unresolved(true), Some(0));
+        model.set_choice(0, ConflictHunkChoice::Current);
+        assert_eq!(model.next_unresolved(true), Some(1));
+        model.set_choice(1, ConflictHunkChoice::Incoming);
+        assert_eq!(model.next_unresolved(true), None);
+    }
+}
