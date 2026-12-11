@@ -534,9 +534,13 @@ fn activity_settings_deserialize_with_defaults_and_round_trip() {
             author_alias_groups: vec![AuthorAliasGroup {
                 id: "g1".to_owned(),
                 display_name: "Jarven".to_owned(),
-                emails: vec!["work@example.com".to_owned(), "personal@example.com".to_owned()],
+                emails: vec![
+                    "work@example.com".to_owned(),
+                    "personal@example.com".to_owned(),
+                ],
             }],
-            sidebar_width: Some(280),
+            report_column_widths: Some([220.0, 90.0, 128.0, 72.0, 80.0, 84.0, 96.0, 112.0, 92.0]),
+            sidebar_width: Some(280.0),
             sidebar_collapsed: true,
         },
         ..AppSettings::default()

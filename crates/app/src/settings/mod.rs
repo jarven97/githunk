@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use githunk_activity::{
     ActivityDateBasis, ActivityPreferences, ActivityWeekStart, AuthorAliasGroupConfig,
+    REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
 };
 use githunk_git_core::ActivityBranchScope;
 use gpui_kit::component::diff::DiffMode;
@@ -591,7 +592,7 @@ fn default_large_commit_threshold() -> u64 {
     500
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ActivitySettings {
     #[serde(default)]
     pub(crate) branch_scope: ActivityBranchScopePreference,
@@ -608,7 +609,9 @@ pub(crate) struct ActivitySettings {
     #[serde(default)]
     pub(crate) author_alias_groups: Vec<AuthorAliasGroup>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) sidebar_width: Option<u32>,
+    pub(crate) report_column_widths: Option<[f32; REPORT_COLUMN_COUNT]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sidebar_width: Option<f32>,
     #[serde(default)]
     pub(crate) sidebar_collapsed: bool,
 }
@@ -623,16 +626,31 @@ impl Default for ActivitySettings {
             use_mailmap: true,
             large_commit_threshold: default_large_commit_threshold(),
             author_alias_groups: Vec::new(),
+            report_column_widths: None,
             sidebar_width: None,
             sidebar_collapsed: false,
         }
     }
 }
 
+fn sanitize_report_column_widths(
+    widths: Option<[f32; REPORT_COLUMN_COUNT]>,
+) -> Option<[f32; REPORT_COLUMN_COUNT]> {
+    let mut widths = widths?;
+    if !widths.iter().all(|w| w.is_finite() && *w > 0.0) {
+        return None;
+    }
+    for (idx, w) in widths.iter_mut().enumerate() {
+        *w = w.clamp(REPORT_COLUMN_MIN_WIDTHS[idx], REPORT_COLUMN_MAX_WIDTHS[idx]);
+    }
+    Some(widths)
+}
+
 impl ActivitySettings {
     fn sanitized(mut self) -> Self {
         self.large_commit_threshold = self.large_commit_threshold.max(1);
-        self.sidebar_width = self.sidebar_width.filter(|&w| w > 0);
+        self.report_column_widths = sanitize_report_column_widths(self.report_column_widths);
+        self.sidebar_width = sanitize_positive_f32(self.sidebar_width);
         for group in &mut self.author_alias_groups {
             let mut normalized = Vec::with_capacity(group.emails.len());
             for email in &group.emails {
@@ -675,6 +693,7 @@ impl ActivitySettings {
                     emails: group.emails.clone(),
                 })
                 .collect(),
+            report_column_widths: self.report_column_widths,
             sidebar_width: self.sidebar_width,
             sidebar_collapsed: self.sidebar_collapsed,
         }
@@ -699,7 +718,8 @@ impl ActivitySettings {
         };
         self.use_mailmap = prefs.use_mailmap;
         self.large_commit_threshold = prefs.large_commit_threshold.max(1);
-        self.sidebar_width = prefs.sidebar_width.filter(|&w| w > 0);
+        self.report_column_widths = sanitize_report_column_widths(prefs.report_column_widths);
+        self.sidebar_width = sanitize_positive_f32(prefs.sidebar_width);
         self.sidebar_collapsed = prefs.sidebar_collapsed;
     }
 }

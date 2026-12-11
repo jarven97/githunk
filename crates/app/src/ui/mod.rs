@@ -1,3 +1,4 @@
+mod command_palette;
 mod commit_box;
 mod commit_detail;
 mod commit_graph;
@@ -14,6 +15,12 @@ mod sidebar_branches;
 mod welcome;
 mod workspace_dock;
 
+#[cfg(test)]
+pub(crate) use command_palette::CommandPaletteCatalog;
+pub(crate) use command_palette::{
+    CommandPaletteAction, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
+    CommandPaletteWorktree, open_command_palette,
+};
 pub(crate) use commit_box::{
     CommitBoxProps, join_commit_message, render as render_commit_box, split_commit_message,
 };

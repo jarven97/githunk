@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -12,24 +13,23 @@ use githunk_git_core::{
 use githunk_review_ledger::ReviewRecord;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
+use gpui_kit::component::calendar::Date as PickerDate;
+use gpui_kit::component::date_picker::{
+    DatePicker, DatePickerEvent, DatePickerState, DateRangePreset,
+};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::calendar::Date as PickerDate;
-use gpui_kit::component::date_picker::{
-    DatePicker, DatePickerEvent, DatePickerState, DateRangePreset,
-};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, KeyBinding,
-    SharedString, Subscription, Window, div, px, rems,
+    Pixels, SharedString, Subscription, Window, div, px, rems,
 };
 
 use crate::cache::ActivityMemoryCache;
@@ -50,11 +50,19 @@ use crate::monthly_report::{
 };
 use crate::scanner::{
     LoadedDayCommitDetail, ScanPhase, ScanProgress, collect_missing_line_stat_oids,
-    load_day_commit_details, load_monthly_reviews, load_or_scan_repo_line_stats,
+    load_day_commit_details, load_or_scan_repo_line_stats, load_reviews_in_range,
     resolve_repos_and_self_emails, scan_concurrency, scan_repo_headers_or_cached,
 };
-use crate::sidebar::{SidebarCallbacks, SidebarProps, render_sidebar};
-use crate::types::{ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences};
+use crate::sidebar::{
+    ACTIVITY_SIDEBAR_COLLAPSE_THRESHOLD, ACTIVITY_SIDEBAR_DEFAULT_WIDTH,
+    ACTIVITY_SIDEBAR_MAX_WIDTH, ActivitySidebarDragState, SidebarCallbacks, SidebarProps,
+    render_sidebar,
+};
+use crate::types::{
+    ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences,
+    DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
+    REPORT_COLUMN_MIN_WIDTHS,
+};
 
 pub struct ActivityView {
     prefs: ActivityPreferences,
@@ -93,10 +101,8 @@ pub struct ActivityView {
     day_detail_loading: bool,
     day_details: Vec<LoadedDayCommitDetail>,
 
-    monthly_year: i32,
-    monthly_month: u32,
     monthly_reviews: Vec<ReviewRecord>,
-    monthly_reviews_loaded_for: Option<(i32, u32)>,
+    monthly_reviews_loaded_for: Option<(NaiveDate, NaiveDate)>,
     monthly_generation: u64,
     monthly_sort_col: MonthlySortColumn,
     monthly_sort_desc: bool,
@@ -104,6 +110,11 @@ pub struct ActivityView {
     monthly_detail_tab: usize,
     monthly_report: MonthlyReport,
     monthly_report_dirty: bool,
+    report_column_widths: [f32; REPORT_COLUMN_COUNT],
+    report_resize_origin: Option<(f32, usize, [f32; REPORT_COLUMN_COUNT])>,
+    sidebar_collapsed: bool,
+    sidebar_expanded_width: Pixels,
+    sidebar_drag: Rc<RefCell<ActivitySidebarDragState>>,
 
     aggregation: Option<Arc<AggregatedActivity>>,
     repo_commit_counts: HashMap<PathBuf, u64>,
@@ -152,10 +163,7 @@ impl ActivityView {
                 .date_format("%Y-%m-%d")
                 .number_of_months(2);
             state.set_date(
-                PickerDate::Range(
-                    naive_to_jiff_date(init_start),
-                    naive_to_jiff_date(init_end),
-                ),
+                PickerDate::Range(naive_to_jiff_date(init_start), naive_to_jiff_date(init_end)),
                 window,
                 cx,
             );
@@ -173,7 +181,11 @@ impl ActivityView {
                     if view.time_range != next {
                         view.time_range = next;
                         view.selected_date = None;
+                        view.selected_monthly_member = None;
                         view.recompute_aggregation(cx);
+                        if view.dimension == ActivityDimension::MonthlyReport {
+                            view.load_monthly_reviews_async(cx);
+                        }
                         cx.notify();
                     }
                 }
@@ -187,6 +199,16 @@ impl ActivityView {
                     cx.notify();
                 }
             });
+        let rem_size = window.rem_size();
+        let report_column_widths = prefs
+            .report_column_widths
+            .unwrap_or(DEFAULT_REPORT_COLUMN_WIDTHS);
+        let sidebar_collapsed = prefs.sidebar_collapsed;
+        let sidebar_expanded_width = prefs
+            .sidebar_width
+            .filter(|w| w.is_finite() && *w > 0.0)
+            .map(px)
+            .unwrap_or_else(|| rems(ACTIVITY_SIDEBAR_DEFAULT_WIDTH).to_pixels(rem_size));
 
         Self {
             prefs,
@@ -218,8 +240,6 @@ impl ActivityView {
             day_detail_generation: 0,
             day_detail_loading: false,
             day_details: Vec::new(),
-            monthly_year: today.year(),
-            monthly_month: today.month(),
             monthly_reviews: Vec::new(),
             monthly_reviews_loaded_for: None,
             monthly_generation: 0,
@@ -228,13 +248,18 @@ impl ActivityView {
             selected_monthly_member: None,
             monthly_detail_tab: 0,
             monthly_report: MonthlyReport {
-                year: today.year(),
-                month: today.month(),
-                days_in_month: 0,
+                start_date: init_start,
+                end_date: init_end,
+                days_in_range: 0,
                 summary: Default::default(),
                 rows: Vec::new(),
             },
             monthly_report_dirty: true,
+            report_column_widths,
+            report_resize_origin: None,
+            sidebar_collapsed,
+            sidebar_expanded_width,
+            sidebar_drag: Rc::new(RefCell::new(ActivitySidebarDragState::default())),
             aggregation: None,
             repo_commit_counts: HashMap::new(),
             me_canonical_ids: HashSet::new(),
@@ -267,6 +292,13 @@ impl ActivityView {
     pub fn update_preferences(&mut self, next: ActivityPreferences, cx: &mut Context<Self>) {
         let needs_rescan = self.prefs.branch_scope != next.branch_scope
             || self.prefs.use_mailmap != next.use_mailmap;
+        if let Some(widths) = next.report_column_widths {
+            self.report_column_widths = widths;
+        }
+        if let Some(width) = next.sidebar_width.filter(|w| w.is_finite() && *w > 0.0) {
+            self.sidebar_expanded_width = px(width);
+        }
+        self.sidebar_collapsed = next.sidebar_collapsed;
         self.prefs = next;
         self.recompute_aggregation(cx);
         if needs_rescan {
@@ -274,6 +306,48 @@ impl ActivityView {
         } else {
             cx.notify();
         }
+    }
+
+    pub fn is_sidebar_collapsed(&self) -> bool {
+        self.sidebar_collapsed
+    }
+
+    pub fn set_sidebar_collapsed(
+        &mut self,
+        collapsed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sidebar_collapsed != collapsed {
+            self.sidebar_collapsed = collapsed;
+            self.prefs.sidebar_collapsed = collapsed;
+            self.prefs.sidebar_width = Some(f32::from(self.sidebar_expanded_width));
+            self.persist_preferences(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn commit_sidebar_live_width(
+        &mut self,
+        width: Option<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(width) = width else {
+            return;
+        };
+        let rem_size = window.rem_size();
+        let threshold = rems(ACTIVITY_SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
+        let max_width = rems(ACTIVITY_SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
+        let collapsed = width < threshold;
+        if !collapsed {
+            self.sidebar_expanded_width = width.clamp(threshold, max_width);
+        }
+        self.sidebar_collapsed = collapsed;
+        self.prefs.sidebar_collapsed = collapsed;
+        self.prefs.sidebar_width = Some(f32::from(self.sidebar_expanded_width));
+        self.persist_preferences(window, cx);
+        cx.notify();
     }
 
     pub fn invalidate_repo(&mut self, common_dir: &Path, cx: &mut Context<Self>) {
@@ -312,8 +386,7 @@ impl ActivityView {
             }
             ActivityLaunchTarget::MonthlyReport { year, month } => {
                 self.dimension = ActivityDimension::MonthlyReport;
-                self.monthly_year = year;
-                self.monthly_month = month;
+                self.time_range = ActivityTimeRange::Month { year, month };
                 self.monthly_reviews_loaded_for = None;
             }
         }
@@ -332,22 +405,6 @@ impl ActivityView {
         self.start_scan(cx);
     }
 
-    pub fn is_sidebar_collapsed(&self) -> bool {
-        self.prefs.sidebar_collapsed
-    }
-
-    pub fn set_sidebar_collapsed(
-        &mut self,
-        collapsed: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.prefs.sidebar_collapsed != collapsed {
-            self.prefs.sidebar_collapsed = collapsed;
-            self.persist_preferences(window, cx);
-            cx.notify();
-        }
-    }
 
     #[cfg(test)]
     pub fn aggregation(&self) -> Option<&AggregatedActivity> {
@@ -420,13 +477,7 @@ impl ActivityView {
 
     fn active_window_since_ts(&self) -> Option<i64> {
         let today = Local::now().date_naive();
-        let (start, _) = match self.dimension {
-            ActivityDimension::MonthlyReport => {
-                crate::model::month_bounds(self.monthly_year, self.monthly_month)
-                    .unwrap_or_else(|| self.time_range.resolve_bounds(today))
-            }
-            _ => self.time_range.resolve_bounds(today),
-        };
+        let (start, _) = self.time_range.resolve_bounds(today);
         let buffered = start.pred_opt().unwrap_or(start);
         Local
             .from_local_datetime(&buffered.and_hms_opt(0, 0, 0).expect("valid midnight"))
@@ -618,14 +669,17 @@ impl ActivityView {
                 let mut tasks = Vec::new();
                 let mut skipped_done = 0_usize;
                 for (ctx, _) in &ready {
-                    let Some(scan) =
-                        view.memory_cache
-                            .get_headers_any_fp_arc(&ctx.common_dir, &scope, use_mailmap)
-                    else {
+                    let Some(scan) = view.memory_cache.get_headers_any_fp_arc(
+                        &ctx.common_dir,
+                        &scope,
+                        use_mailmap,
+                    ) else {
                         continue;
                     };
-                    let precomputed_missing =
-                        view.memory_cache.line_stats_for(&ctx.common_dir).map(|known| {
+                    let precomputed_missing = view
+                        .memory_cache
+                        .line_stats_for(&ctx.common_dir)
+                        .map(|known| {
                             collect_missing_line_stat_oids(&scan.commits, known, window_start_ts)
                         });
                     if matches!(precomputed_missing.as_ref(), Some(missing) if missing.is_empty()) {
@@ -728,13 +782,17 @@ impl ActivityView {
             .ready_repos()
             .into_iter()
             .filter_map(|(ctx, _)| {
-                let scan = self
-                    .memory_cache
-                    .get_headers_any_fp_arc(&ctx.common_dir, &scope, use_mailmap)?;
+                let scan = self.memory_cache.get_headers_any_fp_arc(
+                    &ctx.common_dir,
+                    &scope,
+                    use_mailmap,
+                )?;
                 let precomputed_missing =
-                    self.memory_cache.line_stats_for(&ctx.common_dir).map(|known| {
-                        collect_missing_line_stat_oids(&scan.commits, known, window_start_ts)
-                    });
+                    self.memory_cache
+                        .line_stats_for(&ctx.common_dir)
+                        .map(|known| {
+                            collect_missing_line_stat_oids(&scan.commits, known, window_start_ts)
+                        });
                 if matches!(precomputed_missing.as_ref(), Some(missing) if missing.is_empty()) {
                     return None;
                 }
@@ -821,23 +879,22 @@ impl ActivityView {
         self.monthly_generation += 1;
         let monthly_gen = self.monthly_generation;
         let reviews_dir = self.reviews_dir.clone();
-        let year = self.monthly_year;
-        let month = self.monthly_month;
+        let (start_date, end_date) = self.time_range.resolve_bounds(Local::now().date_naive());
         let view_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
             let records = cx
                 .background_executor()
-                .spawn(async move { load_monthly_reviews(&reviews_dir, year, month) })
+                .spawn(async move { load_reviews_in_range(&reviews_dir, start_date, end_date) })
                 .await;
             let _ = view_weak.update(cx, |view, cx| {
+                let current_bounds = view.time_range.resolve_bounds(Local::now().date_naive());
                 if view.monthly_generation != monthly_gen
-                    || view.monthly_year != year
-                    || view.monthly_month != month
+                    || current_bounds != (start_date, end_date)
                 {
                     return;
                 }
                 view.monthly_reviews = records;
-                view.monthly_reviews_loaded_for = Some((year, month));
+                view.monthly_reviews_loaded_for = Some((start_date, end_date));
                 view.recompute_monthly_report();
                 cx.notify();
             });
@@ -991,13 +1048,14 @@ impl ActivityView {
             )
             .collect::<Vec<_>>();
 
+        let (start_date, end_date) = self.time_range.resolve_bounds(Local::now().date_naive());
         self.monthly_report = build_monthly_report(
             &inputs,
             &self.monthly_reviews,
             &resolver,
             &MonthlyReportFilter {
-                year: self.monthly_year,
-                month: self.monthly_month,
+                start_date,
+                end_date,
                 include_merges: self.prefs.include_merges,
                 date_basis: self.prefs.date_basis,
                 large_commit_threshold: self.prefs.large_commit_threshold,
@@ -1252,39 +1310,38 @@ impl ActivityView {
                 h_flex()
                     .items_center()
                     .gap_2()
+                    .child(
+                        DatePicker::new(&self.range_picker)
+                            .small()
+                            .number_of_months(2)
+                            .presets(range_presets)
+                            .w(rems(14.5)),
+                    )
                     .when(!is_monthly, |controls| {
                         let metric_view = view_weak.clone();
 
-                        controls
-                            .child(
-                                DatePicker::new(&self.range_picker)
-                                    .small()
-                                    .number_of_months(2)
-                                    .presets(range_presets)
-                                    .w(rems(14.5)),
-                            )
-                            .child(
-                                TabBar::new("activity-metric-tabs")
-                                    .segmented()
-                                    .small()
-                                    .selected_index(metric_index)
-                                    .on_click(move |index, _, cx| {
-                                        let next = if *index == 0 {
-                                            ActivityMetric::Commits
-                                        } else {
-                                            ActivityMetric::Lines
-                                        };
-                                        metric_view
-                                            .update(cx, |v, cx| {
-                                                v.metric = next;
-                                                v.recompute_aggregation(cx);
-                                                cx.notify();
-                                            })
-                                            .ok();
-                                    })
-                                    .child(Tab::new().label(self.labels.metric_commits.clone()))
-                                    .child(Tab::new().label(self.labels.metric_lines.clone())),
-                            )
+                        controls.child(
+                            TabBar::new("activity-metric-tabs")
+                                .segmented()
+                                .small()
+                                .selected_index(metric_index)
+                                .on_click(move |index, _, cx| {
+                                    let next = if *index == 0 {
+                                        ActivityMetric::Commits
+                                    } else {
+                                        ActivityMetric::Lines
+                                    };
+                                    metric_view
+                                        .update(cx, |v, cx| {
+                                            v.metric = next;
+                                            v.recompute_aggregation(cx);
+                                            cx.notify();
+                                        })
+                                        .ok();
+                                })
+                                .child(Tab::new().label(self.labels.metric_commits.clone()))
+                                .child(Tab::new().label(self.labels.metric_lines.clone())),
+                        )
                     })
                     .child(
                         Popover::new("activity-options-popover")
@@ -1605,7 +1662,13 @@ impl ActivityView {
                         .flex_1()
                         .gap_1()
                         .child(Skeleton::new().w(rems(8.0)).h_3().rounded_sm().secondary())
-                        .child(Skeleton::new().w(rems(11.0)).h_2p5().rounded_sm().secondary()),
+                        .child(
+                            Skeleton::new()
+                                .w(rems(11.0))
+                                .h_2p5()
+                                .rounded_sm()
+                                .secondary(),
+                        ),
                 )
                 .child(Skeleton::new().size_5().rounded_sm().secondary())
         });
@@ -1635,10 +1698,24 @@ impl ActivityView {
                                 h_flex()
                                     .items_center()
                                     .justify_between()
-                                    .child(Skeleton::new().w(rems(7.0)).h_4().rounded_sm().secondary())
-                                    .child(Skeleton::new().w(rems(10.0)).h_3().rounded_sm().secondary()),
+                                    .child(
+                                        Skeleton::new().w(rems(7.0)).h_4().rounded_sm().secondary(),
+                                    )
+                                    .child(
+                                        Skeleton::new()
+                                            .w(rems(10.0))
+                                            .h_3()
+                                            .rounded_sm()
+                                            .secondary(),
+                                    ),
                             )
-                            .child(Skeleton::new().w_full().h(rems(8.5)).rounded_md().secondary()),
+                            .child(
+                                Skeleton::new()
+                                    .w_full()
+                                    .h(rems(8.5))
+                                    .rounded_md()
+                                    .secondary(),
+                            ),
                     )
                     .child(
                         h_flex()
@@ -1753,16 +1830,17 @@ impl ActivityView {
         }
 
         if self.dimension == ActivityDimension::MonthlyReport {
-            let today = Local::now().date_naive();
-            let can_next = (self.monthly_year, self.monthly_month) < (today.year(), today.month());
             let scope_label = match &self.selected_repos {
                 Some(set) => (self.labels.format_repos_count)(set.len()),
                 None => self.labels.nav_all_repos.to_string(),
             };
-            let view_step = cx.weak_entity();
             let view_sort = cx.weak_entity();
             let view_member = cx.weak_entity();
             let view_tab = cx.weak_entity();
+            let view_start_resize = cx.weak_entity();
+            let view_drag_resize = cx.weak_entity();
+            let view_end_resize = cx.weak_entity();
+            let view_reset_col = cx.weak_entity();
             let on_reveal = Rc::clone(&self.host.on_reveal_commit);
             let on_review_target = Rc::clone(&self.host.on_open_review_target);
             let on_export = Rc::clone(&self.host.on_export_file);
@@ -1771,6 +1849,7 @@ impl ActivityView {
             return div()
                 .id("activity-monthly-scroll")
                 .flex_1()
+                .min_w_0()
                 .min_h_0()
                 .overflow_y_scrollbar()
                 .p_4()
@@ -1778,7 +1857,8 @@ impl ActivityView {
                     MonthlyReportProps {
                         report: &self.monthly_report,
                         scope_label: &scope_label,
-                        can_step_next: can_next,
+                        column_widths: self.report_column_widths,
+                        is_resizing: self.report_resize_origin.is_some(),
                         sort_col: self.monthly_sort_col,
                         sort_desc: self.monthly_sort_desc,
                         selected_member: self.selected_monthly_member.as_deref(),
@@ -1786,20 +1866,6 @@ impl ActivityView {
                         labels: &self.labels,
                     },
                     MonthlyReportCallbacks {
-                        on_step_month: Rc::new(move |delta, _, cx| {
-                            view_step
-                                .update(cx, |v, cx| {
-                                    let (y, m) =
-                                        step_year_month(v.monthly_year, v.monthly_month, delta);
-                                    v.monthly_year = y;
-                                    v.monthly_month = m;
-                                    v.selected_monthly_member = None;
-                                    v.recompute_monthly_report();
-                                    v.load_monthly_reviews_async(cx);
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
                         on_sort: Rc::new(move |col, _, cx| {
                             view_sort
                                 .update(cx, |v, cx| {
@@ -1827,6 +1893,60 @@ impl ActivityView {
                                 .update(cx, |v, cx| {
                                     v.monthly_detail_tab = tab_ix;
                                     cx.notify();
+                                })
+                                .ok();
+                        }),
+                        on_start_resize: Rc::new(move |start_x, col_ix, cx| {
+                            view_start_resize
+                                .update(cx, |v, cx| {
+                                    v.report_resize_origin =
+                                        Some((start_x, col_ix, v.report_column_widths));
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                        on_drag_resize: Rc::new(move |position_x, cx| {
+                            view_drag_resize
+                                .update(cx, |v, cx| {
+                                    let Some((start_x, col_ix, start_widths)) =
+                                        v.report_resize_origin
+                                    else {
+                                        return;
+                                    };
+                                    if col_ix < REPORT_COLUMN_COUNT {
+                                        let delta = f32::from(position_x) - start_x;
+                                        let mut next = start_widths;
+                                        next[col_ix] = (start_widths[col_ix] + delta).clamp(
+                                            REPORT_COLUMN_MIN_WIDTHS[col_ix],
+                                            REPORT_COLUMN_MAX_WIDTHS[col_ix],
+                                        );
+                                        v.report_column_widths = next;
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                        }),
+                        on_end_resize: Rc::new(move |window, cx| {
+                            view_end_resize
+                                .update(cx, |v, cx| {
+                                    if v.report_resize_origin.take().is_some() {
+                                        v.prefs.report_column_widths = Some(v.report_column_widths);
+                                        v.persist_preferences(window, cx);
+                                        cx.notify();
+                                    }
+                                })
+                                .ok();
+                        }),
+                        on_reset_column_width: Rc::new(move |col_ix, window, cx| {
+                            view_reset_col
+                                .update(cx, |v, cx| {
+                                    if col_ix < REPORT_COLUMN_COUNT {
+                                        v.report_column_widths[col_ix] =
+                                            DEFAULT_REPORT_COLUMN_WIDTHS[col_ix];
+                                        v.prefs.report_column_widths = Some(v.report_column_widths);
+                                        v.persist_preferences(window, cx);
+                                        cx.notify();
+                                    }
                                 })
                                 .ok();
                         }),
@@ -2662,9 +2782,14 @@ impl Render for ActivityView {
             .as_deref()
             .map(|a| a.all_authors.as_slice())
             .unwrap_or(&[]);
+        let view_notify = cx.weak_entity();
+        let view_commit_sidebar = cx.weak_entity();
         let sidebar = render_sidebar(
             SidebarProps {
                 dimension: self.dimension,
+                sidebar_collapsed: self.sidebar_collapsed,
+                sidebar_expanded_width: self.sidebar_expanded_width,
+                drag: self.sidebar_drag.clone(),
                 loading: self.is_initial_loading(),
                 repos: &self.repos,
                 open_common_dirs: &self.open_common_dirs,
@@ -2682,6 +2807,17 @@ impl Render for ActivityView {
                 on_select_dimension: Rc::new(move |dim, window, cx| {
                     view_dim
                         .update(cx, |v, cx| {
+                            if !v.sidebar_collapsed && v.dimension == dim {
+                                v.set_sidebar_collapsed(true, window, cx);
+                                return;
+                            }
+                            let was_collapsed = v.sidebar_collapsed;
+                            v.sidebar_collapsed = false;
+                            if was_collapsed {
+                                v.prefs.sidebar_collapsed = false;
+                                v.prefs.sidebar_width = Some(f32::from(v.sidebar_expanded_width));
+                                v.persist_preferences(window, cx);
+                            }
                             v.dimension = dim;
                             v.selected_date = None;
                             let placeholder = match dim {
@@ -2691,15 +2827,23 @@ impl Render for ActivityView {
                             v.sidebar_search_input.update(cx, |input, cx| {
                                 input.set_placeholder(placeholder, window, cx);
                             });
-                            if dim == ActivityDimension::MonthlyReport
-                                && v.monthly_reviews_loaded_for
-                                    != Some((v.monthly_year, v.monthly_month))
-                            {
-                                v.load_monthly_reviews_async(cx);
+                            if dim == ActivityDimension::MonthlyReport {
+                                let bounds = v.time_range.resolve_bounds(Local::now().date_naive());
+                                if v.monthly_reviews_loaded_for != Some(bounds) {
+                                    v.load_monthly_reviews_async(cx);
+                                }
                             }
                             v.recompute_aggregation(cx);
                             cx.notify();
                         })
+                        .ok();
+                }),
+                on_notify: Rc::new(move |cx| {
+                    view_notify.update(cx, |_, cx| cx.notify()).ok();
+                }),
+                on_commit_sidebar_width: Rc::new(move |live, window, cx| {
+                    view_commit_sidebar
+                        .update(cx, |v, cx| v.commit_sidebar_live_width(live, window, cx))
                         .ok();
                 }),
                 on_toggle_repo: Rc::new(move |common_dir, checked, _, cx| {
@@ -2820,53 +2964,16 @@ impl Render for ActivityView {
                         .ok();
                 }),
             },
+            window,
             cx,
         );
         let main = self.render_activity_main(window, cx);
-        let body: AnyElement = if self.prefs.sidebar_collapsed {
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(main)
-                .into_any_element()
-        } else {
-            let rem_size = window.rem_size();
-            let min_width = rems(13.0).to_pixels(rem_size);
-            let max_width = rems(28.0).to_pixels(rem_size);
-            let sidebar_width = self
-                .prefs
-                .sidebar_width
-                .map(|w| px(w as f32))
-                .unwrap_or_else(|| rems(16.5).to_pixels(rem_size))
-                .clamp(min_width, max_width);
-            div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .child(
-                    h_resizable("activity-layout")
-                        .on_resize(cx.listener(
-                            |view, state: &Entity<ResizableState>, window, cx| {
-                                if let Some(&width) = state.read(cx).sizes().first() {
-                                    let rounded = f32::from(width).round().max(1.0) as u32;
-                                    if view.prefs.sidebar_width != Some(rounded) {
-                                        view.prefs.sidebar_width = Some(rounded);
-                                        view.persist_preferences(window, cx);
-                                    }
-                                }
-                            },
-                        ))
-                        .child(
-                            resizable_panel()
-                                .size(sidebar_width)
-                                .size_range(min_width..max_width)
-                                .child(sidebar),
-                        )
-                        .child(resizable_panel().child(main)),
-                )
-                .into_any_element()
-        };
+        let body = h_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(sidebar)
+            .child(main);
 
         v_flex()
             .id("activity-page")
@@ -2877,13 +2984,6 @@ impl Render for ActivityView {
             .child(header)
             .child(body)
     }
-}
-
-fn step_year_month(year: i32, month: u32, delta: i32) -> (i32, u32) {
-    let total = year * 12 + (month as i32 - 1) + delta;
-    let next_year = total.div_euclid(12);
-    let next_month = total.rem_euclid(12) as u32 + 1;
-    (next_year, next_month)
 }
 
 fn naive_to_jiff_date(date: NaiveDate) -> Option<jiff::civil::Date> {
@@ -2902,7 +3002,11 @@ fn jiff_to_naive_date(date: jiff::civil::Date) -> Option<NaiveDate> {
 }
 
 fn classify_time_range(start: NaiveDate, end: NaiveDate, today: NaiveDate) -> ActivityTimeRange {
-    let (start, end) = if start <= end { (start, end) } else { (end, start) };
+    let (start, end) = if start <= end {
+        (start, end)
+    } else {
+        (end, start)
+    };
     for preset in [
         ActivityTimeRange::Last12Months,
         ActivityTimeRange::Last90Days,

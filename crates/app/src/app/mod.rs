@@ -1,3 +1,4 @@
+mod command_palette;
 mod diff_trees;
 mod git_ops;
 mod history;
@@ -48,8 +49,8 @@ use githunk_git_core::{
     load_history_page_at_head, load_history_page_with_visibility, load_history_with_visibility,
     load_snapshot_fast, load_snapshot_with_parents, load_staged_file_diff,
     load_working_tree_snapshot, pull, pull_with_mode, push, remove_remote, remove_worktree,
-    rename_branch, reset_commit, revert_commit, rewrite, set_upstream, spawn_watcher,
-    stage_file, stash_apply, stash_drop, stash_pop, stash_push, unstage_file, update_submodule,
+    rename_branch, reset_commit, revert_commit, rewrite, set_upstream, spawn_watcher, stage_file,
+    stash_apply, stash_drop, stash_pop, stash_push, unstage_file, update_submodule,
 };
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};
@@ -66,9 +67,9 @@ use githunk_review_model::layout_graph_with_head_and_colors;
 use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CommitActive,
     DiffSelectNextMatch, FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch,
-    OpenActivity, OpenRepository, PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh,
-    app_log, custom_commands, i18n, open_in, recent_repositories, settings, shell_environment,
-    state, tray, ui,
+    OpenActivity, OpenCommandPalette, OpenRepository, PreviousCommitSearchMatch,
+    PreviousDiffSearchMatch, Refresh, app_log, custom_commands, i18n, open_in, recent_repositories,
+    settings, shell_environment, state, tray, ui,
 };
 
 #[cfg(test)]
@@ -675,6 +676,7 @@ pub(crate) struct GitHunk {
     pub(crate) activity_cache_dir: PathBuf,
     pub(crate) reviews_dir: PathBuf,
     pub(crate) review: review::ReviewWorkspace,
+    pub(crate) command_palette_open: bool,
 }
 
 pub(crate) fn bounded_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {
@@ -814,12 +816,16 @@ impl GitHunk {
             KeyBinding::new("cmd-f", FocusCommitSearch, Some("GitHunk")),
             KeyBinding::new("cmd-d", DiffSelectNextMatch, Some("GitHunk")),
             KeyBinding::new("cmd-shift-a", OpenActivity, Some("GitHunk")),
+            KeyBinding::new("cmd-k", OpenCommandPalette, Some("GitHunk")),
+            KeyBinding::new("cmd-shift-p", OpenCommandPalette, Some("GitHunk")),
         ]);
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([
             KeyBinding::new("ctrl-f", FocusCommitSearch, Some("GitHunk")),
             KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
             KeyBinding::new("ctrl-shift-a", OpenActivity, Some("GitHunk")),
+            KeyBinding::new("ctrl-k", OpenCommandPalette, Some("GitHunk")),
+            KeyBinding::new("ctrl-shift-p", OpenCommandPalette, Some("GitHunk")),
         ]);
 
         let settings_form = SettingsFormState::new(window, cx);
@@ -959,6 +965,7 @@ impl GitHunk {
             activity_cache_dir,
             review: review::ReviewWorkspace::new(reviews_dir.clone()),
             reviews_dir,
+            command_palette_open: false,
         }
     }
 }

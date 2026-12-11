@@ -614,7 +614,7 @@ activity.tab: Activity
 activity.nav.all_repos: All Repositories
 activity.nav.repository: Repository
 activity.nav.author: Author
-activity.nav.monthly: Monthly Report
+activity.nav.monthly: Report
 activity.search_repos: Filter repositories…
 activity.search_authors: Filter authors…
 activity.select_all: All
@@ -683,13 +683,13 @@ activity.weekday.thu: Thu
 activity.weekday.fri: Fri
 activity.weekday.sat: Sat
 activity.weekday.sun: Sun
-activity.monthly.title: Monthly Output & Review Report
+activity.monthly.title: Output & Review Report
 activity.monthly.local_source_hint: "Source: Local Reviews (Remote sync reserved)"
 activity.monthly.export: Export
 activity.monthly.copy_markdown: Copy Markdown
 activity.monthly.export_markdown: Save Markdown (.md)
 activity.monthly.export_csv: Save CSV (.csv)
-activity.monthly.copied: Monthly report Markdown copied
+activity.monthly.copied: Report Markdown copied
 activity.monthly.kpi_members: Active Members
 activity.monthly.kpi_output: Team Output
 activity.monthly.kpi_reviews: Completed Reviews
@@ -707,7 +707,7 @@ activity.monthly.detail_output: Output Breakdown
 activity.monthly.detail_received: Received Reviews
 activity.monthly.detail_given: Reviews Given
 activity.monthly.large_commits_title: Large Commits
-activity.monthly.empty: No commits or review records for this month.
+activity.monthly.empty: No commits or review records in this date range.
 activity.monthly.no_reviews: No review records.
 activity.monthly.files_reviewed: "%{done}/%{total} files · +%{ins} / -%{del}"
 activity.review.verdict_approved: Approved
@@ -762,3 +762,24 @@ review.bookmark.rebased_fallback: "Branch history was rewritten; showing full di
 review.no_base_branch: "No base branch found for review"
 review.branch_missing: "Branch %{branch} no longer exists"
 review.nothing_to_review: "No new commits since the last review"
+command_palette.title: Command Palette
+command_palette.tooltip: "Command Palette (Cmd/Ctrl+K)"
+command_palette.placeholder: "Type a command, branch, or repository…"
+command_palette.empty: No matching commands
+command_palette.count: "%{count} commands"
+command_palette.hints: "↑↓ Navigate · ↵ Run · Esc Close"
+command_palette.group.git: Git
+command_palette.group.branches: Switch Branch
+command_palette.group.worktrees: Switch Worktree
+command_palette.group.navigation: Navigation
+command_palette.group.view: View & Panels
+command_palette.action.refresh: Refresh Repository
+command_palette.action.commit: Commit Staged Changes
+command_palette.action.stash: Stash Changes
+command_palette.action.pop_stash: Pop Latest Stash
+command_palette.action.switch_branch: "Switch to %{branch}"
+command_palette.action.search_sidebar: Search Sidebar
+command_palette.action.diff_split: Switch to Split Diff
+command_palette.action.diff_unified: Switch to Unified Diff
+command_palette.action.show_graph: Show Commit Graph
+command_palette.action.theme: "Theme: %{name}"

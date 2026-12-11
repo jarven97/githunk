@@ -10,7 +10,16 @@ use crate::model::{
     ActivityDateBasis, ActivityMetric, ActivityTimeRange, ActivityWeekStart, AuthorAliasGroupConfig,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+pub const REPORT_COLUMN_COUNT: usize = 9;
+pub const DEFAULT_REPORT_COLUMN_WIDTHS: [f32; REPORT_COLUMN_COUNT] =
+    [200.0, 84.0, 116.0, 76.0, 76.0, 84.0, 92.0, 108.0, 88.0];
+pub const REPORT_COLUMN_MIN_WIDTHS: [f32; REPORT_COLUMN_COUNT] =
+    [120.0, 56.0, 76.0, 52.0, 52.0, 56.0, 60.0, 72.0, 60.0];
+pub const REPORT_COLUMN_MAX_WIDTHS: [f32; REPORT_COLUMN_COUNT] = [
+    480.0, 200.0, 240.0, 180.0, 180.0, 180.0, 180.0, 220.0, 180.0,
+];
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct ActivityPreferences {
     pub branch_scope: ActivityBranchScope,
     pub include_merges: bool,
@@ -19,7 +28,8 @@ pub struct ActivityPreferences {
     pub use_mailmap: bool,
     pub large_commit_threshold: u64,
     pub author_alias_groups: Vec<AuthorAliasGroupConfig>,
-    pub sidebar_width: Option<u32>,
+    pub report_column_widths: Option<[f32; REPORT_COLUMN_COUNT]>,
+    pub sidebar_width: Option<f32>,
     pub sidebar_collapsed: bool,
 }
 
@@ -33,6 +43,7 @@ impl Default for ActivityPreferences {
             use_mailmap: true,
             large_commit_threshold: 500,
             author_alias_groups: Vec::new(),
+            report_column_widths: None,
             sidebar_width: None,
             sidebar_collapsed: false,
         }
@@ -205,7 +216,7 @@ impl ActivityLabels {
             nav_all_repos: "All Repositories".into(),
             nav_repository: "Repository".into(),
             nav_author: "Author".into(),
-            nav_monthly: "Monthly Report".into(),
+            nav_monthly: "Report".into(),
             search_repos: "Filter repositories…".into(),
             search_authors: "Filter authors…".into(),
             select_all: "All".into(),
@@ -275,13 +286,13 @@ impl ActivityLabels {
             ]
             .map(Into::into),
             weekday_short: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(Into::into),
-            monthly_title: "Monthly Output & Review Report".into(),
+            monthly_title: "Output & Review Report".into(),
             monthly_local_source_hint: "Source: Local Reviews (Remote sync reserved)".into(),
             monthly_export: "Export".into(),
             monthly_copy_markdown: "Copy Markdown".into(),
             monthly_export_markdown: "Save Markdown (.md)".into(),
             monthly_export_csv: "Save CSV (.csv)".into(),
-            monthly_copied: "Monthly report Markdown copied".into(),
+            monthly_copied: "Report Markdown copied".into(),
             monthly_kpi_members: "Active Members".into(),
             monthly_kpi_output: "Team Output".into(),
             monthly_kpi_reviews: "Completed Reviews".into(),
@@ -299,7 +310,7 @@ impl ActivityLabels {
             monthly_detail_received: "Received Reviews".into(),
             monthly_detail_given: "Reviews Given".into(),
             monthly_large_commits_title: "Large Commits".into(),
-            monthly_empty: "No commits or review records for this month.".into(),
+            monthly_empty: "No commits or review records in this date range.".into(),
             monthly_no_reviews: "No review records.".into(),
             verdict_approved: "Approved".into(),
             verdict_commented: "Commented".into(),

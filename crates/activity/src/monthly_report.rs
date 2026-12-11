@@ -3,25 +3,38 @@ use std::rc::Rc;
 
 use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::{
+    HandleEdge, InteractiveElementExt as _, ResizeHandleRenderer, ResizeHandleState,
+};
 use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::resizable::resize_handle;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, SharedString, Window, div, rems};
+use gpui_kit::{
+    AnyElement, App, Axis, DragMoveEvent, ElementId, Empty, MouseButton, MouseDownEvent, Pixels,
+    SharedString, Window, div, px, rems,
+};
 
 use crate::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
 use crate::model::{MonthlyReport, MonthlyReportRow};
 use crate::types::{
-    ActivityLabels, ExportFileFn, NotifyToastFn, OpenReviewTargetFn, RevealCommitFn,
+    ActivityLabels, ExportFileFn, NotifyToastFn, OpenReviewTargetFn, REPORT_COLUMN_COUNT,
+    RevealCommitFn,
 };
 
-pub type StepMonthFn = Rc<dyn Fn(i32, &mut Window, &mut App)>;
 pub type SortMonthlyFn = Rc<dyn Fn(MonthlySortColumn, &mut Window, &mut App)>;
 pub type SelectMonthlyMemberFn = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
 pub type SelectMonthlyDetailTabFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+pub type ReportStartResizeFn = Rc<dyn Fn(f32, usize, &mut App)>;
+pub type ReportDragResizeFn = Rc<dyn Fn(Pixels, &mut App)>;
+pub type ReportEndResizeFn = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type ReportResetColumnFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+struct DraggedReportColumn;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MonthlySortColumn {
@@ -38,10 +51,13 @@ pub enum MonthlySortColumn {
 }
 
 pub struct MonthlyReportCallbacks {
-    pub on_step_month: StepMonthFn,
     pub on_sort: SortMonthlyFn,
     pub on_select_member: SelectMonthlyMemberFn,
     pub on_select_detail_tab: SelectMonthlyDetailTabFn,
+    pub on_start_resize: ReportStartResizeFn,
+    pub on_drag_resize: ReportDragResizeFn,
+    pub on_end_resize: ReportEndResizeFn,
+    pub on_reset_column_width: ReportResetColumnFn,
     pub on_reveal_commit: RevealCommitFn,
     pub on_open_review_target: OpenReviewTargetFn,
     pub on_export_file: ExportFileFn,
@@ -51,7 +67,8 @@ pub struct MonthlyReportCallbacks {
 pub struct MonthlyReportProps<'a> {
     pub report: &'a MonthlyReport,
     pub scope_label: &'a str,
-    pub can_step_next: bool,
+    pub column_widths: [f32; REPORT_COLUMN_COUNT],
+    pub is_resizing: bool,
     pub sort_col: MonthlySortColumn,
     pub sort_desc: bool,
     pub selected_member: Option<&'a str>,
@@ -67,7 +84,8 @@ pub fn render_monthly_report(
     let MonthlyReportProps {
         report,
         scope_label,
-        can_step_next,
+        column_widths,
+        is_resizing,
         sort_col,
         sort_desc,
         selected_member,
@@ -75,8 +93,6 @@ pub fn render_monthly_report(
         labels,
     } = props;
     let colors = cx.theme().colors;
-    let on_prev = callbacks.on_step_month.clone();
-    let on_next = callbacks.on_step_month.clone();
 
     let report_for_copy = report.clone();
     let report_for_md = report.clone();
@@ -145,13 +161,6 @@ pub fn render_monthly_report(
                         .child(labels.monthly_title.clone()),
                 )
                 .child(
-                    Button::new("monthly-prev")
-                        .icon(Icon::new(AssetIconName::ChevronLeft).size_3p5())
-                        .ghost()
-                        .small()
-                        .on_click(move |_, window, cx| on_prev(-1, window, cx)),
-                )
-                .child(
                     div()
                         .id("monthly-period-label")
                         .text_sm()
@@ -160,15 +169,11 @@ pub fn render_monthly_report(
                         .py_0p5()
                         .rounded_sm()
                         .bg(colors.muted)
-                        .child(format!("{:04}-{:02}", report.year, report.month)),
-                )
-                .child(
-                    Button::new("monthly-next")
-                        .icon(Icon::new(AssetIconName::ChevronRight).size_3p5())
-                        .ghost()
-                        .small()
-                        .disabled(!can_step_next)
-                        .on_click(move |_, window, cx| on_next(1, window, cx)),
+                        .child(format!(
+                            "{} ~ {}",
+                            report.start_date.format("%Y-%m-%d"),
+                            report.end_date.format("%Y-%m-%d"),
+                        )),
                 )
                 .child(
                     Tag::secondary()
@@ -213,8 +218,9 @@ pub fn render_monthly_report(
                             .on_click(move |_, window, cx| {
                                 let md = format_monthly_report_markdown(&report_md, &scope_md);
                                 let filename = format!(
-                                    "githunk-report-{:04}-{:02}.md",
-                                    report_md.year, report_md.month
+                                    "githunk-report-{}_{}.md",
+                                    report_md.start_date.format("%Y-%m-%d"),
+                                    report_md.end_date.format("%Y-%m-%d"),
                                 );
                                 on_export_md(filename, md.into_bytes(), window, cx);
                             }),
@@ -225,8 +231,9 @@ pub fn render_monthly_report(
                             .on_click(move |_, window, cx| {
                                 let bytes = format_monthly_report_csv_bytes(&report_csv);
                                 let filename = format!(
-                                    "githunk-report-{:04}-{:02}.csv",
-                                    report_csv.year, report_csv.month
+                                    "githunk-report-{}_{}.csv",
+                                    report_csv.start_date.format("%Y-%m-%d"),
+                                    report_csv.end_date.format("%Y-%m-%d"),
                                 );
                                 on_export_csv(filename, bytes, window, cx);
                             }),
@@ -273,202 +280,318 @@ pub fn render_monthly_report(
             cx,
         ));
 
-    let selected_row =
-        selected_member.and_then(|id| report.rows.iter().find(|row| row.canonical_id == id));
+    let column_specs = [
+        (
+            0usize,
+            "monthly-sort-member",
+            "monthly-resize-member",
+            labels.monthly_col_member.clone(),
+            MonthlySortColumn::Member,
+            true,
+        ),
+        (
+            1,
+            "monthly-sort-commits",
+            "monthly-resize-commits",
+            labels.monthly_col_commits.clone(),
+            MonthlySortColumn::Commits,
+            false,
+        ),
+        (
+            2,
+            "monthly-sort-lines",
+            "monthly-resize-lines",
+            labels.monthly_col_lines.clone(),
+            MonthlySortColumn::Lines,
+            false,
+        ),
+        (
+            3,
+            "monthly-sort-days",
+            "monthly-resize-days",
+            labels.monthly_col_active_days.clone(),
+            MonthlySortColumn::ActiveDays,
+            false,
+        ),
+        (
+            4,
+            "monthly-sort-large",
+            "monthly-resize-large",
+            labels.monthly_col_large_commits.clone(),
+            MonthlySortColumn::LargeCommits,
+            false,
+        ),
+        (
+            5,
+            "monthly-sort-reviewed",
+            "monthly-resize-reviewed",
+            labels.monthly_col_reviewed.clone(),
+            MonthlySortColumn::Reviewed,
+            false,
+        ),
+        (
+            6,
+            "monthly-sort-approval",
+            "monthly-resize-approval",
+            labels.monthly_col_approval_rate.clone(),
+            MonthlySortColumn::ApprovalRate,
+            false,
+        ),
+        (
+            7,
+            "monthly-sort-issues",
+            "monthly-resize-issues",
+            labels.monthly_col_issues.clone(),
+            MonthlySortColumn::Issues,
+            false,
+        ),
+        (
+            8,
+            "monthly-sort-given",
+            "monthly-resize-given",
+            labels.monthly_col_reviews_given.clone(),
+            MonthlySortColumn::ReviewsGiven,
+            false,
+        ),
+    ];
 
-    let sort_header =
-        |id: &'static str, label: SharedString, col: MonthlySortColumn, grow: bool| {
-            let active = sort_col == col;
-            let on_sort = callbacks.on_sort.clone();
-            let arrow = if active {
-                if sort_desc { " ↓" } else { " ↑" }
-            } else {
-                ""
-            };
-            Button::new(id)
-                .label(format!("{label}{arrow}"))
-                .ghost()
-                .small()
-                .when(grow, |b| b.flex_1().min_w(rems(10.0)).justify_start())
-                .when(!grow, |b| b.w(rems(5.5)).justify_end())
-                .when(active, |b| b.font_weight(gpui_kit::FontWeight::SEMIBOLD))
-                .on_click(move |_, window, cx| on_sort(col, window, cx))
-        };
+    let on_drag_resize = callbacks.on_drag_resize.clone();
+    let on_end_resize_drop = callbacks.on_end_resize.clone();
 
-    let table = if sorted_rows.is_empty() {
-        v_flex()
-            .id("monthly-empty")
-            .p_6()
-            .items_center()
-            .justify_center()
-            .rounded_lg()
-            .border_1()
-            .border_color(colors.border)
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(colors.muted_foreground)
-                    .child(labels.monthly_empty.clone()),
-            )
-            .into_any_element()
-    } else {
-        v_flex()
-            .id("monthly-table")
-            .rounded_lg()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.background)
-            .child(
-                h_flex()
-                    .px_2p5()
-                    .py_1p5()
-                    .gap_2()
-                    .bg(colors.sidebar)
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(sort_header(
-                        "monthly-sort-member",
-                        labels.monthly_col_member.clone(),
-                        MonthlySortColumn::Member,
-                        true,
-                    ))
-                    .child(sort_header(
-                        "monthly-sort-commits",
-                        labels.monthly_col_commits.clone(),
-                        MonthlySortColumn::Commits,
-                        false,
-                    ))
-                    .child(sort_header(
-                        "monthly-sort-lines",
-                        labels.monthly_col_lines.clone(),
-                        MonthlySortColumn::Lines,
-                        false,
-                    ))
-                    .child(sort_header(
-                        "monthly-sort-days",
-                        labels.monthly_col_active_days.clone(),
-                        MonthlySortColumn::ActiveDays,
-                        false,
-                    ))
-                    .child(sort_header(
-                        "monthly-sort-large",
-                        labels.monthly_col_large_commits.clone(),
-                        MonthlySortColumn::LargeCommits,
-                        false,
-                    ))
-                    .child(sort_header(
-                        "monthly-sort-reviewed",
-                        labels.monthly_col_reviewed.clone(),
-                        MonthlySortColumn::Reviewed,
-                        false,
-                    ))
-                    .child(sort_header(
-                        "monthly-sort-approval",
-                        labels.monthly_col_approval_rate.clone(),
-                        MonthlySortColumn::ApprovalRate,
-                        false,
-                    ))
-                    .child(sort_header(
-                        "monthly-sort-issues",
-                        labels.monthly_col_issues.clone(),
-                        MonthlySortColumn::Issues,
-                        false,
-                    ))
-                    .child(sort_header(
-                        "monthly-sort-given",
-                        labels.monthly_col_reviews_given.clone(),
-                        MonthlySortColumn::ReviewsGiven,
-                        false,
-                    )),
-            )
-            .child(v_flex().children(sorted_rows.into_iter().map(|row| {
-                let is_selected = selected_member == Some(row.canonical_id.as_str());
-                let id_str = row.canonical_id.clone();
-                let on_select = callbacks.on_select_member.clone();
-                let rate_text = row
-                    .approval_rate
-                    .map(|rate| format!("{rate:.0}%"))
-                    .unwrap_or_else(|| labels.kpi_none.to_string());
-
-                h_flex()
-                    .id(ElementId::Name(format!("monthly-row:{id_str}").into()))
-                    .px_2p5()
-                    .py_2()
-                    .gap_2()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(colors.border.opacity(0.5))
-                    .cursor_pointer()
-                    .when(is_selected, |el| el.bg(colors.list_active))
-                    .when(!is_selected, |el| el.hover(|s| s.bg(colors.list_hover)))
-                    .on_click(move |_, window, cx| {
-                        let next = if is_selected {
-                            None
-                        } else {
-                            Some(id_str.clone())
-                        };
-                        on_select(next, window, cx);
-                    })
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_w(rems(10.0))
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .truncate()
-                                    .child(row.display_name.clone()),
-                            )
-                            .when(row.is_me, |col| {
-                                col.child(Tag::primary().small().child(labels.me_chip.clone()))
-                            }),
-                    )
-                    .child(cell_text(row.commit_count.to_string(), cx))
-                    .child(
-                        h_flex()
-                            .w(rems(5.5))
-                            .justify_end()
-                            .gap_1()
-                            .text_xs()
-                            .child(
-                                div()
-                                    .text_color(colors.success)
-                                    .child(format!("+{}", row.insertions)),
-                            )
-                            .child(
-                                div()
-                                    .text_color(colors.danger)
-                                    .child(format!("-{}", row.deletions)),
-                            ),
-                    )
-                    .child(cell_text(row.active_days.to_string(), cx))
-                    .child(h_flex().w(rems(5.5)).justify_end().child(
-                        if row.large_commit_count > 0 {
-                            Tag::warning()
+    let table =
+        if sorted_rows.is_empty() {
+            v_flex()
+                .id("monthly-empty")
+                .p_6()
+                .items_center()
+                .justify_center()
+                .rounded_lg()
+                .border_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .child(labels.monthly_empty.clone()),
+                )
+                .into_any_element()
+        } else {
+            let header_cells = column_specs.into_iter().map(
+                |(col_ix, sort_id, resize_id, label, col, align_left)| {
+                    let active = sort_col == col;
+                    let on_sort = callbacks.on_sort.clone();
+                    let arrow = if active {
+                        if sort_desc { " ↓" } else { " ↑" }
+                    } else {
+                        ""
+                    };
+                    div()
+                        .relative()
+                        .w(px(column_widths[col_ix]))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .pr_1p5()
+                        .child(
+                            Button::new(sort_id)
+                                .label(format!("{label}{arrow}"))
+                                .ghost()
                                 .small()
-                                .child(row.large_commit_count.to_string())
-                                .into_any_element()
-                        } else {
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child("0")
-                                .into_any_element()
-                        },
-                    ))
-                    .child(cell_text(row.reviewed_count.to_string(), cx))
-                    .child(cell_text(rate_text, cx))
-                    .child(cell_text(
-                        (labels.format_review_counts)(row.blockers, row.majors, row.suggestions),
-                        cx,
-                    ))
-                    .child(cell_text(row.reviews_given_count.to_string(), cx))
-            })))
-            .into_any_element()
-    };
+                                .w_full()
+                                .when(align_left, |b| b.justify_start())
+                                .when(!align_left, |b| b.justify_end())
+                                .when(active, |b| b.font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                                .on_click(move |_, window, cx| on_sort(col, window, cx)),
+                        )
+                        .child(report_column_resize_handle(
+                            resize_id,
+                            col_ix,
+                            callbacks.on_start_resize.clone(),
+                            callbacks.on_end_resize.clone(),
+                            callbacks.on_reset_column_width.clone(),
+                        ))
+                },
+            );
+
+            div()
+                .id("monthly-table")
+                .w_full()
+                .overflow_x_scroll()
+                .rounded_lg()
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.background)
+                .on_drag_move::<DraggedReportColumn>(
+                    move |event: &DragMoveEvent<DraggedReportColumn>, _, cx| {
+                        on_drag_resize(event.event.position.x, cx);
+                    },
+                )
+                .on_drop::<DraggedReportColumn>(move |_, window, cx| {
+                    on_end_resize_drop(window, cx);
+                })
+                .when(is_resizing, |this| this.cursor_col_resize())
+                .child(
+                    v_flex()
+                        .min_w_full()
+                        .child(
+                            h_flex()
+                                .min_w_full()
+                                .px_2p5()
+                                .py_1p5()
+                                .bg(colors.sidebar)
+                                .border_b_1()
+                                .border_color(colors.border)
+                                .children(header_cells),
+                        )
+                        .child(v_flex().min_w_full().children(sorted_rows.into_iter().map(
+                            |row| {
+                                let is_selected =
+                                    selected_member == Some(row.canonical_id.as_str());
+                                let id_str = row.canonical_id.clone();
+                                let on_select = callbacks.on_select_member.clone();
+                                let rate_text = row
+                                    .approval_rate
+                                    .map(|rate| format!("{rate:.0}%"))
+                                    .unwrap_or_else(|| labels.kpi_none.to_string());
+
+                                v_flex()
+                                    .min_w_full()
+                                    .border_b_1()
+                                    .border_color(colors.border.opacity(0.5))
+                                    .child(
+                                        h_flex()
+                                            .id(ElementId::Name(
+                                                format!("monthly-row:{id_str}").into(),
+                                            ))
+                                            .min_w_full()
+                                            .px_2p5()
+                                            .py_2()
+                                            .items_center()
+                                            .cursor_pointer()
+                                            .when(is_selected, |el| el.bg(colors.list_active))
+                                            .when(!is_selected, |el| {
+                                                el.hover(|s| s.bg(colors.list_hover))
+                                            })
+                                            .on_click(move |_, window, cx| {
+                                                let next = if is_selected {
+                                                    None
+                                                } else {
+                                                    Some(id_str.clone())
+                                                };
+                                                on_select(next, window, cx);
+                                            })
+                                            .child(
+                                                h_flex()
+                                                    .w(px(column_widths[0]))
+                                                    .flex_shrink_0()
+                                                    .pr_2()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .overflow_hidden()
+                                                    .child(
+                                                        Icon::new(if is_selected {
+                                                            AssetIconName::ChevronDown
+                                                        } else {
+                                                            AssetIconName::ChevronRight
+                                                        })
+                                                        .size_3p5()
+                                                        .flex_shrink_0()
+                                                        .text_color(colors.muted_foreground),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .font_weight(
+                                                                gpui_kit::FontWeight::MEDIUM,
+                                                            )
+                                                            .truncate()
+                                                            .child(row.display_name.clone()),
+                                                    )
+                                                    .when(row.is_me, |col| {
+                                                        col.child(
+                                                            Tag::primary()
+                                                                .small()
+                                                                .child(labels.me_chip.clone()),
+                                                        )
+                                                    }),
+                                            )
+                                            .child(cell_text(
+                                                row.commit_count.to_string(),
+                                                column_widths[1],
+                                            ))
+                                            .child(
+                                                h_flex()
+                                                    .w(px(column_widths[2]))
+                                                    .flex_shrink_0()
+                                                    .pr_2()
+                                                    .justify_end()
+                                                    .gap_1()
+                                                    .text_xs()
+                                                    .overflow_hidden()
+                                                    .child(
+                                                        div()
+                                                            .text_color(colors.success)
+                                                            .child(format!("+{}", row.insertions)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_color(colors.danger)
+                                                            .child(format!("-{}", row.deletions)),
+                                                    ),
+                                            )
+                                            .child(cell_text(
+                                                row.active_days.to_string(),
+                                                column_widths[3],
+                                            ))
+                                            .child(
+                                                h_flex()
+                                                    .w(px(column_widths[4]))
+                                                    .flex_shrink_0()
+                                                    .pr_2()
+                                                    .justify_end()
+                                                    .child(if row.large_commit_count > 0 {
+                                                        Tag::warning()
+                                                            .small()
+                                                            .child(
+                                                                row.large_commit_count.to_string(),
+                                                            )
+                                                            .into_any_element()
+                                                    } else {
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child("0")
+                                                            .into_any_element()
+                                                    }),
+                                            )
+                                            .child(cell_text(
+                                                row.reviewed_count.to_string(),
+                                                column_widths[5],
+                                            ))
+                                            .child(cell_text(rate_text, column_widths[6]))
+                                            .child(cell_text(
+                                                (labels.format_review_counts)(
+                                                    row.blockers,
+                                                    row.majors,
+                                                    row.suggestions,
+                                                ),
+                                                column_widths[7],
+                                            ))
+                                            .child(cell_text(
+                                                row.reviews_given_count.to_string(),
+                                                column_widths[8],
+                                            )),
+                                    )
+                                    .when(is_selected, |container| {
+                                        container.child(render_member_inline_detail(
+                                            row, detail_tab, labels, &callbacks, cx,
+                                        ))
+                                    })
+                            },
+                        ))),
+                )
+                .into_any_element()
+        };
 
     v_flex()
         .id("activity-monthly-report")
@@ -476,20 +599,60 @@ pub fn render_monthly_report(
         .child(header_bar)
         .child(kpi_strip)
         .child(table)
-        .when_some(selected_row, |col, row| {
-            col.child(render_member_drawer(
-                row, detail_tab, labels, &callbacks, cx,
-            ))
-        })
         .into_any_element()
 }
 
-fn cell_text(text: String, cx: &App) -> AnyElement {
-    let _ = cx;
+fn report_column_resize_handle(
+    id: &'static str,
+    col_ix: usize,
+    on_start_resize: ReportStartResizeFn,
+    on_end_resize: ReportEndResizeFn,
+    on_reset_column_width: ReportResetColumnFn,
+) -> AnyElement {
+    let appearance: ResizeHandleRenderer = Rc::new(move |handle, _, cx| {
+        let colors = cx.theme().colors;
+        let color = match handle.state() {
+            ResizeHandleState::Idle => colors.border.opacity(0.75),
+            ResizeHandleState::Hovered => colors.ring,
+            ResizeHandleState::Pressed | ResizeHandleState::Dragging => colors.primary,
+        };
+        Some(
+            div()
+                .flex_none()
+                .w_px()
+                .h_full()
+                .bg(color)
+                .into_any_element(),
+        )
+    });
+
+    resize_handle::<DraggedReportColumn, Empty>(id, Axis::Horizontal)
+        .inside(HandleEdge::Trailing)
+        .with_appearance(appearance)
+        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+            on_start_resize(f32::from(event.position.x), col_ix, cx);
+            cx.stop_propagation();
+        })
+        .on_drag(DraggedReportColumn, |_, _, _, cx| cx.new(|_| Empty))
+        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+            on_end_resize(window, cx);
+        })
+        .on_double_click(move |_, window, cx| {
+            on_reset_column_width(col_ix, window, cx);
+            cx.stop_propagation();
+        })
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .into_any_element()
+}
+
+fn cell_text(text: String, width: f32) -> AnyElement {
     div()
-        .w(rems(5.5))
+        .w(px(width))
+        .flex_shrink_0()
+        .pr_2()
         .text_right()
         .text_xs()
+        .truncate()
         .child(text)
         .into_any_element()
 }
@@ -536,7 +699,7 @@ fn kpi_card(
         .into_any_element()
 }
 
-fn render_member_drawer(
+fn render_member_inline_detail(
     row: &MonthlyReportRow,
     detail_tab: usize,
     labels: &ActivityLabels,
@@ -562,7 +725,9 @@ fn render_member_drawer(
                             .justify_between()
                             .p_2()
                             .rounded_sm()
-                            .bg(colors.sidebar)
+                            .bg(colors.background)
+                            .border_1()
+                            .border_color(colors.border.opacity(0.6))
                             .child(
                                 div()
                                     .text_sm()
@@ -654,35 +819,18 @@ fn render_member_drawer(
 
     v_flex()
         .id("monthly-member-drawer")
-        .p_3()
+        .min_w_full()
+        .px_4()
+        .py_3()
         .gap_3()
-        .rounded_lg()
-        .bg(colors.background)
-        .border_1()
-        .border_color(colors.border)
+        .bg(colors.sidebar.opacity(0.45))
+        .border_t_1()
+        .border_color(colors.border.opacity(0.6))
         .child(
             h_flex()
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(
-                    v_flex()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .child(row.display_name.clone()),
-                        )
-                        .when(!row.emails.is_empty(), |col| {
-                            col.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(row.emails.join(", ")),
-                            )
-                        }),
-                )
                 .child(
                     h_flex()
                         .items_center()
@@ -697,13 +845,21 @@ fn render_member_drawer(
                                 .child(Tab::new().label(labels.monthly_detail_received.clone()))
                                 .child(Tab::new().label(labels.monthly_detail_given.clone())),
                         )
-                        .child(
-                            Button::new("monthly-drawer-close")
-                                .icon(Icon::new(AssetIconName::X).size_3p5())
-                                .ghost()
-                                .small()
-                                .on_click(move |_, window, cx| on_close(None, window, cx)),
-                        ),
+                        .when(!row.emails.is_empty(), |col| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(row.emails.join(", ")),
+                            )
+                        }),
+                )
+                .child(
+                    Button::new("monthly-drawer-close")
+                        .icon(Icon::new(AssetIconName::X).size_3p5())
+                        .ghost()
+                        .small()
+                        .on_click(move |_, window, cx| on_close(None, window, cx)),
                 ),
         )
         .child(div().max_h(rems(18.0)).overflow_y_scrollbar().child(body))
@@ -779,7 +935,7 @@ fn render_review_list(
                 .p_2p5()
                 .gap_1p5()
                 .rounded_md()
-                .bg(colors.sidebar)
+                .bg(colors.background)
                 .border_1()
                 .border_color(colors.border)
                 .cursor_pointer()

@@ -933,7 +933,10 @@ pub fn aggregate_activity(
         &day_map,
         |idx| {
             if breakdown_by_author {
-                authors.get(idx).map(|a| a.display_name.as_str()).unwrap_or("")
+                authors
+                    .get(idx)
+                    .map(|a| a.display_name.as_str())
+                    .unwrap_or("")
             } else {
                 inputs.get(idx).map(|i| i.display_name).unwrap_or("")
             }
@@ -1084,9 +1087,8 @@ pub fn collect_day_commits(
             if date != target_date {
                 continue;
             }
-            let (author_id, author_name, matches) = resolved_cache
-                .entry(commit.author_ix)
-                .or_insert_with(|| {
+            let (author_id, author_name, matches) =
+                resolved_cache.entry(commit.author_ix).or_insert_with(|| {
                     let Some(raw) = input.scan.authors.get(commit.author_ix as usize) else {
                         return (Arc::from(""), Arc::from(""), false);
                     };
@@ -1111,7 +1113,11 @@ pub fn collect_day_commits(
             if !*matches {
                 continue;
             }
-            let stats = input.line_stats.get(&commit.oid).copied().unwrap_or_default();
+            let stats = input
+                .line_stats
+                .get(&commit.oid)
+                .copied()
+                .unwrap_or_default();
             refs.push(DayCommitRef {
                 repo_common_dir: Arc::clone(&repo_common_arc),
                 repo_work_dir: Arc::clone(&repo_work_arc),
@@ -1240,8 +1246,7 @@ fn build_heatmap_grid<'a>(
                 .iter()
                 .map(|(&idx, &count)| (resolve_name(idx), count))
                 .collect();
-            top_refs
-                .sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
+            top_refs.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
             top_refs.truncate(3);
             let top_breakdown = top_refs
                 .into_iter()
@@ -1318,8 +1323,8 @@ fn date_and_hour_with_offset(ts: i64, offset_secs: i64) -> Option<(NaiveDate, u3
 
 #[derive(Clone, Debug)]
 pub struct MonthlyReportFilter {
-    pub year: i32,
-    pub month: u32,
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
     pub include_merges: bool,
     pub date_basis: ActivityDateBasis,
     pub large_commit_threshold: u64,
@@ -1392,9 +1397,9 @@ pub struct MonthlyReportSummary {
 
 #[derive(Clone, Debug)]
 pub struct MonthlyReport {
-    pub year: i32,
-    pub month: u32,
-    pub days_in_month: usize,
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
+    pub days_in_range: usize,
     pub summary: MonthlyReportSummary,
     pub rows: Vec<MonthlyReportRow>,
 }
@@ -1427,9 +1432,9 @@ struct MonthlyMemberAccum {
 }
 
 impl MonthlyMemberAccum {
-    fn ensure_len(&mut self, days_in_month: usize) {
-        if self.daily_commits.len() != days_in_month {
-            self.daily_commits.resize(days_in_month, 0);
+    fn ensure_len(&mut self, days_in_range: usize) {
+        if self.daily_commits.len() != days_in_range {
+            self.daily_commits.resize(days_in_range, 0);
         }
     }
 }
@@ -1440,17 +1445,13 @@ pub fn build_monthly_report(
     resolver: &AuthorIdentityResolver,
     filter: &MonthlyReportFilter,
 ) -> MonthlyReport {
-    let Some((month_start, month_end)) = month_bounds(filter.year, filter.month) else {
-        return MonthlyReport {
-            year: filter.year,
-            month: filter.month,
-            days_in_month: 0,
-            summary: MonthlyReportSummary::default(),
-            rows: Vec::new(),
-        };
+    let (range_start, range_end) = if filter.start_date <= filter.end_date {
+        (filter.start_date, filter.end_date)
+    } else {
+        (filter.end_date, filter.start_date)
     };
     let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
-    let days_in_month = (month_end - month_start).num_days() as usize + 1;
+    let days_in_range = (range_end - range_start).num_days().max(0) as usize + 1;
     let mut members: HashMap<String, MonthlyMemberAccum> = HashMap::new();
 
     for input in inputs {
@@ -1487,7 +1488,7 @@ pub fn build_monthly_report(
             let Some((date, _)) = date_and_hour_with_offset(ts, local_offset_secs) else {
                 continue;
             };
-            if date < month_start || date > month_end {
+            if date < range_start || date > range_end {
                 continue;
             }
             let Some((resolved, display_name, email)) =
@@ -1503,7 +1504,7 @@ pub fn build_monthly_report(
                     is_me: resolved.is_me,
                     ..Default::default()
                 });
-            member.ensure_len(days_in_month);
+            member.ensure_len(days_in_range);
             if !email.is_empty() {
                 member.emails.insert(email.clone());
             }
@@ -1523,7 +1524,7 @@ pub fn build_monthly_report(
             member.files_changed = member.files_changed.saturating_add(files);
             member.active_dates.insert(date);
 
-            let day_ix = (date - month_start).num_days() as usize;
+            let day_ix = (date - range_start).num_days() as usize;
             if let Some(slot) = member.daily_commits.get_mut(day_ix) {
                 *slot = slot.saturating_add(1);
             }
@@ -1570,10 +1571,11 @@ pub fn build_monthly_report(
         {
             continue;
         }
-        let Some((date, _)) = date_and_hour_with_offset(record.created_at, local_offset_secs) else {
+        let Some((date, _)) = date_and_hour_with_offset(record.created_at, local_offset_secs)
+        else {
             continue;
         };
-        if date < month_start || date > month_end {
+        if date < range_start || date > range_end {
             continue;
         }
 
@@ -1602,7 +1604,7 @@ pub fn build_monthly_report(
                         is_me: resolved.is_me,
                         ..Default::default()
                     });
-            member.ensure_len(days_in_month);
+            member.ensure_len(days_in_range);
             let email = reviewee.email.trim().to_lowercase();
             if !email.is_empty() {
                 member.emails.insert(email);
@@ -1641,7 +1643,7 @@ pub fn build_monthly_report(
                         is_me: resolved.is_me,
                         ..Default::default()
                     });
-            member.ensure_len(days_in_month);
+            member.ensure_len(days_in_range);
             match comment.severity {
                 ReviewSeverity::Blocker => member.blockers += 1,
                 ReviewSeverity::Major => member.majors += 1,
@@ -1667,7 +1669,7 @@ pub fn build_monthly_report(
                     is_me: rev_resolved.is_me,
                     ..Default::default()
                 });
-        reviewer_member.ensure_len(days_in_month);
+        reviewer_member.ensure_len(days_in_range);
         let rev_email = record.reviewer.email.trim().to_lowercase();
         if !rev_email.is_empty() {
             reviewer_member.emails.insert(rev_email);
@@ -1695,7 +1697,7 @@ pub fn build_monthly_report(
     let mut rows = members
         .into_iter()
         .map(|(canonical_id, mut acc)| {
-            acc.ensure_len(days_in_month);
+            acc.ensure_len(days_in_range);
             let mut repo_breakdown = acc.repo_map.into_values().collect::<Vec<_>>();
             repo_breakdown.sort_by(|left, right| {
                 right
@@ -1767,9 +1769,9 @@ pub fn build_monthly_report(
     });
 
     MonthlyReport {
-        year: filter.year,
-        month: filter.month,
-        days_in_month,
+        start_date: range_start,
+        end_date: range_end,
+        days_in_range,
         summary,
         rows,
     }

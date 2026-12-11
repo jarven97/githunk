@@ -17,7 +17,8 @@ pub use model::{
 };
 pub use types::{
     ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences,
-    ActivityRepoSnapshotInput, format_bytes_human,
+    ActivityRepoSnapshotInput, DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT,
+    REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, format_bytes_human,
 };
 pub use view::ActivityView;
 
@@ -352,8 +353,8 @@ mod tests {
             &[review],
             &resolver,
             &MonthlyReportFilter {
-                year: 2026,
-                month: 11,
+                start_date: NaiveDate::from_ymd_opt(2026, 11, 1).unwrap(),
+                end_date: NaiveDate::from_ymd_opt(2026, 11, 30).unwrap(),
                 include_merges: false,
                 date_basis: ActivityDateBasis::AuthorDate,
                 large_commit_threshold: 500,
@@ -390,8 +391,9 @@ mod tests {
         assert_eq!(bob.reviews_given_lines, 610);
 
         let md = format_monthly_report_markdown(&report, "全部仓库");
+        assert!(md.contains("# 产出与 Code Review 报表（2026-11-01 ~ 2026-11-30）"));
         assert!(md.contains("| Alice | 2 | +480 / -130 | 2 | 1 | 1 | 0% | 1 / 0 / 0 | 0 |"));
-        assert!(md.contains("## 当月阻断 / 一般问题摘录"));
+        assert!(md.contains("## 阻断 / 一般问题摘录"));
 
         let csv = format_monthly_report_csv_bytes(&report);
         assert!(csv.starts_with(b"\xEF\xBB\xBF"));
