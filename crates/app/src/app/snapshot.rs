@@ -112,14 +112,13 @@ impl GitHunk {
         {
             self.load_repo_files(tab.clone(), cx);
         }
-        self.watch_active(cx);
         self.tab_state
             .deferred_working_tree
             .insert(id, carry.clone());
         // The graph is what the first paint shows; its page is requested before
-        // refs and the working tree are allowed to start. When history is already
-        // loaded (switching back to a tab) there is nothing to wait for, so the
-        // deferred background loads start right away.
+        // refs, the file watcher, and the working tree are allowed to start.
+        // When history is already loaded (switching back to a tab) there is
+        // nothing to wait for, so the deferred background loads start right away.
         if !self.load_history(tab, cx) {
             self.tab_state.deferred_working_tree.remove(&id);
             self.start_deferred_background_loads(id, carry, cx);
@@ -237,6 +236,7 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) {
         let context = snapshot.context.clone();
+        self.watch_active(cx);
         self.start_local_refs_load(id, context.clone(), cx);
         self.start_remote_and_tag_refs_load(id, context, cx);
         self.start_working_tree_load(id, snapshot, cx);
