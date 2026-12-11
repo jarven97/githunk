@@ -79,6 +79,10 @@ fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Siz
 }
 
 fn main() {
+    // Initialize the subprocess spawner on the main thread (unmasked signal
+    // mask) before GPUI dispatches background work onto macOS GCD queues, which
+    // block `SIGCHLD` and would otherwise hang .NET credential helpers like GCM.
+    githunk_git_core::init_process_spawner();
     let app_started = Instant::now();
     let (events, receiver) = events::install();
     gpui_kit::application()

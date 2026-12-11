@@ -32,7 +32,9 @@ pub use rewrite::{Rewrite, RewriteError, abort_rebase, rebase_in_progress, rewri
 pub use status::{ChangeKind, FileChange, list_changes, list_tracked_changes};
 pub use watcher::{WatchEvent, spawn_watcher};
 
-pub use cli_runner::{CliError, GitCli, ShellEnvironment, capture_login_shell_environment};
+pub use cli_runner::{
+    CliError, GitCli, ShellEnvironment, capture_login_shell_environment, init_process_spawner,
+};
 pub use commit_actions::{
     CommitActionError, CommitPatchKind, commit_branch_name, commit_url_from_remote,
     commit_worktree_files, load_commit_patch, load_remote_url, remote_web_url,
