@@ -1301,6 +1301,17 @@ impl GitHunk {
                         CommitHistoryAction::CheckoutBranch(branch) => {
                             checkout_branch(&cli, &context, &branch)
                         }
+                        CommitHistoryAction::CheckoutRemoteBranch {
+                            remote_branch,
+                            local_branch,
+                            create_tracking,
+                        } => checkout_remote_branch(
+                            &cli,
+                            &context,
+                            &remote_branch,
+                            &local_branch,
+                            create_tracking,
+                        ),
                         CommitHistoryAction::CreateBranch(name) => {
                             create_branch(&cli, &context, &name, &oid)
                         }
@@ -1326,7 +1337,20 @@ impl GitHunk {
                         }
                         CommitHistoryAction::Revert => revert_commit(&cli, &context, &oid),
                         CommitHistoryAction::Pull => pull(&cli, &context),
+                        CommitHistoryAction::PullBranch {
+                            remote,
+                            remote_branch,
+                            local_branch,
+                        } => pull_branch(&cli, &context, &remote, &remote_branch, &local_branch),
                         CommitHistoryAction::Push => push(&cli, &context),
+                        CommitHistoryAction::PushBranch {
+                            remote,
+                            local_branch,
+                            remote_branch,
+                        } => push_branch(&cli, &context, &remote, &local_branch, &remote_branch),
+                        CommitHistoryAction::MergeBranch(branch) => {
+                            merge_branch(&cli, &context, &branch)
+                        }
                         CommitHistoryAction::SetUpstream { tracking, branch } => {
                             set_upstream(&cli, &context, &tracking, &branch)
                         }

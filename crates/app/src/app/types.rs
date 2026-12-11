@@ -143,6 +143,11 @@ pub(crate) enum BottomPanelTab {
 pub(crate) enum CommitHistoryAction {
     Checkout,
     CheckoutBranch(String),
+    CheckoutRemoteBranch {
+        remote_branch: String,
+        local_branch: String,
+        create_tracking: bool,
+    },
     CreateBranch(String),
     DeleteBranch(String),
     DeleteRemoteBranch {
@@ -165,7 +170,18 @@ pub(crate) enum CommitHistoryAction {
     Reset(ResetMode),
     Revert,
     Pull,
+    PullBranch {
+        remote: String,
+        remote_branch: String,
+        local_branch: String,
+    },
     Push,
+    PushBranch {
+        remote: String,
+        local_branch: String,
+        remote_branch: String,
+    },
+    MergeBranch(String),
     SetUpstream {
         tracking: String,
         branch: String,
@@ -188,7 +204,6 @@ impl CommitHistoryAction {
         matches!(
             self,
             Self::Checkout
-                | Self::CheckoutBranch(_)
                 | Self::CreateBranch(_)
                 | Self::CreateTag { .. }
                 | Self::CherryPick
@@ -202,7 +217,9 @@ impl CommitHistoryAction {
 
     pub(crate) fn busy_message(&self) -> String {
         match self {
-            Self::Checkout | Self::CheckoutBranch(_) => t!("commit_menu.checking_out").to_string(),
+            Self::Checkout | Self::CheckoutBranch(_) | Self::CheckoutRemoteBranch { .. } => {
+                t!("commit_menu.checking_out").to_string()
+            }
             Self::CreateBranch(_) => t!("commit_menu.creating_branch").to_string(),
             Self::DeleteBranch(_) => t!("commit_menu.deleting_branch").to_string(),
             Self::DeleteRemoteBranch { .. } | Self::DeleteBranchEverywhere { .. } => {
@@ -213,8 +230,9 @@ impl CommitHistoryAction {
             Self::CherryPick => t!("commit_menu.cherry_picking").to_string(),
             Self::Reset(_) => t!("commit_menu.resetting").to_string(),
             Self::Revert => t!("commit_menu.reverting").to_string(),
-            Self::Pull => t!("commit.pulling").to_string(),
-            Self::Push => t!("commit.pushing").to_string(),
+            Self::Pull | Self::PullBranch { .. } => t!("commit.pulling").to_string(),
+            Self::Push | Self::PushBranch { .. } => t!("commit.pushing").to_string(),
+            Self::MergeBranch(_) => t!("commit_menu.merging").to_string(),
             Self::SetUpstream { .. } => t!("commit_menu.setting_upstream").to_string(),
             Self::AddWorktree { .. } => t!("commit_menu.creating_worktree").to_string(),
             Self::ApplyPatch(_) => t!("commit_menu.applying_patch").to_string(),
@@ -229,6 +247,9 @@ impl CommitHistoryAction {
             Self::Checkout => t!("commit_menu.checked_out").to_string(),
             Self::CheckoutBranch(name) => {
                 t!("commit_menu.branch_checked_out", name = name).to_string()
+            }
+            Self::CheckoutRemoteBranch { local_branch, .. } => {
+                t!("commit_menu.branch_checked_out", name = local_branch).to_string()
             }
             Self::CreateBranch(name) => t!("commit_menu.branch_created", name = name).to_string(),
             Self::DeleteBranch(name) => t!("commit_menu.branch_deleted", name = name).to_string(),
@@ -250,8 +271,9 @@ impl CommitHistoryAction {
             Self::CherryPick => t!("commit_menu.cherry_picked").to_string(),
             Self::Reset(_) => t!("commit_menu.reset_complete").to_string(),
             Self::Revert => t!("commit_menu.reverted").to_string(),
-            Self::Pull => t!("commit.pull_complete").to_string(),
-            Self::Push => t!("commit.push_complete").to_string(),
+            Self::Pull | Self::PullBranch { .. } => t!("commit.pull_complete").to_string(),
+            Self::Push | Self::PushBranch { .. } => t!("commit.push_complete").to_string(),
+            Self::MergeBranch(name) => t!("commit_menu.merged", name = name).to_string(),
             Self::SetUpstream { tracking, .. } => {
                 t!("commit_menu.upstream_set", name = tracking).to_string()
             }

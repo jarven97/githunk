@@ -239,7 +239,10 @@ pub(super) fn build(
             .separator();
     }
 
-    // Remote sync acts on the checked out branch tip, matching GitKraken.
+    // Remote sync & branch actions aligned with GitKraken:
+    // - Current HEAD tip: Pull / Push / Set Upstream
+    // - Non-current local branches: Pull (fast-forward) / Push / Merge into HEAD
+    // - Remote branches (when no local branch on this commit): Merge into HEAD
     if caps.show_remote_sync {
         let tip_of_current = facts.tip_of_current() && !custom_disabled;
         menu = menu
@@ -280,10 +283,204 @@ pub(super) fn build(
                     .disabled(true),
             })
             .separator();
+    } else if !facts.branches.is_empty() || !facts.remote_branches.is_empty() {
+        let focused_local = facts
+            .focused_branch
+            .as_ref()
+            .filter(|name| facts.branches.iter().any(|b| b == *name))
+            .cloned();
+        let focused_remote = facts
+            .focused_branch
+            .as_ref()
+            .filter(|name| facts.remote_branches.iter().any(|b| b == *name))
+            .cloned();
+        let local_targets: Vec<String> = match focused_local {
+            Some(branch) => vec![branch],
+            None => facts.branches.clone(),
+        };
+        let remote_targets: Vec<String> = match focused_remote {
+            Some(branch) => vec![branch],
+            None if local_targets.is_empty() => facts.remote_branches.clone(),
+            None => Vec::new(),
+        };
+
+        let resolve_branch_remote = |branch: &str| -> Option<(String, String)> {
+            if let Some((_, tracking)) = facts
+                .branch_upstreams
+                .iter()
+                .find(|(local, _)| local == branch)
+            {
+                return Some(split_remote(tracking));
+            }
+            if let Some(remote_branch) = facts.associated_remotes_for(branch).first() {
+                return Some(split_remote(remote_branch));
+            }
+            facts
+                .remote
+                .as_ref()
+                .map(|remote| (remote.clone(), branch.to_owned()))
+        };
+
+        if !local_targets.is_empty() {
+            let pull_target = target.clone();
+            let push_target = target.clone();
+            let pull_facts = facts.clone();
+            let push_facts = facts.clone();
+            let syncable: Vec<String> = local_targets
+                .iter()
+                .filter(|b| resolve_branch_remote(b).is_some())
+                .cloned()
+                .collect();
+            if !syncable.is_empty() {
+                menu = branch_picker(
+                    menu,
+                    IconName::CloudDownload,
+                    crate::t!("commit_menu.pull").to_string(),
+                    |branch| crate::t!("commit_menu.pull_named", name = branch).to_string(),
+                    syncable.clone(),
+                    crate::t!("commit_menu.pull").to_string(),
+                    custom_disabled,
+                    window,
+                    cx,
+                    move |branch, _, cx| {
+                        let remote_pair = pull_facts
+                            .branch_upstreams
+                            .iter()
+                            .find(|(local, _)| local == &branch)
+                            .map(|(_, tracking)| split_remote(tracking))
+                            .or_else(|| {
+                                pull_facts
+                                    .associated_remotes_for(&branch)
+                                    .first()
+                                    .map(|r| split_remote(r))
+                            })
+                            .or_else(|| {
+                                pull_facts
+                                    .remote
+                                    .as_ref()
+                                    .map(|remote| (remote.clone(), branch.clone()))
+                            });
+                        if let Some((remote, remote_branch)) = remote_pair {
+                            let ready = pull_target.scope.is_active(&pull_target.host, cx)
+                                && pull_target.tab.read(cx).busy.is_none();
+                            if ready {
+                                (pull_target.host.run_commit_operation)(
+                                    pull_target.tab.clone(),
+                                    pull_target.oid,
+                                    CommitHistoryAction::PullBranch {
+                                        remote,
+                                        remote_branch,
+                                        local_branch: branch,
+                                    },
+                                    cx,
+                                );
+                            }
+                        }
+                    },
+                );
+                menu = branch_picker(
+                    menu,
+                    IconName::CloudUpload,
+                    crate::t!("commit_menu.push").to_string(),
+                    |branch| crate::t!("commit_menu.push_named", name = branch).to_string(),
+                    syncable,
+                    crate::t!("commit_menu.push").to_string(),
+                    custom_disabled,
+                    window,
+                    cx,
+                    move |branch, _, cx| {
+                        let remote_pair = push_facts
+                            .branch_upstreams
+                            .iter()
+                            .find(|(local, _)| local == &branch)
+                            .map(|(_, tracking)| split_remote(tracking))
+                            .or_else(|| {
+                                push_facts
+                                    .associated_remotes_for(&branch)
+                                    .first()
+                                    .map(|r| split_remote(r))
+                            })
+                            .or_else(|| {
+                                push_facts
+                                    .remote
+                                    .as_ref()
+                                    .map(|remote| (remote.clone(), branch.clone()))
+                            });
+                        if let Some((remote, remote_branch)) = remote_pair {
+                            let ready = push_target.scope.is_active(&push_target.host, cx)
+                                && push_target.tab.read(cx).busy.is_none();
+                            if ready {
+                                (push_target.host.run_commit_operation)(
+                                    push_target.tab.clone(),
+                                    push_target.oid,
+                                    CommitHistoryAction::PushBranch {
+                                        remote,
+                                        local_branch: branch,
+                                        remote_branch,
+                                    },
+                                    cx,
+                                );
+                            }
+                        }
+                    },
+                );
+            }
+        }
+
+        if let Some(checked_out) = facts.checked_out.clone() {
+            let merge_sources: Vec<String> = if !local_targets.is_empty() {
+                local_targets.clone()
+            } else {
+                remote_targets.clone()
+            };
+            if !merge_sources.is_empty() {
+                let merge_target = target.clone();
+                let current_name = checked_out.clone();
+                menu = branch_picker(
+                    menu,
+                    IconName::GitMerge,
+                    crate::t!(
+                        "commit_menu.merge_into",
+                        source = "...",
+                        target = &current_name
+                    )
+                    .to_string(),
+                    move |branch| {
+                        crate::t!(
+                            "commit_menu.merge_into",
+                            source = branch,
+                            target = &current_name
+                        )
+                        .to_string()
+                    },
+                    merge_sources,
+                    String::new(),
+                    custom_disabled,
+                    window,
+                    cx,
+                    move |branch, _, cx| {
+                        let ready = merge_target.scope.is_active(&merge_target.host, cx)
+                            && merge_target.tab.read(cx).busy.is_none();
+                        if ready {
+                            (merge_target.host.run_commit_operation)(
+                                merge_target.tab.clone(),
+                                merge_target.oid,
+                                CommitHistoryAction::MergeBranch(branch),
+                                cx,
+                            );
+                        }
+                    },
+                );
+            }
+        }
+        menu = menu.separator();
     }
 
     // Checkout: submenu when branches label this commit, flat item on plain commits.
     let checkout_branches = facts.branches.clone();
+    let checkout_remote_branches = facts.remote_branches.clone();
+    let all_local_branches = facts.all_branches.clone();
+    let checked_out_branch = facts.checked_out.clone();
     let checkout_target = target.clone();
     if caps.show_checkout_submenu {
         menu = menu.submenu_with_icon(
@@ -296,12 +493,35 @@ pub(super) fn build(
                 for branch in &checkout_branches {
                     let label = crate::t!("commit_menu.checkout_named", name = branch).to_string();
                     let action = CommitHistoryAction::CheckoutBranch(branch.clone());
-                    submenu = submenu.item(menu_action(
+                    submenu = submenu.item(menu_branch_action(
                         label,
                         IconName::GitBranch,
                         &checkout_target,
                         action,
-                        disabled,
+                        custom_disabled,
+                    ));
+                }
+                for remote_branch in &checkout_remote_branches {
+                    let (_, local_branch) = split_remote(remote_branch);
+                    let exists_locally = all_local_branches.iter().any(|b| b == &local_branch);
+                    let already_checked_out =
+                        checked_out_branch.as_deref() == Some(local_branch.as_str());
+                    if already_checked_out && exists_locally {
+                        continue;
+                    }
+                    let label =
+                        crate::t!("commit_menu.checkout_named", name = remote_branch).to_string();
+                    let action = CommitHistoryAction::CheckoutRemoteBranch {
+                        remote_branch: remote_branch.clone(),
+                        local_branch,
+                        create_tracking: !exists_locally,
+                    };
+                    submenu = submenu.item(menu_branch_action(
+                        label,
+                        IconName::Globe,
+                        &checkout_target,
+                        action,
+                        custom_disabled,
                     ));
                 }
                 submenu.item(menu_action(

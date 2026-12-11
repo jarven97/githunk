@@ -59,13 +59,13 @@ pub use context::{ContextError, RepoContext};
 pub use error::ActivityError;
 pub use fuzzy::{fuzzy_match_ranges, fuzzy_matches, oid_prefix_match_range};
 pub use operations::{
-    PullMode, ResetMode, add_remote, add_submodule, add_worktree, apply_patch, checkout_branch,
-    checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit, commit,
-    create_branch, create_tag, delete_branch, delete_remote_branch, delete_tag,
-    delete_worktree_file, discard_all_changes, discard_file_changes, edit_remote, fetch_all,
-    fetch_remote, head_commit_message, ignore_pattern, ignore_patterns_for_path,
-    list_repository_files, pull, pull_with_mode, push, remove_remote, remove_worktree,
-    rename_branch, reset_branch_to_remote, reset_commit, revert_commit, set_upstream,
-    stage_all_changes, stage_file, stash_apply, stash_drop, stash_file, stash_pop, stash_push,
-    unstage_all_changes, unstage_file, update_submodule,
+    PullMode, ResetMode, abort_merge, add_remote, add_submodule, add_worktree, apply_patch,
+    checkout_branch, checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit,
+    commit, continue_merge, create_branch, create_tag, delete_branch, delete_remote_branch,
+    delete_tag, delete_worktree_file, discard_all_changes, discard_file_changes, edit_remote,
+    fetch_all, fetch_remote, head_commit_message, ignore_pattern, ignore_patterns_for_path,
+    list_repository_files, merge_branch, pull, pull_branch, pull_with_mode, push, push_branch,
+    remove_remote, remove_worktree, rename_branch, reset_branch_to_remote, reset_commit,
+    revert_commit, set_upstream, stage_all_changes, stage_file, stash_apply, stash_drop,
+    stash_file, stash_pop, stash_push, unstage_all_changes, unstage_file, update_submodule,
 };
