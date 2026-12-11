@@ -1,26 +1,13 @@
+pub use crate::error::SnapshotError;
+pub use crate::remote::RemoteInfo;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 
 use gix::bstr::ByteSlice;
-use thiserror::Error;
 
-use crate::cli_runner::{CliError, GitCli};
-use crate::context::{ContextError, RepoContext};
-use crate::status::{FileChange, StatusError};
-
-#[derive(Debug, Error)]
-pub enum SnapshotError {
-    #[error(transparent)]
-    Context(#[from] ContextError),
-    #[error(transparent)]
-    Git(#[from] gix::Error),
-    #[error(transparent)]
-    Status(#[from] StatusError),
-    #[error(transparent)]
-    Cli(#[from] CliError),
-    #[error("repository status task panicked")]
-    StatusTaskPanicked,
-}
+use crate::cli_runner::GitCli;
+use crate::context::RepoContext;
+use crate::status::FileChange;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct WorktreeInfo {
@@ -38,13 +25,6 @@ pub struct StashInfo {
     pub oid: [u8; 20],
     pub reference: String,
     pub subject: String,
-}
-
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub struct RemoteInfo {
-    pub name: String,
-    pub fetch_url: String,
-    pub push_url: Option<String>,
 }
 
 #[derive(Default)]
@@ -172,7 +152,7 @@ pub fn load_working_tree_snapshot(
                 let repo = gix::open(&status_dir)?;
                 crate::status::list_changes(&repo)
             });
-            let remote = scope.spawn(|| crate::commit_actions::load_remote_url(context_ref, cli));
+            let remote = scope.spawn(|| crate::remote::load_remote_url(context_ref, cli));
             let submodule_list = scope.spawn(|| submodules(cli, &work_dir));
             let worktree_dir = work_dir.clone();
             let worktree_list =

@@ -1,3 +1,4 @@
+pub use crate::error::DiffError;
 use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -6,22 +7,9 @@ use std::sync::Arc;
 use gix::Repository;
 use review_model::DiffRow;
 use review_model::diff_engine::{MAX_DIFF_BYTES, skipped_file_diff};
-use thiserror::Error;
 
 use crate::context::RepoContext;
 use crate::status::{ChangeKind, FileChange};
-
-#[derive(Debug, Error)]
-pub enum DiffError {
-    #[error(transparent)]
-    Git(#[from] gix::Error),
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-    #[error("merge conflicts require a dedicated conflict view")]
-    Conflict,
-    #[error("submodule diffs require a dedicated view")]
-    Submodule,
-}
 
 #[derive(Clone, Debug)]
 pub struct FileDiff {

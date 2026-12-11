@@ -6,6 +6,8 @@
 //! asked for. A rebase that stops on a conflict leaves the repository mid-way;
 //! [`abort_rebase`] is the escape hatch the UI offers in that state.
 
+pub use crate::error::RewriteError;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -21,20 +23,6 @@ pub enum Rewrite {
     Drop,
     /// Swaps the commit with its parent, so it moves one step away from HEAD.
     MoveDown,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum RewriteError {
-    #[error(transparent)]
-    Cli(#[from] CliError),
-    #[error("cannot rewrite a merge commit")]
-    MergeCommit,
-    #[error("this commit has no parent to move past")]
-    RootCommit,
-    #[error("this commit is not part of the checked out history")]
-    Unreachable,
-    #[error("history rewriting failed: {0}")]
-    Io(#[from] std::io::Error),
 }
 
 /// Rewrites the history that contains `oid`, which must be reachable from HEAD.

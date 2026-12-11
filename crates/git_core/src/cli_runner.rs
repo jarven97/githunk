@@ -1,13 +1,12 @@
+pub use crate::error::CliError;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
 use std::io::Read;
 use std::path::Path;
-use std::process::{Command, ExitStatus, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 use std::thread;
-
-use thiserror::Error;
 
 const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 
@@ -25,28 +24,6 @@ fn is_repository_environment_variable(name: &str) -> bool {
     REPOSITORY_ENVIRONMENT_VARIABLES
         .iter()
         .any(|blocked| name.eq_ignore_ascii_case(blocked))
-}
-
-#[derive(Debug, Error)]
-pub enum CliError {
-    #[error("failed to spawn {program}: {source}")]
-    Spawn {
-        program: String,
-        #[source]
-        source: io::Error,
-    },
-    #[error("failed to collect output from {program}: {source}")]
-    Output {
-        program: String,
-        #[source]
-        source: io::Error,
-    },
-    #[error("{program} exited with {status}: {stderr}")]
-    Failed {
-        program: String,
-        status: ExitStatus,
-        stderr: String,
-    },
 }
 
 #[derive(Clone, Debug, Default)]

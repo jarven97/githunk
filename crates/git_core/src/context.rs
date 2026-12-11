@@ -1,24 +1,5 @@
+pub use crate::error::ContextError;
 use std::path::{Path, PathBuf};
-
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum ContextError {
-    #[error("cannot open repository at {path}: {source}")]
-    Open {
-        path: PathBuf,
-        #[source]
-        source: gix::Error,
-    },
-    #[error("cannot resolve repository path {path}: {source}")]
-    Canonicalize {
-        path: std::path::PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-    #[error("repository has no working directory")]
-    NoWorkTree,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepoContext {
