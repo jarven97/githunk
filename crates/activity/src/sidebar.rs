@@ -54,10 +54,8 @@ pub struct SidebarProps<'a> {
     pub drag: Rc<RefCell<ActivitySidebarDragState>>,
     pub loading: bool,
     pub repos: &'a [ActivityRepoEntry],
-    pub open_common_dirs: &'a HashSet<PathBuf>,
     pub repo_commit_counts: &'a HashMap<PathBuf, u64>,
     pub selected_repos: &'a Option<HashSet<PathBuf>>,
-    pub active_repo: &'a Option<PathBuf>,
     pub all_authors: &'a [CanonicalAuthorInfo],
     pub selected_authors: &'a HashSet<String>,
     pub me_canonical_ids: &'a HashSet<String>,
@@ -69,7 +67,6 @@ pub struct SidebarProps<'a> {
 pub type SelectDimensionFn = Rc<dyn Fn(ActivityDimension, &mut Window, &mut App)>;
 pub type ToggleRepoFn = Rc<dyn Fn(PathBuf, bool, &mut Window, &mut App)>;
 pub type SelectAllReposFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-pub type ActivateRepoFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type ToggleAuthorFn = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
 pub type SidebarActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type SidebarNotifyFn = Rc<dyn Fn(&mut App)>;
@@ -81,7 +78,6 @@ pub struct SidebarCallbacks {
     pub on_commit_sidebar_width: CommitSidebarWidthFn,
     pub on_toggle_repo: ToggleRepoFn,
     pub on_select_all_repos: SelectAllReposFn,
-    pub on_activate_repo: ActivateRepoFn,
     pub on_toggle_author: ToggleAuthorFn,
     pub on_toggle_me: SidebarActionFn,
     pub on_clear_authors: SidebarActionFn,
@@ -150,8 +146,9 @@ pub fn render_sidebar(
     } else {
         let query = props.search_query.trim().to_lowercase();
         let panel_title = match props.dimension {
-            ActivityDimension::AllRepositories => props.labels.nav_all_repos.clone(),
-            ActivityDimension::Repository => props.labels.nav_repository.clone(),
+            ActivityDimension::AllRepositories | ActivityDimension::Repository => {
+                props.labels.nav_all_repos.clone()
+            }
             ActivityDimension::Author => props.labels.nav_author.clone(),
             ActivityDimension::MonthlyReport => props.labels.nav_monthly.clone(),
         };
@@ -187,11 +184,10 @@ pub fn render_sidebar(
                 .into_any_element()
         } else {
             match props.dimension {
-                ActivityDimension::AllRepositories | ActivityDimension::MonthlyReport => {
+                ActivityDimension::AllRepositories
+                | ActivityDimension::Repository
+                | ActivityDimension::MonthlyReport => {
                     render_repo_multi_list(&props, &callbacks, &query, cx)
-                }
-                ActivityDimension::Repository => {
-                    render_repo_single_list(&props, &callbacks, &query, cx)
                 }
                 ActivityDimension::Author => {
                     render_author_multi_list(&props, &callbacks, &query, cx)
@@ -268,18 +264,17 @@ fn render_activity_bar(
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
+    let active_dimension = if active_dimension == ActivityDimension::Repository {
+        ActivityDimension::AllRepositories
+    } else {
+        active_dimension
+    };
     let items = [
         (
             "activity-nav-all",
             ActivityDimension::AllRepositories,
-            AssetIconName::Layers,
-            labels.nav_all_repos.clone(),
-        ),
-        (
-            "activity-nav-repo",
-            ActivityDimension::Repository,
             AssetIconName::FolderGit2,
-            labels.nav_repository.clone(),
+            labels.nav_all_repos.clone(),
         ),
         (
             "activity-nav-author",
@@ -452,8 +447,16 @@ fn render_repo_multi_list(
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
-    let on_all = callbacks.on_select_all_repos.clone();
-    let on_none = callbacks.on_select_all_repos.clone();
+    let on_toggle_all = callbacks.on_select_all_repos.clone();
+    let ready_count = props
+        .repos
+        .iter()
+        .filter(|entry| matches!(entry.status, ActivityRepoStatus::Ready { .. }))
+        .count();
+    let all_selected = match props.selected_repos {
+        None => ready_count > 0,
+        Some(set) => ready_count > 0 && set.len() >= ready_count,
+    };
 
     let rows = props
         .repos
@@ -502,10 +505,14 @@ fn render_repo_multi_list(
                 ElementId::Name(format!("activity-repo-check:{}", common_dir.display()).into());
             let cb_id =
                 ElementId::Name(format!("activity-repo-cb:{}", common_dir.display()).into());
+            let label_id =
+                ElementId::Name(format!("activity-repo-label:{}", common_dir.display()).into());
 
             Some(
                 h_flex()
                     .id(row_id)
+                    .w_full()
+                    .min_w_0()
                     .items_center()
                     .justify_between()
                     .gap_1p5()
@@ -517,22 +524,48 @@ fn render_repo_multi_list(
                         h_flex()
                             .flex_1()
                             .min_w_0()
+                            .overflow_hidden()
                             .items_center()
                             .gap_1p5()
                             .when(available, |row| {
+                                let toggle_dir_cb = toggle_dir.clone();
+                                let on_toggle_cb = on_toggle.clone();
+                                let toggle_dir_label = toggle_dir.clone();
+                                let on_toggle_label = on_toggle.clone();
                                 row.child(
                                     Checkbox::new(cb_id)
                                         .small()
+                                        .flex_shrink_0()
                                         .checked(checked)
-                                        .label(name.clone())
+                                        .accessibility_label(name.clone())
                                         .on_click(move |next, window, cx| {
-                                            on_toggle(toggle_dir.clone(), *next, window, cx);
+                                            on_toggle_cb(toggle_dir_cb.clone(), *next, window, cx);
                                         }),
+                                )
+                                .child(
+                                    div()
+                                        .id(label_id)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .truncate()
+                                        .cursor_pointer()
+                                        .on_click(move |_, window, cx| {
+                                            on_toggle_label(
+                                                toggle_dir_label.clone(),
+                                                !checked,
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                        .child(name.clone()),
                                 )
                             })
                             .when(!available, |row| {
                                 row.child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
                                         .truncate()
@@ -541,6 +574,7 @@ fn render_repo_multi_list(
                                 .child(
                                     Tag::warning()
                                         .small()
+                                        .flex_shrink_0()
                                         .child(props.labels.missing_repo_badge.clone()),
                                 )
                             }),
@@ -569,18 +603,15 @@ fn render_repo_multi_list(
                 .justify_between()
                 .gap_1()
                 .child(
-                    Button::new("activity-repos-all")
-                        .label(props.labels.select_all.clone())
+                    Button::new("activity-repos-toggle-all")
+                        .label(if all_selected {
+                            props.labels.select_none.clone()
+                        } else {
+                            props.labels.select_all.clone()
+                        })
                         .ghost()
                         .small()
-                        .on_click(move |_, window, cx| on_all(true, window, cx)),
-                )
-                .child(
-                    Button::new("activity-repos-none")
-                        .label(props.labels.select_none.clone())
-                        .ghost()
-                        .small()
-                        .on_click(move |_, window, cx| on_none(false, window, cx)),
+                        .on_click(move |_, window, cx| on_toggle_all(!all_selected, window, cx)),
                 ),
         )
         .child(
@@ -591,116 +622,6 @@ fn render_repo_multi_list(
                 .w_full()
                 .overflow_y_scrollbar()
                 .child(v_flex().w_full().pl_2p5().pr_3p5().gap_0p5().children(rows)),
-        )
-        .into_any_element()
-}
-
-fn render_repo_single_list(
-    props: &SidebarProps<'_>,
-    callbacks: &SidebarCallbacks,
-    query: &str,
-    cx: &App,
-) -> AnyElement {
-    let colors = cx.theme().colors;
-    let mut open_rows = Vec::new();
-    let mut recent_rows = Vec::new();
-
-    for entry in props.repos {
-        let ActivityRepoStatus::Ready {
-            context,
-            display_name,
-            ..
-        } = &entry.status
-        else {
-            continue;
-        };
-        if !query.is_empty() && !display_name.to_lowercase().contains(query) {
-            continue;
-        }
-        let common_dir = context.common_dir.clone();
-        let selected = props.active_repo.as_ref() == Some(&common_dir);
-        let count = props
-            .repo_commit_counts
-            .get(&common_dir)
-            .copied()
-            .unwrap_or(0);
-        let on_activate = callbacks.on_activate_repo.clone();
-        let target_dir = common_dir.clone();
-        let row = Button::new(ElementId::Name(
-            format!("activity-repo-single:{}", common_dir.display()).into(),
-        ))
-        .small()
-        .w_full()
-        .justify_between()
-        .when(selected, |b| b.secondary())
-        .when(!selected, |b| b.ghost())
-        .selected(selected)
-        .toggled(selected)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(display_name.clone()),
-        )
-        .child(
-            div()
-                .text_xs()
-                .flex_shrink_0()
-                .text_color(colors.muted_foreground)
-                .child(count.to_string()),
-        )
-        .on_click(move |_, window, cx| on_activate(target_dir.clone(), window, cx));
-
-        if props.open_common_dirs.contains(&common_dir) {
-            open_rows.push(row);
-        } else {
-            recent_rows.push(row);
-        }
-    }
-
-    div()
-        .id("activity-repo-single-scroll")
-        .flex_1()
-        .min_h_0()
-        .w_full()
-        .overflow_y_scrollbar()
-        .child(
-            v_flex()
-                .w_full()
-                .pl_2p5()
-                .pr_3p5()
-                .gap_2()
-                .when(!open_rows.is_empty(), |col| {
-                    col.child(
-                        v_flex()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .px_1p5()
-                                    .text_xs()
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .text_color(colors.muted_foreground)
-                                    .child(props.labels.open_repos_group.clone()),
-                            )
-                            .children(open_rows),
-                    )
-                })
-                .when(!recent_rows.is_empty(), |col| {
-                    col.child(
-                        v_flex()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .px_1p5()
-                                    .text_xs()
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .text_color(colors.muted_foreground)
-                                    .child(props.labels.recent_repos_group.clone()),
-                            )
-                            .children(recent_rows),
-                    )
-                }),
         )
         .into_any_element()
 }
@@ -740,6 +661,8 @@ fn render_author_multi_list(
 
             h_flex()
                 .id(ElementId::Name(format!("activity-author-row:{id}").into()))
+                .w_full()
+                .min_w_0()
                 .items_center()
                 .justify_between()
                 .gap_1p5()
@@ -751,6 +674,7 @@ fn render_author_multi_list(
                     h_flex()
                         .flex_1()
                         .min_w_0()
+                        .overflow_hidden()
                         .items_center()
                         .gap_1p5()
                         .child(
@@ -758,6 +682,7 @@ fn render_author_multi_list(
                                 format!("activity-author-cb:{id}").into(),
                             ))
                             .small()
+                            .flex_shrink_0()
                             .checked(checked)
                             .accessibility_label(author.display_name.clone())
                             .on_click(move |next, window, cx| {
@@ -768,12 +693,17 @@ fn render_author_multi_list(
                             v_flex()
                                 .flex_1()
                                 .min_w_0()
+                                .overflow_hidden()
                                 .child(
                                     h_flex()
+                                        .min_w_0()
+                                        .overflow_hidden()
                                         .items_center()
                                         .gap_1()
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w_0()
                                                 .text_xs()
                                                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                                                 .truncate()
@@ -783,6 +713,7 @@ fn render_author_multi_list(
                                             row.child(
                                                 Tag::primary()
                                                     .small()
+                                                    .flex_shrink_0()
                                                     .child(props.labels.me_chip.clone()),
                                             )
                                         }),
@@ -790,6 +721,7 @@ fn render_author_multi_list(
                                 .when(!subtitle.is_empty(), |col| {
                                     col.child(
                                         div()
+                                            .min_w_0()
                                             .text_xs()
                                             .text_color(colors.muted_foreground)
                                             .truncate()

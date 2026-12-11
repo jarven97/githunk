@@ -1,10 +1,12 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{
-    HandleEdge, InteractiveElementExt as _, ResizeHandleRenderer, ResizeHandleState,
+    ElementExt as _, HandleEdge, InteractiveElementExt as _, ResizeHandleRenderer,
+    ResizeHandleState,
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -68,6 +70,7 @@ pub struct MonthlyReportProps<'a> {
     pub report: &'a MonthlyReport,
     pub scope_label: &'a str,
     pub column_widths: [f32; REPORT_COLUMN_COUNT],
+    pub table_width: Rc<RefCell<f32>>,
     pub is_resizing: bool,
     pub sort_col: MonthlySortColumn,
     pub sort_desc: bool,
@@ -85,6 +88,7 @@ pub fn render_monthly_report(
         report,
         scope_label,
         column_widths,
+        table_width,
         is_resizing,
         sort_col,
         sort_desc,
@@ -387,8 +391,12 @@ pub fn render_monthly_report(
                     };
                     div()
                         .relative()
-                        .w(px(column_widths[col_ix]))
-                        .flex_shrink_0()
+                        .when(col_ix == 0, |cell| {
+                            cell.flex_1().min_w(px(column_widths[0]))
+                        })
+                        .when(col_ix > 0, |cell| {
+                            cell.w(px(column_widths[col_ix])).flex_shrink_0()
+                        })
                         .flex()
                         .items_center()
                         .pr_1p5()
@@ -403,15 +411,18 @@ pub fn render_monthly_report(
                                 .when(active, |b| b.font_weight(gpui_kit::FontWeight::SEMIBOLD))
                                 .on_click(move |_, window, cx| on_sort(col, window, cx)),
                         )
-                        .child(report_column_resize_handle(
-                            resize_id,
-                            col_ix,
-                            callbacks.on_start_resize.clone(),
-                            callbacks.on_end_resize.clone(),
-                            callbacks.on_reset_column_width.clone(),
-                        ))
+                        .when(col_ix + 1 < REPORT_COLUMN_COUNT, |cell| {
+                            cell.child(report_column_resize_handle(
+                                resize_id,
+                                col_ix,
+                                callbacks.on_start_resize.clone(),
+                                callbacks.on_end_resize.clone(),
+                                callbacks.on_reset_column_width.clone(),
+                            ))
+                        })
                 },
             );
+            let table_width_prepaint = table_width.clone();
 
             div()
                 .id("monthly-table")
@@ -432,19 +443,25 @@ pub fn render_monthly_report(
                 .when(is_resizing, |this| this.cursor_col_resize())
                 .child(
                     v_flex()
+                        .w_full()
                         .min_w_full()
                         .child(
                             h_flex()
+                                .w_full()
                                 .min_w_full()
                                 .px_2p5()
                                 .py_1p5()
                                 .bg(colors.sidebar)
                                 .border_b_1()
                                 .border_color(colors.border)
+                                .on_prepaint(move |bounds, _, _| {
+                                    *table_width_prepaint.borrow_mut() =
+                                        (f32::from(bounds.size.width) - 20.0).max(0.0);
+                                })
                                 .children(header_cells),
                         )
-                        .child(v_flex().min_w_full().children(sorted_rows.into_iter().map(
-                            |row| {
+                        .child(v_flex().w_full().min_w_full().children(
+                            sorted_rows.into_iter().map(|row| {
                                 let is_selected =
                                     selected_member == Some(row.canonical_id.as_str());
                                 let id_str = row.canonical_id.clone();
@@ -455,6 +472,7 @@ pub fn render_monthly_report(
                                     .unwrap_or_else(|| labels.kpi_none.to_string());
 
                                 v_flex()
+                                    .w_full()
                                     .min_w_full()
                                     .border_b_1()
                                     .border_color(colors.border.opacity(0.5))
@@ -463,6 +481,7 @@ pub fn render_monthly_report(
                                             .id(ElementId::Name(
                                                 format!("monthly-row:{id_str}").into(),
                                             ))
+                                            .w_full()
                                             .min_w_full()
                                             .px_2p5()
                                             .py_2()
@@ -482,8 +501,8 @@ pub fn render_monthly_report(
                                             })
                                             .child(
                                                 h_flex()
-                                                    .w(px(column_widths[0]))
-                                                    .flex_shrink_0()
+                                                    .flex_1()
+                                                    .min_w(px(column_widths[0]))
                                                     .pr_2()
                                                     .items_center()
                                                     .gap_1p5()
@@ -543,27 +562,10 @@ pub fn render_monthly_report(
                                                 row.active_days.to_string(),
                                                 column_widths[3],
                                             ))
-                                            .child(
-                                                h_flex()
-                                                    .w(px(column_widths[4]))
-                                                    .flex_shrink_0()
-                                                    .pr_2()
-                                                    .justify_end()
-                                                    .child(if row.large_commit_count > 0 {
-                                                        Tag::warning()
-                                                            .small()
-                                                            .child(
-                                                                row.large_commit_count.to_string(),
-                                                            )
-                                                            .into_any_element()
-                                                    } else {
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(colors.muted_foreground)
-                                                            .child("0")
-                                                            .into_any_element()
-                                                    }),
-                                            )
+                                            .child(cell_text(
+                                                row.large_commit_count.to_string(),
+                                                column_widths[4],
+                                            ))
                                             .child(cell_text(
                                                 row.reviewed_count.to_string(),
                                                 column_widths[5],
@@ -587,8 +589,8 @@ pub fn render_monthly_report(
                                             row, detail_tab, labels, &callbacks, cx,
                                         ))
                                     })
-                            },
-                        ))),
+                            }),
+                        )),
                 )
                 .into_any_element()
         };
@@ -709,116 +711,127 @@ fn render_member_inline_detail(
     let colors = cx.theme().colors;
     let on_close = callbacks.on_select_member.clone();
     let on_tab = callbacks.on_select_detail_tab.clone();
+    let large_commits_tab_label: SharedString = if row.large_commits.is_empty() {
+        labels.monthly_large_commits_title.clone()
+    } else {
+        format!(
+            "{} ({})",
+            labels.monthly_large_commits_title,
+            row.large_commits.len()
+        )
+        .into()
+    };
 
     let body: AnyElement = match detail_tab {
         0 => v_flex()
-            .gap_3()
-            .child(
-                v_flex()
-                    .gap_1p5()
-                    .children(row.repo_breakdown.iter().map(|repo| {
+            .gap_1p5()
+            .children(row.repo_breakdown.iter().map(|repo| {
+                h_flex()
+                    .id(ElementId::Name(
+                        format!("monthly-member-repo:{}", repo.common_dir.display()).into(),
+                    ))
+                    .items_center()
+                    .justify_between()
+                    .p_2()
+                    .rounded_sm()
+                    .bg(colors.background)
+                    .border_1()
+                    .border_color(colors.border.opacity(0.6))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .child(repo.repo_name.clone()),
+                    )
+                    .child(
                         h_flex()
-                            .id(ElementId::Name(
-                                format!("monthly-member-repo:{}", repo.common_dir.display()).into(),
-                            ))
+                            .gap_3()
+                            .text_xs()
+                            .child((labels.format_commits_count)(repo.commit_count))
+                            .child(
+                                div()
+                                    .text_color(colors.success)
+                                    .child(format!("+{}", repo.insertions)),
+                            )
+                            .child(
+                                div()
+                                    .text_color(colors.danger)
+                                    .child(format!("-{}", repo.deletions)),
+                            ),
+                    )
+            }))
+            .into_any_element(),
+        1 => {
+            if row.large_commits.is_empty() {
+                div()
+                    .py_4()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(labels.monthly_no_large_commits.clone())
+                    .into_any_element()
+            } else {
+                v_flex()
+                    .gap_1()
+                    .children(row.large_commits.iter().map(|commit| {
+                        let hex = githunk_git_core::oid_hex(&commit.oid);
+                        let short = &hex[..7];
+                        let work_dir = commit.repo_work_dir.clone();
+                        let oid = commit.oid;
+                        let on_reveal = callbacks.on_reveal_commit.clone();
+                        h_flex()
+                            .id(ElementId::Name(format!("monthly-large:{hex}").into()))
                             .items_center()
                             .justify_between()
-                            .p_2()
+                            .px_2()
+                            .py_1p5()
                             .rounded_sm()
                             .bg(colors.background)
                             .border_1()
                             .border_color(colors.border.opacity(0.6))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(colors.list_hover))
+                            .on_click(move |_, window, cx| {
+                                on_reveal(work_dir.clone(), oid, window, cx)
+                            })
                             .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .child(repo.repo_name.clone()),
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(Tag::secondary().small().child(short.to_owned()))
+                                    .child(div().text_xs().child(commit.repo_name.clone()))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child(commit.date.to_string()),
+                                    ),
                             )
                             .child(
                                 h_flex()
-                                    .gap_3()
+                                    .gap_2()
                                     .text_xs()
-                                    .child((labels.format_commits_count)(repo.commit_count))
                                     .child(
                                         div()
                                             .text_color(colors.success)
-                                            .child(format!("+{}", repo.insertions)),
+                                            .child(format!("+{}", commit.insertions)),
                                     )
                                     .child(
                                         div()
                                             .text_color(colors.danger)
-                                            .child(format!("-{}", repo.deletions)),
+                                            .child(format!("-{}", commit.deletions)),
                                     ),
                             )
-                    })),
-            )
-            .when(!row.large_commits.is_empty(), |col| {
-                col.child(
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_xs()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(colors.muted_foreground)
-                                .child(labels.monthly_large_commits_title.clone()),
-                        )
-                        .children(row.large_commits.iter().map(|commit| {
-                            let hex = githunk_git_core::oid_hex(&commit.oid);
-                            let short = &hex[..7];
-                            let work_dir = commit.repo_work_dir.clone();
-                            let oid = commit.oid;
-                            let on_reveal = callbacks.on_reveal_commit.clone();
-                            h_flex()
-                                .id(ElementId::Name(format!("monthly-large:{hex}").into()))
-                                .items_center()
-                                .justify_between()
-                                .px_2()
-                                .py_1p5()
-                                .rounded_sm()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(colors.list_hover))
-                                .on_click(move |_, window, cx| {
-                                    on_reveal(work_dir.clone(), oid, window, cx)
-                                })
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .items_center()
-                                        .child(Tag::secondary().small().child(short.to_owned()))
-                                        .child(div().text_xs().child(commit.repo_name.clone()))
-                                        .child(
-                                            div()
-                                                .text_xs()
-                                                .text_color(colors.muted_foreground)
-                                                .child(commit.date.to_string()),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .gap_2()
-                                        .text_xs()
-                                        .child(
-                                            div()
-                                                .text_color(colors.success)
-                                                .child(format!("+{}", commit.insertions)),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_color(colors.danger)
-                                                .child(format!("-{}", commit.deletions)),
-                                        ),
-                                )
-                        })),
-                )
-            })
-            .into_any_element(),
-        1 => render_review_list(&row.received_reviews, true, labels, callbacks, cx),
+                    }))
+                    .into_any_element()
+            }
+        }
+        2 => render_review_list(&row.received_reviews, true, labels, callbacks, cx),
         _ => render_review_list(&row.given_reviews, false, labels, callbacks, cx),
     };
 
     v_flex()
         .id("monthly-member-drawer")
+        .w_full()
         .min_w_full()
         .px_4()
         .py_3()
@@ -839,9 +852,10 @@ fn render_member_inline_detail(
                             TabBar::new("monthly-member-detail-tabs")
                                 .segmented()
                                 .small()
-                                .selected_index(detail_tab.min(2))
+                                .selected_index(detail_tab.min(3))
                                 .on_click(move |index, window, cx| on_tab(*index, window, cx))
                                 .child(Tab::new().label(labels.monthly_detail_output.clone()))
+                                .child(Tab::new().label(large_commits_tab_label))
                                 .child(Tab::new().label(labels.monthly_detail_received.clone()))
                                 .child(Tab::new().label(labels.monthly_detail_given.clone())),
                         )

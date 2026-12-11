@@ -79,10 +79,8 @@ pub struct ActivityView {
     options_open: bool,
 
     repos: Vec<ActivityRepoEntry>,
-    open_common_dirs: HashSet<PathBuf>,
     self_emails: HashSet<String>,
     selected_repos: Option<HashSet<PathBuf>>,
-    active_repo: Option<PathBuf>,
     selected_authors: HashSet<String>,
 
     pending_target_repo: Option<PathBuf>,
@@ -112,6 +110,7 @@ pub struct ActivityView {
     monthly_report_dirty: bool,
     report_column_widths: [f32; REPORT_COLUMN_COUNT],
     report_resize_origin: Option<(f32, usize, [f32; REPORT_COLUMN_COUNT])>,
+    report_table_width: Rc<RefCell<f32>>,
     sidebar_collapsed: bool,
     sidebar_expanded_width: Pixels,
     sidebar_drag: Rc<RefCell<ActivitySidebarDragState>>,
@@ -223,10 +222,8 @@ impl ActivityView {
             leaderboard_sort: ActivityLeaderboardSort::Commits,
             options_open: false,
             repos: Vec::new(),
-            open_common_dirs: HashSet::new(),
             self_emails: HashSet::new(),
             selected_repos: None,
-            active_repo: None,
             selected_authors: HashSet::new(),
             pending_target_repo: None,
             pending_target_author: None,
@@ -257,6 +254,7 @@ impl ActivityView {
             monthly_report_dirty: true,
             report_column_widths,
             report_resize_origin: None,
+            report_table_width: Rc::new(RefCell::new(0.0)),
             sidebar_collapsed,
             sidebar_expanded_width,
             sidebar_drag: Rc::new(RefCell::new(ActivitySidebarDragState::default())),
@@ -371,11 +369,12 @@ impl ActivityView {
         match target {
             ActivityLaunchTarget::AllRepositories => {
                 self.dimension = ActivityDimension::AllRepositories;
+                self.selected_repos = None;
                 self.pending_target_repo = None;
                 self.pending_target_author = None;
             }
             ActivityLaunchTarget::Repository(path) => {
-                self.dimension = ActivityDimension::Repository;
+                self.dimension = ActivityDimension::AllRepositories;
                 self.pending_target_repo = Some(path);
                 self.apply_pending_targets();
             }
@@ -404,7 +403,6 @@ impl ActivityView {
         }
         self.start_scan(cx);
     }
-
 
     #[cfg(test)]
     pub fn aggregation(&self) -> Option<&AggregatedActivity> {
@@ -442,7 +440,8 @@ impl ActivityView {
                         || context.common_dir == target_canon
                         || context.work_dir == target_canon)
                 {
-                    self.active_repo = Some(context.common_dir.clone());
+                    self.selected_repos =
+                        Some(std::iter::once(context.common_dir.clone()).collect());
                     self.pending_target_repo = None;
                     break;
                 }
@@ -539,14 +538,7 @@ impl ActivityView {
                     return None;
                 }
                 view.repos = batch.entries;
-                view.open_common_dirs = batch.open_common_dirs;
                 view.self_emails = batch.self_emails;
-                if view.active_repo.is_none() {
-                    view.active_repo = view
-                        .ready_repos()
-                        .first()
-                        .map(|(ctx, _)| ctx.common_dir.clone());
-                }
                 view.apply_pending_targets();
 
                 let ready = view.ready_repos();
@@ -954,13 +946,7 @@ impl ActivityView {
             )
             .collect::<Vec<_>>();
 
-        let selected_repos_filter = match self.dimension {
-            ActivityDimension::Repository => self
-                .active_repo
-                .as_ref()
-                .map(|dir| std::iter::once(dir.clone()).collect::<HashSet<_>>()),
-            _ => self.selected_repos.clone(),
-        };
+        let selected_repos_filter = self.selected_repos.clone();
         let selected_authors_filter = match self.dimension {
             ActivityDimension::Author if !self.selected_authors.is_empty() => {
                 Some(self.selected_authors.clone())
@@ -1102,13 +1088,7 @@ impl ActivityView {
                 },
             )
             .collect();
-        let selected_repos_filter = match self.dimension {
-            ActivityDimension::Repository => self
-                .active_repo
-                .as_ref()
-                .map(|dir| std::iter::once(dir.clone()).collect::<HashSet<_>>()),
-            _ => self.selected_repos.clone(),
-        };
+        let selected_repos_filter = self.selected_repos.clone();
         let selected_authors_filter = match self.dimension {
             ActivityDimension::Author if !self.selected_authors.is_empty() => {
                 Some(self.selected_authors.clone())
@@ -1858,6 +1838,7 @@ impl ActivityView {
                         report: &self.monthly_report,
                         scope_label: &scope_label,
                         column_widths: self.report_column_widths,
+                        table_width: self.report_table_width.clone(),
                         is_resizing: self.report_resize_origin.is_some(),
                         sort_col: self.monthly_sort_col,
                         sort_desc: self.monthly_sort_desc,
@@ -1899,8 +1880,15 @@ impl ActivityView {
                         on_start_resize: Rc::new(move |start_x, col_ix, cx| {
                             view_start_resize
                                 .update(cx, |v, cx| {
-                                    v.report_resize_origin =
-                                        Some((start_x, col_ix, v.report_column_widths));
+                                    let mut start_widths = v.report_column_widths;
+                                    if col_ix == 0 {
+                                        let avail = *v.report_table_width.borrow();
+                                        let others: f32 = start_widths[1..].iter().sum();
+                                        if avail > 0.0 {
+                                            start_widths[0] = (avail - others).max(start_widths[0]);
+                                        }
+                                    }
+                                    v.report_resize_origin = Some((start_x, col_ix, start_widths));
                                     cx.notify();
                                 })
                                 .ok();
@@ -1916,10 +1904,36 @@ impl ActivityView {
                                     if col_ix < REPORT_COLUMN_COUNT {
                                         let delta = f32::from(position_x) - start_x;
                                         let mut next = start_widths;
-                                        next[col_ix] = (start_widths[col_ix] + delta).clamp(
-                                            REPORT_COLUMN_MIN_WIDTHS[col_ix],
-                                            REPORT_COLUMN_MAX_WIDTHS[col_ix],
-                                        );
+                                        if col_ix == 0 {
+                                            let avail = *v.report_table_width.borrow();
+                                            let others: f32 = start_widths[1..].iter().sum();
+                                            let target = (start_widths[0] + delta).clamp(
+                                                REPORT_COLUMN_MIN_WIDTHS[0],
+                                                REPORT_COLUMN_MAX_WIDTHS[0],
+                                            );
+                                            if avail > 0.0
+                                                && target < start_widths[0]
+                                                && start_widths[0] + others <= avail + 1.0
+                                            {
+                                                let shrink = start_widths[0] - target;
+                                                next[1] = (start_widths[1] + shrink).clamp(
+                                                    REPORT_COLUMN_MIN_WIDTHS[1],
+                                                    REPORT_COLUMN_MAX_WIDTHS[1],
+                                                );
+                                                let next_others: f32 = next[1..].iter().sum();
+                                                next[0] = (avail - next_others).clamp(
+                                                    REPORT_COLUMN_MIN_WIDTHS[0],
+                                                    REPORT_COLUMN_MAX_WIDTHS[0],
+                                                );
+                                            } else {
+                                                next[0] = target;
+                                            }
+                                        } else {
+                                            next[col_ix] = (start_widths[col_ix] + delta).clamp(
+                                                REPORT_COLUMN_MIN_WIDTHS[col_ix],
+                                                REPORT_COLUMN_MAX_WIDTHS[col_ix],
+                                            );
+                                        }
                                         v.report_column_widths = next;
                                         cx.notify();
                                     }
@@ -2349,9 +2363,23 @@ impl ActivityView {
             .into_any_element()
     }
 
+    fn single_selected_repo(&self) -> Option<PathBuf> {
+        match &self.selected_repos {
+            Some(set) if set.len() == 1 => set.iter().next().cloned(),
+            None => {
+                let ready = self.ready_repos();
+                (ready.len() == 1).then(|| ready[0].0.common_dir.clone())
+            }
+            _ => None,
+        }
+    }
+
     fn render_leaderboard_card(&self, agg: &AggregatedActivity, cx: &Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
-        let show_authors = self.dimension == ActivityDimension::Repository;
+        let single_repo = (self.dimension != ActivityDimension::Author)
+            .then(|| self.single_selected_repo())
+            .flatten();
+        let show_authors = single_repo.is_some();
         let title = if show_authors {
             self.labels.leaderboard_authors.clone()
         } else {
@@ -2380,7 +2408,7 @@ impl ActivityView {
                     ActivityLeaderboardSort::ActiveDays => u64::from(item.active_days),
                 })
             });
-            let active_work_dir = self.active_repo.as_ref().and_then(|dir| {
+            let active_work_dir = single_repo.as_ref().and_then(|dir| {
                 self.ready_repos()
                     .into_iter()
                     .find(|(ctx, _)| &ctx.common_dir == dir)
@@ -2513,8 +2541,9 @@ impl ActivityView {
                         .on_click(move |_, _, cx| {
                             view_drill
                                 .update(cx, |v, cx| {
-                                    v.dimension = ActivityDimension::Repository;
-                                    v.active_repo = Some(common_dir.clone());
+                                    v.dimension = ActivityDimension::AllRepositories;
+                                    v.selected_repos =
+                                        Some(std::iter::once(common_dir.clone()).collect());
                                     v.recompute_aggregation(cx);
                                     cx.notify();
                                 })
@@ -2770,7 +2799,6 @@ impl Render for ActivityView {
         let view_dim = cx.weak_entity();
         let view_toggle_repo = cx.weak_entity();
         let view_all_repos = cx.weak_entity();
-        let view_act_repo = cx.weak_entity();
         let view_toggle_author = cx.weak_entity();
         let view_me = cx.weak_entity();
         let view_clear_authors = cx.weak_entity();
@@ -2792,10 +2820,8 @@ impl Render for ActivityView {
                 drag: self.sidebar_drag.clone(),
                 loading: self.is_initial_loading(),
                 repos: &self.repos,
-                open_common_dirs: &self.open_common_dirs,
                 repo_commit_counts: &self.repo_commit_counts,
                 selected_repos: &self.selected_repos,
-                active_repo: &self.active_repo,
                 all_authors,
                 selected_authors: &self.selected_authors,
                 me_canonical_ids: &self.me_canonical_ids,
@@ -2880,16 +2906,6 @@ impl Render for ActivityView {
                             } else {
                                 Some(HashSet::new())
                             };
-                            v.selected_date = None;
-                            v.recompute_aggregation(cx);
-                            cx.notify();
-                        })
-                        .ok();
-                }),
-                on_activate_repo: Rc::new(move |common_dir, _, cx| {
-                    view_act_repo
-                        .update(cx, |v, cx| {
-                            v.active_repo = Some(common_dir);
                             v.selected_date = None;
                             v.recompute_aggregation(cx);
                             cx.notify();

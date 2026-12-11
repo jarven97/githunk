@@ -692,7 +692,12 @@ pub fn aggregate_activity(
         _ => false,
     };
 
-    let breakdown_by_author = filter.dimension == ActivityDimension::Repository;
+    let breakdown_by_author = filter.dimension == ActivityDimension::Repository
+        || filter
+            .selected_repos
+            .as_ref()
+            .is_some_and(|set| set.len() == 1)
+        || (filter.selected_repos.is_none() && inputs.len() == 1);
 
     for (repo_ix, input) in inputs.iter().enumerate() {
         let repo_selected = filter
