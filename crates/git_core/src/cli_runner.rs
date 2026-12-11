@@ -174,9 +174,22 @@ fn wait_child_with_liveness_timeout(
 fn terminate_child_tree(child: &mut Child) {
     #[cfg(unix)]
     {
-        let pid = child.id().to_string();
-        let _ = Command::new("pkill")
-            .args(["-TERM", "-P", &pid])
+        let pgid = format!("-{}", child.id());
+        let _ = Command::new("kill")
+            .args(["-TERM", "--", &pgid])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &pgid])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -248,6 +261,11 @@ impl GitCli {
             Stdio::null()
         });
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(unix)]
+        if capture_stdout || may_require_auth {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
         let timeout = silence_timeout();
         let output = thread::scope(|scope| {
             let mut child = command.spawn().map_err(|source| CliError::Spawn {
