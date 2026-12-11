@@ -22,6 +22,7 @@ pub(crate) struct CommitBoxProps<'a> {
     pub(crate) staged: usize,
     pub(crate) busy: bool,
     pub(crate) collapsed: bool,
+    pub(crate) merge_in_progress: bool,
 }
 
 pub(crate) fn split_commit_message(message: &str) -> (String, String) {
@@ -101,6 +102,7 @@ pub(crate) fn render_pane_parts(
     on_apply_preset: CommitPresetCallback,
     on_load_template: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_commit: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_abort_merge: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> (gpui_kit::AnyElement, gpui_kit::AnyElement) {
     let id = props.tab_id;
@@ -267,15 +269,39 @@ pub(crate) fn render_pane_parts(
                                 .on_change(on_push_after_commit_change),
                         ),
                 )
-        .child(
+        .child(if props.merge_in_progress {
+            div()
+                .flex_shrink_0()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new(("commit", id))
+                        .label(crate::t!("commit.commit_and_merge").to_string())
+                        .primary()
+                        .disabled(!props.can_commit)
+                        .flex_1()
+                        .on_click(on_commit),
+                )
+                .child(
+                    Button::new(("abort-merge", id))
+                        .label(crate::t!("conflict.abort_merge").to_string())
+                        .danger()
+                        .disabled(props.busy)
+                        .on_click(on_abort_merge),
+                )
+                .into_any_element()
+        } else {
             Button::new(("commit", id))
                 .label(action)
                 .primary()
                 .disabled(!props.can_commit)
                 .flex_shrink_0()
                 .w_full()
-                .on_click(on_commit),
-        )
+                .on_click(on_commit)
+                .into_any_element()
+        })
         .into_any_element();
 
     (header, body)

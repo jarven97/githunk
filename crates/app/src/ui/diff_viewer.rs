@@ -595,7 +595,7 @@ pub(crate) fn render_diff(
             .when(remaining_files > 1, |bar| {
                 bar.child(
                     Tag::new().text_color(colors.muted_foreground).child(
-                        crate::t!("conflict.queue_badge", count = remaining_files).to_string(),
+                        crate::t!("conflict.queue_badge", remaining = remaining_files).to_string(),
                     ),
                 )
             })

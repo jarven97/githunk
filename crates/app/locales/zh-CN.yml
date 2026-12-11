@@ -86,6 +86,7 @@ files.delete_file: 删除文件
 files.deleted_file: 已删除文件
 commit.title: 提交
 commit.action: 提交
+commit.commit_and_merge: 提交并合并
 commit.amend: 修改上次提交
 commit.amend_action: 修改提交
 commit.staged_count: 已暂存 %{count} 个

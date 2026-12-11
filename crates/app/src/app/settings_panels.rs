@@ -729,9 +729,15 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let (tab_id, error) = {
+        let (tab_id, error, has_conflict_ui) = {
             let tab = tab.read(cx);
-            (tab.id, tab.error.clone())
+            let conflict_state = tab.merge_head().is_some()
+                || tab.changes().iter().any(|c| c.is_conflict())
+                || tab
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| githunk_git_core::rebase_in_progress(&s.context));
+            (tab.id, tab.error.clone(), conflict_state)
         };
         let Some(error) = error else {
             if self
@@ -752,7 +758,14 @@ impl GitHunk {
         {
             return;
         }
+        let is_expected_conflict_error = has_conflict_ui
+            || error.contains("CONFLICT (")
+            || error.contains("Automatic merge failed")
+            || error.contains("fix conflicts");
         self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
+        if is_expected_conflict_error {
+            return;
+        }
         let directories = self.active_tab_log_directories(cx);
         let entries = githunk_git_core::oplog::entries_for_directories(&directories);
         let failed_entry_id = entries

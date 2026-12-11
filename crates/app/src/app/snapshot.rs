@@ -399,14 +399,75 @@ impl GitHunk {
             tab.merge_working_tree_snapshot(snapshot);
             cx.notify();
         });
+        self.prefill_merge_commit_message_if_needed(&tab, false, cx);
         self.file_tree_diff.file_tree_revision = None;
         self.file_tree_diff.commit_file_tree_revision = None;
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
-        self.load_active_diff(tab.clone(), cx);
+        let first_conflict = tab
+            .read(cx)
+            .changes()
+            .iter()
+            .find(|c| c.is_conflict())
+            .map(|c| c.path.clone());
+        if let Some(first_path) = first_conflict
+            && tab.read(cx).selected_path().is_none()
+        {
+            self.select_path(first_path, false, cx);
+        } else {
+            self.load_active_diff(tab.clone(), cx);
+        }
         self.enforce_warm_repository_budget(cx);
         self.sync_recent_repositories(cx);
         cx.notify();
+    }
+
+    pub(crate) fn prefill_merge_commit_message_if_needed(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        had_merge: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let should_fill = {
+            let tab_ref = tab.read(cx);
+            tab_ref.merge_head().is_some()
+                && (!had_merge || tab_ref.commit_message().trim().is_empty())
+        };
+        if !should_fill {
+            return;
+        }
+        let message = {
+            let tab_ref = tab.read(cx);
+            let merge_msg = tab_ref
+                .snapshot
+                .as_ref()
+                .and_then(|s| std::fs::read_to_string(s.context.git_dir.join("MERGE_MSG")).ok());
+            let summary = merge_msg
+                .as_deref()
+                .and_then(|raw| {
+                    raw.lines()
+                        .map(str::trim)
+                        .find(|line| !line.is_empty() && !line.starts_with('#'))
+                })
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| "Merge branch".to_owned());
+            let conflict_paths: Vec<String> = tab_ref
+                .changes()
+                .iter()
+                .filter(|c| c.is_conflict())
+                .map(|c| c.path.display().to_string())
+                .collect();
+            let description = if conflict_paths.is_empty() {
+                String::new()
+            } else {
+                format!("Conflicts:\n{}", conflict_paths.join("\n"))
+            };
+            ui::join_commit_message(&summary, &description)
+        };
+        tab.update(cx, |tab, cx| {
+            tab.set_commit_message(message);
+            cx.notify();
+        });
     }
 
     /// Releases the sidebar skeleton of a tab whose working tree failed to load.
@@ -772,12 +833,16 @@ impl GitHunk {
                 };
                 let mut applied = false;
                 let mut refreshed_common_dir = None;
+                let mut had_conflicts = false;
+                let mut had_merge = false;
                 current.update(cx, |tab, cx| {
                     if tab.generation != generation {
                         cx.notify();
                         return;
                     }
                     applied = true;
+                    had_conflicts = tab.changes().iter().any(|c| c.is_conflict());
+                    had_merge = tab.merge_head().is_some();
                     if remaining_spin.is_none() {
                         tab.refreshing = false;
                     }
@@ -819,21 +884,26 @@ impl GitHunk {
                         app.record_worktree_scan_duration(started.elapsed());
                     }
                     app.watch_active(cx);
+                    app.prefill_merge_commit_message_if_needed(&current, had_merge, cx);
                     app.sync_file_tree(cx);
                     app.sync_commit_file_tree(cx);
+                    let first_conflict = current
+                        .read(cx)
+                        .changes()
+                        .iter()
+                        .find(|c| c.is_conflict())
+                        .map(|c| c.path.clone());
                     if app.file_tree_diff.conflict_advance_after_resolve {
                         app.file_tree_diff.conflict_advance_after_resolve = false;
-                        let next_conflict = current
-                            .read(cx)
-                            .changes()
-                            .iter()
-                            .find(|c| c.is_conflict())
-                            .map(|c| c.path.clone());
-                        if let Some(next_path) = next_conflict {
+                        if let Some(next_path) = first_conflict {
                             app.select_path(next_path, false, cx);
                         } else {
                             app.load_active_diff(current.clone(), cx);
                         }
+                    } else if !had_conflicts
+                        && let Some(first_path) = first_conflict
+                    {
+                        app.select_path(first_path, false, cx);
                     } else {
                         app.load_active_diff(current.clone(), cx);
                     }
