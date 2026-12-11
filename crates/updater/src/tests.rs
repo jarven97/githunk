@@ -1,7 +1,7 @@
 use super::*;
 use sha2::{Digest as _, Sha256};
-use std::io::Write as _;
-use std::net::TcpListener;
+use std::io::{Read as _, Write as _};
+use std::net::{Shutdown, TcpListener};
 use std::sync::mpsc;
 
 fn asset(contents: &[u8]) -> Asset {
@@ -224,7 +224,19 @@ fn serve_once(response: &'static [u8]) -> (String, std::thread::JoinHandle<()>) 
     let url = format!("http://{}/update.dmg", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut request = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => request.extend_from_slice(&buf[..n]),
+            }
+        }
         stream.write_all(response).unwrap();
+        let _ = stream.flush();
+        let _ = stream.shutdown(Shutdown::Write);
+        let _ = stream.read(&mut buf);
     });
     (url, server)
 }
