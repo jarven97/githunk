@@ -1596,10 +1596,10 @@ impl GitHunk {
                             .map_err(|err| err.to_string())?;
                         let diff_files = match &preview.content {
                             githunk_git_core::RepoFilePreviewContent::Text { text, .. } => {
-                                vec![DiffFile::unchanged(
+                                vec![apply_extra_language_override(DiffFile::unchanged(
                                     path.display().to_string(),
                                     text.as_str(),
-                                )]
+                                ))]
                             }
                             _ => Vec::new(),
                         };
@@ -1781,6 +1781,9 @@ pub(crate) fn combine_change_diffs(
     } else {
         DiffFile::parse(parse_source)
             .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?
+            .into_iter()
+            .map(apply_extra_language_override)
+            .collect()
     };
     Ok((
         FileDiff {
@@ -1798,4 +1801,63 @@ pub(crate) fn combine_change_diffs(
         },
         files,
     ))
+}
+
+pub(crate) fn apply_extra_language_override(file: DiffFile) -> DiffFile {
+    if Path::new(file.path().as_str())
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("vue"))
+    {
+        file.with_language("vue")
+    } else {
+        file
+    }
+}
+
+/// Registers Vue SFC (`.vue`) syntax highlighting in `LanguageRegistry`
+/// using the built-in HTML tree-sitter grammar with TypeScript/JavaScript and
+/// CSS injections so `<template>`, `<script lang="ts">`, and `<style>` blocks
+/// highlight cleanly in Diff and File Preview.
+pub(crate) fn register_extra_languages() {
+    static REGISTERED: std::sync::Once = std::sync::Once::new();
+    REGISTERED.call_once(|| {
+        let registry = gpui_kit::component::highlighter::LanguageRegistry::singleton();
+        if registry.language("vue").is_some() {
+            return;
+        }
+        let Some(html) = registry.language("html") else {
+            return;
+        };
+        let Some(language) = html.language else {
+            return;
+        };
+        let vue_injections = r#"
+((script_element
+  (start_tag
+    (attribute
+      (attribute_name) @_attr
+      (quoted_attribute_value (attribute_value) @_lang)))
+  (raw_text) @injection.content)
+ (#eq? @_attr "lang")
+ (#match? @_lang "^(ts|tsx|typescript)$")
+ (#set! injection.language "typescript"))
+
+((script_element
+  (raw_text) @injection.content)
+ (#set! injection.language "javascript"))
+
+((style_element
+  (raw_text) @injection.content)
+ (#set! injection.language "css"))
+"#;
+        let config = gpui_kit::component::highlighter::LanguageConfig::new(
+            "vue",
+            language,
+            vec!["typescript".into(), "javascript".into(), "css".into()],
+            html.highlights.as_ref(),
+            vue_injections,
+            html.locals.as_ref(),
+        );
+        registry.register("vue", &config);
+    });
 }
