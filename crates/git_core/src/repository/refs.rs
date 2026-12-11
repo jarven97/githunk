@@ -291,7 +291,7 @@ pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, Snapsh
     Ok(refs)
 }
 
-pub(super) fn remotes(repo: &gix::Repository) -> Vec<RemoteInfo> {
+pub(crate) fn remotes(repo: &gix::Repository) -> Vec<RemoteInfo> {
     let config = repo.config_snapshot();
     let mut list = repo
         .remote_names()
@@ -358,6 +358,35 @@ pub(super) fn stashes(
 ) -> Result<Vec<StashInfo>, SnapshotError> {
     if repo.try_find_reference("refs/stash")?.is_none() {
         return Ok(Vec::new());
+    }
+    let reflog_path = repo.common_dir().join("logs").join("refs").join("stash");
+    if let Ok(text) = std::fs::read_to_string(&reflog_path) {
+        let mut parsed = Vec::new();
+        for line in text.lines() {
+            let Some((meta, subject)) = line.split_once('\t') else {
+                continue;
+            };
+            let mut parts = meta.split_ascii_whitespace();
+            let _old = parts.next();
+            let Some(new_hex) = parts.next() else {
+                continue;
+            };
+            if let Some(oid) = parse_oid_hex(new_hex) {
+                parsed.push((oid, subject.to_owned()));
+            }
+        }
+        if !parsed.is_empty() {
+            return Ok(parsed
+                .into_iter()
+                .rev()
+                .enumerate()
+                .map(|(idx, (oid, subject))| StashInfo {
+                    oid,
+                    reference: format!("stash@{{{idx}}}"),
+                    subject,
+                })
+                .collect());
+        }
     }
     let output = cli.output(dir, &["stash", "list", "--format=%H%x00%gd%x00%gs"], None)?;
     let text = String::from_utf8_lossy(&output.stdout);

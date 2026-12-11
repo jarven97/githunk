@@ -145,7 +145,11 @@ impl HistoryParser {
             }
             start = end + 1;
         }
-        pending.drain(..start);
+        if start >= pending.len() {
+            pending.clear();
+        } else if start > 0 {
+            pending.drain(..start);
+        }
         self.pending = pending;
     }
 

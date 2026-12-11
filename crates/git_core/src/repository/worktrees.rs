@@ -67,12 +67,16 @@ pub(super) fn worktrees_with_options(
                 .map(|(path, is_current, _, branch)| {
                     let is_current = *is_current;
                     scope.spawn(move || {
-                        let opened = gix::open(path);
+                        let opened = crate::open_repo_cached(path);
                         let changes = if is_current {
                             // Filled in from the status list by the caller.
                             0
                         } else if scan_other_worktrees {
-                            count_tracked_changes(cli, path)
+                            match opened.as_ref() {
+                                Ok(repo) => crate::status::count_tracked_changes(repo)
+                                    .unwrap_or_else(|_| count_tracked_changes_cli(cli, path)),
+                                Err(_) => count_tracked_changes_cli(cli, path),
+                            }
                         } else {
                             previous_counts
                                 .and_then(|counts| counts.get(path).copied())
@@ -116,14 +120,8 @@ pub(super) fn worktrees_with_options(
         .collect())
 }
 
-/// Counts the modified tracked files of a worktree that is not on screen.
-///
-/// The sidebar shows this as a badge, so the list itself is not needed — only
-/// its length. git answers that from the index and a stat sweep in a fraction
-/// of the time a full directory walk takes, and this runs for every other
-/// worktree each time a repository is opened: on a checkout with several
-/// linked worktrees it is most of the sidebar's wait.
-fn count_tracked_changes(cli: &GitCli, dir: &std::path::Path) -> usize {
+/// Fallback tracked-change counter if `gix` cannot open the linked worktree.
+fn count_tracked_changes_cli(cli: &GitCli, dir: &std::path::Path) -> usize {
     let Ok(output) = cli.output(dir, &["status", "--porcelain=v1", "-uno"], None) else {
         return 0;
     };

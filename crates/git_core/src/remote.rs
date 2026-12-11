@@ -143,6 +143,10 @@ pub fn remote_url_from_remotes(remotes: &[RemoteInfo]) -> Option<String> {
 }
 
 pub fn load_remote_url(context: &RepoContext, cli: &GitCli) -> Result<Option<String>, CliError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+        let remotes = crate::repository::refs::remotes(&repo);
+        return Ok(remote_url_from_remotes(&remotes));
+    }
     let remotes = cli.output(&context.work_dir, &["remote"], None)?;
     let remote_output = String::from_utf8_lossy(&remotes.stdout);
     let names = remote_output

@@ -18,7 +18,6 @@ use parser::{HistoryParser, normalize_stash_commits, topologically_order};
 use std::collections::HashMap;
 
 use std::collections::HashSet;
-use std::path::Path;
 use std::sync::Arc;
 
 use smallvec::SmallVec;
@@ -251,18 +250,31 @@ fn load_history_limited(
 ) -> Result<CommitHistory, HistoryError> {
     let head = match known_head {
         Some(head) => head,
-        None => {
-            let output =
-                cli.output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?;
-            if !output.status.success() {
-                return Ok(CommitHistory::default());
+        None => match crate::open_repo_cached(&context.work_dir)
+            .ok()
+            .and_then(|repo| {
+                repo.head_id()
+                    .ok()
+                    .and_then(|id| id.detach().as_slice().try_into().ok())
+            })
+        {
+            Some(head) => head,
+            None => {
+                let output = cli.output_unchecked(
+                    &context.work_dir,
+                    &["rev-parse", "--verify", "HEAD"],
+                    None,
+                )?;
+                if !output.status.success() {
+                    return Ok(CommitHistory::default());
+                }
+                let head_text = String::from_utf8_lossy(&output.stdout);
+                parse_oid(head_text.trim()).ok_or(HistoryError::InvalidRecord)?
             }
-            let head_text = String::from_utf8_lossy(&output.stdout);
-            parse_oid(head_text.trim()).ok_or(HistoryError::InvalidRecord)?
-        }
+        },
     };
     let stash_entries = if visibility.solo.is_empty() {
-        load_stash_reflog_entries(&context.work_dir, cli)?
+        load_stash_reflog_entries(context)
     } else {
         Vec::new()
     };
@@ -283,21 +295,30 @@ fn load_history_limited(
             owned_args.push(solo.ref_arg());
         }
     } else if !visibility.hidden.is_empty() {
-        let symbolic_head = cli.output_unchecked(
-            &context.work_dir,
-            &["symbolic-ref", "--quiet", "--short", "HEAD"],
-            None,
-        )?;
-        if symbolic_head.status.success() {
-            let head_branch = String::from_utf8_lossy(&symbolic_head.stdout)
-                .trim()
-                .to_owned();
-            if visibility
+        let head_branch = crate::open_repo_cached(&context.work_dir)
+            .ok()
+            .and_then(|repo| {
+                repo.head_name()
+                    .ok()
+                    .flatten()
+                    .map(|name| name.shorten().to_string())
+            })
+            .or_else(|| {
+                cli.output_unchecked(
+                    &context.work_dir,
+                    &["symbolic-ref", "--quiet", "--short", "HEAD"],
+                    None,
+                )
+                .ok()
+                .filter(|out| out.status.success())
+                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            });
+        if let Some(head_branch) = head_branch
+            && visibility
                 .hidden
                 .contains(&VisibilityTarget::LocalBranch(head_branch))
-            {
-                owned_args.push("--exclude=HEAD".to_owned());
-            }
+        {
+            owned_args.push("--exclude=HEAD".to_owned());
         }
         for hidden in &visibility.hidden {
             owned_args.push(hidden.exclude_arg());
@@ -342,31 +363,30 @@ fn load_history_limited(
     })
 }
 
-fn load_stash_reflog_entries(
-    work_dir: &Path,
-    cli: &GitCli,
-) -> Result<Vec<(String, [u8; 20], String)>, HistoryError> {
-    let output = cli.output_unchecked(work_dir, &["stash", "list", "--format=%H%x00%gd"], None)?;
-    if !output.status.success() {
-        return Ok(Vec::new());
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut entries = Vec::new();
+/// Reads `.git/logs/refs/stash` directly in-process instead of spawning a
+/// `git stash list` subprocess on every history page and full history load.
+fn load_stash_reflog_entries(context: &RepoContext) -> Vec<(String, [u8; 20], String)> {
+    let reflog_path = context.common_dir.join("logs").join("refs").join("stash");
+    let Ok(text) = std::fs::read_to_string(&reflog_path) else {
+        return Vec::new();
+    };
+    let mut oids = Vec::new();
     for line in text.lines() {
-        let Some((hex, reference)) = line.split_once('\0') else {
+        let mut parts = line.split_ascii_whitespace();
+        let _old = parts.next();
+        let Some(new_hex) = parts.next() else {
             continue;
         };
-        let hex = hex.trim();
-        let Some(oid) = parse_oid(hex) else {
-            continue;
-        };
-        let reference = reference.trim();
-        if reference.is_empty() {
-            continue;
+        if let Some(oid) = parse_oid(new_hex) {
+            oids.push((new_hex.to_owned(), oid));
         }
-        entries.push((hex.to_owned(), oid, reference.to_owned()));
     }
-    Ok(entries)
+    // Git reflog appends newest entries at the end; `stash@{0}` is the last line.
+    oids.into_iter()
+        .rev()
+        .enumerate()
+        .map(|(idx, (hex, oid))| (hex, oid, format!("stash@{{{idx}}}")))
+        .collect()
 }
 
 pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usize> {
@@ -506,7 +526,7 @@ pub fn load_commit_files(
     cli: &GitCli,
     oid: [u8; 20],
 ) -> Result<Vec<FileChange>, HistoryError> {
-    let oid = oid_hex(&oid);
+    let oid_hex_str = oid_hex(&oid);
     let output = cli.output_unchecked(
         &context.work_dir,
         &[
@@ -518,18 +538,18 @@ pub fn load_commit_files(
             "-r",
             "-M",
             "-z",
-            &oid,
+            &oid_hex_str,
         ],
         None,
     )?;
     if output.status.success() {
         let mut files = parse_commit_files(&output.stdout)?;
-        append_stash_untracked_files(context, cli, &oid, &mut files);
+        append_stash_untracked_files(context, oid, &mut files);
         return Ok(files);
     }
 
     // Preserve compatibility and error details on Git versions without this option.
-    let parent = format!("{oid}^");
+    let parent = format!("{oid_hex_str}^");
     let output = cli.output_unchecked(
         &context.work_dir,
         &[
@@ -540,7 +560,7 @@ pub fn load_commit_files(
             "-M",
             "-z",
             &parent,
-            &oid,
+            &oid_hex_str,
         ],
         None,
     )?;
@@ -557,79 +577,69 @@ pub fn load_commit_files(
                 "-r",
                 "-M",
                 "-z",
-                &oid,
+                &oid_hex_str,
             ],
             None,
         )?
     };
     let mut files = parse_commit_files(&output.stdout)?;
-    append_stash_untracked_files(context, cli, &oid, &mut files);
+    append_stash_untracked_files(context, oid, &mut files);
     Ok(files)
 }
 
 /// If `oid` is a Git stash commit created with `--include-untracked` (`-u`),
 /// its 3rd parent (`<oid>^3`) is a root commit whose tree holds the stashed
-/// untracked files. Append them so stash preview shows all stashed files.
+/// untracked files. Checks parents in-process via `gix` so ordinary commits
+/// pay zero `git rev-list` / `git ls-tree` subprocess cost.
 fn append_stash_untracked_files(
     context: &RepoContext,
-    cli: &GitCli,
-    oid_hex: &str,
+    oid: [u8; 20],
     files: &mut Vec<FileChange>,
 ) {
-    let Ok(parents_out) = cli.output_unchecked(
-        &context.work_dir,
-        &["rev-list", "--parents", "-n", "1", oid_hex],
-        None,
+    let Ok(repo) = crate::open_repo_cached(&context.work_dir) else {
+        return;
+    };
+    let Ok(obj) = repo.find_object(oid) else {
+        return;
+    };
+    let Ok(commit) = obj.try_into_commit() else {
+        return;
+    };
+    let mut parents = commit.parent_ids();
+    let (Some(_p1), Some(_p2), Some(p3), None) = (
+        parents.next(),
+        parents.next(),
+        parents.next(),
+        parents.next(),
     ) else {
         return;
     };
-    if !parents_out.status.success() {
-        return;
-    }
-    let tokens: Vec<String> = String::from_utf8_lossy(&parents_out.stdout)
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    // Commit + 3 parents: HEAD (^1), index (^2), untracked (^3).
-    if tokens.len() != 4 {
-        return;
-    }
-    let third_parent = &tokens[3];
-    // Verify 3rd parent is a root commit (no parents), distinguishing a stash
-    // untracked tree from an octopus merge.
-    let Ok(p3_parents) = cli.output_unchecked(
-        &context.work_dir,
-        &["rev-list", "--parents", "-n", "1", third_parent],
-        None,
-    ) else {
+    let Ok(p3_obj) = p3.object() else {
         return;
     };
-    if !p3_parents.status.success()
-        || String::from_utf8_lossy(&p3_parents.stdout)
-            .split_whitespace()
-            .count()
-            != 1
-    {
-        return;
-    }
-    let Ok(ls_out) = cli.output_unchecked(
-        &context.work_dir,
-        &["ls-tree", "-r", "--name-only", "-z", third_parent],
-        None,
-    ) else {
+    let Ok(p3_commit) = p3_obj.try_into_commit() else {
         return;
     };
-    if !ls_out.status.success() {
+    if p3_commit.parent_ids().next().is_some() {
         return;
     }
-    let existing: HashSet<std::path::PathBuf> = files.iter().map(|f| f.path.clone()).collect();
-    for raw in ls_out.stdout.split(|&b| b == 0) {
-        if raw.is_empty() {
+    let Ok(p3_tree) = p3_commit.tree() else {
+        return;
+    };
+    let mut existing: HashSet<std::path::PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+    let mut recorder = gix::traverse::tree::Recorder::default();
+    if p3_tree.traverse().breadthfirst(&mut recorder).is_err() {
+        return;
+    }
+    for entry in recorder.records {
+        if entry.mode.is_tree() {
             continue;
         }
-        let path_str = String::from_utf8_lossy(raw);
-        let path = std::path::PathBuf::from(path_str.as_ref());
-        if !existing.contains(&path) {
+        let Ok(path) = gix::path::from_byte_slice(entry.filepath.as_ref()) else {
+            continue;
+        };
+        let path = path.to_path_buf();
+        if existing.insert(path.clone()) {
             files.push(FileChange {
                 path,
                 old_path: None,

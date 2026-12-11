@@ -64,6 +64,55 @@ pub fn list_tracked_changes(repo: &gix::Repository) -> Result<Vec<FileChange>, S
     list_changes_with_untracked_files(repo, gix::status::UntrackedFiles::None)
 }
 
+/// Fast in-process count of modified/staged tracked paths (equivalent to
+/// `git status --porcelain=v1 -uno | wc -l`) without spawning a git subprocess
+/// or walking untracked directories.
+pub fn count_tracked_changes(repo: &gix::Repository) -> Result<usize, StatusError> {
+    let mut seen = std::collections::HashSet::<BString>::new();
+    let items = repo
+        .status(gix::progress::Discard)?
+        .untracked_files(gix::status::UntrackedFiles::None)
+        .into_iter(Vec::<BString>::new())?;
+    for item in items {
+        match item? {
+            gix::status::Item::TreeIndex(change) => {
+                seen.insert(change.location().to_owned());
+            }
+            gix::status::Item::IndexWorktree(
+                gix::status::index_worktree::Item::Modification { rela_path, .. },
+            ) => {
+                seen.insert(rela_path);
+            }
+            _ => {}
+        }
+    }
+    Ok(seen.len())
+}
+
+/// O(1) short-circuiting dirty check for tracked files (used for submodule
+/// dirty badges without spawning `git status --porcelain`).
+pub fn is_dirty_tracked(repo: &gix::Repository) -> bool {
+    let Ok(platform) = repo.status(gix::progress::Discard) else {
+        return false;
+    };
+    let Ok(iter) = platform
+        .untracked_files(gix::status::UntrackedFiles::None)
+        .into_iter(Vec::<BString>::new())
+    else {
+        return false;
+    };
+    for item in iter.flatten() {
+        match item {
+            gix::status::Item::TreeIndex(_)
+            | gix::status::Item::IndexWorktree(
+                gix::status::index_worktree::Item::Modification { .. },
+            ) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 fn list_changes_with_untracked_files(
     repo: &gix::Repository,
     untracked_files: gix::status::UntrackedFiles,

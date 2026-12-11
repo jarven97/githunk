@@ -572,3 +572,50 @@ fn pinned_colors_preserve_commit_and_edge_colors_across_solo() {
     });
     assert_eq!(through_at_row_1, vec![(0, side_color as LaneIndex)]);
 }
+
+#[test]
+fn deep_head_beyond_200_rows_still_reserves_clean_lane_zero_for_wip_connector() {
+    let head_oid = [0xAA; 20];
+    let mut commits: Vec<([u8; 20], Vec<[u8; 20]>, Vec<String>)> = Vec::with_capacity(260);
+    // 250 newer commits on another branch sitting above HEAD.
+    for i in 0..250u16 {
+        let mut id = [0u8; 20];
+        id[0] = (i >> 8) as u8;
+        id[1] = (i & 0xff) as u8;
+        id[19] = 1;
+        let parent = if i + 1 < 250 {
+            let mut p = [0u8; 20];
+            p[0] = ((i + 1) >> 8) as u8;
+            p[1] = ((i + 1) & 0xff) as u8;
+            p[19] = 1;
+            p
+        } else {
+            head_oid
+        };
+        commits.push((id, vec![parent], Vec::new()));
+    }
+    commits.push((head_oid, vec![], refs(&["main"])));
+
+    let layout = layout_graph_with_head(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        Some(head_oid),
+        false,
+        true,
+    );
+
+    assert_eq!(layout.rows[250].lane, 0, "HEAD must land on reserved lane 0");
+    for (idx, row) in layout.rows[..250].iter().enumerate() {
+        assert_ne!(
+            row.lane, 0,
+            "commit at row {idx} above HEAD must not occupy lane 0"
+        );
+    }
+    layout.for_each_visible_through_lanes_with_colors(0..250, 0..=0, |idx, entries| {
+        assert!(
+            entries.is_empty(),
+            "lane 0 above HEAD at row {idx} must have no solid through-lanes"
+        );
+    });
+}

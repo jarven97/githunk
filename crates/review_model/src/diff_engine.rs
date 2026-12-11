@@ -38,24 +38,21 @@ impl ConsumeHunk for HunkCollector {
         header: HunkHeader,
         lines: &[(DiffLineKind, &[u8])],
     ) -> std::io::Result<()> {
-        self.rows.push(DiffRow::HunkHeader {
-            hunk_idx: self.rows.len(),
-            header_text: format!(
-                "@@ -{},{} +{},{} @@",
-                header.before_hunk_start,
-                header.before_hunk_len,
-                header.after_hunk_start,
-                header.after_hunk_len
-            ),
-            can_stage: false,
-        });
-        self.patch.push_str(&format!(
-            "@@ -{},{} +{},{} @@\n",
+        use std::fmt::Write as _;
+        let header_text = format!(
+            "@@ -{},{} +{},{} @@",
             header.before_hunk_start,
             header.before_hunk_len,
             header.after_hunk_start,
             header.after_hunk_len
-        ));
+        );
+        self.rows.push(DiffRow::HunkHeader {
+            hunk_idx: self.rows.len(),
+            header_text: header_text.clone(),
+            can_stage: false,
+        });
+        let _ = writeln!(self.patch, "{header_text}");
+        self.rows.reserve(lines.len());
         let mut old_line = header.before_hunk_start;
         let mut new_line = header.after_hunk_start;
         for (kind, content) in lines {
@@ -71,12 +68,12 @@ impl ConsumeHunk for HunkCollector {
                 new_line += 1;
             }
             let prefix = match kind {
-                LineKind::Context => b' ',
-                LineKind::Added => b'+',
-                LineKind::Removed => b'-',
+                LineKind::Context => ' ',
+                LineKind::Added => '+',
+                LineKind::Removed => '-',
             };
             let text = String::from_utf8_lossy(content);
-            self.patch.push(prefix as char);
+            self.patch.push(prefix);
             self.patch.push_str(&text);
             if !text.ends_with('\n') {
                 self.patch.push_str("\n\\ No newline at end of file\n");
@@ -99,6 +96,59 @@ impl ConsumeHunk for HunkCollector {
 
     fn finish(self) -> Self::Out {
         self
+    }
+}
+
+/// Lightweight collector that emits only unified-diff patch text without
+/// allocating `DiffRow` structs or per-line `Arc<str>`s. Used for `full_patch`
+/// where `rows` are discarded.
+struct PatchOnlyCollector {
+    patch: String,
+}
+
+impl PatchOnlyCollector {
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            patch: String::with_capacity(cap),
+        }
+    }
+}
+
+impl ConsumeHunk for PatchOnlyCollector {
+    type Out = String;
+
+    fn consume_hunk(
+        &mut self,
+        header: HunkHeader,
+        lines: &[(DiffLineKind, &[u8])],
+    ) -> std::io::Result<()> {
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            self.patch,
+            "@@ -{},{} +{},{} @@",
+            header.before_hunk_start,
+            header.before_hunk_len,
+            header.after_hunk_start,
+            header.after_hunk_len
+        );
+        for (kind, content) in lines {
+            let prefix = match kind {
+                DiffLineKind::Context => ' ',
+                DiffLineKind::Add => '+',
+                DiffLineKind::Remove => '-',
+            };
+            let text = String::from_utf8_lossy(content);
+            self.patch.push(prefix);
+            self.patch.push_str(&text);
+            if !text.ends_with('\n') {
+                self.patch.push_str("\n\\ No newline at end of file\n");
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Self::Out {
+        self.patch
     }
 }
 
@@ -141,10 +191,13 @@ pub fn diff_blobs_with_presence(
     )
     .consume()?;
     let full_context_lines = (input.before.len().max(input.after.len()) as u32).saturating_add(1);
-    let full_collected = UnifiedDiff::new(
+    let est_full_cap = patch.len() + before.len().max(after.len()) + 512;
+    let mut full_collector = PatchOnlyCollector::with_capacity(est_full_cap);
+    full_collector.patch.push_str(&patch);
+    let full_patch = UnifiedDiff::new(
         &diff,
         &input,
-        HunkCollector::default(),
+        full_collector,
         ContextSize::symmetrical(full_context_lines),
     )
     .consume()?;
@@ -155,9 +208,7 @@ pub fn diff_blobs_with_presence(
         is_viewed: false,
     };
     rows.extend(collected.rows);
-    let mut full_patch = patch.clone();
     patch.push_str(&collected.patch);
-    full_patch.push_str(&full_collected.patch);
     Ok(BlobDiff {
         rows: Arc::new(rows),
         patch,
