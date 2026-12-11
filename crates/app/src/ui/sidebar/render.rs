@@ -549,6 +549,7 @@ fn render_panel_header<V: Render>(
             Some(
                 Button::new(namespaced_id(&id, "add-remote"))
                     .icon(Icon::new(AssetIconName::Plus))
+                    .small()
                     .ghost()
                     .p_0()
                     .focus_ring(false)
@@ -578,6 +579,7 @@ fn render_panel_header<V: Render>(
             Some(
                 Button::new(namespaced_id(&id, "add-worktree"))
                     .icon(Icon::new(AssetIconName::Plus))
+                    .small()
                     .ghost()
                     .p_0()
                     .focus_ring(false)
@@ -603,6 +605,7 @@ fn render_panel_header<V: Render>(
             Some(
                 Button::new(namespaced_id(&id, "add-submodule"))
                     .icon(Icon::new(AssetIconName::Plus))
+                    .small()
                     .ghost()
                     .p_0()
                     .focus_ring(false)
@@ -622,7 +625,7 @@ fn render_panel_header<V: Render>(
     let header = div()
         .id(id.clone())
         .debug_selector(move || header_selector(group).to_string())
-        .py_1p5()
+        .h_9()
         .flex_shrink_0()
         .px_3()
         .flex()

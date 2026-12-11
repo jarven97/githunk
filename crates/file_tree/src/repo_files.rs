@@ -9,7 +9,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tree::{Tree, TreeState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, Hsla, SharedString, div};
 
@@ -167,9 +167,9 @@ pub fn render_repo_files(
         .flex_col()
         .child(
             div()
+                .h_9()
                 .flex_shrink_0()
                 .px_3()
-                .py_1p5()
                 .flex()
                 .items_center()
                 .gap_1()
@@ -191,6 +191,7 @@ pub fn render_repo_files(
                 .child(
                     Button::new("repo-files-view-toggle")
                         .icon(Icon::new(view_icon))
+                        .small()
                         .ghost()
                         .tooltip(view_label.clone())
                         .accessibility_label(view_label)
@@ -199,6 +200,7 @@ pub fn render_repo_files(
                 .child(
                     Button::new("repo-files-expand-toggle")
                         .icon(Icon::new(expansion_icon))
+                        .small()
                         .ghost()
                         .disabled(total == 0)
                         .tooltip(expansion_label.clone())
@@ -208,6 +210,7 @@ pub fn render_repo_files(
                 .child(
                     Button::new("repo-files-refresh")
                         .icon(Icon::new(AssetIconName::RefreshCw))
+                        .small()
                         .ghost()
                         .disabled(props.busy)
                         .tooltip(labels.refresh.clone())
@@ -225,10 +228,7 @@ pub fn render_repo_files(
                 .child(
                     Input::new(&props.search_input)
                         .cleanable(true)
-                        .prefix(
-                            Icon::new(IconName::Search)
-                                .text_color(colors.muted_foreground),
-                        )
+                        .prefix(Icon::new(IconName::Search).text_color(colors.muted_foreground))
                         .aria_label(labels.search_placeholder.clone())
                         .w_full(),
                 ),
@@ -255,8 +255,8 @@ pub fn render_repo_files(
                         let is_folder = entry.is_folder();
                         let colors = cx.theme().colors;
                         let depth = entry.depth();
-                        let padding = gpui_kit::rems(0.5 + 0.75 * depth as f32)
-                            .to_pixels(window.rem_size());
+                        let padding =
+                            gpui_kit::rems(0.5 + 0.75 * depth as f32).to_pixels(window.rem_size());
                         let disclosure = if is_folder {
                             Icon::new(if entry.is_expanded() {
                                 IconName::ChevronDown
@@ -270,9 +270,8 @@ pub fn render_repo_files(
                             div().size_3().into_any_element()
                         };
                         let file_path = file_path_from_tree_id(&id).filter(|_| !is_folder);
-                        let folder_path = is_folder
-                            .then(|| folder_path_from_tree_id(&id))
-                            .flatten();
+                        let folder_path =
+                            is_folder.then(|| folder_path_from_tree_id(&id)).flatten();
                         let file_status = file_path
                             .as_ref()
                             .and_then(|path| status_maps.files.get(path).copied());
@@ -440,11 +439,19 @@ mod tests {
     #[test]
     fn effective_change_kind_prefers_conflict_then_unstaged_then_staged() {
         assert_eq!(
-            effective_change_kind(&change("a.rs", Some(ChangeKind::Added), Some(ChangeKind::Conflict))),
+            effective_change_kind(&change(
+                "a.rs",
+                Some(ChangeKind::Added),
+                Some(ChangeKind::Conflict)
+            )),
             Some(ChangeKind::Conflict)
         );
         assert_eq!(
-            effective_change_kind(&change("a.rs", Some(ChangeKind::Added), Some(ChangeKind::Modified))),
+            effective_change_kind(&change(
+                "a.rs",
+                Some(ChangeKind::Added),
+                Some(ChangeKind::Modified)
+            )),
             Some(ChangeKind::Modified)
         );
         assert_eq!(
