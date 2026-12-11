@@ -3896,16 +3896,8 @@ pub(crate) fn load_worktree_changes_diff(
             ));
         }
     }
-    let mut diffs = Vec::with_capacity(changes.len());
-    for change in changes {
-        let diff = if staged {
-            load_staged_file_diff(context, change)
-        } else {
-            load_file_diff(context, change)
-        }
+    let diffs = githunk_git_core::load_worktree_file_diffs(context, changes, staged)
         .map_err(|error| error.to_string())?;
-        diffs.push(diff);
-    }
     combine_change_diffs(target, diffs)
 }
 
@@ -3915,10 +3907,8 @@ pub(crate) fn load_commit_changes_diff(
     target: &ActiveDiff,
     changes: &[FileChange],
 ) -> Result<(FileDiff, Vec<DiffFile>), String> {
-    let mut diffs = Vec::with_capacity(changes.len());
-    for change in changes {
-        diffs.push(load_commit_file_diff(context, oid, change).map_err(|error| error.to_string())?);
-    }
+    let diffs = githunk_git_core::load_commit_file_diffs(context, oid, changes)
+        .map_err(|error| error.to_string())?;
     combine_change_diffs(target, diffs)
 }
 
@@ -3928,17 +3918,15 @@ pub(crate) fn load_comparison_changes_diff(
     path: &Path,
     changes: &[FileChange],
 ) -> Result<(FileDiff, Vec<DiffFile>), String> {
-    let mut diffs = Vec::with_capacity(changes.len());
-    for change in changes {
-        let diff = match target {
-            Comparison::Commits(pair) => load_commit_pair_file_diff(context, pair, change),
-            Comparison::Worktree { oid } => {
-                githunk_git_core::load_commit_worktree_file_diff(context, &oid, change)
-            }
+    let diffs = match target {
+        Comparison::Commits(pair) => {
+            githunk_git_core::load_commit_pair_file_diffs(context, pair, changes)
         }
-        .map_err(|error| error.to_string())?;
-        diffs.push(diff);
+        Comparison::Worktree { oid } => {
+            githunk_git_core::load_commit_worktree_file_diffs(context, &oid, changes)
+        }
     }
+    .map_err(|error| error.to_string())?;
     combine_change_diffs(
         &ActiveDiff::Comparison {
             comparison: target,

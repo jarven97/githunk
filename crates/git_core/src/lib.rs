@@ -97,8 +97,10 @@ pub use reflog::{ReflogEntry, load_reflog};
 pub use diff_tree::{
     ConflictStages, DiffError, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide,
     RepoFilePreview, RepoFilePreviewContent, SubmoduleDiff, diff_contents, load_commit_file_diff,
-    load_commit_pair_file_diff, load_commit_worktree_file_diff, load_conflict_stages,
+    load_commit_file_diffs, load_commit_pair_file_diff, load_commit_pair_file_diffs,
+    load_commit_worktree_file_diff, load_commit_worktree_file_diffs, load_conflict_stages,
     load_file_diff, load_repo_file_content, load_repo_file_preview, load_staged_file_diff,
+    load_worktree_file_diffs,
 };
 pub use notify::Watcher as RepositoryWatcher;
 pub use oplog::{OpLogEntry, OpLogKind};
