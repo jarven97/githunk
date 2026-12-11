@@ -67,7 +67,7 @@ pub(super) struct CommitTextCache {
     pub(super) branch_owners: Vec<Option<usize>>,
     pub(super) ghost_refs: LruCache<usize, Rc<PreparedRefSlot>>,
     pub(super) wip_label: Option<FittedText>,
-    pub(super) author_initials: std::collections::HashMap<AuthorInitialKey, gpui_kit::ShapedLine>,
+    pub(super) author_initials: LruCache<AuthorInitialKey, gpui_kit::ShapedLine>,
 }
 
 impl Default for CommitTextCache {
@@ -83,7 +83,9 @@ impl Default for CommitTextCache {
                 NonZeroUsize::new(64).expect("nonzero ghost ref cache capacity"),
             ),
             wip_label: None,
-            author_initials: std::collections::HashMap::new(),
+            author_initials: LruCache::new(
+                NonZeroUsize::new(128).expect("nonzero author initials cache capacity"),
+            ),
         }
     }
 }
@@ -206,7 +208,7 @@ impl CommitTextCache {
         let initials = author_initials(author_name);
         let key = author_initials_key(&initials, node_fill);
         let rem_size = window.rem_size();
-        self.author_initials.entry(key).or_insert_with(|| {
+        self.author_initials.get_or_insert(key, || {
             let text_color = contrasting_node_ink(node_fill, colors);
             let font_size = if key.len <= 1 {
                 rem_size * 0.625

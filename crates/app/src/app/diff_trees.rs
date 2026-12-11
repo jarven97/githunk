@@ -630,6 +630,27 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn save_file_tree_expanded_items(&mut self) {
+        const MAX_PERSISTED_EXPANDED_ITEMS: usize = 512;
+        let mut items: Vec<String> = self
+            .file_tree_diff
+            .expanded_tree_items
+            .iter()
+            .filter(|id| {
+                id.starts_with("group:")
+                    || id.starts_with("dir:unstaged:")
+                    || id.starts_with("dir:staged:")
+            })
+            .map(ToString::to_string)
+            .collect();
+        items.sort();
+        items.truncate(MAX_PERSISTED_EXPANDED_ITEMS);
+        if self.settings_form.settings.dock.file_tree_expanded_items.as_ref() != Some(&items) {
+            self.settings_form.settings.dock.file_tree_expanded_items = Some(items);
+            self.save_settings();
+        }
+    }
+
     pub(crate) fn set_all_file_items_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         let ids = self
             .active_tab()
@@ -643,6 +664,7 @@ impl GitHunk {
             }
         }
         self.file_tree_diff.tree_expansion_generation += 1;
+        self.save_file_tree_expanded_items();
         self.sync_file_tree(cx);
         cx.notify();
     }

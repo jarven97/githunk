@@ -659,6 +659,11 @@ fn layout_graph_with_options<'a>(
         });
     }
 
+    rows.shrink_to_fit();
+    checkpoint_lanes.shrink_to_fit();
+    checkpoint_lane_colors.shrink_to_fit();
+    checkpoint_offsets.shrink_to_fit();
+
     GraphLayout {
         rows,
         lane_count: allocator.lane_colors.len(),

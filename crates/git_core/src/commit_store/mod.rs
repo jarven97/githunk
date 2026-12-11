@@ -215,9 +215,11 @@ fn load_history_single_ref(
     let raw_commits = parser.finish()?;
     let truncated = limit.is_some_and(|limit| raw_commits.len() >= limit);
     let commits = normalize_stash_commits(raw_commits, Some(head));
+    let mut ordered = topologically_order(commits);
+    ordered.shrink_to_fit();
     Ok(CommitHistory {
         head: Some(head),
-        commits: topologically_order(commits),
+        commits: ordered,
         truncated,
     })
 }
@@ -310,9 +312,11 @@ fn load_history_limited(
         attach_stash_refs(&mut raw_commits, &stash_entries);
     }
     let commits = normalize_stash_commits(raw_commits, Some(head));
+    let mut ordered = topologically_order(commits);
+    ordered.shrink_to_fit();
     Ok(CommitHistory {
         head: Some(head),
-        commits: topologically_order(commits),
+        commits: ordered,
         truncated,
     })
 }

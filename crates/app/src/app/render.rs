@@ -3257,41 +3257,89 @@ impl Render for GitHunk {
                     .border_t_1()
                     .border_color(colors.border)
                     .bg(colors.sidebar)
-                    .child(div().when(has_repository_tab, |left| {
-                        let collapsed = self
-                            .active_tab()
-                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
-                        let label = if collapsed {
-                            t!("sidebar.expand").to_string()
-                        } else {
-                            t!("sidebar.collapse").to_string()
-                        };
-                        left.debug_selector(|| "status-bar-sidebar-toggle".into())
-                            .child(
-                                Button::new("status-bar-sidebar-toggle")
-                                    .icon(
-                                        Icon::new(if collapsed {
-                                            AssetIconName::PanelLeftOpen
-                                        } else {
-                                            AssetIconName::PanelLeftClose
-                                        })
-                                        .size_3p5(),
+                    .child({
+                        let is_activity_tab = active == Some(AppTabId::Activity);
+                        div()
+                            .when(has_repository_tab, |left| {
+                                let collapsed = self
+                                    .active_tab()
+                                    .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+                                let label = if collapsed {
+                                    t!("sidebar.expand").to_string()
+                                } else {
+                                    t!("sidebar.collapse").to_string()
+                                };
+                                left.debug_selector(|| "status-bar-sidebar-toggle".into())
+                                    .child(
+                                        Button::new("status-bar-sidebar-toggle")
+                                            .icon(
+                                                Icon::new(if collapsed {
+                                                    AssetIconName::PanelLeftOpen
+                                                } else {
+                                                    AssetIconName::PanelLeftClose
+                                                })
+                                                .size_3p5(),
+                                            )
+                                            .small()
+                                            .when(collapsed, |button| button.ghost())
+                                            .when(!collapsed, |button| button.secondary())
+                                            .selected(!collapsed)
+                                            .toggled(!collapsed)
+                                            .tooltip(label.clone())
+                                            .accessibility_label(label)
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                let collapsed = app.active_tab().is_some_and(
+                                                    |tab| tab.read(cx).is_sidebar_collapsed(),
+                                                );
+                                                app.set_sidebar_collapsed(!collapsed, window, cx);
+                                            })),
                                     )
-                                    .small()
-                                    .when(collapsed, |button| button.ghost())
-                                    .when(!collapsed, |button| button.secondary())
-                                    .selected(!collapsed)
-                                    .toggled(!collapsed)
-                                    .tooltip(label.clone())
-                                    .accessibility_label(label)
-                                    .on_click(cx.listener(|app, _, window, cx| {
-                                        let collapsed = app
-                                            .active_tab()
-                                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
-                                        app.set_sidebar_collapsed(!collapsed, window, cx);
-                                    })),
-                            )
-                    }))
+                            })
+                            .when(is_activity_tab, |left| {
+                                let collapsed = self
+                                    .activity_view
+                                    .as_ref()
+                                    .map(|view| view.read(cx).is_sidebar_collapsed())
+                                    .unwrap_or(
+                                        self.settings_form.settings.activity.sidebar_collapsed,
+                                    );
+                                let label = if collapsed {
+                                    t!("sidebar.expand").to_string()
+                                } else {
+                                    t!("sidebar.collapse").to_string()
+                                };
+                                left.debug_selector(|| "status-bar-sidebar-toggle".into())
+                                    .child(
+                                        Button::new("status-bar-sidebar-toggle")
+                                            .icon(
+                                                Icon::new(if collapsed {
+                                                    AssetIconName::PanelLeftOpen
+                                                } else {
+                                                    AssetIconName::PanelLeftClose
+                                                })
+                                                .size_3p5(),
+                                            )
+                                            .small()
+                                            .when(collapsed, |button| button.ghost())
+                                            .when(!collapsed, |button| button.secondary())
+                                            .selected(!collapsed)
+                                            .toggled(!collapsed)
+                                            .tooltip(label.clone())
+                                            .accessibility_label(label)
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                let view = app.ensure_activity_view(window, cx);
+                                                let collapsed =
+                                                    view.read(cx).is_sidebar_collapsed();
+                                                view.update(cx, |view, cx| {
+                                                    view.set_sidebar_collapsed(
+                                                        !collapsed, window, cx,
+                                                    );
+                                                });
+                                                cx.notify();
+                                            })),
+                                    )
+                            })
+                    })
                     .child(
                         div()
                             .min_w_0()
@@ -3335,26 +3383,28 @@ impl Render for GitHunk {
                                         )
                                     })
                             })
-                            .child({
+                            .when(active != Some(AppTabId::Activity), |right| {
                                 let open = self.bottom_panel.log_panel_open;
-                                div()
-                                    .debug_selector(|| "status-bar-log-toggle".into())
-                                    .child(
-                                        Button::new("status-bar-log-toggle")
-                                            .icon(Icon::new(AssetIconName::Terminal).size_3p5())
-                                            .small()
-                                            .when(open, |button| button.secondary())
-                                            .when(!open, |button| button.ghost())
-                                            .selected(open)
-                                            .toggled(open)
-                                            .tooltip(t!("log_panel.tooltip").to_string())
-                                            .accessibility_label(
-                                                t!("log_panel.tooltip").to_string(),
-                                            )
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.toggle_log_panel(window, cx)
-                                            })),
-                                    )
+                                right.child(
+                                    div()
+                                        .debug_selector(|| "status-bar-log-toggle".into())
+                                        .child(
+                                            Button::new("status-bar-log-toggle")
+                                                .icon(Icon::new(AssetIconName::Terminal).size_3p5())
+                                                .small()
+                                                .when(open, |button| button.secondary())
+                                                .when(!open, |button| button.ghost())
+                                                .selected(open)
+                                                .toggled(open)
+                                                .tooltip(t!("log_panel.tooltip").to_string())
+                                                .accessibility_label(
+                                                    t!("log_panel.tooltip").to_string(),
+                                                )
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    app.toggle_log_panel(window, cx)
+                                                })),
+                                        ),
+                                )
                             })
                             .when(has_repository_tab, |right| {
                                 right.child(
