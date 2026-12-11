@@ -193,7 +193,12 @@ impl GitHunk {
             self.tab_state.tabs.push(AppTab::repository(id, tab));
             let index = self.tab_state.tabs.len() - 1;
             first_index.get_or_insert(index);
-            if active_index.is_none() && active_path.as_ref() == Some(&path) {
+            if active_index.is_none()
+                && active_path.as_ref().is_some_and(|active| {
+                    active == &path
+                        || std::fs::canonicalize(active).ok() == std::fs::canonicalize(&path).ok()
+                })
+            {
                 active_index = Some(index);
             }
             self.tab_state.restored_tabs.insert(id);
@@ -220,22 +225,25 @@ impl GitHunk {
         }
     }
 
+    fn persisted_tab_path(tab: &RepoTab) -> PathBuf {
+        let path = tab
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                snapshot
+                    .worktrees
+                    .iter()
+                    .find(|wt| wt.is_main)
+                    .map(|wt| wt.path.clone())
+            })
+            .unwrap_or_else(|| tab.navigation_root());
+        std::fs::canonicalize(&path).unwrap_or(path)
+    }
+
     pub(crate) fn sync_recent_repositories(&mut self, cx: &Context<Self>) {
         let paths = self
             .repository_tabs()
-            .map(|tab| {
-                let tab = tab.read(cx);
-                tab.snapshot
-                    .as_ref()
-                    .and_then(|snapshot| {
-                        snapshot
-                            .worktrees
-                            .iter()
-                            .find(|wt| wt.is_main)
-                            .map(|wt| wt.path.clone())
-                    })
-                    .unwrap_or_else(|| tab.navigation_root())
-            })
+            .map(|tab| Self::persisted_tab_path(tab.read(cx)))
             .collect::<Vec<_>>();
         for path in &paths {
             self.tab_state.recent_repositories.record(path);
@@ -243,11 +251,15 @@ impl GitHunk {
         if !paths.is_empty() {
             self.tab_state.recent_repositories.set_tab_order(&paths);
         }
-        if let Some(active) = self.tab_state.last_active_repository.take()
-            && self.tab_state.recent_repositories.contains(&active)
-        {
-            self.tab_state.recent_repositories.set_active(&active);
-            self.tab_state.last_active_repository = Some(active);
+        if let Some(tab) = self.active_tab() {
+            self.tab_state.last_active_repository = Some(Self::persisted_tab_path(tab.read(cx)));
+        }
+        if let Some(active) = self.tab_state.last_active_repository.take() {
+            let canonical = std::fs::canonicalize(&active).unwrap_or(active);
+            if self.tab_state.recent_repositories.contains(&canonical) {
+                self.tab_state.recent_repositories.set_active(&canonical);
+                self.tab_state.last_active_repository = Some(canonical);
+            }
         }
         self.save_recent_repositories();
     }
@@ -345,7 +357,7 @@ impl GitHunk {
         }
         self.watch_active(cx);
         if let Some(tab) = self.active_tab() {
-            let path = tab.read(cx).active_worktree.clone();
+            let path = Self::persisted_tab_path(tab.read(cx));
             self.tab_state.last_active_repository = Some(path);
             self.sync_file_tree(cx);
             self.sync_commit_file_tree(cx);

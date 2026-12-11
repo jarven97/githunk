@@ -43,9 +43,6 @@ impl RecentRepositories {
                 record.version = 1;
                 record.repositories.retain(|path| path.is_absolute());
                 record.repositories = deduplicated(record.repositories);
-                record.active = record
-                    .active
-                    .filter(|path| path.is_absolute() && record.repositories.contains(path));
                 record.open_tabs = record.open_tabs.map(|paths| {
                     deduplicated(
                         paths
@@ -53,6 +50,14 @@ impl RecentRepositories {
                             .filter(|path| path.is_absolute() && record.repositories.contains(path))
                             .collect(),
                     )
+                });
+                record.active = record.active.filter(|path| {
+                    path.is_absolute()
+                        && (record.repositories.contains(path)
+                            || record
+                                .open_tabs
+                                .as_ref()
+                                .is_some_and(|tabs| tabs.contains(path)))
                 });
                 record
             }
@@ -79,8 +84,8 @@ impl RecentRepositories {
         self.open_tabs = Some(deduplicated(
             paths
                 .iter()
-                .filter(|path| path.is_absolute() && self.repositories.contains(*path))
-                .cloned()
+                .map(|path| fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+                .filter(|path| path.is_absolute() && self.repositories.contains(path))
                 .collect(),
         ));
     }
@@ -93,7 +98,10 @@ impl RecentRepositories {
         let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         self.repositories.retain(|stored| stored != &path);
         self.repositories.push(path);
-        self.repositories.truncate(MAX_RECENT_REPOSITORIES);
+        if self.repositories.len() > MAX_RECENT_REPOSITORIES {
+            let excess = self.repositories.len() - MAX_RECENT_REPOSITORIES;
+            self.repositories.drain(..excess);
+        }
     }
 
     pub(crate) fn set_active(&mut self, path: &Path) {
@@ -104,7 +112,10 @@ impl RecentRepositories {
     }
 
     pub(crate) fn contains(&self, path: &Path) -> bool {
-        self.repositories.iter().any(|stored| stored == path)
+        let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.repositories
+            .iter()
+            .any(|stored| stored == path || stored == &canonical)
     }
 
     pub(crate) fn remove(&mut self, path: &Path) {
