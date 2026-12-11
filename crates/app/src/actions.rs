@@ -2,6 +2,9 @@ gpui_kit::actions!(
     githunk,
     [
         OpenRepository,
+        OpenSettings,
+        CheckUpdates,
+        QuitApp,
         OpenActivity,
         OpenCommandPalette,
         Refresh,
@@ -18,3 +21,9 @@ gpui_kit::actions!(
         DiffSelectNextMatch,
     ]
 );
+
+#[derive(Clone, PartialEq, Eq, Debug, gpui_kit::Action)]
+#[action(namespace = githunk, no_json)]
+pub struct OpenRecentRepository {
+    pub path: std::path::PathBuf,
+}

@@ -14,8 +14,8 @@ import xml.etree.ElementTree as ElementTree
 import zlib
 
 
-def png_chunk(kind: bytes, data: bytes) -> bytes:
-    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+def icns_entry(kind: bytes, data: bytes) -> bytes:
+    return kind + struct.pack(">I", len(data) + 8) + data
 
 
 def monochrome_tray_svg(source: pathlib.Path) -> bytes:
@@ -58,7 +58,7 @@ def main() -> None:
         for kind, size in representations:
             output = temporary / f"{kind.decode()}.png"
             subprocess.run(["sips", "-s", "format", "png", "-z", str(size), str(size), str(args.source), "--out", str(output)], check=True, stdout=subprocess.DEVNULL)
-            icns_entries.append(png_chunk(kind, output.read_bytes()))
+            icns_entries.append(icns_entry(kind, output.read_bytes()))
         payload = b"".join(icns_entries)
         (args.out_dir / "githunk.icns").write_bytes(b"icns" + struct.pack(">I", len(payload) + 8) + payload)
 
