@@ -87,6 +87,9 @@ pub(crate) struct DiffViewerProps {
 pub(crate) type BlameOpenCommitCallback = Rc<dyn Fn([u8; 20], &mut Window, &mut App)>;
 pub(crate) type BlameToggleLineCallback = Rc<dyn Fn(DiffLinePosition, &mut Window, &mut App)>;
 pub(crate) type BlameCloseDetailCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type BlameHoverOidCallback = Rc<dyn Fn(Option<[u8; 20]>, &mut Window, &mut App)>;
+pub(crate) type BlameAnnotatePreviousCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
+pub(crate) type BlameOpenFullCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub(crate) struct BlameViewLayer {
@@ -96,18 +99,29 @@ pub(crate) struct BlameViewLayer {
     pub(crate) original: Option<Arc<githunk_git_core::FileBlame>>,
     pub(crate) modified: Option<Arc<githunk_git_core::FileBlame>>,
     pub(crate) expanded_line: Option<DiffLinePosition>,
+    pub(crate) hovered_oid: Option<[u8; 20]>,
+    pub(crate) rev_override: Option<(PathBuf, String)>,
+    pub(crate) can_go_back: bool,
+    pub(crate) scroll_handle: gpui_kit::UniformListScrollHandle,
     pub(crate) on_toggle: DiffClickCallback,
     pub(crate) on_toggle_line: BlameToggleLineCallback,
     pub(crate) on_close_detail: BlameCloseDetailCallback,
     pub(crate) on_open_commit: BlameOpenCommitCallback,
+    pub(crate) on_hover_oid: BlameHoverOidCallback,
+    pub(crate) on_annotate_previous: BlameAnnotatePreviousCallback,
+    pub(crate) on_blame_back: BlameCloseDetailCallback,
+    pub(crate) on_blame_reset: BlameCloseDetailCallback,
+    pub(crate) on_open_full_blame: BlameOpenFullCallback,
 }
 
 #[derive(Clone)]
 pub(crate) struct BlameGutterMarkerMeta {
     pub(crate) position: DiffLinePosition,
+    pub(crate) oid: Option<[u8; 20]>,
     pub(crate) uncommitted: bool,
     pub(crate) recency: f32,
     pub(crate) active: bool,
+    pub(crate) same_commit_highlighted: bool,
     pub(crate) tooltip: String,
 }
 
@@ -390,13 +404,21 @@ pub(crate) fn render_diff(
             .as_deref()
             .or(patch.as_deref())
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
+        let files_snapshot = diff_state.read(cx).files().to_vec();
+        let mut all_decorations = decorations;
+        if let Some(b) = blame.as_ref() {
+            all_decorations.extend(build_blame_same_commit_decorations(
+                &files_snapshot,
+                b,
+                colors,
+            ));
+        }
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
             .span_highlights(span_highlights)
-            .decorations(decorations);
-        let files_snapshot = diff_state.read(cx).files().to_vec();
+            .decorations(all_decorations);
         let spacer = bottom_spacer_annotation(&files_snapshot);
         let spacer_id = ElementId::Name(DIFF_BOTTOM_SPACER_ID.into());
         let blame_detail_id = ElementId::Name(BLAME_DETAIL_ANNOTATION_ID.into());
@@ -485,6 +507,7 @@ pub(crate) fn render_diff(
         }
         if !combined_markers.is_empty() {
             let on_toggle_line = blame.as_ref().map(|b| b.on_toggle_line.clone());
+            let on_hover_oid = blame.as_ref().map(|b| b.on_hover_oid.clone());
             diff_element = diff_element
                 .gutter_markers(combined_markers)
                 .render_gutter_marker(move |marker, _, cx| {
@@ -497,12 +520,14 @@ pub(crate) fn render_diff(
                             *sev,
                             meta,
                             on_toggle_line.as_ref(),
+                            on_hover_oid.as_ref(),
                             cx,
                         ),
                         (None, Some(meta)) => render_blame_gutter_marker(
                             marker.id().clone(),
                             meta,
                             on_toggle_line.as_ref(),
+                            on_hover_oid.as_ref(),
                             cx,
                         ),
                         (Some(sev), None) => render_review_gutter_marker(marker, *sev, cx),
@@ -532,32 +557,44 @@ pub(crate) fn render_diff(
                 let on_set_split_ratio = callbacks.on_set_split_ratio.clone();
                 container
                     .child(
+                        // Match Diff's outer 1px border so the interactive handle
+                        // straddles Diff's own built-in split border without painting
+                        // a second resting hairline.
                         div()
-                            .id("diff-split-divider")
-                            .debug_selector(|| "diff-split-divider".into())
                             .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(relative(split_ratio))
-                            .ml(px(-4.0))
-                            .w(px(8.0))
-                            .flex()
-                            .justify_center()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation();
-                            })
+                            .top_px()
+                            .bottom_px()
+                            .left_px()
+                            .right_px()
                             .child(
-                                gpui_kit::component::resizable::resize_handle(
-                                    "diff-split-divider-handle",
-                                    gpui_kit::Axis::Horizontal,
-                                )
-                                .on_drag(
-                                    SplitDividerDrag,
-                                    |value, _, _, cx| {
+                                div()
+                                    .id("diff-split-divider")
+                                    .debug_selector(|| "diff-split-divider".into())
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left(relative(split_ratio))
+                                    .ml(px(-4.5))
+                                    .w(px(8.0))
+                                    .flex()
+                                    .justify_center()
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
                                         cx.stop_propagation();
-                                        cx.new(|_| value.clone())
-                                    },
-                                ),
+                                    })
+                                    .child(
+                                        gpui_kit::base::resize_handle(
+                                            "diff-split-divider-handle",
+                                            gpui_kit::Axis::Horizontal,
+                                        )
+                                        .with_appearance(split_divider_pill_appearance())
+                                        .on_drag(
+                                            SplitDividerDrag,
+                                            |value, _, _, cx| {
+                                                cx.stop_propagation();
+                                                cx.new(|_| value.clone())
+                                            },
+                                        ),
+                                    ),
                             ),
                     )
                     .child(split_divider_overlay(split_ratio, on_set_split_ratio))
@@ -955,9 +992,9 @@ pub(crate) fn render_diff(
         .children(
             showing_text_diff
                 .then(|| {
-                    blame
-                        .as_ref()
-                        .and_then(|b| render_blame_status_banner(b, colors))
+                    blame.as_ref().and_then(|b| {
+                        render_blame_status_banner(b, selected_path.as_deref(), colors)
+                    })
                 })
                 .flatten(),
         )
@@ -966,18 +1003,26 @@ pub(crate) fn render_diff(
 
 pub(crate) fn render_blame_status_banner(
     blame: &BlameViewLayer,
+    open_full_path: Option<&Path>,
     colors: ThemeColor,
 ) -> Option<AnyElement> {
     if !blame.enabled {
         return None;
     }
-    let message = if blame.loading && blame.original.is_none() && blame.modified.is_none() {
-        crate::t!("blame.loading").to_string()
-    } else if blame.original.is_none() && blame.modified.is_none() && blame.error.is_some() {
-        crate::t!("blame.unavailable").to_string()
+    let has_data = blame.original.is_some() || blame.modified.is_some();
+    let message = if blame.loading && !has_data {
+        Some(crate::t!("blame.loading").to_string())
+    } else if !has_data && blame.error.is_some() {
+        Some(crate::t!("blame.unavailable").to_string())
+    } else if has_data && open_full_path.is_some() {
+        Some(crate::t!("blame.hover_hint").to_string())
     } else {
-        return None;
-    };
+        None
+    }?;
+    let open_full = has_data
+        .then(|| open_full_path.map(Path::to_path_buf))
+        .flatten();
+    let on_open_full = blame.on_open_full_blame.clone();
     Some(
         div()
             .debug_selector(|| "blame-status-banner".into())
@@ -987,9 +1032,22 @@ pub(crate) fn render_blame_status_banner(
             .border_b_1()
             .border_color(colors.border)
             .bg(colors.sidebar.opacity(0.6))
+            .flex()
+            .items_center()
+            .gap_2()
             .text_xs()
             .text_color(colors.muted_foreground)
-            .child(message)
+            .child(div().flex_1().truncate().child(message))
+            .when_some(open_full, |bar, path| {
+                bar.child(
+                    Button::new("blame-open-full-view")
+                        .debug_selector(|| "blame-open-full-view".into())
+                        .label(crate::t!("blame.open_full_view").to_string())
+                        .secondary()
+                        .compact()
+                        .on_click(move |_, window, cx| on_open_full(path.clone(), window, cx)),
+                )
+            })
             .into_any_element(),
     )
 }
@@ -1016,15 +1074,66 @@ pub(crate) fn blame_detail_annotation(
     ))
 }
 
+fn active_blame_highlight_oid(blame: &BlameViewLayer) -> Option<[u8; 20]> {
+    if let Some(oid) = blame.hovered_oid {
+        return Some(oid);
+    }
+    let pos = blame.expanded_line.as_ref()?;
+    let source = match pos.side() {
+        DiffSide::Original => blame.original.as_deref().or(blame.modified.as_deref()),
+        DiffSide::Modified => blame.modified.as_deref().or(blame.original.as_deref()),
+    }?;
+    source.line(pos.line())?.oid
+}
+
+pub(crate) fn build_blame_same_commit_decorations(
+    files: &[DiffFile],
+    blame: &BlameViewLayer,
+    colors: ThemeColor,
+) -> Vec<DiffDecoration> {
+    if !blame.enabled {
+        return Vec::new();
+    }
+    let Some(target_oid) = active_blame_highlight_oid(blame) else {
+        return Vec::new();
+    };
+    let highlight_bg = colors.primary.opacity(0.11);
+    let mut decorations = Vec::new();
+    for file in files {
+        for (pos, _) in file.source_lines() {
+            let source = match pos.side() {
+                DiffSide::Original => blame.original.as_deref(),
+                DiffSide::Modified => blame.modified.as_deref(),
+            };
+            if let Some(entry) = source.and_then(|s| s.line(pos.line()))
+                && entry.oid == Some(target_oid)
+            {
+                decorations.push(
+                    DiffDecoration::new(DiffLineRange::new(
+                        pos.path().clone(),
+                        pos.side(),
+                        pos.line(),
+                        pos.line(),
+                    ))
+                    .with_background(highlight_bg),
+                );
+            }
+        }
+    }
+    decorations
+}
+
 pub(crate) fn render_blame_annotation(
     line: &githunk_git_core::BlameLine,
     blame: &BlameViewLayer,
     colors: ThemeColor,
 ) -> AnyElement {
     let on_open_commit = blame.on_open_commit.clone();
+    let on_annotate_previous = blame.on_annotate_previous.clone();
     let on_close = blame.on_close_detail.clone();
     let date = format_blame_date(line.author_time);
     let full_oid = line.oid.map(|oid| githunk_git_core::oid_hex(&oid));
+    let prev_target = line.previous_oid.clone().zip(line.previous_filename.clone());
     div()
         .debug_selector(|| "blame-detail-card".into())
         .mx_2()
@@ -1075,6 +1184,18 @@ pub(crate) fn render_blame_annotation(
                     }),
             )
         })
+        .when_some(prev_target, |row, (prev_oid, prev_path)| {
+            row.child(
+                Button::new("blame-annotate-previous")
+                    .debug_selector(|| "blame-annotate-previous".into())
+                    .label(crate::t!("blame.annotate_previous").to_string())
+                    .secondary()
+                    .compact()
+                    .on_click(move |_, window, cx| {
+                        on_annotate_previous(prev_path.clone(), prev_oid.clone(), window, cx)
+                    }),
+            )
+        })
         .child(
             div()
                 .flex_shrink_0()
@@ -1115,6 +1236,282 @@ pub(crate) fn render_blame_annotation(
         .into_any_element()
 }
 
+/// Renders IntelliJ IDEA-style full-file Blame view with a dedicated left
+/// Blame gutter column (Date + Author + Short SHA with consecutive same-commit
+/// coalescing, commit-age heatmap, same-commit hover highlight, and revision
+/// time-travel breadcrumb).
+pub(crate) fn render_idea_blame_view(
+    path: &Path,
+    file_blame: &Arc<githunk_git_core::FileBlame>,
+    blame: &BlameViewLayer,
+    colors: ThemeColor,
+) -> AnyElement {
+    let path_str = path.display().to_string();
+    let line_count = file_blame.lines.len();
+    let highlight_oid = active_blame_highlight_oid(blame);
+    let selected_line = blame
+        .expanded_line
+        .as_ref()
+        .and_then(|pos| file_blame.line(pos.line()).cloned());
+    let rev_bar = blame.rev_override.as_ref().map(|(rev_path, rev)| {
+        let short_rev = if rev.len() > 7 { &rev[..7] } else { rev.as_str() };
+        let on_back = blame.on_blame_back.clone();
+        let on_reset = blame.on_blame_reset.clone();
+        let can_go_back = blame.can_go_back;
+        div()
+            .debug_selector(|| "blame-revision-bar".into())
+            .flex_shrink_0()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(colors.border)
+            .bg(colors.info.opacity(0.08))
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .child(
+                div()
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(colors.info)
+                    .child(crate::t!("blame.revision_label", rev = short_rev).to_string()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(colors.muted_foreground)
+                    .child(rev_path.display().to_string()),
+            )
+            .when(can_go_back, |bar| {
+                bar.child(
+                    Button::new("blame-rev-back")
+                        .debug_selector(|| "blame-rev-back".into())
+                        .label(crate::t!("blame.back").to_string())
+                        .secondary()
+                        .compact()
+                        .on_click(move |_, window, cx| on_back(window, cx)),
+                )
+            })
+            .child(
+                Button::new("blame-rev-reset")
+                    .debug_selector(|| "blame-rev-reset".into())
+                    .label(crate::t!("blame.reset_current").to_string())
+                    .ghost()
+                    .compact()
+                    .on_click(move |_, window, cx| on_reset(window, cx)),
+            )
+    });
+
+    let detail_bar = selected_line
+        .as_ref()
+        .map(|line| render_blame_annotation(line, blame, colors));
+
+    let lines_arc = Arc::clone(file_blame);
+    let on_toggle_line = blame.on_toggle_line.clone();
+    let on_hover_oid = blame.on_hover_oid.clone();
+    let expanded_line_no = blame.expanded_line.as_ref().map(|p| p.line());
+    let scroll_handle = blame.scroll_handle.clone();
+
+    div()
+        .debug_selector(|| "idea-blame-view".into())
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .bg(colors.background)
+        .children(rev_bar)
+        .children(detail_bar)
+        .child(
+            div().flex_1().min_h_0().min_w_0().child(
+                gpui_kit::uniform_list("idea-blame-rows", line_count, move |range, _, cx| {
+                    let colors = cx.theme().colors;
+                    range
+                        .map(|ix| {
+                            let entry = &lines_arc.lines[ix];
+                            let prev_same = ix > 0
+                                && lines_arc.lines[ix - 1].oid == entry.oid
+                                && lines_arc.lines[ix - 1].short_oid == entry.short_oid;
+                            let recency = if lines_arc.max_time > lines_arc.min_time
+                                && entry.oid.is_some()
+                            {
+                                ((entry.author_time - lines_arc.min_time) as f32
+                                    / (lines_arc.max_time - lines_arc.min_time) as f32)
+                                    .clamp(0.0, 1.0)
+                            } else {
+                                0.7
+                            };
+                            let is_selected = expanded_line_no == Some(entry.line);
+                            let same_commit = entry.oid.is_some()
+                                && highlight_oid.is_some()
+                                && entry.oid == highlight_oid;
+                            let gutter_bg = if entry.oid.is_none() {
+                                colors.warning.opacity(if same_commit || is_selected {
+                                    0.24
+                                } else {
+                                    0.12
+                                })
+                            } else if same_commit || is_selected {
+                                colors.primary.opacity(0.24)
+                            } else {
+                                colors.primary.opacity(0.04 + 0.14 * recency)
+                            };
+                            let bar_color = if entry.oid.is_none() {
+                                colors.warning
+                            } else {
+                                colors.primary.opacity(if same_commit || is_selected {
+                                    1.0
+                                } else {
+                                    0.25 + 0.65 * recency
+                                })
+                            };
+                            let code_bg = if is_selected {
+                                colors.primary.opacity(0.14)
+                            } else if same_commit {
+                                colors.primary.opacity(0.08)
+                            } else {
+                                colors.background
+                            };
+                            let date = format_blame_date(entry.author_time);
+                            let tooltip = if entry.oid.is_some() {
+                                format!(
+                                    "{} · {} ({}) · {}",
+                                    entry.short_oid, entry.author, date, entry.summary
+                                )
+                            } else {
+                                crate::t!("blame.uncommitted").to_string()
+                            };
+                            let pos = DiffLinePosition::new(
+                                path_str.clone(),
+                                DiffSide::Modified,
+                                entry.line,
+                            );
+                            let on_toggle = on_toggle_line.clone();
+                            let on_hover = on_hover_oid.clone();
+                            let entry_oid = entry.oid;
+                            div()
+                                .id(("idea-blame-row", ix))
+                                .h(px(22.0))
+                                .w_full()
+                                .flex()
+                                .items_center()
+                                .bg(code_bg)
+                                .font_family(
+                                    "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                )
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .id(("idea-blame-gutter", ix))
+                                        .w(px(244.0))
+                                        .h_full()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .pr_2()
+                                        .bg(gutter_bg)
+                                        .border_r_1()
+                                        .border_color(colors.border)
+                                        .when(!prev_same && ix > 0, |g| {
+                                            g.border_t_1().border_color(colors.border.opacity(0.5))
+                                        })
+                                        .cursor_pointer()
+                                        .tooltip(move |window, cx| {
+                                            gpui_kit::component::tooltip::Tooltip::new(
+                                                tooltip.clone(),
+                                            )
+                                            .build(window, cx)
+                                        })
+                                        .on_hover(move |hovered, window, cx| {
+                                            on_hover(
+                                                if *hovered { entry_oid } else { None },
+                                                window,
+                                                cx,
+                                            );
+                                        })
+                                        .on_click(move |_, window, cx| {
+                                            on_toggle(pos.clone(), window, cx);
+                                        })
+                                        .child(
+                                            div()
+                                                .w(px(3.0))
+                                                .h_full()
+                                                .flex_shrink_0()
+                                                .bg(bar_color),
+                                        )
+                                        .when(!prev_same, |g| {
+                                            g.child(
+                                                div()
+                                                    .w(px(74.0))
+                                                    .flex_shrink_0()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(if entry.oid.is_some() {
+                                                        date
+                                                    } else {
+                                                        "—".to_owned()
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .text_color(if entry.oid.is_some() {
+                                                        colors.foreground
+                                                    } else {
+                                                        colors.warning
+                                                    })
+                                                    .child(if entry.oid.is_some() {
+                                                        entry.author.clone()
+                                                    } else {
+                                                        crate::t!("blame.uncommitted")
+                                                            .to_string()
+                                                    }),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(if entry.oid.is_some() {
+                                                        entry.short_oid.clone()
+                                                    } else {
+                                                        String::new()
+                                                    }),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(48.0))
+                                        .flex_shrink_0()
+                                        .pr_2()
+                                        .text_right()
+                                        .text_color(colors.muted_foreground)
+                                        .child(entry.line.to_string()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .px_2()
+                                        .whitespace_nowrap()
+                                        .text_color(colors.foreground)
+                                        .child(entry.content.clone()),
+                                )
+                                .into_any_element()
+                        })
+                        .collect()
+                })
+                .size_full()
+                .track_scroll(&scroll_handle),
+            ),
+        )
+        .into_any_element()
+}
+
 pub(crate) fn build_blame_gutter_markers(
     files: &[DiffFile],
     blame: &BlameViewLayer,
@@ -1125,6 +1522,7 @@ pub(crate) fn build_blame_gutter_markers(
     if !blame.enabled || (blame.original.is_none() && blame.modified.is_none()) {
         return (Vec::new(), HashMap::new());
     }
+    let highlight_oid = active_blame_highlight_oid(blame);
     let mut markers = Vec::new();
     let mut meta = HashMap::new();
     for file in files {
@@ -1159,6 +1557,8 @@ pub(crate) fn build_blame_gutter_markers(
                 crate::t!("blame.uncommitted").to_string()
             };
             let active = blame.expanded_line.as_ref() == Some(&pos);
+            let same_commit_highlighted =
+                entry.oid.is_some() && highlight_oid.is_some() && entry.oid == highlight_oid;
             let marker_id = ElementId::Name(
                 format!(
                     "blame-marker:{}:{:?}:{}",
@@ -1175,9 +1575,11 @@ pub(crate) fn build_blame_gutter_markers(
                 marker_id,
                 BlameGutterMarkerMeta {
                     position: pos,
+                    oid: entry.oid,
                     uncommitted: entry.oid.is_none(),
                     recency,
                     active,
+                    same_commit_highlighted,
                     tooltip,
                 },
             );
@@ -1190,13 +1592,15 @@ pub(crate) fn render_blame_gutter_marker(
     id: ElementId,
     meta: &BlameGutterMarkerMeta,
     on_toggle_line: Option<&BlameToggleLineCallback>,
+    on_hover_oid: Option<&BlameHoverOidCallback>,
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
+    let emphasized = meta.active || meta.same_commit_highlighted;
     let bar_color = if meta.uncommitted {
-        colors.warning.opacity(if meta.active { 1.0 } else { 0.85 })
+        colors.warning.opacity(if emphasized { 1.0 } else { 0.85 })
     } else {
-        colors.primary.opacity(if meta.active {
+        colors.primary.opacity(if emphasized {
             1.0
         } else {
             0.25 + 0.65 * meta.recency
@@ -1205,6 +1609,8 @@ pub(crate) fn render_blame_gutter_marker(
     let tooltip = meta.tooltip.clone();
     let pos = meta.position.clone();
     let on_toggle = on_toggle_line.cloned();
+    let on_hover = on_hover_oid.cloned();
+    let oid = meta.oid;
     div()
         .id(id)
         .size_full()
@@ -1215,12 +1621,17 @@ pub(crate) fn render_blame_gutter_marker(
         .tooltip(move |window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
         })
+        .when_some(on_hover, |el, cb| {
+            el.on_hover(move |hovered, window, cx| {
+                cb(if *hovered { oid } else { None }, window, cx);
+            })
+        })
         .when_some(on_toggle, |el, cb| {
             el.on_click(move |_, window, cx| cb(pos.clone(), window, cx))
         })
         .child(
             div()
-                .w(px(if meta.active { 4.0 } else { 3.0 }))
+                .w(px(if emphasized { 4.0 } else { 3.0 }))
                 .h_full()
                 .rounded_xs()
                 .bg(bar_color),
@@ -1233,18 +1644,26 @@ fn render_combined_review_blame_marker(
     severity: ReviewSeverity,
     meta: &BlameGutterMarkerMeta,
     on_toggle_line: Option<&BlameToggleLineCallback>,
+    on_hover_oid: Option<&BlameHoverOidCallback>,
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
+    let emphasized = meta.active || meta.same_commit_highlighted;
     let bar_color = if meta.uncommitted {
-        colors.warning.opacity(0.85)
+        colors.warning.opacity(if emphasized { 1.0 } else { 0.85 })
     } else {
-        colors.primary.opacity(0.25 + 0.65 * meta.recency)
+        colors.primary.opacity(if emphasized {
+            1.0
+        } else {
+            0.25 + 0.65 * meta.recency
+        })
     };
     let review_color = review_severity_color(severity, colors);
     let tooltip = meta.tooltip.clone();
     let pos = meta.position.clone();
     let on_toggle = on_toggle_line.cloned();
+    let on_hover = on_hover_oid.cloned();
+    let oid = meta.oid;
     div()
         .id(id)
         .size_full()
@@ -1256,10 +1675,21 @@ fn render_combined_review_blame_marker(
         .tooltip(move |window, cx| {
             gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
         })
+        .when_some(on_hover, |el, cb| {
+            el.on_hover(move |hovered, window, cx| {
+                cb(if *hovered { oid } else { None }, window, cx);
+            })
+        })
         .when_some(on_toggle, |el, cb| {
             el.on_click(move |_, window, cx| cb(pos.clone(), window, cx))
         })
-        .child(div().w(px(2.0)).h_full().rounded_xs().bg(bar_color))
+        .child(
+            div()
+                .w(px(if emphasized { 3.0 } else { 2.0 }))
+                .h_full()
+                .rounded_xs()
+                .bg(bar_color),
+        )
         .child(div().size(px(7.0)).rounded_full().bg(review_color))
         .into_any_element()
 }
@@ -2287,6 +2717,60 @@ pub(crate) fn compute_vertical_auto_scroll_delta(
 
 const SPLIT_DIVIDER_HIT_HALF_WIDTH: f32 = 5.0;
 
+/// Renders only the animated hover/press/drag pill (without a resting 1px
+/// hairline) because `gpui_kit::component::diff::Diff` already draws the
+/// resting 1px vertical border between the original and modified panes.
+fn split_divider_pill_appearance() -> gpui_kit::base::ResizeHandleRenderer {
+    Rc::new(|handle, window, cx| {
+        use gpui_kit::base::{ResizeHandleState, Transition, transition};
+        let (target_length, target_opacity) = match handle.state() {
+            ResizeHandleState::Idle => (px(0.), 0.),
+            ResizeHandleState::Hovered => (px(20.), 0.35),
+            ResizeHandleState::Pressed => (px(28.), 0.6),
+            ResizeHandleState::Dragging => (px(44.), 0.9),
+        };
+        let motion = cx.theme().motion_tokens();
+        let policy = Transition::new(motion.duration_fast).easing(motion.easing_move.clone());
+        let length = transition(
+            "diff-split-divider-indicator-length",
+            target_length,
+            policy.clone(),
+            window,
+            cx,
+        );
+        let opacity = transition(
+            "diff-split-divider-indicator-opacity",
+            target_opacity,
+            policy,
+            window,
+            cx,
+        )
+        .clamp(0., 1.);
+        const INDICATOR_THICKNESS: Pixels = px(3.);
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .w(px(1.))
+                .h_full()
+                .items_center()
+                .when(length > px(0.5), |line| {
+                    line.child(
+                        div()
+                            .flex_none()
+                            .rounded(cx.theme().radius_full())
+                            .bg(cx.theme().colors.muted_foreground)
+                            .opacity(opacity)
+                            .w(INDICATOR_THICKNESS)
+                            .h(length)
+                            .ml((INDICATOR_THICKNESS - px(1.)) * -0.5),
+                    )
+                })
+                .into_any_element(),
+        )
+    })
+}
+
 #[derive(Clone)]
 struct SplitDividerDrag;
 
@@ -3108,6 +3592,10 @@ mod tests {
                     original: None,
                     modified: Some(super::Arc::clone(&self.file_blame)),
                     expanded_line: self.expanded_line.clone(),
+                    hovered_oid: None,
+                    rev_override: None,
+                    can_go_back: false,
+                    scroll_handle: gpui_kit::UniformListScrollHandle::new(),
                     on_toggle: super::Rc::new({
                         let entity = entity.clone();
                         move |_, _, cx| {
@@ -3156,6 +3644,11 @@ mod tests {
                             })
                             .ok();
                     }),
+                    on_hover_oid: super::Rc::new(|_, _, _| {}),
+                    on_annotate_previous: super::Rc::new(|_, _, _, _| {}),
+                    on_blame_back: super::Rc::new(|_, _| {}),
+                    on_blame_reset: super::Rc::new(|_, _| {}),
+                    on_open_full_blame: super::Rc::new(|_, _, _| {}),
                 };
                 let review = super::ReviewDiffLayer {
                     annotations: vec![super::ReviewAnnotationData {
@@ -3253,6 +3746,9 @@ mod tests {
                 author_mail: "alice@example.com".into(),
                 author_time: 1_700_000_000,
                 summary: "Update a.rs".into(),
+                previous_oid: None,
+                previous_filename: None,
+                content: "after".into(),
             }],
             min_time: 1_700_000_000,
             max_time: 1_700_000_000,

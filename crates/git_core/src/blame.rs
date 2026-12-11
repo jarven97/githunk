@@ -1,5 +1,5 @@
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::cli_runner::GitCli;
 use crate::context::RepoContext;
@@ -18,6 +18,12 @@ pub struct BlameLine {
     /// Author timestamp in Unix seconds.
     pub author_time: i64,
     pub summary: String,
+    /// Parent commit 40-char hex SHA from `previous <sha> <filename>`, if any.
+    pub previous_oid: Option<String>,
+    /// File path in the parent commit from `previous <sha> <filename>`, if any.
+    pub previous_filename: Option<PathBuf>,
+    /// Exact source line text emitted by `git blame --line-porcelain`.
+    pub content: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -81,9 +87,11 @@ pub fn parse_line_porcelain(raw: &str) -> FileBlame {
     let mut current_mail = String::new();
     let mut current_time: i64 = 0;
     let mut current_summary = String::new();
+    let mut current_previous_oid: Option<String> = None;
+    let mut current_previous_filename: Option<PathBuf> = None;
 
     for raw_line in raw.lines() {
-        if raw_line.starts_with('\t') {
+        if let Some(content) = raw_line.strip_prefix('\t') {
             if let Some(line_no) = current_line.take() {
                 if current_oid.is_some() && current_time > 0 {
                     min_time = Some(min_time.map_or(current_time, |m| m.min(current_time)));
@@ -97,6 +105,9 @@ pub fn parse_line_porcelain(raw: &str) -> FileBlame {
                     author_mail: std::mem::take(&mut current_mail),
                     author_time: current_time,
                     summary: std::mem::take(&mut current_summary),
+                    previous_oid: current_previous_oid.take(),
+                    previous_filename: current_previous_filename.take(),
+                    content: content.to_owned(),
                 });
                 current_time = 0;
             }
@@ -119,6 +130,8 @@ pub fn parse_line_porcelain(raw: &str) -> FileBlame {
                 current_mail.clear();
                 current_time = 0;
                 current_summary.clear();
+                current_previous_oid = None;
+                current_previous_filename = None;
             }
             continue;
         }
@@ -135,6 +148,12 @@ pub fn parse_line_porcelain(raw: &str) -> FileBlame {
             current_time = rest.trim().parse::<i64>().unwrap_or(0);
         } else if let Some(rest) = raw_line.strip_prefix("summary ") {
             current_summary = rest.to_owned();
+        } else if let Some(rest) = raw_line.strip_prefix("previous ")
+            && let Some((prev_sha, prev_path)) = rest.split_once(' ')
+            && prev_sha.len() == 40
+        {
+            current_previous_oid = Some(prev_sha.to_owned());
+            current_previous_filename = Some(PathBuf::from(prev_path));
         }
     }
 
@@ -200,6 +219,7 @@ committer-mail <alice@example.com>
 committer-time 1700000000
 committer-tz +0800
 summary Initial commit
+previous 2222222222222222222222222222222222222222 old_demo.rs
 filename demo.rs
 \tfn main() {}
 0000000000000000000000000000000000000000 2 2 1
@@ -226,11 +246,22 @@ filename demo.rs
         assert_eq!(l1.author, "Alice");
         assert_eq!(l1.author_mail, "alice@example.com");
         assert_eq!(l1.summary, "Initial commit");
+        assert_eq!(
+            l1.previous_oid.as_deref(),
+            Some("2222222222222222222222222222222222222222")
+        );
+        assert_eq!(
+            l1.previous_filename.as_deref(),
+            Some(Path::new("old_demo.rs"))
+        );
+        assert_eq!(l1.content, "fn main() {}");
 
         let l2 = blame.line(2).expect("line 2");
         assert_eq!(l2.oid, None);
         assert_eq!(l2.short_oid, "0000000");
         assert_eq!(l2.author, "Not Committed Yet");
+        assert_eq!(l2.previous_oid, None);
+        assert_eq!(l2.content, "let x = 42;");
     }
 
     #[test]

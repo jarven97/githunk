@@ -1067,6 +1067,9 @@ impl GitHunk {
             self.ensure_active_blame_loaded(cx);
         } else {
             self.file_tree_diff.blame_expanded_line = None;
+            self.file_tree_diff.blame_hovered_oid = None;
+            self.file_tree_diff.blame_rev_override = None;
+            self.file_tree_diff.blame_rev_stack.clear();
         }
         cx.notify();
     }
@@ -1093,6 +1096,85 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn set_blame_hovered_oid(&mut self, oid: Option<[u8; 20]>, cx: &mut Context<Self>) {
+        if self.file_tree_diff.blame_hovered_oid != oid {
+            self.file_tree_diff.blame_hovered_oid = oid;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn open_full_blame_view(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.file_tree_diff.diff_blame_enabled = true;
+        self.file_tree_diff.blame_expanded_line = None;
+        self.file_tree_diff.blame_hovered_oid = None;
+        self.file_tree_diff.blame_rev_override = None;
+        self.file_tree_diff.blame_rev_stack.clear();
+        self.open_repo_file(path, cx);
+        self.ensure_active_blame_loaded(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn annotate_previous_blame(
+        &mut self,
+        prev_path: PathBuf,
+        prev_rev: String,
+        cx: &mut Context<Self>,
+    ) {
+        let current_entry = if let Some((path, rev)) = self.file_tree_diff.blame_rev_override.take()
+        {
+            Some((path, Some(rev)))
+        } else if let Some(tab) = self.active_tab() {
+            let tab_ref = tab.read(cx);
+            match tab_ref.center_view() {
+                CenterView::FilePreview => tab_ref
+                    .file_preview_path()
+                    .map(|p| (p.to_path_buf(), None)),
+                CenterView::Diff => tab_ref
+                    .active_diff_target()
+                    .map(|t| (t.path().to_path_buf(), None)),
+                CenterView::Graph => None,
+            }
+        } else {
+            None
+        };
+        if let Some(entry) = current_entry {
+            self.file_tree_diff.blame_rev_stack.push(entry);
+        }
+        self.file_tree_diff.diff_blame_enabled = true;
+        self.file_tree_diff.blame_expanded_line = None;
+        self.file_tree_diff.blame_hovered_oid = None;
+        self.file_tree_diff.blame_rev_override = Some((prev_path.clone(), prev_rev));
+        if self
+            .active_tab()
+            .is_some_and(|tab| tab.read(cx).center_view() != CenterView::FilePreview)
+        {
+            self.open_repo_file(prev_path, cx);
+        }
+        self.ensure_active_blame_loaded(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn blame_go_back(&mut self, cx: &mut Context<Self>) {
+        let Some((path, rev)) = self.file_tree_diff.blame_rev_stack.pop() else {
+            self.blame_reset_revision(cx);
+            return;
+        };
+        self.file_tree_diff.blame_expanded_line = None;
+        self.file_tree_diff.blame_hovered_oid = None;
+        self.file_tree_diff.blame_rev_override = rev.map(|r| (path, r));
+        self.ensure_active_blame_loaded(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn blame_reset_revision(&mut self, cx: &mut Context<Self>) {
+        self.file_tree_diff.blame_expanded_line = None;
+        self.file_tree_diff.blame_hovered_oid = None;
+        self.file_tree_diff.blame_rev_override = None;
+        self.file_tree_diff.blame_rev_stack.clear();
+        self.ensure_active_blame_loaded(cx);
+        cx.notify();
+    }
+
     pub(crate) fn active_blame_keys(
         &self,
         cx: &App,
@@ -1103,6 +1185,19 @@ impl GitHunk {
         let worktree = tab_ref.active_worktree.clone();
         match tab_ref.center_view() {
             CenterView::FilePreview => {
+                if let Some((override_path, override_rev)) =
+                    self.file_tree_diff.blame_rev_override.as_ref()
+                {
+                    return Some((
+                        None,
+                        Some((
+                            tab_id,
+                            worktree,
+                            override_path.clone(),
+                            Some(override_rev.clone()),
+                        )),
+                    ));
+                }
                 let path = tab_ref.file_preview_path()?.to_path_buf();
                 Some((None, Some((tab_id, worktree, path, None))))
             }
@@ -1253,6 +1348,10 @@ impl GitHunk {
             original,
             modified,
             expanded_line: self.file_tree_diff.blame_expanded_line.clone(),
+            hovered_oid: self.file_tree_diff.blame_hovered_oid,
+            rev_override: self.file_tree_diff.blame_rev_override.clone(),
+            can_go_back: !self.file_tree_diff.blame_rev_stack.is_empty(),
+            scroll_handle: self.file_tree_diff.blame_scroll.clone(),
             on_toggle: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |_, _, cx| {
@@ -1272,9 +1371,44 @@ impl GitHunk {
                     app.update(cx, |app, cx| app.close_blame_line(cx)).ok();
                 }
             }),
-            on_open_commit: std::rc::Rc::new(move |oid, _, cx| {
+            on_open_commit: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |oid, _, cx| {
+                    app.update(cx, |app, cx| app.open_blame_commit(oid, cx))
+                        .ok();
+                }
+            }),
+            on_hover_oid: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |oid, _, cx| {
+                    app.update(cx, |app, cx| app.set_blame_hovered_oid(oid, cx))
+                        .ok();
+                }
+            }),
+            on_annotate_previous: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |prev_path, prev_rev, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.annotate_previous_blame(prev_path, prev_rev, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_blame_back: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| app.blame_go_back(cx)).ok();
+                }
+            }),
+            on_blame_reset: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| app.blame_reset_revision(cx)).ok();
+                }
+            }),
+            on_open_full_blame: std::rc::Rc::new(move |path, _, cx| {
                 app_weak
-                    .update(cx, |app, cx| app.open_blame_commit(oid, cx))
+                    .update(cx, |app, cx| app.open_full_blame_view(path, cx))
                     .ok();
             }),
         }

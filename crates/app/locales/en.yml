@@ -166,6 +166,11 @@ blame.unavailable: Blame information is unavailable for this file
 blame.uncommitted: Uncommitted
 blame.hover_hint: Hover or click a line to inspect Git Blame
 blame.open_commit: View commit in graph
+blame.annotate_previous: Annotate Previous Revision
+blame.back: Back
+blame.reset_current: Current Revision
+blame.revision_label: "Blame @ %{rev}"
+blame.open_full_view: Open Full Blame View
 preview.loading: Loading file…
 preview.load_failed: "Could not load file: %{error}"
 preview.close: Close preview
