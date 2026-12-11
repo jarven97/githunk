@@ -130,7 +130,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     version: 1,
                     theme,
                     language,
-                    branch_grouping_separator: BranchGroupingRules::migrated(
+                    branch_grouping_separator: BranchGroupingRules::literal(
                         if language == LanguagePreference::English {
                             "::"
                         } else {
@@ -234,7 +234,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         version: 1,
         theme: ThemePreference::Dark,
         language: LanguagePreference::SimplifiedChinese,
-        branch_grouping_separator: BranchGroupingRules::migrated("::"),
+        branch_grouping_separator: BranchGroupingRules::literal("::"),
         custom_commands: Vec::new(),
         diff_mode: DiffMode::Unified,
         diff_split_ratio: None,
@@ -281,21 +281,12 @@ fn failed_save_cleans_up_its_temporary_file() {
 }
 
 #[test]
-fn legacy_grouping_separator_migrates_as_one_literal_rule() {
-    let settings: AppSettings = serde_json::from_slice(br#"{"branch_grouping_separator":"[x]"}"#)
-        .expect("parse legacy settings");
-
-    assert_eq!(patterns(&settings.branch_grouping_separator), [r"\[x\]"]);
-    assert_eq!(settings.branch_grouping_separator.rules()[0].id, "migrated");
-}
-
-#[test]
-fn new_grouping_rules_take_precedence_and_round_trip() {
+fn grouping_rules_round_trip() {
     let directory = TestDirectory::new();
     let path = directory.path("settings.json");
     fs::write(
         &path,
-        br#"{"branch_grouping_rules":[{"id":"first","pattern":"/"},{"id":"second","pattern":"::"}],"branch_grouping_separator":"legacy"}"#,
+        br#"{"branch_grouping_rules":[{"id":"first","pattern":"/"},{"id":"second","pattern":"::"}]}"#,
     )
     .expect("write settings");
     let mut settings = AppSettings::load(&path);
