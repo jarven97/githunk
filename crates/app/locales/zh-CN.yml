@@ -207,6 +207,7 @@ commit_detail.select_commit: 选择提交以查看详情
 commit_detail.close: 关闭提交详情
 sidebar.tags: 标签
 sidebar.stashes: 储藏
+sidebar.branches: 分支
 sidebar.remote: 远程
 sidebar.local: 本地
 sidebar.worktrees: 工作树

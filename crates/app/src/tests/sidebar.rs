@@ -9,7 +9,6 @@ fn run_sidebar_collapse_and_expand(cx: &mut gpui_kit::TestAppContext) {
     let center_before = width(cx, "workspace-center");
     for id in [
         "activity-bar-local",
-        "activity-bar-remote",
         "activity-bar-stashes",
         "activity-bar-tags",
         "activity-bar-worktrees",
@@ -117,25 +116,25 @@ fn run_activity_bar_switches_panels_and_collapses_on_reclick(cx: &mut gpui_kit::
         assert!(!app.active_tab().unwrap().read(cx).is_sidebar_collapsed());
     });
 
-    // Clicking Remote switches to the Remote panel.
-    cx.update(|window, cx| window.click("activity-bar-remote", cx));
+    // Clicking Tags switches to the Tags panel.
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
     assert!(cx.debug_bounds("repo-file-tree-panel").is_none());
-    assert!(cx.debug_bounds("sidebar-header-remote").is_some());
+    assert!(cx.debug_bounds("sidebar-header-tags").is_some());
     assert_eq!(width(cx, "workspace-sidebar"), sidebar_before);
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert_eq!(
             app.active_sidebar_panel,
-            crate::settings::SidebarPanel::Remote
+            crate::settings::SidebarPanel::Tags
         );
     });
 
-    // Clicking Local switches back to the Local branches panel.
+    // Clicking Branches switches back to the unified Branches panel showing both Local and Remote collapsible sections.
     cx.update(|window, cx| window.click("activity-bar-local", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -143,6 +142,7 @@ fn run_activity_bar_switches_panels_and_collapses_on_reclick(cx: &mut gpui_kit::
         window.draw(cx).clear(cx);
     });
     assert!(cx.debug_bounds("sidebar-header-local").is_some());
+    assert!(cx.debug_bounds("sidebar-header-remote").is_some());
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert_eq!(
@@ -401,9 +401,12 @@ fn run_sidebar_groups_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     let tab_id = with_app(cx, |cx| tab.read(cx).id);
 
     // Each Git section has its own fixed icon in the left activity bar and renders its dedicated panel.
+    assert!(
+        cx.debug_bounds("sidebar-header-remote").is_some(),
+        "remote collapsible section should be rendered inside the Branches panel"
+    );
     for (activity_id, selector) in [
         ("activity-bar-local", "sidebar-header-local"),
-        ("activity-bar-remote", "sidebar-header-remote"),
         ("activity-bar-stashes", "sidebar-header-stashes"),
         ("activity-bar-tags", "sidebar-header-tags"),
         ("activity-bar-worktrees", "sidebar-header-worktrees"),
@@ -954,12 +957,6 @@ fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContex
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
 
-    cx.update(|window, cx| window.click("activity-bar-remote", cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
     right_click_element(cx, sidebar_entry(tab_id, "Remote", "origin/main"));
     assert!(
         menu_has_label(cx, &crate::t!("commit_menu.create_branch")),
@@ -967,12 +964,6 @@ fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContex
     );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    cx.update(|window, cx| window.click("activity-bar-local", cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
 
     let _ = tip;
     right_click_element(cx, sidebar_entry(tab_id, "Local", "main"));
@@ -1788,12 +1779,7 @@ fn sidebar_remote_header_add_remote_dialog_and_validation() {
         let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
         let tab_id = with_app(cx, |cx| tab.read(cx).id);
 
-        cx.update(|window, cx| window.click("activity-bar-remote", cx));
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
+        // Local and Remote are both visible in the unified Branches panel.
         // Right-clicking the Remote header opens the popup menu with "Add remote…".
         let remote_header_bounds = cx
             .debug_bounds("sidebar-header-remote")
@@ -1918,12 +1904,7 @@ fn sidebar_remote_host_menu_edit_copy_visibility_and_remove() {
         let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
         let tab_id = with_app(cx, |cx| tab.read(cx).id);
 
-        cx.update(|window, cx| window.click("activity-bar-remote", cx));
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
-        });
+        // Local and Remote are both visible in the unified Branches panel.
 
         let origin_entry = sidebar_entry(tab_id, "Remote", "folder:Remote:6:origin");
         assert!(element_exists(cx, origin_entry.clone()));
@@ -2219,12 +2200,7 @@ fn run_remote_and_graph_double_click_checkout_and_status_dismiss(
     let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
     let tab_id = with_app(cx, |cx| tab.read(cx).id);
 
-    cx.update(|window, cx| window.click("activity-bar-remote", cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
+    // Local and Remote are both visible in the unified Branches panel.
 
     let remote_entry = sidebar_entry(tab_id, "Remote", "origin/20260101-dev-fixWindowTips");
     double_click_element(cx, remote_entry);
@@ -2353,12 +2329,7 @@ fn run_double_clicking_diverged_remote_branch_prompts_and_resets_local(
     let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
     let tab_id = with_app(cx, |cx| tab.read(cx).id);
 
-    cx.update(|window, cx| window.click("activity-bar-remote", cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
+    // Local and Remote are both visible in the unified Branches panel.
 
     // Double-clicking origin/main while local main is at a different commit opens GitKraken's
     // "Local branch already exists" dialog with "Reset Local to Here".

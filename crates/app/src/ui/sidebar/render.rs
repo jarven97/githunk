@@ -77,30 +77,43 @@ pub(super) fn render_sidebar<V: Render>(
 ) -> gpui_kit::AnyElement {
     let colors = cx.theme().colors;
     let group = data.key.active_group;
+    let is_branches_panel = group == SidebarGroup::Local;
     let cached = &data.groups[group.index()];
+    let remote_cached = &data.groups[SidebarGroup::Remote.index()];
     let search_query = data.key.search_query(group).trim();
     let search_active = !search_query.is_empty();
-    let match_count = if search_active {
-        cached.filtered_leaf_count
+    let group_match_count = |g: &GroupCache| {
+        if search_active {
+            g.filtered_leaf_count
+        } else {
+            g.leaf_count
+        }
+    };
+    let match_count = if is_branches_panel {
+        group_match_count(cached) + group_match_count(remote_cached)
     } else {
-        cached.leaf_count
+        group_match_count(cached)
     };
     let on_clear_search = host.on_clear_search.clone();
     let search_input = data.search_input;
     let selection_view = view_entity.clone();
-    let tab_loading = {
+    let (tab_loading, local_loading, remote_loading) = {
         let tab = tab_entity.read(cx);
-        if tab.loading && tab.snapshot.is_none() {
+        let init_loading = tab.loading && tab.snapshot.is_none();
+        let local_l = init_loading || tab.is_local_refs_loading();
+        let remote_l = init_loading || tab.is_remote_refs_loading();
+        let active_l = if init_loading {
             true
         } else {
             match group {
-                SidebarGroup::Local => tab.is_local_refs_loading(),
-                SidebarGroup::Remote | SidebarGroup::Tags => tab.is_remote_refs_loading(),
+                SidebarGroup::Local => local_l && remote_l,
+                SidebarGroup::Remote | SidebarGroup::Tags => remote_l,
                 SidebarGroup::Stashes | SidebarGroup::Worktrees | SidebarGroup::Submodules => {
                     tab.is_working_tree_loading()
                 }
             }
-        }
+        };
+        (active_l, local_l, remote_l)
     };
     let actions = SidebarActions {
         tab: tab_entity.clone(),
@@ -112,50 +125,229 @@ pub(super) fn render_sidebar<V: Render>(
         }),
         compact: false,
     };
-    let header = render_panel_header(
-        header_id(data.key.tab_id, group),
-        group,
-        match_count,
-        actions.clone(),
-        view_entity.clone(),
-        data.context_menu_entry.clone(),
-        window,
-        cx,
-    );
-    let body = if tab_loading {
-        sidebar_skeleton()
-    } else if search_active && cached.filtered_leaf_count == 0 {
+    let header = if is_branches_panel {
         div()
-            .id(("sidebar-groups", data.key.tab_id))
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .items_center()
-            .justify_center()
+            .id(header_id(data.key.tab_id, group))
+            .debug_selector(|| "sidebar-header-branches".into())
+            .h_9()
+            .flex_shrink_0()
             .px_3()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .border_b_1()
+            .border_color(colors.sidebar_border)
+            .child(
+                Icon::new(AssetIconName::GitBranch)
+                    .size_3p5()
+                    .flex_none()
+                    .text_color(colors.muted_foreground),
+            )
             .child(
                 div()
-                    .debug_selector(|| "sidebar-search-empty".into())
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.foreground)
+                    .child(crate::t!("sidebar.branches").to_string()),
+            )
+            .child(
+                div()
+                    .flex_none()
                     .text_color(colors.muted_foreground)
-                    .child(crate::t!("sidebar.search_no_results").to_string()),
+                    .child(match_count.to_string()),
             )
             .into_any_element()
-    } else if cached.visible_entries.is_empty() {
+    } else {
+        render_panel_header(
+            header_id(data.key.tab_id, group),
+            group,
+            match_count,
+            actions.clone(),
+            view_entity.clone(),
+            data.context_menu_entry.clone(),
+            window,
+            cx,
+        )
+    };
+    let render_group_body = |target_group: SidebarGroup,
+                             group_cache: &GroupCache,
+                             is_loading: bool,
+                             cx: &mut Context<V>|
+     -> gpui_kit::AnyElement {
+        if is_loading {
+            sidebar_skeleton()
+        } else if search_active && group_cache.filtered_leaf_count == 0 {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .px_3()
+                .child(
+                    div()
+                        .debug_selector(|| "sidebar-search-empty".into())
+                        .text_color(colors.muted_foreground)
+                        .child(crate::t!("sidebar.search_no_results").to_string()),
+                )
+                .into_any_element()
+        } else if group_cache.visible_entries.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .px_3()
+                .child(
+                    div()
+                        .text_color(colors.muted_foreground.opacity(0.75))
+                        .child(crate::t!("sidebar.empty_group").to_string()),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .py_1()
+                .child(render_entries(
+                    data.key,
+                    target_group,
+                    group_cache.visible_entries.clone(),
+                    group_cache.visible_sizes.clone(),
+                    group_cache.scroll_handle.clone(),
+                    data.selected_id.clone(),
+                    actions.clone(),
+                    view_entity.clone(),
+                    data.context_menu_entry.clone(),
+                    SidebarScope::Inline,
+                    cx,
+                ))
+                .into_any_element()
+        }
+    };
+    let body = if is_branches_panel {
+        let local_count = group_match_count(cached);
+        let remote_count = group_match_count(remote_cached);
+        let local_body = render_group_body(SidebarGroup::Local, cached, local_loading, cx);
+        let remote_body = render_group_body(SidebarGroup::Remote, remote_cached, remote_loading, cx);
+
+        let toggle_local_view = view_entity.clone();
+        let on_toggle_local: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+            toggle_local_view.update(cx, |view, cx| {
+                view.local_branches_collapsed = !view.local_branches_collapsed;
+                cx.notify();
+            });
+        });
+        let toggle_remote_view = view_entity.clone();
+        let on_toggle_remote: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
+            toggle_remote_view.update(cx, |view, cx| {
+                view.remote_branches_collapsed = !view.remote_branches_collapsed;
+                cx.notify();
+            });
+        });
+
+        let add_remote_label = crate::t!("sidebar.add_remote").to_string();
+        let on_add_remote = host.on_add_remote.clone();
+        let add_remote_tab = tab_entity.clone();
+        let add_remote_btn = Button::new(("sidebar-branches-add-remote", data.key.tab_id))
+            .icon(Icon::new(AssetIconName::Plus))
+            .small()
+            .ghost()
+            .p_0()
+            .focus_ring(false)
+            .flex_none()
+            .debug_selector(|| "sidebar-remote-add".into())
+            .accessibility_label(add_remote_label.clone())
+            .tooltip(add_remote_label)
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                let on_add_remote = on_add_remote.clone();
+                let tab = add_remote_tab.clone();
+                crate::ui::remote_dialog::open_add_remote_dialog(
+                    &add_remote_tab,
+                    Rc::new(move |name, fetch_url, push_url, cx| {
+                        on_add_remote(tab.clone(), name, fetch_url, push_url, cx);
+                    }),
+                    window,
+                    cx,
+                );
+            })
+            .into_any_element();
+
+        let local_header = crate::ui::collapsible_section_header(
+            ("sidebar-local-pane-header", data.key.tab_id),
+            crate::t!("sidebar.local").to_string(),
+            Some("sidebar-header-local"),
+            Some(local_count),
+            data.local_branches_collapsed,
+            on_toggle_local,
+            None,
+            colors,
+        );
+        let remote_menu_tab = tab_entity.clone();
+        let remote_menu_host = host.clone();
+        let remote_header = {
+            use gpui_kit::component::menu::ContextMenuExt as _;
+            div()
+                .w_full()
+                .id(("sidebar-remote-pane-header-wrap", data.key.tab_id))
+                .context_menu(move |menu, window, cx| {
+                    let target = menu_target_for(
+                        &remote_menu_tab,
+                        &remote_menu_host,
+                        SidebarTarget::RemoteGroup,
+                    );
+                    build_sidebar_context_menu(menu, &target, window, cx)
+                })
+                .child(crate::ui::collapsible_section_header(
+                    ("sidebar-remote-pane-header", data.key.tab_id),
+                    crate::t!("sidebar.remote").to_string(),
+                    Some("sidebar-header-remote"),
+                    Some(remote_count),
+                    data.remote_branches_collapsed,
+                    on_toggle_remote,
+                    Some(add_remote_btn),
+                    colors,
+                ))
+                .into_any_element()
+        };
+
+        let panes = vec![
+            crate::ui::AccordionPane {
+                id: "sb-local-branches",
+                header: local_header,
+                body: Some(local_body),
+                expanded: !data.local_branches_collapsed,
+                min_height: 80.0,
+                max_height: None,
+            },
+            crate::ui::AccordionPane {
+                id: "sb-remote-branches",
+                header: remote_header,
+                body: Some(remote_body),
+                expanded: !data.remote_branches_collapsed,
+                min_height: 80.0,
+                max_height: None,
+            },
+        ];
         div()
             .id(("sidebar-groups", data.key.tab_id))
-            .flex()
-            .flex_col()
             .flex_1()
             .min_h_0()
-            .items_center()
-            .justify_center()
-            .px_3()
-            .child(
-                div()
-                    .text_color(colors.muted_foreground.opacity(0.75))
-                    .child(crate::t!("sidebar.empty_group").to_string()),
-            )
+            .min_w_0()
+            .child(crate::ui::render_accordion_pane_stack(
+                "sidebar-branches-pane-stack",
+                data.branches_pane_stack,
+                panes,
+                cx,
+            ))
             .into_any_element()
     } else {
         div()
@@ -164,20 +356,7 @@ pub(super) fn render_sidebar<V: Render>(
             .flex_col()
             .flex_1()
             .min_h_0()
-            .py_1()
-            .child(render_entries(
-                data.key,
-                group,
-                cached.visible_entries.clone(),
-                cached.visible_sizes.clone(),
-                cached.scroll_handle.clone(),
-                data.selected_id.clone(),
-                actions,
-                view_entity,
-                data.context_menu_entry.clone(),
-                SidebarScope::Inline,
-                cx,
-            ))
+            .child(render_group_body(group, cached, tab_loading, cx))
             .into_any_element()
     };
     div()

@@ -1174,7 +1174,7 @@ impl GitHunk {
         let (scope, group_size) = {
             let tab = tab.read(cx);
             let count = tab.snapshot.as_ref().map_or(0, |snapshot| match group {
-                SidebarGroup::Local => snapshot.branches.len(),
+                SidebarGroup::Local => snapshot.branches.len() + snapshot.remote_branches.len(),
                 SidebarGroup::Remote => snapshot.remote_branches.len(),
                 SidebarGroup::Tags => snapshot.tags.len(),
                 SidebarGroup::Stashes => snapshot.stashes.len(),
@@ -1193,7 +1193,12 @@ impl GitHunk {
         let debounce_gen = self.search_inputs.sidebar_search_debounce_gen;
         if cfg!(test) || query.trim().is_empty() || group_size <= SIDEBAR_SEARCH_DEBOUNCE_THRESHOLD
         {
-            tab.update(cx, |tab, _| tab.set_sidebar_search_query(group, query));
+            tab.update(cx, |tab, _| {
+                if group == SidebarGroup::Local {
+                    tab.set_sidebar_search_query(SidebarGroup::Remote, query.clone());
+                }
+                tab.set_sidebar_search_query(group, query);
+            });
             cx.notify();
             return;
         }
@@ -1217,7 +1222,12 @@ impl GitHunk {
                 if active_scope != scope {
                     return;
                 }
-                active.update(cx, |tab, _| tab.set_sidebar_search_query(group, query));
+                active.update(cx, |tab, _| {
+                    if group == SidebarGroup::Local {
+                        tab.set_sidebar_search_query(SidebarGroup::Remote, query.clone());
+                    }
+                    tab.set_sidebar_search_query(group, query);
+                });
                 cx.notify();
             })
             .ok();

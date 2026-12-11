@@ -4708,8 +4708,7 @@ impl Render for GitHunk {
                         sidebar_expanded_width: self.sidebar_expanded_width,
                         sidebar_panel: active_panel,
                         activity_tooltips: [
-                            t!("sidebar.local").to_string(),
-                            t!("sidebar.remote").to_string(),
+                            t!("sidebar.branches").to_string(),
                             t!("sidebar.stashes").to_string(),
                             t!("sidebar.tags").to_string(),
                             t!("sidebar.worktrees").to_string(),
