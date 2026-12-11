@@ -105,6 +105,53 @@ pub fn head_commit_message(
     ))
 }
 
+/// Loads the repository's configured `commit.template` file (via
+/// `git config --path --get commit.template`), stripping `#` comment lines.
+/// Returns `Ok(None)` when no template is configured or the template is empty.
+pub fn load_commit_template(
+    cli: &GitCli,
+    context: &RepoContext,
+) -> Result<Option<String>, CliError> {
+    let output = cli.output_unchecked(
+        &context.work_dir,
+        &["config", "--path", "--get", "commit.template"],
+        None,
+    )?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let raw_path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if raw_path.is_empty() {
+        return Ok(None);
+    }
+    let path = PathBuf::from(&raw_path);
+    let resolved = if path.is_absolute() {
+        path
+    } else {
+        context.work_dir.join(path)
+    };
+    let content = match std::fs::read_to_string(&resolved) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(CliError::Output {
+                program: format!("read commit.template {}", resolved.display()),
+                source: err,
+            });
+        }
+    };
+    let filtered: Vec<&str> = content
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .collect();
+    let trimmed = filtered.join("\n").trim().to_owned();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(trimmed))
+    }
+}
+
 fn commit_args(message: &str, no_verify: bool, amend: bool) -> Vec<&str> {
     let mut args = vec!["commit"];
     if amend {

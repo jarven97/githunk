@@ -95,6 +95,10 @@ commit.description_placeholder: 详细描述（可选）
 commit.message_label: 提交信息
 commit.no_verify: 跳过 Git hook
 commit.push_after_commit: 提交后自动推送
+commit.template: 模板
+commit.template_tooltip: 从 git commit.template 加载提交模板
+commit.template_loaded: 已加载提交模板
+commit.template_missing: 当前仓库未配置 git commit.template
 commit.amend_draft_kept: 已保留现有草稿，未载入 HEAD 提交信息。
 commit.amend_no_head: HEAD 不存在，无法修改提交。
 commit.loading_head_message: 正在载入 HEAD 提交信息…

@@ -456,7 +456,10 @@ fn sequential_message_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TEST_REPO_SEQ: AtomicU64 = AtomicU64::new(0);
 
     struct TestRepo(PathBuf);
 
@@ -466,8 +469,9 @@ mod tests {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
+            let seq = TEST_REPO_SEQ.fetch_add(1, Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
-                "githunk-rewrite-test-{}-{nonce}",
+                "githunk-rewrite-test-{}-{nonce}-{seq}",
                 std::process::id()
             ));
             std::fs::create_dir_all(&path).unwrap();
@@ -477,6 +481,8 @@ mod tests {
             cli.run(&path, &["config", "user.email", "test@example.com"])
                 .unwrap();
             cli.run(&path, &["config", "commit.gpgsign", "false"])
+                .unwrap();
+            cli.run(&path, &["config", "core.autocrlf", "false"])
                 .unwrap();
             Self(path)
         }

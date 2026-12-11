@@ -95,6 +95,10 @@ commit.description_placeholder: Description
 commit.message_label: Commit message
 commit.no_verify: Skip Git hook
 commit.push_after_commit: Push after committing
+commit.template: Template
+commit.template_tooltip: Load git commit.template into commit box
+commit.template_loaded: Commit template loaded
+commit.template_missing: No commit.template configured in git config
 commit.amend_draft_kept: Existing draft kept; HEAD message was not loaded.
 commit.amend_no_head: Cannot amend because HEAD does not exist.
 commit.loading_head_message: Loading HEAD commit message…

@@ -321,6 +321,35 @@ fn head_commit_message_returns_the_full_message_and_none_for_an_unborn_head() {
     );
 }
 
+#[test]
+fn load_commit_template_reads_configured_file_and_strips_comments() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = RepoContext::open(&repo.0).unwrap();
+    assert_eq!(load_commit_template(&cli, &context).unwrap(), None);
+
+    let tpl_path = repo.0.join(".gitmessage");
+    std::fs::write(
+        &tpl_path,
+        "# Leading comment\nfeat(scope): summary\n\n# Body hint\nWhy this change:\n",
+    )
+    .unwrap();
+    cli.run(
+        &repo.0,
+        &[
+            "config",
+            "commit.template",
+            tpl_path.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(
+        load_commit_template(&cli, &context).unwrap().as_deref(),
+        Some("feat(scope): summary\n\nWhy this change:")
+    );
+}
+
 fn head(repo: &TestRepo, cli: &GitCli) -> String {
     String::from_utf8(
         cli.output(&repo.0, &["rev-parse", "HEAD"], None)

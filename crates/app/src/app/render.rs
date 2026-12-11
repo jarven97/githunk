@@ -1751,6 +1751,19 @@ impl GitHunk {
                                 cx,
                             );
                         }),
+                        {
+                            let app_weak = cx.weak_entity();
+                            std::rc::Rc::new(move |kind, _window, cx| {
+                                app_weak
+                                    .update(cx, |app, cx| {
+                                        app.apply_conventional_commit_preset(kind, cx)
+                                    })
+                                    .ok();
+                            })
+                        },
+                        cx.listener(|app, _: &ClickEvent, _, cx| {
+                            app.load_commit_template_into_box(cx)
+                        }),
                         cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
                         cx,
                     )
