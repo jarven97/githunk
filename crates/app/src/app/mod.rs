@@ -47,7 +47,7 @@ use githunk_git_core::{
     delete_tag, edit_remote, fetch_remote, head_commit_message, load_commit_file_diff,
     load_commit_files, load_commit_pair_file_diff, load_commit_pair_files, load_commit_patch,
     load_file_diff, load_history_at_head_with_visibility, load_history_page_at_head,
-    load_history_page_with_visibility, load_history_with_visibility, load_snapshot_fast,
+    load_history_page_with_visibility, load_history_with_visibility,
     load_snapshot_with_parents, load_staged_file_diff, load_working_tree_snapshot, merge_branch,
     pull, pull_branch, pull_with_mode, push, push_branch, remove_remote, remove_worktree,
     rename_branch, reset_commit, revert_commit, rewrite, set_upstream, spawn_watcher, stage_file,

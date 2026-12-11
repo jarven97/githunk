@@ -35,10 +35,12 @@ pub(crate) struct RepoTab {
     /// True while a background repository refresh is in flight (plus a brief
     /// visual spin floor so fast refreshes still give clear feedback).
     pub(crate) refreshing: bool,
-    /// True between the refs-only snapshot and the working-tree scan. The
-    /// sidebar shows placeholder rows for the change list while it is set, so
-    /// the graph can be used before status has finished walking the checkout.
+    /// True between the head-only bootstrap snapshot and the working-tree scan.
     working_tree_loading: bool,
+    /// True between the head-only bootstrap snapshot and `git for-each-ref refs/heads`.
+    local_refs_loading: bool,
+    /// True between the head-only bootstrap snapshot and `git for-each-ref refs/remotes refs/tags`.
+    remote_refs_loading: bool,
     pub(crate) busy: Option<String>,
     pub(crate) active_toolbar_op: Option<ActiveToolbarOperation>,
     pub(crate) error: Option<String>,
@@ -455,6 +457,8 @@ impl RepoTab {
             loading: true,
             refreshing: false,
             working_tree_loading: false,
+            local_refs_loading: false,
+            remote_refs_loading: false,
             busy: None,
             active_toolbar_op: None,
             error: None,
@@ -497,6 +501,8 @@ impl RepoTab {
             && !self.loading
             && !self.refreshing
             && !self.working_tree_loading
+            && !self.local_refs_loading
+            && !self.remote_refs_loading
             && !self.has_unsaved_commit_draft()
     }
 
@@ -510,6 +516,8 @@ impl RepoTab {
         self.loading = false;
         self.refreshing = false;
         self.working_tree_loading = false;
+        self.local_refs_loading = false;
+        self.remote_refs_loading = false;
         self.active_toolbar_op = None;
         self.error = None;
         self.notice = None;
@@ -748,6 +756,88 @@ impl RepoTab {
         // then the change list is unknown rather than empty.
         self.working_tree_loading = true;
         self.error = None;
+    }
+
+    /// Applies the minimal head-only bootstrap snapshot (< 5ms even on 100k+ ref
+    /// repos) so the commit graph can start immediately while local refs,
+    /// remote/tag refs, and working-tree status load behind skeleton placeholders.
+    pub(crate) fn apply_head_only_snapshot(&mut self, snapshot: RepoSnapshot) {
+        self.active_worktree = snapshot.context.work_dir.clone();
+        self.parent_stack = snapshot.context.parent_stack.clone();
+        if self.common_dir.is_none() {
+            self.common_dir = Some(snapshot.context.common_dir.clone());
+        }
+        let review = self.review_mut();
+        review.history_head = snapshot.head;
+        review.history_refs = Some(snapshot.refs_fingerprint);
+        self.snapshot = Some(snapshot);
+        self.sidebar_revision += 1;
+        self.loading = false;
+        self.working_tree_loading = true;
+        self.local_refs_loading = true;
+        self.remote_refs_loading = true;
+        self.error = None;
+    }
+
+    pub(crate) fn is_local_refs_loading(&self) -> bool {
+        self.local_refs_loading
+    }
+
+    pub(crate) fn is_remote_refs_loading(&self) -> bool {
+        self.remote_refs_loading
+    }
+
+    pub(crate) fn apply_local_refs(&mut self, local: githunk_git_core::LocalRefsSnapshot) {
+        if let Some(snapshot) = self.snapshot.as_mut() {
+            githunk_git_core::apply_local_refs(snapshot, local);
+            let fingerprint = snapshot.refs_fingerprint;
+            self.review_mut().history_refs = Some(fingerprint);
+        }
+        self.local_refs_loading = false;
+        self.sidebar_revision += 1;
+    }
+
+    pub(crate) fn finish_local_refs_load(&mut self) {
+        self.local_refs_loading = false;
+        self.sidebar_revision += 1;
+    }
+
+    pub(crate) fn apply_remote_and_tag_refs(
+        &mut self,
+        remote_tags: githunk_git_core::RemoteAndTagRefsSnapshot,
+    ) {
+        if let Some(snapshot) = self.snapshot.as_mut() {
+            githunk_git_core::apply_remote_and_tag_refs(snapshot, remote_tags);
+            let fingerprint = snapshot.refs_fingerprint;
+            let branches = snapshot.branches.clone();
+            let remote_branches = snapshot.remote_branches.clone();
+            let remotes = snapshot.remotes.clone();
+            let tags = snapshot.tags.clone();
+            let review = self.review_mut();
+            review.history_refs = Some(fingerprint);
+            review
+                .history_visibility
+                .prune(&branches, &remote_branches, &remotes, &tags);
+        }
+        self.remote_refs_loading = false;
+        self.sidebar_revision += 1;
+    }
+
+    pub(crate) fn finish_remote_refs_load(&mut self) {
+        self.remote_refs_loading = false;
+        self.sidebar_revision += 1;
+    }
+
+    /// Merges the working-tree half into the live snapshot without clobbering
+    /// local/remote/tag refs loaded concurrently.
+    pub(crate) fn merge_working_tree_snapshot(&mut self, working_tree: RepoSnapshot) {
+        let merged = if let Some(mut existing) = self.snapshot.clone() {
+            githunk_git_core::merge_working_tree_into(&mut existing, working_tree);
+            existing
+        } else {
+            working_tree
+        };
+        self.apply_snapshot(merged);
     }
 
     /// Ends the placeholder state of a working-tree scan that failed.

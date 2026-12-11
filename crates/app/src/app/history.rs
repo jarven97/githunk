@@ -557,10 +557,12 @@ impl GitHunk {
                         Some(githunk_executor::MutationGate::global().with_read(
                             &page_context.common_dir,
                             || {
-                                // The snapshot already knows `HEAD`; asking git for it
-                                // again costs a whole subprocess on the first paint.
+                                // The snapshot already knows `HEAD`; use the fast
+                                // local-only first page when no custom visibility
+                                // filter is set so 100k+ remote refs never stall
+                                // the initial graph paint.
                                 let history = match head {
-                                    Some(head) => load_history_page_at_head(
+                                    Some(head) => githunk_git_core::load_history_first_page_fast(
                                         &page_context,
                                         &page_cli,
                                         head,
@@ -595,13 +597,15 @@ impl GitHunk {
                 else {
                     return;
                 };
-                // A short page (where git did not hit the page limit) means `git log -n`
-                // ran out of commits: the page is already the complete history, so the
-                // second full walk would only repeat the same work.
-                let page_is_complete = matches!(
-                    &page,
-                    Ok((history, _, _, _)) if history.is_complete()
-                );
+                // When the first page used the local-only fast path, always let
+                // the background full walk run so remote-only commits appear.
+                let used_fast_local_first_page =
+                    head.is_some() && visibility.solo.is_empty() && visibility.hidden.is_empty();
+                let page_is_complete = !used_fast_local_first_page
+                    && matches!(
+                        &page,
+                        Ok((history, _, _, _)) if history.is_complete()
+                    );
                 let applied = app.update(cx, |app, cx| {
                     // The graph's first page has arrived (or failed) and `git log`
                     // is no longer reading the disk, so the working-tree scan can
