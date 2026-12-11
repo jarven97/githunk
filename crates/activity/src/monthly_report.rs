@@ -1,0 +1,860 @@
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict};
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{AnyElement, App, ElementId, SharedString, Window, div, rems};
+
+use crate::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
+use crate::model::{MonthlyReport, MonthlyReportRow};
+use crate::types::{
+    ActivityLabels, ExportFileFn, NotifyToastFn, OpenReviewTargetFn, RevealCommitFn,
+};
+
+pub type StepMonthFn = Rc<dyn Fn(i32, &mut Window, &mut App)>;
+pub type SortMonthlyFn = Rc<dyn Fn(MonthlySortColumn, &mut Window, &mut App)>;
+pub type SelectMonthlyMemberFn = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
+pub type SelectMonthlyDetailTabFn = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MonthlySortColumn {
+    Member,
+    #[default]
+    Commits,
+    Lines,
+    ActiveDays,
+    LargeCommits,
+    Reviewed,
+    ApprovalRate,
+    Issues,
+    ReviewsGiven,
+}
+
+pub struct MonthlyReportCallbacks {
+    pub on_step_month: StepMonthFn,
+    pub on_sort: SortMonthlyFn,
+    pub on_select_member: SelectMonthlyMemberFn,
+    pub on_select_detail_tab: SelectMonthlyDetailTabFn,
+    pub on_reveal_commit: RevealCommitFn,
+    pub on_open_review_target: OpenReviewTargetFn,
+    pub on_export_file: ExportFileFn,
+    pub on_notify_toast: NotifyToastFn,
+}
+
+pub struct MonthlyReportProps<'a> {
+    pub report: &'a MonthlyReport,
+    pub scope_label: &'a str,
+    pub can_step_next: bool,
+    pub sort_col: MonthlySortColumn,
+    pub sort_desc: bool,
+    pub selected_member: Option<&'a str>,
+    pub detail_tab: usize,
+    pub labels: &'a ActivityLabels,
+}
+
+pub fn render_monthly_report(
+    props: MonthlyReportProps<'_>,
+    callbacks: MonthlyReportCallbacks,
+    cx: &App,
+) -> AnyElement {
+    let MonthlyReportProps {
+        report,
+        scope_label,
+        can_step_next,
+        sort_col,
+        sort_desc,
+        selected_member,
+        detail_tab,
+        labels,
+    } = props;
+    let colors = cx.theme().colors;
+    let on_prev = callbacks.on_step_month.clone();
+    let on_next = callbacks.on_step_month.clone();
+
+    let report_for_copy = report.clone();
+    let report_for_md = report.clone();
+    let report_for_csv = report.clone();
+    let scope_copy = scope_label.to_owned();
+    let scope_md = scope_label.to_owned();
+    let copied_msg = labels.monthly_copied.to_string();
+    let copy_label = labels.monthly_copy_markdown.clone();
+    let save_md_label = labels.monthly_export_markdown.clone();
+    let save_csv_label = labels.monthly_export_csv.clone();
+    let on_toast = callbacks.on_notify_toast.clone();
+    let on_export_md = callbacks.on_export_file.clone();
+    let on_export_csv = callbacks.on_export_file.clone();
+
+    let mut sorted_rows: Vec<&MonthlyReportRow> = report.rows.iter().collect();
+    sorted_rows.sort_by(|left, right| {
+        let ord = match sort_col {
+            MonthlySortColumn::Member => left
+                .display_name
+                .to_lowercase()
+                .cmp(&right.display_name.to_lowercase()),
+            MonthlySortColumn::Commits => left.commit_count.cmp(&right.commit_count),
+            MonthlySortColumn::Lines => left
+                .insertions
+                .saturating_add(left.deletions)
+                .cmp(&right.insertions.saturating_add(right.deletions)),
+            MonthlySortColumn::ActiveDays => left.active_days.cmp(&right.active_days),
+            MonthlySortColumn::LargeCommits => {
+                left.large_commit_count.cmp(&right.large_commit_count)
+            }
+            MonthlySortColumn::Reviewed => left.reviewed_count.cmp(&right.reviewed_count),
+            MonthlySortColumn::ApprovalRate => left
+                .approval_rate
+                .unwrap_or(-1.0)
+                .total_cmp(&right.approval_rate.unwrap_or(-1.0)),
+            MonthlySortColumn::Issues => {
+                (left.blockers * 100 + left.majors * 10 + left.suggestions)
+                    .cmp(&(right.blockers * 100 + right.majors * 10 + right.suggestions))
+            }
+            MonthlySortColumn::ReviewsGiven => {
+                left.reviews_given_count.cmp(&right.reviews_given_count)
+            }
+        };
+        if sort_desc { ord.reverse() } else { ord }
+    });
+
+    let approval_display = report
+        .summary
+        .overall_approval_rate
+        .map(|rate| format!("{rate:.0}%"))
+        .unwrap_or_else(|| labels.kpi_none.to_string());
+
+    let header_bar = h_flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .flex_wrap()
+        .child(
+            h_flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(labels.monthly_title.clone()),
+                )
+                .child(
+                    Button::new("monthly-prev")
+                        .icon(Icon::new(AssetIconName::ChevronLeft).size_3p5())
+                        .ghost()
+                        .small()
+                        .on_click(move |_, window, cx| on_prev(-1, window, cx)),
+                )
+                .child(
+                    div()
+                        .id("monthly-period-label")
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .px_2()
+                        .py_0p5()
+                        .rounded_sm()
+                        .bg(colors.muted)
+                        .child(format!("{:04}-{:02}", report.year, report.month)),
+                )
+                .child(
+                    Button::new("monthly-next")
+                        .icon(Icon::new(AssetIconName::ChevronRight).size_3p5())
+                        .ghost()
+                        .small()
+                        .disabled(!can_step_next)
+                        .on_click(move |_, window, cx| on_next(1, window, cx)),
+                )
+                .child(
+                    Tag::secondary()
+                        .small()
+                        .child(labels.monthly_local_source_hint.clone()),
+                ),
+        )
+        .child(
+            DropdownButton::new("monthly-export-menu")
+                .outline()
+                .small()
+                .button(
+                    Button::new("monthly-export-btn")
+                        .icon(Icon::new(AssetIconName::Download).size_3p5())
+                        .label(labels.monthly_export.clone()),
+                )
+                .dropdown_menu(move |menu, _, _| {
+                    let report_copy = report_for_copy.clone();
+                    let scope_copy = scope_copy.clone();
+                    let copied_msg = copied_msg.clone();
+                    let on_toast = on_toast.clone();
+
+                    let report_md = report_for_md.clone();
+                    let scope_md = scope_md.clone();
+                    let on_export_md = on_export_md.clone();
+
+                    let report_csv = report_for_csv.clone();
+                    let on_export_csv = on_export_csv.clone();
+
+                    menu.item(
+                        PopupMenuItem::new(copy_label.clone())
+                            .icon(AssetIconName::Copy)
+                            .on_click(move |_, window, cx| {
+                                let md = format_monthly_report_markdown(&report_copy, &scope_copy);
+                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(md));
+                                on_toast(copied_msg.clone(), window, cx);
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(save_md_label.clone())
+                            .icon(AssetIconName::FileText)
+                            .on_click(move |_, window, cx| {
+                                let md = format_monthly_report_markdown(&report_md, &scope_md);
+                                let filename = format!(
+                                    "githunk-report-{:04}-{:02}.md",
+                                    report_md.year, report_md.month
+                                );
+                                on_export_md(filename, md.into_bytes(), window, cx);
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(save_csv_label.clone())
+                            .icon(AssetIconName::Table)
+                            .on_click(move |_, window, cx| {
+                                let bytes = format_monthly_report_csv_bytes(&report_csv);
+                                let filename = format!(
+                                    "githunk-report-{:04}-{:02}.csv",
+                                    report_csv.year, report_csv.month
+                                );
+                                on_export_csv(filename, bytes, window, cx);
+                            }),
+                    )
+                }),
+        );
+
+    let kpi_strip = h_flex()
+        .gap_3()
+        .child(kpi_card(
+            "monthly-kpi-members",
+            labels.monthly_kpi_members.clone(),
+            report.summary.member_count.to_string(),
+            None,
+            cx,
+        ))
+        .child(kpi_card(
+            "monthly-kpi-output",
+            labels.monthly_kpi_output.clone(),
+            (labels.format_commits_count)(report.summary.total_commits),
+            Some(format!(
+                "+{} / -{}",
+                report.summary.total_insertions, report.summary.total_deletions
+            )),
+            cx,
+        ))
+        .child(kpi_card(
+            "monthly-kpi-reviews",
+            labels.monthly_kpi_reviews.clone(),
+            report.summary.total_reviews.to_string(),
+            Some(approval_display),
+            cx,
+        ))
+        .child(kpi_card(
+            "monthly-kpi-issues",
+            labels.monthly_kpi_issues.clone(),
+            (labels.format_review_counts)(
+                report.summary.total_blockers,
+                report.summary.total_majors,
+                report.summary.total_suggestions,
+            ),
+            None,
+            cx,
+        ));
+
+    let selected_row =
+        selected_member.and_then(|id| report.rows.iter().find(|row| row.canonical_id == id));
+
+    let sort_header =
+        |id: &'static str, label: SharedString, col: MonthlySortColumn, grow: bool| {
+            let active = sort_col == col;
+            let on_sort = callbacks.on_sort.clone();
+            let arrow = if active {
+                if sort_desc { " ↓" } else { " ↑" }
+            } else {
+                ""
+            };
+            Button::new(id)
+                .label(format!("{label}{arrow}"))
+                .ghost()
+                .small()
+                .when(grow, |b| b.flex_1().min_w(rems(10.0)).justify_start())
+                .when(!grow, |b| b.w(rems(5.5)).justify_end())
+                .when(active, |b| b.font_weight(gpui_kit::FontWeight::SEMIBOLD))
+                .on_click(move |_, window, cx| on_sort(col, window, cx))
+        };
+
+    let table = if sorted_rows.is_empty() {
+        v_flex()
+            .id("monthly-empty")
+            .p_6()
+            .items_center()
+            .justify_center()
+            .rounded_lg()
+            .border_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(colors.muted_foreground)
+                    .child(labels.monthly_empty.clone()),
+            )
+            .into_any_element()
+    } else {
+        v_flex()
+            .id("monthly-table")
+            .rounded_lg()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.background)
+            .child(
+                h_flex()
+                    .px_2p5()
+                    .py_1p5()
+                    .gap_2()
+                    .bg(colors.sidebar)
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(sort_header(
+                        "monthly-sort-member",
+                        labels.monthly_col_member.clone(),
+                        MonthlySortColumn::Member,
+                        true,
+                    ))
+                    .child(sort_header(
+                        "monthly-sort-commits",
+                        labels.monthly_col_commits.clone(),
+                        MonthlySortColumn::Commits,
+                        false,
+                    ))
+                    .child(sort_header(
+                        "monthly-sort-lines",
+                        labels.monthly_col_lines.clone(),
+                        MonthlySortColumn::Lines,
+                        false,
+                    ))
+                    .child(sort_header(
+                        "monthly-sort-days",
+                        labels.monthly_col_active_days.clone(),
+                        MonthlySortColumn::ActiveDays,
+                        false,
+                    ))
+                    .child(sort_header(
+                        "monthly-sort-large",
+                        labels.monthly_col_large_commits.clone(),
+                        MonthlySortColumn::LargeCommits,
+                        false,
+                    ))
+                    .child(sort_header(
+                        "monthly-sort-reviewed",
+                        labels.monthly_col_reviewed.clone(),
+                        MonthlySortColumn::Reviewed,
+                        false,
+                    ))
+                    .child(sort_header(
+                        "monthly-sort-approval",
+                        labels.monthly_col_approval_rate.clone(),
+                        MonthlySortColumn::ApprovalRate,
+                        false,
+                    ))
+                    .child(sort_header(
+                        "monthly-sort-issues",
+                        labels.monthly_col_issues.clone(),
+                        MonthlySortColumn::Issues,
+                        false,
+                    ))
+                    .child(sort_header(
+                        "monthly-sort-given",
+                        labels.monthly_col_reviews_given.clone(),
+                        MonthlySortColumn::ReviewsGiven,
+                        false,
+                    )),
+            )
+            .child(v_flex().children(sorted_rows.into_iter().map(|row| {
+                let is_selected = selected_member == Some(row.canonical_id.as_str());
+                let id_str = row.canonical_id.clone();
+                let on_select = callbacks.on_select_member.clone();
+                let rate_text = row
+                    .approval_rate
+                    .map(|rate| format!("{rate:.0}%"))
+                    .unwrap_or_else(|| labels.kpi_none.to_string());
+
+                h_flex()
+                    .id(ElementId::Name(format!("monthly-row:{id_str}").into()))
+                    .px_2p5()
+                    .py_2()
+                    .gap_2()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(colors.border.opacity(0.5))
+                    .cursor_pointer()
+                    .when(is_selected, |el| el.bg(colors.list_active))
+                    .when(!is_selected, |el| el.hover(|s| s.bg(colors.list_hover)))
+                    .on_click(move |_, window, cx| {
+                        let next = if is_selected {
+                            None
+                        } else {
+                            Some(id_str.clone())
+                        };
+                        on_select(next, window, cx);
+                    })
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w(rems(10.0))
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .truncate()
+                                    .child(row.display_name.clone()),
+                            )
+                            .when(row.is_me, |col| {
+                                col.child(Tag::primary().small().child(labels.me_chip.clone()))
+                            }),
+                    )
+                    .child(cell_text(row.commit_count.to_string(), cx))
+                    .child(
+                        h_flex()
+                            .w(rems(5.5))
+                            .justify_end()
+                            .gap_1()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .text_color(colors.success)
+                                    .child(format!("+{}", row.insertions)),
+                            )
+                            .child(
+                                div()
+                                    .text_color(colors.danger)
+                                    .child(format!("-{}", row.deletions)),
+                            ),
+                    )
+                    .child(cell_text(row.active_days.to_string(), cx))
+                    .child(h_flex().w(rems(5.5)).justify_end().child(
+                        if row.large_commit_count > 0 {
+                            Tag::warning()
+                                .small()
+                                .child(row.large_commit_count.to_string())
+                                .into_any_element()
+                        } else {
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child("0")
+                                .into_any_element()
+                        },
+                    ))
+                    .child(cell_text(row.reviewed_count.to_string(), cx))
+                    .child(cell_text(rate_text, cx))
+                    .child(cell_text(
+                        (labels.format_review_counts)(row.blockers, row.majors, row.suggestions),
+                        cx,
+                    ))
+                    .child(cell_text(row.reviews_given_count.to_string(), cx))
+            })))
+            .into_any_element()
+    };
+
+    v_flex()
+        .id("activity-monthly-report")
+        .gap_4()
+        .child(header_bar)
+        .child(kpi_strip)
+        .child(table)
+        .when_some(selected_row, |col, row| {
+            col.child(render_member_drawer(
+                row, detail_tab, labels, &callbacks, cx,
+            ))
+        })
+        .into_any_element()
+}
+
+fn cell_text(text: String, cx: &App) -> AnyElement {
+    let _ = cx;
+    div()
+        .w(rems(5.5))
+        .text_right()
+        .text_xs()
+        .child(text)
+        .into_any_element()
+}
+
+fn kpi_card(
+    id: &'static str,
+    label: SharedString,
+    value: String,
+    subtitle: Option<String>,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    v_flex()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .p_3()
+        .gap_1()
+        .rounded_lg()
+        .bg(colors.background)
+        .border_1()
+        .border_color(colors.border)
+        .child(
+            div()
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(label),
+        )
+        .child(
+            div()
+                .text_lg()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(value),
+        )
+        .when_some(subtitle, |col, sub| {
+            col.child(
+                div()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(sub),
+            )
+        })
+        .into_any_element()
+}
+
+fn render_member_drawer(
+    row: &MonthlyReportRow,
+    detail_tab: usize,
+    labels: &ActivityLabels,
+    callbacks: &MonthlyReportCallbacks,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let on_close = callbacks.on_select_member.clone();
+    let on_tab = callbacks.on_select_detail_tab.clone();
+
+    let body: AnyElement = match detail_tab {
+        0 => v_flex()
+            .gap_3()
+            .child(
+                v_flex()
+                    .gap_1p5()
+                    .children(row.repo_breakdown.iter().map(|repo| {
+                        h_flex()
+                            .id(ElementId::Name(
+                                format!("monthly-member-repo:{}", repo.common_dir.display()).into(),
+                            ))
+                            .items_center()
+                            .justify_between()
+                            .p_2()
+                            .rounded_sm()
+                            .bg(colors.sidebar)
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .child(repo.repo_name.clone()),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_3()
+                                    .text_xs()
+                                    .child((labels.format_commits_count)(repo.commit_count))
+                                    .child(
+                                        div()
+                                            .text_color(colors.success)
+                                            .child(format!("+{}", repo.insertions)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(colors.danger)
+                                            .child(format!("-{}", repo.deletions)),
+                                    ),
+                            )
+                    })),
+            )
+            .when(!row.large_commits.is_empty(), |col| {
+                col.child(
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(colors.muted_foreground)
+                                .child(labels.monthly_large_commits_title.clone()),
+                        )
+                        .children(row.large_commits.iter().map(|commit| {
+                            let hex = githunk_git_core::oid_hex(&commit.oid);
+                            let short = &hex[..7];
+                            let work_dir = commit.repo_work_dir.clone();
+                            let oid = commit.oid;
+                            let on_reveal = callbacks.on_reveal_commit.clone();
+                            h_flex()
+                                .id(ElementId::Name(format!("monthly-large:{hex}").into()))
+                                .items_center()
+                                .justify_between()
+                                .px_2()
+                                .py_1p5()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .hover(|s| s.bg(colors.list_hover))
+                                .on_click(move |_, window, cx| {
+                                    on_reveal(work_dir.clone(), oid, window, cx)
+                                })
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(Tag::secondary().small().child(short.to_owned()))
+                                        .child(div().text_xs().child(commit.repo_name.clone()))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(colors.muted_foreground)
+                                                .child(commit.date.to_string()),
+                                        ),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .text_xs()
+                                        .child(
+                                            div()
+                                                .text_color(colors.success)
+                                                .child(format!("+{}", commit.insertions)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(colors.danger)
+                                                .child(format!("-{}", commit.deletions)),
+                                        ),
+                                )
+                        })),
+                )
+            })
+            .into_any_element(),
+        1 => render_review_list(&row.received_reviews, true, labels, callbacks, cx),
+        _ => render_review_list(&row.given_reviews, false, labels, callbacks, cx),
+    };
+
+    v_flex()
+        .id("monthly-member-drawer")
+        .p_3()
+        .gap_3()
+        .rounded_lg()
+        .bg(colors.background)
+        .border_1()
+        .border_color(colors.border)
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .child(row.display_name.clone()),
+                        )
+                        .when(!row.emails.is_empty(), |col| {
+                            col.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(row.emails.join(", ")),
+                            )
+                        }),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            TabBar::new("monthly-member-detail-tabs")
+                                .segmented()
+                                .small()
+                                .selected_index(detail_tab.min(2))
+                                .on_click(move |index, window, cx| on_tab(*index, window, cx))
+                                .child(Tab::new().label(labels.monthly_detail_output.clone()))
+                                .child(Tab::new().label(labels.monthly_detail_received.clone()))
+                                .child(Tab::new().label(labels.monthly_detail_given.clone())),
+                        )
+                        .child(
+                            Button::new("monthly-drawer-close")
+                                .icon(Icon::new(AssetIconName::X).size_3p5())
+                                .ghost()
+                                .small()
+                                .on_click(move |_, window, cx| on_close(None, window, cx)),
+                        ),
+                ),
+        )
+        .child(div().max_h(rems(18.0)).overflow_y_scrollbar().child(body))
+        .into_any_element()
+}
+
+fn render_review_list(
+    reviews: &[ReviewRecord],
+    is_received: bool,
+    labels: &ActivityLabels,
+    callbacks: &MonthlyReportCallbacks,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    if reviews.is_empty() {
+        return div()
+            .py_4()
+            .text_xs()
+            .text_color(colors.muted_foreground)
+            .child(labels.monthly_no_reviews.clone())
+            .into_any_element();
+    }
+
+    v_flex()
+        .gap_2()
+        .children(reviews.iter().map(|record| {
+            let verdict_tag = match record.verdict {
+                ReviewVerdict::Approved => Tag::success()
+                    .small()
+                    .child(labels.verdict_approved.clone()),
+                ReviewVerdict::Commented => {
+                    Tag::info().small().child(labels.verdict_commented.clone())
+                }
+                ReviewVerdict::ChangesRequested => Tag::warning()
+                    .small()
+                    .child(labels.verdict_changes_requested.clone()),
+            };
+            let target_label = match &record.target {
+                ReviewTarget::Commit { oid } => oid.chars().take(7).collect::<String>(),
+                ReviewTarget::CommitRange {
+                    base_oid,
+                    target_oid,
+                    branch_name,
+                } => {
+                    let short_b: String = base_oid.chars().take(7).collect();
+                    let short_t: String = target_oid.chars().take(7).collect();
+                    match branch_name {
+                        Some(branch) => format!("{branch} ({short_b}..{short_t})"),
+                        None => format!("{short_b}..{short_t}"),
+                    }
+                }
+                ReviewTarget::PullRequest { number, title, .. } => format!("#{number} {title}"),
+            };
+            let partner_line = if is_received {
+                record.reviewer.name.clone()
+            } else {
+                record
+                    .reviewees
+                    .iter()
+                    .map(|r| r.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let counts = record.issue_counts();
+            let rec_for_open = record.clone();
+            let on_open = callbacks.on_open_review_target.clone();
+            let first_path = record.comments.first().map(|c| PathBuf::from(&c.path));
+
+            v_flex()
+                .id(ElementId::Name(
+                    format!("monthly-review-card:{}", record.id).into(),
+                ))
+                .p_2p5()
+                .gap_1p5()
+                .rounded_md()
+                .bg(colors.sidebar)
+                .border_1()
+                .border_color(colors.border)
+                .cursor_pointer()
+                .hover(|s| s.bg(colors.list_hover))
+                .on_click(move |_, window, cx| {
+                    on_open(rec_for_open.clone(), first_path.clone(), window, cx);
+                })
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(verdict_tag)
+                                .child(Tag::secondary().small().child(record.repo_name.clone()))
+                                .child(div().text_xs().child(target_label))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(partner_line),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child((labels.format_files_reviewed)(
+                                    record.reviewed_files,
+                                    record.total_files,
+                                    record.covered_insertions,
+                                    record.covered_deletions,
+                                ))
+                                .child((labels.format_review_counts)(
+                                    counts.blockers as u32,
+                                    counts.majors as u32,
+                                    counts.suggestions as u32,
+                                )),
+                        ),
+                )
+                .when(!record.summary.trim().is_empty(), |col| {
+                    col.child(div().text_xs().child(record.summary.clone()))
+                })
+                .when(!record.comments.is_empty(), |col| {
+                    col.child(
+                        v_flex()
+                            .gap_0p5()
+                            .children(record.comments.iter().take(3).map(|comment| {
+                                let sev_label = match comment.severity {
+                                    ReviewSeverity::Blocker => labels.severity_blocker.clone(),
+                                    ReviewSeverity::Major => labels.severity_major.clone(),
+                                    ReviewSeverity::Suggestion => {
+                                        labels.severity_suggestion.clone()
+                                    }
+                                    ReviewSeverity::Note => labels.severity_note.clone(),
+                                };
+                                let line_suffix = comment
+                                    .start_line
+                                    .map(|n| format!(":{n}"))
+                                    .unwrap_or_default();
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .truncate()
+                                    .child(format!(
+                                        "[{sev_label}] {}{line_suffix} — {}",
+                                        comment.path,
+                                        comment.body.trim().replace('\n', " ")
+                                    ))
+                            })),
+                    )
+                })
+        }))
+        .into_any_element()
+}

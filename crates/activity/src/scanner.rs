@@ -1,0 +1,290 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use chrono::{Local, TimeZone};
+use githunk_git_core::{
+    ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
+    ActivityRepoStatus, CommitLineStats, GitCli, RepoActivityHeaderScan, RepoContext,
+    compute_activity_refs_fingerprint, load_activity_commits_summary, read_configured_user_emails,
+    resolve_activity_repositories, scan_repo_activity_headers, scan_repo_line_stats_for_oids,
+    scan_repo_line_stats_since,
+};
+use githunk_review_ledger::{LocalReviewStore, ReviewQuery, ReviewRecord, ReviewRecordSource};
+
+use crate::cache::{load_line_stats_cache, save_line_stats_cache};
+use crate::model::{DayCommitRef, month_bounds};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScanPhase {
+    #[default]
+    Idle,
+    ScanningHeaders,
+    ScanningLineStats,
+    Ready,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScanProgress {
+    pub phase: ScanPhase,
+    pub total_repos: usize,
+    pub headers_done: usize,
+    pub stats_done: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct RepoHeaderTaskOutcome {
+    pub common_dir: PathBuf,
+    pub result: Result<Option<RepoActivityHeaderScan>, String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RepoLineStatsTaskOutcome {
+    pub common_dir: PathBuf,
+    pub stats: HashMap<[u8; 20], CommitLineStats>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ResolvedRepositoriesBatch {
+    pub entries: Vec<ActivityRepoEntry>,
+    pub open_common_dirs: HashSet<PathBuf>,
+    pub self_emails: HashSet<String>,
+}
+
+pub fn scan_concurrency() -> usize {
+    std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(4)
+        .min(4)
+}
+
+pub fn resolve_repos_and_self_emails(
+    cli: &GitCli,
+    open_paths: &[PathBuf],
+    recent_paths: &[PathBuf],
+) -> ResolvedRepositoriesBatch {
+    let mut combined = Vec::with_capacity(open_paths.len() + recent_paths.len());
+    combined.extend(open_paths.iter().cloned());
+    combined.extend(recent_paths.iter().cloned());
+
+    let open_set: HashSet<PathBuf> = open_paths
+        .iter()
+        .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+        .collect();
+
+    let entries = resolve_activity_repositories(&combined);
+    let mut work_dirs = Vec::new();
+    let mut open_common_dirs = HashSet::new();
+    for entry in &entries {
+        if let ActivityRepoStatus::Ready { context, .. } = &entry.status {
+            work_dirs.push(context.work_dir.clone());
+            let canonical_input = std::fs::canonicalize(&entry.input_path)
+                .unwrap_or_else(|_| entry.input_path.clone());
+            let canonical_work = std::fs::canonicalize(&context.work_dir)
+                .unwrap_or_else(|_| context.work_dir.clone());
+            if open_set.contains(&canonical_input)
+                || open_set.contains(&canonical_work)
+                || open_set.contains(&entry.input_path)
+            {
+                open_common_dirs.insert(context.common_dir.clone());
+            }
+        }
+    }
+
+    let self_emails = read_configured_user_emails(&work_dirs, cli);
+    ResolvedRepositoriesBatch {
+        entries,
+        open_common_dirs,
+        self_emails,
+    }
+}
+
+pub fn scan_repo_headers_or_cached(
+    cli: &GitCli,
+    context: &RepoContext,
+    scope: &ActivityBranchScope,
+    use_mailmap: bool,
+    cached_fingerprint: Option<u64>,
+) -> RepoHeaderTaskOutcome {
+    if let Some(expected_fp) = cached_fingerprint
+        && let Ok(current_fp) = compute_activity_refs_fingerprint(context, scope)
+        && current_fp == expected_fp
+    {
+        return RepoHeaderTaskOutcome {
+            common_dir: context.common_dir.clone(),
+            result: Ok(None),
+        };
+    }
+
+    let result = scan_repo_activity_headers(context, cli, scope, use_mailmap)
+        .map(Some)
+        .map_err(|error| error.to_string());
+    RepoHeaderTaskOutcome {
+        common_dir: context.common_dir.clone(),
+        result,
+    }
+}
+
+pub fn load_or_scan_repo_line_stats(
+    cli: &GitCli,
+    cache_dir: &Path,
+    context: &RepoContext,
+    commits: &[ActivityCommitRecord],
+    known_in_memory: Option<&HashMap<[u8; 20], CommitLineStats>>,
+    window_start_ts: Option<i64>,
+    scope: &ActivityBranchScope,
+) -> RepoLineStatsTaskOutcome {
+    let mut stats_map = match known_in_memory {
+        Some(existing) => existing.clone(),
+        None => load_line_stats_cache(cache_dir, &context.common_dir),
+    };
+
+    let mut dirty = false;
+    let mut missing_oids = Vec::new();
+    for commit in commits {
+        if commit.is_merge {
+            if let std::collections::hash_map::Entry::Vacant(slot) = stats_map.entry(commit.oid) {
+                slot.insert(CommitLineStats::default());
+                dirty = true;
+            }
+            continue;
+        }
+        let in_window = window_start_ts
+            .is_none_or(|min_ts| commit.authored_ts >= min_ts || commit.committed_ts >= min_ts);
+        if in_window && !stats_map.contains_key(&commit.oid) {
+            missing_oids.push(commit.oid);
+        }
+    }
+
+    let mut scan_error = None;
+    if !missing_oids.is_empty() {
+        let fetched = if missing_oids.len() > 2000 && window_start_ts.is_some() {
+            let safe_since = window_start_ts.map(|ts| ts.saturating_sub(86_400));
+            scan_repo_line_stats_since(context, cli, scope, safe_since)
+        } else {
+            scan_repo_line_stats_for_oids(context, cli, &missing_oids)
+        };
+        match fetched {
+            Ok(new_stats) => {
+                for (oid, value) in new_stats {
+                    stats_map.insert(oid, value);
+                    dirty = true;
+                }
+                for oid in &missing_oids {
+                    if !stats_map.contains_key(oid) {
+                        stats_map.insert(*oid, CommitLineStats::default());
+                        dirty = true;
+                    }
+                }
+            }
+            Err(error) => {
+                scan_error = Some(error.to_string());
+            }
+        }
+    }
+
+    if dirty && let Err(error) = save_line_stats_cache(cache_dir, &context.common_dir, &stats_map) {
+        log::warn!(
+            "Failed to save activity cache for {}: {error}",
+            context.common_dir.display()
+        );
+    }
+
+    RepoLineStatsTaskOutcome {
+        common_dir: context.common_dir.clone(),
+        stats: stats_map,
+        error: scan_error,
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct LoadedDayCommitDetail {
+    pub repo_common_dir: PathBuf,
+    pub repo_work_dir: PathBuf,
+    pub repo_name: String,
+    pub detail: ActivityCommitDetail,
+    pub insertions: u32,
+    pub deletions: u32,
+}
+
+pub fn load_day_commit_details(
+    cli: &GitCli,
+    contexts: &HashMap<PathBuf, RepoContext>,
+    refs: &[DayCommitRef],
+    use_mailmap: bool,
+) -> Vec<LoadedDayCommitDetail> {
+    let mut by_repo: HashMap<PathBuf, Vec<&DayCommitRef>> = HashMap::new();
+    for item in refs {
+        by_repo
+            .entry(item.repo_common_dir.clone())
+            .or_default()
+            .push(item);
+    }
+
+    let mut details_map: HashMap<(PathBuf, [u8; 20]), ActivityCommitDetail> = HashMap::new();
+    for (common_dir, repo_refs) in by_repo {
+        let Some(context) = contexts.get(&common_dir) else {
+            continue;
+        };
+        let oids = repo_refs.iter().map(|item| item.oid).collect::<Vec<_>>();
+        match load_activity_commits_summary(context, cli, &oids, use_mailmap) {
+            Ok(loaded) => {
+                for detail in loaded {
+                    details_map.insert((common_dir.clone(), detail.oid), detail);
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "Failed to load activity commit details for {}: {error}",
+                    common_dir.display()
+                );
+            }
+        }
+    }
+
+    refs.iter()
+        .filter_map(|item| {
+            let detail = details_map.remove(&(item.repo_common_dir.clone(), item.oid))?;
+            Some(LoadedDayCommitDetail {
+                repo_common_dir: item.repo_common_dir.clone(),
+                repo_work_dir: item.repo_work_dir.clone(),
+                repo_name: item.repo_name.clone(),
+                detail,
+                insertions: item.insertions,
+                deletions: item.deletions,
+            })
+        })
+        .collect()
+}
+
+pub fn load_monthly_reviews(reviews_dir: &Path, year: i32, month: u32) -> Vec<ReviewRecord> {
+    let store = LocalReviewStore::new(reviews_dir.to_path_buf());
+    let (since_ts, until_ts) = if let Some((start, end)) = month_bounds(year, month) {
+        let since = Local
+            .from_local_datetime(&start.and_hms_opt(0, 0, 0).expect("valid midnight"))
+            .earliest()
+            .map(|dt| dt.timestamp());
+        let until = Local
+            .from_local_datetime(&end.and_hms_opt(23, 59, 59).expect("valid end of day"))
+            .latest()
+            .map(|dt| dt.timestamp());
+        (since, until)
+    } else {
+        (None, None)
+    };
+
+    match store.query_records(&ReviewQuery {
+        since_ts,
+        until_ts,
+        repo_common_dirs: None,
+    }) {
+        Ok(records) => records,
+        Err(error) => {
+            log::warn!(
+                "Failed to load review records from {}: {error}",
+                reviews_dir.display()
+            );
+            Vec::new()
+        }
+    }
+}

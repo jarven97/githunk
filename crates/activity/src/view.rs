@@ -1,0 +1,2535 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use chrono::{Datelike, Local, NaiveDate, TimeZone};
+use futures::stream::{self, StreamExt};
+use githunk_git_core::{
+    ActivityBranchScope, ActivityRepoEntry, ActivityRepoStatus, RepoContext, oid_hex,
+};
+use githunk_review_ledger::ReviewRecord;
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    Anchor, AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, KeyBinding,
+    SharedString, Subscription, Window, div, rems,
+};
+
+use crate::cache::ActivityMemoryCache;
+use crate::charts::render_analytics_charts;
+use crate::heatmap::{
+    ActivityHeatmap, HeatmapClear, HeatmapDown, HeatmapEnd, HeatmapHome, HeatmapHoverInfo,
+    HeatmapLeft, HeatmapRight, HeatmapSelect, HeatmapUp, render_heatmap_hover_popover,
+    render_heatmap_legend,
+};
+use crate::model::{
+    ActivityDateBasis, ActivityDimension, ActivityFilter, ActivityLeaderboardSort, ActivityMetric,
+    ActivityTimeRange, ActivityWeekStart, AggregatedActivity, AuthorIdentityResolver,
+    MonthlyReport, MonthlyReportFilter, RepoActivityInput, aggregate_activity,
+    build_monthly_report,
+};
+use crate::monthly_report::{
+    MonthlyReportCallbacks, MonthlyReportProps, MonthlySortColumn, render_monthly_report,
+};
+use crate::scanner::{
+    LoadedDayCommitDetail, ScanPhase, ScanProgress, load_day_commit_details, load_monthly_reviews,
+    load_or_scan_repo_line_stats, resolve_repos_and_self_emails, scan_concurrency,
+    scan_repo_headers_or_cached,
+};
+use crate::sidebar::{SidebarCallbacks, SidebarProps, render_sidebar};
+use crate::types::{ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences};
+
+pub struct ActivityView {
+    prefs: ActivityPreferences,
+    cache_dir: PathBuf,
+    reviews_dir: PathBuf,
+    labels: ActivityLabels,
+    host: ActivityHost,
+
+    dimension: ActivityDimension,
+    time_range: ActivityTimeRange,
+    metric: ActivityMetric,
+    active_chart_tab: usize,
+    leaderboard_sort: ActivityLeaderboardSort,
+    options_open: bool,
+
+    repos: Vec<ActivityRepoEntry>,
+    open_common_dirs: HashSet<PathBuf>,
+    self_emails: HashSet<String>,
+    selected_repos: Option<HashSet<PathBuf>>,
+    active_repo: Option<PathBuf>,
+    selected_authors: HashSet<String>,
+
+    pending_target_repo: Option<PathBuf>,
+    pending_target_author: Option<(String, String)>,
+
+    memory_cache: ActivityMemoryCache,
+    scan_progress: ScanProgress,
+    scan_generation: u64,
+    backfill_generation: u64,
+
+    selected_date: Option<NaiveDate>,
+    focused_cell: Option<(usize, usize)>,
+    hovered_cell: Option<HeatmapHoverInfo>,
+
+    day_detail_generation: u64,
+    day_detail_loading: bool,
+    day_details: Vec<LoadedDayCommitDetail>,
+
+    monthly_year: i32,
+    monthly_month: u32,
+    monthly_reviews: Vec<ReviewRecord>,
+    monthly_reviews_loaded_for: Option<(i32, u32)>,
+    monthly_generation: u64,
+    monthly_sort_col: MonthlySortColumn,
+    monthly_sort_desc: bool,
+    selected_monthly_member: Option<String>,
+    monthly_detail_tab: usize,
+    monthly_report: MonthlyReport,
+
+    aggregation: Option<AggregatedActivity>,
+
+    sidebar_search_input: Entity<InputState>,
+    sidebar_search_query: String,
+    _sidebar_search_subscription: Subscription,
+    heatmap_focus_handle: FocusHandle,
+}
+
+impl Focusable for ActivityView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.heatmap_focus_handle.clone()
+    }
+}
+
+impl ActivityView {
+    pub fn new(
+        prefs: ActivityPreferences,
+        cache_dir: PathBuf,
+        reviews_dir: PathBuf,
+        labels: ActivityLabels,
+        host: ActivityHost,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.bind_keys([
+            KeyBinding::new("left", HeatmapLeft, Some("ActivityHeatmap")),
+            KeyBinding::new("right", HeatmapRight, Some("ActivityHeatmap")),
+            KeyBinding::new("up", HeatmapUp, Some("ActivityHeatmap")),
+            KeyBinding::new("down", HeatmapDown, Some("ActivityHeatmap")),
+            KeyBinding::new("home", HeatmapHome, Some("ActivityHeatmap")),
+            KeyBinding::new("end", HeatmapEnd, Some("ActivityHeatmap")),
+            KeyBinding::new("enter", HeatmapSelect, Some("ActivityHeatmap")),
+            KeyBinding::new("space", HeatmapSelect, Some("ActivityHeatmap")),
+            KeyBinding::new("escape", HeatmapClear, Some("ActivityHeatmap")),
+        ]);
+
+        let today = Local::now().date_naive();
+        let sidebar_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(labels.search_repos.to_string()));
+        let _sidebar_search_subscription =
+            cx.subscribe(&sidebar_search_input, |view, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.sidebar_search_query = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+            });
+
+        let mut view = Self {
+            prefs,
+            cache_dir,
+            reviews_dir,
+            labels,
+            host,
+            dimension: ActivityDimension::AllRepositories,
+            time_range: ActivityTimeRange::Last12Months,
+            metric: ActivityMetric::Commits,
+            active_chart_tab: 0,
+            leaderboard_sort: ActivityLeaderboardSort::Commits,
+            options_open: false,
+            repos: Vec::new(),
+            open_common_dirs: HashSet::new(),
+            self_emails: HashSet::new(),
+            selected_repos: None,
+            active_repo: None,
+            selected_authors: HashSet::new(),
+            pending_target_repo: None,
+            pending_target_author: None,
+            memory_cache: ActivityMemoryCache::default(),
+            scan_progress: ScanProgress::default(),
+            scan_generation: 0,
+            backfill_generation: 0,
+            selected_date: None,
+            focused_cell: None,
+            hovered_cell: None,
+            day_detail_generation: 0,
+            day_detail_loading: false,
+            day_details: Vec::new(),
+            monthly_year: today.year(),
+            monthly_month: today.month(),
+            monthly_reviews: Vec::new(),
+            monthly_reviews_loaded_for: None,
+            monthly_generation: 0,
+            monthly_sort_col: MonthlySortColumn::Commits,
+            monthly_sort_desc: true,
+            selected_monthly_member: None,
+            monthly_detail_tab: 0,
+            monthly_report: MonthlyReport {
+                year: today.year(),
+                month: today.month(),
+                days_in_month: 0,
+                summary: Default::default(),
+                rows: Vec::new(),
+            },
+            aggregation: None,
+            sidebar_search_input,
+            sidebar_search_query: String::new(),
+            _sidebar_search_subscription,
+            heatmap_focus_handle: cx.focus_handle(),
+        };
+        view.recompute_aggregation(cx);
+        view
+    }
+
+    pub fn set_labels(
+        &mut self,
+        labels: ActivityLabels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.labels = labels;
+        let placeholder = match self.dimension {
+            ActivityDimension::Author => self.labels.search_authors.to_string(),
+            _ => self.labels.search_repos.to_string(),
+        };
+        self.sidebar_search_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn update_preferences(&mut self, next: ActivityPreferences, cx: &mut Context<Self>) {
+        let needs_rescan = self.prefs.branch_scope != next.branch_scope
+            || self.prefs.use_mailmap != next.use_mailmap;
+        self.prefs = next;
+        self.recompute_aggregation(cx);
+        if needs_rescan {
+            self.refresh(false, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub fn invalidate_repo(&mut self, common_dir: &Path, cx: &mut Context<Self>) {
+        self.memory_cache.invalidate_repo(common_dir);
+        self.refresh(false, cx);
+    }
+
+    pub fn clear_caches(&mut self, cx: &mut Context<Self>) {
+        self.memory_cache.clear();
+        self.refresh(true, cx);
+    }
+
+    pub fn notify_review_saved(&mut self, cx: &mut Context<Self>) {
+        self.monthly_reviews_loaded_for = None;
+        if self.dimension == ActivityDimension::MonthlyReport {
+            self.load_monthly_reviews_async(cx);
+        }
+    }
+
+    pub fn open_target(&mut self, target: ActivityLaunchTarget, cx: &mut Context<Self>) {
+        match target {
+            ActivityLaunchTarget::AllRepositories => {
+                self.dimension = ActivityDimension::AllRepositories;
+                self.pending_target_repo = None;
+                self.pending_target_author = None;
+            }
+            ActivityLaunchTarget::Repository(path) => {
+                self.dimension = ActivityDimension::Repository;
+                self.pending_target_repo = Some(path);
+                self.apply_pending_targets();
+            }
+            ActivityLaunchTarget::Author { email, name } => {
+                self.dimension = ActivityDimension::Author;
+                self.pending_target_author = Some((email, name));
+                self.apply_pending_targets();
+            }
+            ActivityLaunchTarget::MonthlyReport { year, month } => {
+                self.dimension = ActivityDimension::MonthlyReport;
+                self.monthly_year = year;
+                self.monthly_month = month;
+                self.monthly_reviews_loaded_for = None;
+            }
+        }
+        self.recompute_aggregation(cx);
+        self.refresh(false, cx);
+        if self.dimension == ActivityDimension::MonthlyReport {
+            self.load_monthly_reviews_async(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
+        if force {
+            self.memory_cache.clear();
+        }
+        self.start_scan(cx);
+    }
+
+    #[cfg(test)]
+    pub fn aggregation(&self) -> Option<&AggregatedActivity> {
+        self.aggregation.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn dimension(&self) -> ActivityDimension {
+        self.dimension
+    }
+
+    #[cfg(test)]
+    pub fn selected_date(&self) -> Option<NaiveDate> {
+        self.selected_date
+    }
+
+    #[cfg(test)]
+    pub fn monthly_report(&self) -> &MonthlyReport {
+        &self.monthly_report
+    }
+
+    #[cfg(test)]
+    pub fn heatmap_focus_handle(&self) -> &FocusHandle {
+        &self.heatmap_focus_handle
+    }
+
+    fn apply_pending_targets(&mut self) {
+        if let Some(target_path) = &self.pending_target_repo {
+            let target_canon =
+                std::fs::canonicalize(target_path).unwrap_or_else(|_| target_path.clone());
+            for entry in &self.repos {
+                if let ActivityRepoStatus::Ready { context, .. } = &entry.status
+                    && (context.common_dir == *target_path
+                        || context.work_dir == *target_path
+                        || context.common_dir == target_canon
+                        || context.work_dir == target_canon)
+                {
+                    self.active_repo = Some(context.common_dir.clone());
+                    self.pending_target_repo = None;
+                    break;
+                }
+            }
+        }
+
+        if let Some((email, name)) = &self.pending_target_author {
+            let resolver = self.identity_resolver();
+            let resolved = resolver.resolve(name, email);
+            self.selected_authors.clear();
+            self.selected_authors.insert(resolved.canonical_id);
+        }
+    }
+
+    fn identity_resolver(&self) -> AuthorIdentityResolver {
+        AuthorIdentityResolver::new(&self.prefs.author_alias_groups, &self.self_emails)
+    }
+
+    fn ready_repos(&self) -> Vec<(RepoContext, String)> {
+        self.repos
+            .iter()
+            .filter_map(|entry| match &entry.status {
+                ActivityRepoStatus::Ready {
+                    context,
+                    display_name,
+                    ..
+                } => Some((context.clone(), display_name.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn active_window_since_ts(&self) -> Option<i64> {
+        let today = Local::now().date_naive();
+        let (start, _) = match self.dimension {
+            ActivityDimension::MonthlyReport => {
+                crate::model::month_bounds(self.monthly_year, self.monthly_month)
+                    .unwrap_or_else(|| self.time_range.resolve_bounds(today))
+            }
+            _ => self.time_range.resolve_bounds(today),
+        };
+        let buffered = start.pred_opt().unwrap_or(start);
+        Local
+            .from_local_datetime(&buffered.and_hms_opt(0, 0, 0).expect("valid midnight"))
+            .earliest()
+            .map(|dt| dt.timestamp())
+    }
+
+    fn start_scan(&mut self, cx: &mut Context<Self>) {
+        self.scan_generation += 1;
+        let scan_gen = self.scan_generation;
+
+        let cli = (self.host.git_cli)(cx);
+        let sources = (self.host.repo_sources)(cx);
+        let scope = self.prefs.branch_scope.clone();
+        let use_mailmap = self.prefs.use_mailmap;
+        let cache_dir = self.cache_dir.clone();
+        let window_start_ts = self.active_window_since_ts();
+
+        self.scan_progress = ScanProgress {
+            phase: ScanPhase::ScanningHeaders,
+            total_repos: sources.open_paths.len() + sources.recent_paths.len(),
+            headers_done: 0,
+            stats_done: 0,
+        };
+        cx.notify();
+
+        let view_weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let batch = cx
+                .background_executor()
+                .spawn({
+                    let cli = cli.clone();
+                    async move {
+                        resolve_repos_and_self_emails(
+                            &cli,
+                            &sources.open_paths,
+                            &sources.recent_paths,
+                        )
+                    }
+                })
+                .await;
+
+            let ready = match view_weak.update(cx, |view, cx| {
+                if view.scan_generation != scan_gen {
+                    return None;
+                }
+                view.repos = batch.entries;
+                view.open_common_dirs = batch.open_common_dirs;
+                view.self_emails = batch.self_emails;
+                if view.active_repo.is_none() {
+                    view.active_repo = view
+                        .ready_repos()
+                        .first()
+                        .map(|(ctx, _)| ctx.common_dir.clone());
+                }
+                view.apply_pending_targets();
+
+                let ready = view.ready_repos();
+                view.scan_progress = ScanProgress {
+                    phase: if ready.is_empty() {
+                        ScanPhase::Ready
+                    } else {
+                        ScanPhase::ScanningHeaders
+                    },
+                    total_repos: ready.len(),
+                    headers_done: 0,
+                    stats_done: 0,
+                };
+                view.recompute_aggregation(cx);
+                cx.notify();
+                Some(ready)
+            }) {
+                Ok(Some(ready)) => ready,
+                _ => return,
+            };
+
+            if ready.is_empty() {
+                return;
+            }
+
+            // Phase A: Fast headers across repositories (bounded concurrency)
+            let concurrency = scan_concurrency();
+            let cached_fps: HashMap<PathBuf, Option<u64>> = view_weak
+                .update(cx, |view, _| {
+                    ready
+                        .iter()
+                        .map(|(ctx, _)| {
+                            let fp = view
+                                .memory_cache
+                                .get_headers(&ctx.common_dir, &scope, use_mailmap, 0)
+                                .map(|scan| scan.refs_fingerprint)
+                                .or_else(|| {
+                                    // Retrieve stored fingerprint regardless of comparison
+                                    view.memory_cache.get_headers_fingerprint(
+                                        &ctx.common_dir,
+                                        &scope,
+                                        use_mailmap,
+                                    )
+                                });
+                            (ctx.common_dir.clone(), fp)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let bg = cx.background_executor().clone();
+            let header_tasks = ready
+                .iter()
+                .map(|(context, _)| {
+                    let cli = cli.clone();
+                    let context = context.clone();
+                    let scope = scope.clone();
+                    let fp = cached_fps.get(&context.common_dir).copied().flatten();
+                    let bg = bg.clone();
+                    async move {
+                        bg.spawn(async move {
+                            scan_repo_headers_or_cached(&cli, &context, &scope, use_mailmap, fp)
+                        })
+                        .await
+                    }
+                })
+                .collect::<Vec<_>>();
+            let mut header_stream = stream::iter(header_tasks).buffer_unordered(concurrency);
+
+            while let Some(outcome) = header_stream.next().await {
+                let should_continue = view_weak.update(cx, |view, cx| {
+                    if view.scan_generation != scan_gen {
+                        return false;
+                    }
+                    view.scan_progress.headers_done += 1;
+                    match outcome.result {
+                        Ok(Some(scan)) => {
+                            view.memory_cache
+                                .put_headers(scope.clone(), use_mailmap, scan);
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            log::warn!(
+                                "Activity header scan failed for {}: {err}",
+                                outcome.common_dir.display()
+                            );
+                        }
+                    }
+                    view.apply_pending_targets();
+                    view.recompute_aggregation(cx);
+                    cx.notify();
+                    true
+                });
+                if !matches!(should_continue, Ok(true)) {
+                    return;
+                }
+            }
+            drop(header_stream);
+
+            // Phase B: Line stats (disk cache hit + missing OIDs scan)
+            let phase_b_inputs = match view_weak.update(cx, |view, cx| {
+                if view.scan_generation != scan_gen {
+                    return None;
+                }
+                view.scan_progress.phase = ScanPhase::ScanningLineStats;
+                cx.notify();
+                Some(
+                    ready
+                        .iter()
+                        .filter_map(|(ctx, _)| {
+                            let commits = view
+                                .memory_cache
+                                .get_headers_any_fp(&ctx.common_dir, &scope, use_mailmap)?
+                                .commits
+                                .clone();
+                            let in_mem = view.memory_cache.line_stats_for(&ctx.common_dir).cloned();
+                            Some((ctx.clone(), commits, in_mem))
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            }) {
+                Ok(Some(inputs)) => inputs,
+                _ => return,
+            };
+
+            let stats_tasks = phase_b_inputs
+                .into_iter()
+                .map(|(context, commits, in_mem)| {
+                    let cli = cli.clone();
+                    let cache_dir = cache_dir.clone();
+                    let scope = scope.clone();
+                    let bg = bg.clone();
+                    async move {
+                        bg.spawn(async move {
+                            load_or_scan_repo_line_stats(
+                                &cli,
+                                &cache_dir,
+                                &context,
+                                &commits,
+                                in_mem.as_ref(),
+                                window_start_ts,
+                                &scope,
+                            )
+                        })
+                        .await
+                    }
+                })
+                .collect::<Vec<_>>();
+            let mut stats_stream = stream::iter(stats_tasks).buffer_unordered(concurrency);
+
+            while let Some(outcome) = stats_stream.next().await {
+                let should_continue = view_weak.update(cx, |view, cx| {
+                    if view.scan_generation != scan_gen {
+                        return false;
+                    }
+                    view.scan_progress.stats_done += 1;
+                    if let Some(err) = outcome.error {
+                        log::warn!(
+                            "Activity line stat scan warning for {}: {err}",
+                            outcome.common_dir.display()
+                        );
+                    }
+                    view.memory_cache
+                        .merge_line_stats(&outcome.common_dir, outcome.stats);
+                    view.recompute_aggregation(cx);
+                    cx.notify();
+                    true
+                });
+                if !matches!(should_continue, Ok(true)) {
+                    return;
+                }
+            }
+            drop(stats_stream);
+
+            let _ = view_weak.update(cx, |view, cx| {
+                if view.scan_generation == scan_gen {
+                    view.scan_progress.phase = ScanPhase::Ready;
+                    if view.dimension == ActivityDimension::MonthlyReport {
+                        view.load_monthly_reviews_async(cx);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn start_line_stats_backfill(&mut self, window_start_ts: Option<i64>, cx: &mut Context<Self>) {
+        self.backfill_generation += 1;
+        let backfill_gen = self.backfill_generation;
+        let cli = (self.host.git_cli)(cx);
+        let scope = self.prefs.branch_scope.clone();
+        let use_mailmap = self.prefs.use_mailmap;
+        let cache_dir = self.cache_dir.clone();
+
+        let inputs = self
+            .ready_repos()
+            .into_iter()
+            .filter_map(|(ctx, _)| {
+                let commits = self
+                    .memory_cache
+                    .get_headers_any_fp(&ctx.common_dir, &scope, use_mailmap)?
+                    .commits
+                    .clone();
+                let in_mem = self.memory_cache.line_stats_for(&ctx.common_dir).cloned();
+                Some((ctx, commits, in_mem))
+            })
+            .collect::<Vec<_>>();
+        if inputs.is_empty() {
+            return;
+        }
+
+        let view_weak = cx.weak_entity();
+        let concurrency = scan_concurrency();
+        cx.spawn(async move |_, cx| {
+            let bg = cx.background_executor().clone();
+            let tasks = inputs
+                .into_iter()
+                .map(|(context, commits, in_mem)| {
+                    let cli = cli.clone();
+                    let cache_dir = cache_dir.clone();
+                    let scope = scope.clone();
+                    let bg = bg.clone();
+                    async move {
+                        bg.spawn(async move {
+                            load_or_scan_repo_line_stats(
+                                &cli,
+                                &cache_dir,
+                                &context,
+                                &commits,
+                                in_mem.as_ref(),
+                                window_start_ts,
+                                &scope,
+                            )
+                        })
+                        .await
+                    }
+                })
+                .collect::<Vec<_>>();
+            let mut stream = stream::iter(tasks).buffer_unordered(concurrency);
+
+            while let Some(outcome) = stream.next().await {
+                let ok = view_weak.update(cx, |view, cx| {
+                    if view.backfill_generation != backfill_gen {
+                        return false;
+                    }
+                    view.memory_cache
+                        .merge_line_stats(&outcome.common_dir, outcome.stats);
+                    view.recompute_aggregation(cx);
+                    cx.notify();
+                    true
+                });
+                if !matches!(ok, Ok(true)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn load_monthly_reviews_async(&mut self, cx: &mut Context<Self>) {
+        self.monthly_generation += 1;
+        let monthly_gen = self.monthly_generation;
+        let reviews_dir = self.reviews_dir.clone();
+        let year = self.monthly_year;
+        let month = self.monthly_month;
+        let view_weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let records = cx
+                .background_executor()
+                .spawn(async move { load_monthly_reviews(&reviews_dir, year, month) })
+                .await;
+            let _ = view_weak.update(cx, |view, cx| {
+                if view.monthly_generation != monthly_gen
+                    || view.monthly_year != year
+                    || view.monthly_month != month
+                {
+                    return;
+                }
+                view.monthly_reviews = records;
+                view.monthly_reviews_loaded_for = Some((year, month));
+                view.recompute_monthly_report();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn recompute_aggregation(&mut self, cx: &mut Context<Self>) {
+        let ready = self.ready_repos();
+        let resolver = self.identity_resolver();
+        let empty_stats = HashMap::new();
+        let scope = &self.prefs.branch_scope;
+        let use_mailmap = self.prefs.use_mailmap;
+
+        // Preload any disk cache already on disk if memory cache doesn't have it yet? No blocking I/O on render;
+        // Phase B populates memory cache in the background!
+        let mut owned_inputs = Vec::new();
+        for (ctx, name) in &ready {
+            if let Some(scan) =
+                self.memory_cache
+                    .get_headers_any_fp(&ctx.common_dir, scope, use_mailmap)
+            {
+                let stats = self
+                    .memory_cache
+                    .line_stats_for(&ctx.common_dir)
+                    .unwrap_or(&empty_stats);
+                owned_inputs.push((
+                    ctx.common_dir.as_path(),
+                    ctx.work_dir.as_path(),
+                    name.as_str(),
+                    scan,
+                    stats,
+                ));
+            }
+        }
+
+        let inputs = owned_inputs
+            .into_iter()
+            .map(
+                |(common_dir, work_dir, display_name, scan, line_stats)| RepoActivityInput {
+                    common_dir,
+                    work_dir,
+                    display_name,
+                    scan,
+                    line_stats,
+                },
+            )
+            .collect::<Vec<_>>();
+
+        let selected_repos_filter = match self.dimension {
+            ActivityDimension::Repository => self
+                .active_repo
+                .as_ref()
+                .map(|dir| std::iter::once(dir.clone()).collect::<HashSet<_>>()),
+            _ => self.selected_repos.clone(),
+        };
+        let selected_authors_filter = match self.dimension {
+            ActivityDimension::Author if !self.selected_authors.is_empty() => {
+                Some(self.selected_authors.clone())
+            }
+            _ => None,
+        };
+
+        let today = Local::now().date_naive();
+        let agg = aggregate_activity(
+            &inputs,
+            &resolver,
+            &ActivityFilter {
+                dimension: self.dimension,
+                time_range: self.time_range,
+                metric: self.metric,
+                week_start: self.prefs.week_start,
+                date_basis: self.prefs.date_basis,
+                include_merges: self.prefs.include_merges,
+                selected_repos: selected_repos_filter,
+                selected_authors: selected_authors_filter,
+                selected_date: self.selected_date,
+                today,
+            },
+        );
+
+        let needs_backfill = !agg.line_stats_complete
+            && matches!(self.scan_progress.phase, ScanPhase::Ready)
+            && !inputs.is_empty();
+        self.aggregation = Some(agg);
+        self.recompute_monthly_report();
+
+        if needs_backfill {
+            let since = self.active_window_since_ts();
+            self.start_line_stats_backfill(since, cx);
+        }
+
+        if let Some(date) = self.selected_date {
+            self.load_day_details_for(date, cx);
+        } else {
+            self.day_details.clear();
+            self.day_detail_loading = false;
+        }
+    }
+
+    fn recompute_monthly_report(&mut self) {
+        let ready = self.ready_repos();
+        let resolver = self.identity_resolver();
+        let empty_stats = HashMap::new();
+        let scope = &self.prefs.branch_scope;
+        let use_mailmap = self.prefs.use_mailmap;
+
+        let mut owned_inputs = Vec::new();
+        for (ctx, name) in &ready {
+            if let Some(scan) =
+                self.memory_cache
+                    .get_headers_any_fp(&ctx.common_dir, scope, use_mailmap)
+            {
+                let stats = self
+                    .memory_cache
+                    .line_stats_for(&ctx.common_dir)
+                    .unwrap_or(&empty_stats);
+                owned_inputs.push((
+                    ctx.common_dir.as_path(),
+                    ctx.work_dir.as_path(),
+                    name.as_str(),
+                    scan,
+                    stats,
+                ));
+            }
+        }
+        let inputs = owned_inputs
+            .into_iter()
+            .map(
+                |(common_dir, work_dir, display_name, scan, line_stats)| RepoActivityInput {
+                    common_dir,
+                    work_dir,
+                    display_name,
+                    scan,
+                    line_stats,
+                },
+            )
+            .collect::<Vec<_>>();
+
+        self.monthly_report = build_monthly_report(
+            &inputs,
+            &self.monthly_reviews,
+            &resolver,
+            &MonthlyReportFilter {
+                year: self.monthly_year,
+                month: self.monthly_month,
+                include_merges: self.prefs.include_merges,
+                date_basis: self.prefs.date_basis,
+                large_commit_threshold: self.prefs.large_commit_threshold,
+                selected_repos: self.selected_repos.clone(),
+            },
+        );
+    }
+
+    fn load_day_details_for(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
+        let refs = self
+            .aggregation
+            .as_ref()
+            .and_then(|agg| agg.day_commits.get(&date))
+            .cloned()
+            .unwrap_or_default();
+        self.day_detail_generation += 1;
+        let detail_gen = self.day_detail_generation;
+        if refs.is_empty() {
+            self.day_details.clear();
+            self.day_detail_loading = false;
+            return;
+        }
+
+        let contexts: HashMap<PathBuf, RepoContext> = self
+            .ready_repos()
+            .into_iter()
+            .map(|(ctx, _)| (ctx.common_dir.clone(), ctx))
+            .collect();
+        let cli = (self.host.git_cli)(cx);
+        let use_mailmap = self.prefs.use_mailmap;
+        self.day_detail_loading = true;
+        let view_weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let details = cx
+                .background_executor()
+                .spawn(async move { load_day_commit_details(&cli, &contexts, &refs, use_mailmap) })
+                .await;
+            let _ = view_weak.update(cx, |view, cx| {
+                if view.day_detail_generation != detail_gen || view.selected_date != Some(date) {
+                    return;
+                }
+                view.day_detail_loading = false;
+                view.day_details = details;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn move_focused_cell(&mut self, d_week: isize, d_day: isize, cx: &mut Context<Self>) {
+        let Some(agg) = &self.aggregation else {
+            return;
+        };
+        let weeks = agg.heatmap.weeks.len();
+        if weeks == 0 {
+            return;
+        }
+        let (cur_w, cur_d) = self.focused_cell.unwrap_or_else(|| {
+            if let Some(sel) = self.selected_date {
+                for (w, week) in agg.heatmap.weeks.iter().enumerate() {
+                    for (d, cell) in week.iter().enumerate() {
+                        if cell.date == sel {
+                            return (w, d);
+                        }
+                    }
+                }
+            }
+            (weeks.saturating_sub(1), 0)
+        });
+        let next_w = (cur_w as isize + d_week).clamp(0, weeks as isize - 1) as usize;
+        let next_d = (cur_d as isize + d_day).clamp(0, 6) as usize;
+        self.focused_cell = Some((next_w, next_d));
+        cx.notify();
+    }
+
+    fn persist_preferences(&self, window: &mut Window, cx: &mut App) {
+        (self.host.on_update_preferences)(self.prefs.clone(), window, cx);
+    }
+
+    fn render_header(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let view_weak = cx.weak_entity();
+        let current_year = Local::now().date_naive().year();
+        let mut years = self
+            .aggregation
+            .as_ref()
+            .map(|a| a.available_years.clone())
+            .unwrap_or_default();
+        if !years.contains(&current_year) {
+            years.insert(0, current_year);
+        }
+
+        let range_label = self.labels.format_time_range(self.time_range);
+        let range_labels = self.labels.clone();
+        let metric_index = match self.metric {
+            ActivityMetric::Commits => 0,
+            ActivityMetric::Lines => 1,
+        };
+        let scanning = matches!(
+            self.scan_progress.phase,
+            ScanPhase::ScanningHeaders | ScanPhase::ScanningLineStats
+        );
+        let progress_text = match self.scan_progress.phase {
+            ScanPhase::ScanningHeaders if self.scan_progress.total_repos > 0 => {
+                Some((self.labels.scan_headers_progress)(
+                    self.scan_progress.headers_done,
+                    self.scan_progress.total_repos,
+                ))
+            }
+            ScanPhase::ScanningLineStats if self.scan_progress.total_repos > 0 => {
+                Some((self.labels.scan_stats_progress)(
+                    self.scan_progress.stats_done,
+                    self.scan_progress.total_repos,
+                ))
+            }
+            _ => None,
+        };
+
+        let is_monthly = self.dimension == ActivityDimension::MonthlyReport;
+        let options_open = self.options_open;
+        let prefs = self.prefs.clone();
+        let labels_for_opts = self.labels.clone();
+
+        h_flex()
+            .id("activity-header")
+            .h_11()
+            .flex_shrink_0()
+            .px_4()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .bg(colors.sidebar)
+            .border_b_1()
+            .border_color(colors.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .child(Icon::new(AssetIconName::Activity).size_4().text_color(colors.primary))
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(self.labels.tab_title.clone()),
+                    )
+                    .when_some(progress_text, |row, text| {
+                        row.child(
+                            div()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(text),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_2()
+                    .when(!is_monthly, |controls| {
+                        let range_view = view_weak.clone();
+                        let range_view_menu = view_weak.clone();
+                        let years = years.clone();
+                        let metric_view = view_weak.clone();
+                        let current_range = self.time_range;
+
+                        controls
+                            .child(
+                                DropdownButton::new("activity-range-dropdown")
+                                    .outline()
+                                    .small()
+                                    .button(
+                                        Button::new("activity-range-btn")
+                                            .icon(Icon::new(AssetIconName::Calendar).size_3p5())
+                                            .label(range_label)
+                                            .on_click(move |_, _, _| {
+                                                let _ = &range_view;
+                                            }),
+                                    )
+                                    .dropdown_menu(move |mut menu, _, _| {
+                                        for (range, label) in [
+                                            (
+                                                ActivityTimeRange::Last12Months,
+                                                range_labels.range_last_12_months.to_string(),
+                                            ),
+                                            (
+                                                ActivityTimeRange::Last90Days,
+                                                range_labels.range_last_90_days.to_string(),
+                                            ),
+                                            (
+                                                ActivityTimeRange::Last30Days,
+                                                range_labels.range_last_30_days.to_string(),
+                                            ),
+                                        ] {
+                                            let view = range_view_menu.clone();
+                                            menu = menu.item(
+                                                PopupMenuItem::new(label)
+                                                    .checked(current_range == range)
+                                                    .on_click(move |_, _, cx| {
+                                                        view.update(cx, |v, cx| {
+                                                            v.time_range = range;
+                                                            v.selected_date = None;
+                                                            v.recompute_aggregation(cx);
+                                                            cx.notify();
+                                                        })
+                                                        .ok();
+                                                    }),
+                                            );
+                                        }
+                                        if !years.is_empty() {
+                                            menu = menu.separator();
+                                            for year in &years {
+                                                let yr = *year;
+                                                let view = range_view_menu.clone();
+                                                let label = (range_labels.format_year_label)(yr);
+                                                menu = menu.item(
+                                                    PopupMenuItem::new(label)
+                                                        .checked(
+                                                            current_range
+                                                                == ActivityTimeRange::Year(yr),
+                                                        )
+                                                        .on_click(move |_, _, cx| {
+                                                            view.update(cx, |v, cx| {
+                                                                v.time_range =
+                                                                    ActivityTimeRange::Year(yr);
+                                                                v.selected_date = None;
+                                                                v.recompute_aggregation(cx);
+                                                                cx.notify();
+                                                            })
+                                                            .ok();
+                                                        }),
+                                                );
+                                            }
+                                        }
+                                        menu
+                                    }),
+                            )
+                            .child(
+                                TabBar::new("activity-metric-tabs")
+                                    .segmented()
+                                    .small()
+                                    .selected_index(metric_index)
+                                    .on_click(move |index, _, cx| {
+                                        let next = if *index == 0 {
+                                            ActivityMetric::Commits
+                                        } else {
+                                            ActivityMetric::Lines
+                                        };
+                                        metric_view
+                                            .update(cx, |v, cx| {
+                                                v.metric = next;
+                                                v.recompute_aggregation(cx);
+                                                cx.notify();
+                                            })
+                                            .ok();
+                                    })
+                                    .child(Tab::new().label(self.labels.metric_commits.clone()))
+                                    .child(Tab::new().label(self.labels.metric_lines.clone())),
+                            )
+                    })
+                    .child(
+                        Popover::new("activity-options-popover")
+                            .anchor(Anchor::TopRight)
+                            .open(options_open)
+                            .on_open_change({
+                                let view = view_weak.clone();
+                                move |open, _, cx| {
+                                    view.update(cx, |v, cx| {
+                                        v.options_open = *open;
+                                        cx.notify();
+                                    })
+                                    .ok();
+                                }
+                            })
+                            .trigger(
+                                Button::new("activity-options-btn")
+                                    .icon(Icon::new(AssetIconName::SlidersHorizontal).size_3p5())
+                                    .label(self.labels.options.clone())
+                                    .outline()
+                                    .small()
+                                    .selected(options_open)
+                                    .toggled(options_open),
+                            )
+                            .content(move |_, _, _| {
+                                let view_scope = view_weak.clone();
+                                let view_merges = view_weak.clone();
+                                let view_mailmap = view_weak.clone();
+                                let view_week = view_weak.clone();
+                                let view_basis = view_weak.clone();
+                                let view_alias = view_weak.clone();
+
+                                let scope_btn =
+                                    |id: &'static str,
+                                     label: SharedString,
+                                     target: ActivityBranchScope| {
+                                        let active = prefs.branch_scope == target;
+                                        let view = view_scope.clone();
+                                        Button::new(id)
+                                            .label(label)
+                                            .small()
+                                            .w_full()
+                                            .justify_start()
+                                            .when(active, |b| b.secondary())
+                                            .when(!active, |b| b.ghost())
+                                            .selected(active)
+                                            .toggled(active)
+                                            .on_click(move |_, window, cx| {
+                                                let next_scope = target.clone();
+                                                view.update(cx, |v, cx| {
+                                                    v.prefs.branch_scope = next_scope;
+                                                    v.persist_preferences(window, cx);
+                                                    v.refresh(false, cx);
+                                                })
+                                                .ok();
+                                            })
+                                    };
+
+                                v_flex()
+                                    .w(rems(18.0))
+                                    .p_2()
+                                    .gap_2p5()
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(labels_for_opts.branch_scope_label.clone()),
+                                            )
+                                            .child(scope_btn(
+                                                "activity-scope-local",
+                                                labels_for_opts.scope_local_and_head.clone(),
+                                                ActivityBranchScope::LocalBranchesAndHead,
+                                            ))
+                                            .child(scope_btn(
+                                                "activity-scope-head",
+                                                labels_for_opts.scope_head_only.clone(),
+                                                ActivityBranchScope::HeadOnly,
+                                            ))
+                                            .child(scope_btn(
+                                                "activity-scope-all",
+                                                labels_for_opts.scope_all_refs.clone(),
+                                                ActivityBranchScope::AllRefs,
+                                            )),
+                                    )
+                                    .child(div().h_px().bg(colors.border))
+                                    .child(
+                                        Switch::new("activity-opt-merges")
+                                            .small()
+                                            .checked(prefs.include_merges)
+                                            .label(labels_for_opts.include_merges.clone())
+                                            .on_click(move |next, window, cx| {
+                                                view_merges
+                                                    .update(cx, |v, cx| {
+                                                        v.prefs.include_merges = *next;
+                                                        v.persist_preferences(window, cx);
+                                                        v.recompute_aggregation(cx);
+                                                        cx.notify();
+                                                    })
+                                                    .ok();
+                                            }),
+                                    )
+                                    .child(
+                                        Switch::new("activity-opt-mailmap")
+                                            .small()
+                                            .checked(prefs.use_mailmap)
+                                            .label(labels_for_opts.use_mailmap.clone())
+                                            .on_click(move |next, window, cx| {
+                                                view_mailmap
+                                                    .update(cx, |v, cx| {
+                                                        v.prefs.use_mailmap = *next;
+                                                        v.persist_preferences(window, cx);
+                                                        v.refresh(false, cx);
+                                                    })
+                                                    .ok();
+                                            }),
+                                    )
+                                    .child(div().h_px().bg(colors.border))
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(labels_for_opts.week_start_label.clone()),
+                                            )
+                                            .child(h_flex().gap_1().children([
+                                                {
+                                                    let active = prefs.week_start
+                                                        == ActivityWeekStart::Sunday;
+                                                    let v = view_week.clone();
+                                                    Button::new("activity-week-sun")
+                                                        .label(labels_for_opts.week_sunday.clone())
+                                                        .small()
+                                                        .flex_1()
+                                                        .when(active, |b| b.secondary())
+                                                        .when(!active, |b| b.ghost())
+                                                        .selected(active)
+                                                        .on_click(move |_, window, cx| {
+                                                            v.update(cx, |view, cx| {
+                                                                view.prefs.week_start =
+                                                                    ActivityWeekStart::Sunday;
+                                                                view.persist_preferences(
+                                                                    window, cx,
+                                                                );
+                                                                view.recompute_aggregation(cx);
+                                                                cx.notify();
+                                                            })
+                                                            .ok();
+                                                        })
+                                                },
+                                                {
+                                                    let active = prefs.week_start
+                                                        == ActivityWeekStart::Monday;
+                                                    let v = view_week.clone();
+                                                    Button::new("activity-week-mon")
+                                                        .label(labels_for_opts.week_monday.clone())
+                                                        .small()
+                                                        .flex_1()
+                                                        .when(active, |b| b.secondary())
+                                                        .when(!active, |b| b.ghost())
+                                                        .selected(active)
+                                                        .on_click(move |_, window, cx| {
+                                                            v.update(cx, |view, cx| {
+                                                                view.prefs.week_start =
+                                                                    ActivityWeekStart::Monday;
+                                                                view.persist_preferences(
+                                                                    window, cx,
+                                                                );
+                                                                view.recompute_aggregation(cx);
+                                                                cx.notify();
+                                                            })
+                                                            .ok();
+                                                        })
+                                                },
+                                            ])),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(labels_for_opts.date_basis_label.clone()),
+                                            )
+                                            .child(h_flex().gap_1().children([
+                                                {
+                                                    let active = prefs.date_basis
+                                                        == ActivityDateBasis::AuthorDate;
+                                                    let v = view_basis.clone();
+                                                    Button::new("activity-basis-author")
+                                                        .label(labels_for_opts.date_author.clone())
+                                                        .small()
+                                                        .flex_1()
+                                                        .when(active, |b| b.secondary())
+                                                        .when(!active, |b| b.ghost())
+                                                        .selected(active)
+                                                        .on_click(move |_, window, cx| {
+                                                            v.update(cx, |view, cx| {
+                                                                view.prefs.date_basis =
+                                                                    ActivityDateBasis::AuthorDate;
+                                                                view.persist_preferences(
+                                                                    window, cx,
+                                                                );
+                                                                view.recompute_aggregation(cx);
+                                                                cx.notify();
+                                                            })
+                                                            .ok();
+                                                        })
+                                                },
+                                                {
+                                                    let active = prefs.date_basis
+                                                        == ActivityDateBasis::CommitterDate;
+                                                    let v = view_basis.clone();
+                                                    Button::new("activity-basis-commit")
+                                                        .label(
+                                                            labels_for_opts.date_committer.clone(),
+                                                        )
+                                                        .small()
+                                                        .flex_1()
+                                                        .when(active, |b| b.secondary())
+                                                        .when(!active, |b| b.ghost())
+                                                        .selected(active)
+                                                        .on_click(move |_, window, cx| {
+                                                            v.update(cx, |view, cx| {
+                                                                view.prefs.date_basis =
+                                                                    ActivityDateBasis::CommitterDate;
+                                                                view.persist_preferences(
+                                                                    window, cx,
+                                                                );
+                                                                view.recompute_aggregation(cx);
+                                                                cx.notify();
+                                                            })
+                                                            .ok();
+                                                        })
+                                                },
+                                            ])),
+                                    )
+                                    .child(div().h_px().bg(colors.border))
+                                    .child(
+                                        Button::new("activity-manage-aliases")
+                                            .label(labels_for_opts.manage_aliases.clone())
+                                            .ghost()
+                                            .small()
+                                            .w_full()
+                                            .justify_start()
+                                            .on_click(move |_, window, cx| {
+                                                view_alias
+                                                    .update(cx, |view, cx| {
+                                                        view.options_open = false;
+                                                        (view.host.on_open_alias_settings)(
+                                                            window, cx,
+                                                        );
+                                                        cx.notify();
+                                                    })
+                                                    .ok();
+                                            }),
+                                    )
+                            }),
+                    )
+                    .child(
+                        Button::new("activity-refresh")
+                            .ghost()
+                            .small()
+                            .when(!scanning, |b| {
+                                b.icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                            })
+                            .when(scanning, |b| {
+                                b.loading(true)
+                                    .loading_icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                            })
+                            .tooltip(self.labels.refresh.clone())
+                            .accessibility_label(self.labels.refresh.clone())
+                            .on_click(cx.listener(|view, _, _, cx| view.refresh(false, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_activity_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let ready_repos = self.ready_repos();
+        if ready_repos.is_empty() && !matches!(self.scan_progress.phase, ScanPhase::ScanningHeaders)
+        {
+            return v_flex()
+                .id("activity-empty-repos")
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .p_8()
+                .child(
+                    Icon::new(AssetIconName::FolderGit2)
+                        .size_8()
+                        .text_color(colors.muted_foreground),
+                )
+                .child(
+                    div()
+                        .text_base()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(self.labels.empty_repos_title.clone()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .child(self.labels.empty_repos_description.clone()),
+                )
+                .into_any_element();
+        }
+
+        if self.dimension == ActivityDimension::MonthlyReport {
+            let today = Local::now().date_naive();
+            let can_next = (self.monthly_year, self.monthly_month) < (today.year(), today.month());
+            let scope_label = match &self.selected_repos {
+                Some(set) => (self.labels.format_repos_count)(set.len()),
+                None => self.labels.nav_all_repos.to_string(),
+            };
+            let view_step = cx.weak_entity();
+            let view_sort = cx.weak_entity();
+            let view_member = cx.weak_entity();
+            let view_tab = cx.weak_entity();
+            let on_reveal = Rc::clone(&self.host.on_reveal_commit);
+            let on_review_target = Rc::clone(&self.host.on_open_review_target);
+            let on_export = Rc::clone(&self.host.on_export_file);
+            let on_toast = Rc::clone(&self.host.on_notify_toast);
+
+            return div()
+                .id("activity-monthly-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .p_4()
+                .child(render_monthly_report(
+                    MonthlyReportProps {
+                        report: &self.monthly_report,
+                        scope_label: &scope_label,
+                        can_step_next: can_next,
+                        sort_col: self.monthly_sort_col,
+                        sort_desc: self.monthly_sort_desc,
+                        selected_member: self.selected_monthly_member.as_deref(),
+                        detail_tab: self.monthly_detail_tab,
+                        labels: &self.labels,
+                    },
+                    MonthlyReportCallbacks {
+                        on_step_month: Rc::new(move |delta, _, cx| {
+                            view_step
+                                .update(cx, |v, cx| {
+                                    let (y, m) =
+                                        step_year_month(v.monthly_year, v.monthly_month, delta);
+                                    v.monthly_year = y;
+                                    v.monthly_month = m;
+                                    v.selected_monthly_member = None;
+                                    v.recompute_monthly_report();
+                                    v.load_monthly_reviews_async(cx);
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                        on_sort: Rc::new(move |col, _, cx| {
+                            view_sort
+                                .update(cx, |v, cx| {
+                                    if v.monthly_sort_col == col {
+                                        v.monthly_sort_desc = !v.monthly_sort_desc;
+                                    } else {
+                                        v.monthly_sort_col = col;
+                                        v.monthly_sort_desc = col != MonthlySortColumn::Member;
+                                    }
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                        on_select_member: Rc::new(move |member, _, cx| {
+                            view_member
+                                .update(cx, |v, cx| {
+                                    v.selected_monthly_member = member;
+                                    v.monthly_detail_tab = 0;
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                        on_select_detail_tab: Rc::new(move |tab_ix, _, cx| {
+                            view_tab
+                                .update(cx, |v, cx| {
+                                    v.monthly_detail_tab = tab_ix;
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                        on_reveal_commit: on_reveal,
+                        on_open_review_target: on_review_target,
+                        on_export_file: on_export,
+                        on_notify_toast: on_toast,
+                    },
+                    cx,
+                ))
+                .into_any_element();
+        }
+
+        let Some(agg) = self.aggregation.clone() else {
+            return div().into_any_element();
+        };
+
+        let view_weak = cx.weak_entity();
+        let grid_arc = Arc::new(agg.heatmap.clone());
+        let hover_popover = self.hovered_cell.and_then(|info| {
+            agg.heatmap
+                .weeks
+                .get(info.week_ix)
+                .and_then(|week| week.get(info.day_ix))
+                .map(|cell| {
+                    render_heatmap_hover_popover(
+                        cell,
+                        info.anchor,
+                        window,
+                        self.metric,
+                        &self.labels,
+                        cx,
+                    )
+                })
+        });
+
+        let kpi_strip = self.render_kpi_strip(&agg, cx);
+        let heatmap_card = self.render_heatmap_card(&agg, grid_arc, cx);
+        let analytics_card = render_analytics_charts(
+            &agg,
+            self.metric,
+            self.active_chart_tab,
+            Rc::new({
+                let view = view_weak.clone();
+                move |tab_ix, _, cx| {
+                    view.update(cx, |v, cx| {
+                        v.active_chart_tab = tab_ix;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            &self.labels,
+            cx,
+        );
+        let leaderboard_card = self.render_leaderboard_card(&agg, cx);
+        let day_drawer = self
+            .selected_date
+            .map(|date| self.render_day_drawer(date, cx));
+
+        div()
+            .id("activity-main-pane")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .min_h_0()
+            .child(
+                v_flex()
+                    .id("activity-main-scroll")
+                    .size_full()
+                    .overflow_y_scrollbar()
+                    .p_4()
+                    .gap_4()
+                    .child(kpi_strip)
+                    .child(heatmap_card)
+                    .when(agg.total_commits == 0, |col| {
+                        col.child(
+                            v_flex()
+                                .id("activity-empty-commits")
+                                .p_5()
+                                .items_center()
+                                .gap_1()
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(colors.border)
+                                .bg(colors.background)
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .child(self.labels.empty_commits_title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(self.labels.empty_commits_description.clone()),
+                                ),
+                        )
+                    })
+                    .child(
+                        h_flex()
+                            .items_start()
+                            .gap_4()
+                            .child(div().flex_1().min_w_0().child(analytics_card))
+                            .child(div().w(rems(22.0)).flex_shrink_0().child(leaderboard_card)),
+                    )
+                    .when_some(day_drawer, |col, drawer| col.child(drawer)),
+            )
+            .when_some(hover_popover, |this, pop| this.child(pop))
+            .into_any_element()
+    }
+
+    fn render_kpi_strip(&self, agg: &AggregatedActivity, cx: &Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let view_peak = cx.weak_entity();
+        let active_pct = if agg.elapsed_days > 0 {
+            format!(
+                "{} / {} ({}%)",
+                agg.active_days,
+                agg.elapsed_days,
+                (u64::from(agg.active_days) * 100) / u64::from(agg.elapsed_days)
+            )
+        } else {
+            agg.active_days.to_string()
+        };
+        let lines_sub = if agg.line_stats_complete {
+            format!("+{} / -{}", agg.total_insertions, agg.total_deletions)
+        } else {
+            format!(
+                "+{} / -{} · {}",
+                agg.total_insertions, agg.total_deletions, self.labels.line_stats_partial_hint
+            )
+        };
+        let streak_sub = format!(
+            "{}: {}",
+            self.labels.kpi_longest_streak,
+            (self.labels.format_streak_days)(agg.streaks.longest_days)
+        );
+        let peak_val = agg
+            .peak_day
+            .map(|(d, count)| format!("{} ({count})", d.format("%Y-%m-%d")))
+            .unwrap_or_else(|| self.labels.kpi_none.to_string());
+        let peak_date = agg.peak_day.map(|(d, _)| d);
+
+        h_flex()
+            .id("activity-kpi-strip")
+            .gap_3()
+            .child(self.metric_card(
+                "activity-kpi-commits",
+                self.labels.kpi_total_commits.clone(),
+                agg.total_commits.to_string(),
+                Some(lines_sub),
+                None,
+                cx,
+            ))
+            .child(self.metric_card(
+                "activity-kpi-active-days",
+                self.labels.kpi_active_days.clone(),
+                active_pct,
+                None,
+                None,
+                cx,
+            ))
+            .child(self.metric_card(
+                "activity-kpi-streak",
+                self.labels.kpi_current_streak.clone(),
+                (self.labels.format_streak_days)(agg.streaks.current_days),
+                Some(streak_sub),
+                None,
+                cx,
+            ))
+            .child(
+                v_flex()
+                    .id("activity-kpi-peak")
+                    .flex_1()
+                    .min_w_0()
+                    .p_3()
+                    .gap_1()
+                    .rounded_lg()
+                    .bg(colors.background)
+                    .border_1()
+                    .border_color(colors.border)
+                    .when(peak_date.is_some(), |card| {
+                        let date = peak_date.unwrap();
+                        card.cursor_pointer()
+                            .hover(|s| s.bg(colors.list_hover))
+                            .on_click(move |_, _, cx| {
+                                view_peak
+                                    .update(cx, |v, cx| {
+                                        v.selected_date = Some(date);
+                                        v.load_day_details_for(date, cx);
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            })
+                    })
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(
+                                Icon::new(AssetIconName::Flame)
+                                    .size_3()
+                                    .text_color(colors.warning),
+                            )
+                            .child(self.labels.kpi_peak_day.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .truncate()
+                            .child(peak_val),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn metric_card(
+        &self,
+        id: &'static str,
+        label: SharedString,
+        value: String,
+        subtitle: Option<String>,
+        icon: Option<AssetIconName>,
+        cx: &App,
+    ) -> AnyElement {
+        let colors = cx.theme().colors;
+        v_flex()
+            .id(id)
+            .flex_1()
+            .min_w_0()
+            .p_3()
+            .gap_1()
+            .rounded_lg()
+            .bg(colors.background)
+            .border_1()
+            .border_color(colors.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .when_some(icon, |row, name| row.child(Icon::new(name).size_3()))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .truncate()
+                    .child(value),
+            )
+            .when_some(subtitle, |col, sub| {
+                col.child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .truncate()
+                        .child(sub),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_heatmap_card(
+        &self,
+        agg: &AggregatedActivity,
+        grid: Arc<crate::model::HeatmapGrid>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = cx.theme().colors;
+        let view_hover = cx.weak_entity();
+        let view_select = cx.weak_entity();
+        let focused_cell = self.focused_cell;
+        let hovered_cell = self.hovered_cell.map(|h| (h.week_ix, h.day_ix));
+
+        v_flex()
+            .id("activity-heatmap-card")
+            .track_focus(&self.heatmap_focus_handle)
+            .key_context("ActivityHeatmap")
+            .on_action(cx.listener(|view, _: &HeatmapLeft, _, cx| {
+                view.move_focused_cell(-1, 0, cx);
+            }))
+            .on_action(cx.listener(|view, _: &HeatmapRight, _, cx| {
+                view.move_focused_cell(1, 0, cx);
+            }))
+            .on_action(cx.listener(|view, _: &HeatmapUp, _, cx| {
+                view.move_focused_cell(0, -1, cx);
+            }))
+            .on_action(cx.listener(|view, _: &HeatmapDown, _, cx| {
+                view.move_focused_cell(0, 1, cx);
+            }))
+            .on_action(cx.listener(|view, _: &HeatmapHome, _, cx| {
+                view.focused_cell = Some((0, 0));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|view, _: &HeatmapEnd, _, cx| {
+                if let Some(agg) = &view.aggregation
+                    && !agg.heatmap.weeks.is_empty()
+                {
+                    view.focused_cell = Some((agg.heatmap.weeks.len() - 1, 6));
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|view, _: &HeatmapSelect, _, cx| {
+                if let Some((w, d)) = view.focused_cell
+                    && let Some(agg) = &view.aggregation
+                    && let Some(cell) = agg.heatmap.weeks.get(w).and_then(|wk| wk.get(d))
+                    && cell.kind == crate::model::HeatmapCellKind::InRange
+                {
+                    let next = if view.selected_date == Some(cell.date) {
+                        None
+                    } else {
+                        Some(cell.date)
+                    };
+                    view.selected_date = next;
+                    if let Some(date) = next {
+                        view.load_day_details_for(date, cx);
+                    } else {
+                        view.day_details.clear();
+                    }
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|view, _: &HeatmapClear, _, cx| {
+                view.selected_date = None;
+                view.focused_cell = None;
+                view.day_details.clear();
+                cx.notify();
+            }))
+            .p_3()
+            .gap_2p5()
+            .rounded_lg()
+            .bg(colors.background)
+            .border_1()
+            .border_color(colors.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(self.labels.heatmap_title.clone()),
+                    )
+                    .child(render_heatmap_legend(
+                        agg.heatmap.thresholds,
+                        self.metric,
+                        &self.labels,
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .id("activity-heatmap-scroll")
+                    .w_full()
+                    .overflow_x_scroll()
+                    .child(ActivityHeatmap::new(
+                        "activity-heatmap-grid",
+                        grid,
+                        self.selected_date,
+                        focused_cell,
+                        hovered_cell,
+                        self.labels.month_names.clone(),
+                        self.labels.weekday_short.clone(),
+                        Rc::new(move |info, _, cx| {
+                            view_hover
+                                .update(cx, |v, cx| {
+                                    v.hovered_cell = info;
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                        Rc::new(move |next_date, _, cx| {
+                            view_select
+                                .update(cx, |v, cx| {
+                                    v.selected_date = next_date;
+                                    if let Some(date) = next_date {
+                                        v.load_day_details_for(date, cx);
+                                    } else {
+                                        v.day_details.clear();
+                                    }
+                                    cx.notify();
+                                })
+                                .ok();
+                        }),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    fn render_leaderboard_card(&self, agg: &AggregatedActivity, cx: &Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let show_authors = self.dimension == ActivityDimension::Repository;
+        let title = if show_authors {
+            self.labels.leaderboard_authors.clone()
+        } else {
+            self.labels.leaderboard_repos.clone()
+        };
+
+        let sort_label = match self.leaderboard_sort {
+            ActivityLeaderboardSort::Commits => self.labels.sort_commits.clone(),
+            ActivityLeaderboardSort::Insertions => self.labels.sort_insertions.clone(),
+            ActivityLeaderboardSort::TotalLines => self.labels.sort_total_lines.clone(),
+            ActivityLeaderboardSort::ActiveDays => self.labels.sort_active_days.clone(),
+        };
+        let sort_labels = self.labels.clone();
+        let current_sort = self.leaderboard_sort;
+        let view_sort = cx.weak_entity();
+
+        let rows: Vec<AnyElement> = if show_authors {
+            let mut items = agg.author_ranks.clone();
+            items.sort_by_key(|item| {
+                std::cmp::Reverse(match current_sort {
+                    ActivityLeaderboardSort::Commits => item.commit_count,
+                    ActivityLeaderboardSort::Insertions => item.insertions,
+                    ActivityLeaderboardSort::TotalLines => {
+                        item.insertions.saturating_add(item.deletions)
+                    }
+                    ActivityLeaderboardSort::ActiveDays => u64::from(item.active_days),
+                })
+            });
+            let active_work_dir = self.active_repo.as_ref().and_then(|dir| {
+                self.ready_repos()
+                    .into_iter()
+                    .find(|(ctx, _)| &ctx.common_dir == dir)
+                    .map(|(ctx, _)| ctx.work_dir)
+            });
+
+            items
+                .into_iter()
+                .take(20)
+                .map(|author| {
+                    let view_drill = cx.weak_entity();
+                    let id = author.canonical_id.clone();
+                    let id_for_click = id.clone();
+                    let emails = author.emails.clone();
+                    let work_dir = active_work_dir.clone();
+                    let on_filter = Rc::clone(&self.host.on_filter_author_in_repo);
+                    let filter_tip = self.labels.filter_in_graph.clone();
+
+                    h_flex()
+                        .id(ElementId::Name(format!("activity-rank-author:{id}").into()))
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_2()
+                        .py_1p5()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(colors.list_hover))
+                        .on_click(move |_, _, cx| {
+                            view_drill
+                                .update(cx, |v, cx| {
+                                    v.dimension = ActivityDimension::Author;
+                                    v.selected_authors.clear();
+                                    v.selected_authors.insert(id_for_click.clone());
+                                    v.recompute_aggregation(cx);
+                                    cx.notify();
+                                })
+                                .ok();
+                        })
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                .truncate()
+                                                .child(author.display_name.clone()),
+                                        )
+                                        .when(author.is_me, |row| {
+                                            row.child(
+                                                Tag::primary()
+                                                    .small()
+                                                    .child(self.labels.me_chip.clone()),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child((self.labels.format_commits_count)(
+                                            author.commit_count,
+                                        ))
+                                        .child(format!(
+                                            "+{} / -{}",
+                                            author.insertions, author.deletions
+                                        )),
+                                ),
+                        )
+                        .when_some(work_dir.filter(|_| !emails.is_empty()), |row, wd| {
+                            row.child(
+                                Button::new(ElementId::Name(
+                                    format!("activity-filter-graph:{id}").into(),
+                                ))
+                                .icon(Icon::new(AssetIconName::ListFilter).size_3p5())
+                                .ghost()
+                                .small()
+                                .tooltip(filter_tip.clone())
+                                .on_click(move |_, window, cx| {
+                                    on_filter(wd.clone(), emails.clone(), window, cx);
+                                }),
+                            )
+                        })
+                        .into_any_element()
+                })
+                .collect()
+        } else {
+            let mut items = agg.repo_ranks.clone();
+            items.sort_by_key(|item| {
+                std::cmp::Reverse(match current_sort {
+                    ActivityLeaderboardSort::Commits => item.commit_count,
+                    ActivityLeaderboardSort::Insertions => item.insertions,
+                    ActivityLeaderboardSort::TotalLines => {
+                        item.insertions.saturating_add(item.deletions)
+                    }
+                    ActivityLeaderboardSort::ActiveDays => u64::from(item.active_days),
+                })
+            });
+
+            items
+                .into_iter()
+                .take(20)
+                .map(|repo| {
+                    let view_drill = cx.weak_entity();
+                    let common_dir = repo.common_dir.clone();
+                    let work_dir = repo.work_dir.clone();
+                    let on_open = Rc::clone(&self.host.on_open_repo);
+                    let open_tip = self.labels.open_repo_action.clone();
+                    let id_key = common_dir.display().to_string();
+
+                    h_flex()
+                        .id(ElementId::Name(
+                            format!("activity-rank-repo:{id_key}").into(),
+                        ))
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_2()
+                        .py_1p5()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(colors.list_hover))
+                        .on_click(move |_, _, cx| {
+                            view_drill
+                                .update(cx, |v, cx| {
+                                    v.dimension = ActivityDimension::Repository;
+                                    v.active_repo = Some(common_dir.clone());
+                                    v.recompute_aggregation(cx);
+                                    cx.notify();
+                                })
+                                .ok();
+                        })
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .truncate()
+                                        .child(repo.display_name.clone()),
+                                )
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child((self.labels.format_commits_count)(
+                                            repo.commit_count,
+                                        ))
+                                        .child(format!(
+                                            "+{} / -{}",
+                                            repo.insertions, repo.deletions
+                                        )),
+                                ),
+                        )
+                        .child(
+                            Button::new(ElementId::Name(
+                                format!("activity-open-repo:{id_key}").into(),
+                            ))
+                            .icon(Icon::new(AssetIconName::ArrowUpRight).size_3p5())
+                            .ghost()
+                            .small()
+                            .tooltip(open_tip)
+                            .on_click(move |_, window, cx| {
+                                on_open(work_dir.clone(), window, cx);
+                            }),
+                        )
+                        .into_any_element()
+                })
+                .collect()
+        };
+
+        v_flex()
+            .id("activity-leaderboard-card")
+            .gap_2p5()
+            .p_3()
+            .rounded_lg()
+            .bg(colors.background)
+            .border_1()
+            .border_color(colors.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(
+                        DropdownButton::new("activity-leaderboard-sort")
+                            .ghost()
+                            .small()
+                            .button(Button::new("activity-sort-btn").label(sort_label))
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for (mode, label) in [
+                                    (
+                                        ActivityLeaderboardSort::Commits,
+                                        sort_labels.sort_commits.to_string(),
+                                    ),
+                                    (
+                                        ActivityLeaderboardSort::Insertions,
+                                        sort_labels.sort_insertions.to_string(),
+                                    ),
+                                    (
+                                        ActivityLeaderboardSort::TotalLines,
+                                        sort_labels.sort_total_lines.to_string(),
+                                    ),
+                                    (
+                                        ActivityLeaderboardSort::ActiveDays,
+                                        sort_labels.sort_active_days.to_string(),
+                                    ),
+                                ] {
+                                    let view = view_sort.clone();
+                                    menu = menu.item(
+                                        PopupMenuItem::new(label)
+                                            .checked(current_sort == mode)
+                                            .on_click(move |_, _, cx| {
+                                                view.update(cx, |v, cx| {
+                                                    v.leaderboard_sort = mode;
+                                                    cx.notify();
+                                                })
+                                                .ok();
+                                            }),
+                                    );
+                                }
+                                menu
+                            }),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .id("activity-leaderboard-list")
+                    .max_h(rems(13.0))
+                    .overflow_y_scrollbar()
+                    .gap_0p5()
+                    .children(rows),
+            )
+            .into_any_element()
+    }
+
+    fn render_day_drawer(&self, date: NaiveDate, cx: &Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let view_close = cx.weak_entity();
+        let on_reveal = Rc::clone(&self.host.on_reveal_commit);
+
+        let body: AnyElement = if self.day_detail_loading && self.day_details.is_empty() {
+            div()
+                .py_3()
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(self.labels.day_commits_loading.clone())
+                .into_any_element()
+        } else if self.day_details.is_empty() {
+            div()
+                .py_3()
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(self.labels.day_commits_empty.clone())
+                .into_any_element()
+        } else {
+            v_flex()
+                .gap_1()
+                .children(self.day_details.iter().map(|item| {
+                    let hex = oid_hex(&item.detail.oid);
+                    let short = hex.chars().take(7).collect::<String>();
+                    let wd = item.repo_work_dir.clone();
+                    let oid = item.detail.oid;
+                    let on_reveal = Rc::clone(&on_reveal);
+
+                    h_flex()
+                        .id(ElementId::Name(format!("activity-day-commit:{hex}").into()))
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .px_2p5()
+                        .py_1p5()
+                        .rounded_sm()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(colors.list_hover))
+                        .on_click(move |_, window, cx| on_reveal(wd.clone(), oid, window, cx))
+                        .child(
+                            h_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .items_center()
+                                .gap_2()
+                                .child(Tag::secondary().small().child(short))
+                                .child(Tag::secondary().small().child(item.repo_name.clone()))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                        .truncate()
+                                        .child(item.detail.subject.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(item.detail.author_name.clone()),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_shrink_0()
+                                .gap_2()
+                                .text_xs()
+                                .child(
+                                    div()
+                                        .text_color(colors.success)
+                                        .child(format!("+{}", item.insertions)),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(colors.danger)
+                                        .child(format!("-{}", item.deletions)),
+                                ),
+                        )
+                }))
+                .into_any_element()
+        };
+
+        v_flex()
+            .id("activity-day-drawer")
+            .p_3()
+            .gap_2()
+            .rounded_lg()
+            .bg(colors.background)
+            .border_1()
+            .border_color(colors.border)
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .child(self.labels.day_commits_title.clone()),
+                            )
+                            .child(
+                                Tag::secondary()
+                                    .small()
+                                    .child(date.format("%Y-%m-%d").to_string()),
+                            ),
+                    )
+                    .child(
+                        Button::new("activity-day-close")
+                            .icon(Icon::new(AssetIconName::X).size_3p5())
+                            .ghost()
+                            .small()
+                            .on_click(move |_, _, cx| {
+                                view_close
+                                    .update(cx, |v, cx| {
+                                        v.selected_date = None;
+                                        v.day_details.clear();
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            }),
+                    ),
+            )
+            .child(body)
+            .into_any_element()
+    }
+}
+
+impl Render for ActivityView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let view_dim = cx.weak_entity();
+        let view_toggle_repo = cx.weak_entity();
+        let view_all_repos = cx.weak_entity();
+        let view_act_repo = cx.weak_entity();
+        let view_toggle_author = cx.weak_entity();
+        let view_me = cx.weak_entity();
+        let view_clear_authors = cx.weak_entity();
+        let view_merge_authors = cx.weak_entity();
+
+        let me_ids = self.identity_resolver().me_canonical_ids();
+        let empty_authors = Vec::new();
+        let all_authors = self
+            .aggregation
+            .as_ref()
+            .map(|a| a.all_authors.clone())
+            .unwrap_or(empty_authors);
+        let repo_commit_counts: HashMap<PathBuf, u64> = self
+            .ready_repos()
+            .into_iter()
+            .filter_map(|(ctx, _)| {
+                let scan = self.memory_cache.get_headers_any_fp(
+                    &ctx.common_dir,
+                    &self.prefs.branch_scope,
+                    self.prefs.use_mailmap,
+                )?;
+                let count = scan
+                    .commits
+                    .iter()
+                    .filter(|c| self.prefs.include_merges || !c.is_merge)
+                    .count() as u64;
+                Some((ctx.common_dir, count))
+            })
+            .collect();
+
+        let header = self.render_header(window, cx);
+        let sidebar = render_sidebar(
+            SidebarProps {
+                dimension: self.dimension,
+                repos: &self.repos,
+                open_common_dirs: &self.open_common_dirs,
+                repo_commit_counts: &repo_commit_counts,
+                selected_repos: &self.selected_repos,
+                active_repo: &self.active_repo,
+                all_authors: &all_authors,
+                selected_authors: &self.selected_authors,
+                me_canonical_ids: &me_ids,
+                search_input: &self.sidebar_search_input,
+                search_query: &self.sidebar_search_query,
+                labels: &self.labels,
+            },
+            SidebarCallbacks {
+                on_select_dimension: Rc::new(move |dim, window, cx| {
+                    view_dim
+                        .update(cx, |v, cx| {
+                            v.dimension = dim;
+                            v.selected_date = None;
+                            let placeholder = match dim {
+                                ActivityDimension::Author => v.labels.search_authors.to_string(),
+                                _ => v.labels.search_repos.to_string(),
+                            };
+                            v.sidebar_search_input.update(cx, |input, cx| {
+                                input.set_placeholder(placeholder, window, cx);
+                            });
+                            if dim == ActivityDimension::MonthlyReport
+                                && v.monthly_reviews_loaded_for
+                                    != Some((v.monthly_year, v.monthly_month))
+                            {
+                                v.load_monthly_reviews_async(cx);
+                            }
+                            v.recompute_aggregation(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                on_toggle_repo: Rc::new(move |common_dir, checked, _, cx| {
+                    view_toggle_repo
+                        .update(cx, |v, cx| {
+                            let all_ready: HashSet<PathBuf> = v
+                                .ready_repos()
+                                .into_iter()
+                                .map(|(ctx, _)| ctx.common_dir)
+                                .collect();
+                            let mut set =
+                                v.selected_repos.take().unwrap_or_else(|| all_ready.clone());
+                            if checked {
+                                set.insert(common_dir);
+                            } else {
+                                set.remove(&common_dir);
+                            }
+                            v.selected_repos = if set.len() == all_ready.len() {
+                                None
+                            } else {
+                                Some(set)
+                            };
+                            v.selected_date = None;
+                            v.recompute_aggregation(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                on_select_all_repos: Rc::new(move |select_all, _, cx| {
+                    view_all_repos
+                        .update(cx, |v, cx| {
+                            v.selected_repos = if select_all {
+                                None
+                            } else {
+                                Some(HashSet::new())
+                            };
+                            v.selected_date = None;
+                            v.recompute_aggregation(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                on_activate_repo: Rc::new(move |common_dir, _, cx| {
+                    view_act_repo
+                        .update(cx, |v, cx| {
+                            v.active_repo = Some(common_dir);
+                            v.selected_date = None;
+                            v.recompute_aggregation(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                on_toggle_author: Rc::new(move |id, checked, _, cx| {
+                    view_toggle_author
+                        .update(cx, |v, cx| {
+                            if checked {
+                                v.selected_authors.insert(id);
+                            } else {
+                                v.selected_authors.remove(&id);
+                            }
+                            v.selected_date = None;
+                            v.recompute_aggregation(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                on_toggle_me: Rc::new(move |_, cx| {
+                    view_me
+                        .update(cx, |v, cx| {
+                            let ids = v.identity_resolver().me_canonical_ids();
+                            let all_selected = !ids.is_empty()
+                                && ids.iter().all(|id| v.selected_authors.contains(id))
+                                && v.selected_authors.len() == ids.len();
+                            v.selected_authors.clear();
+                            if !all_selected {
+                                v.selected_authors.extend(ids);
+                            }
+                            v.selected_date = None;
+                            v.recompute_aggregation(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                on_clear_authors: Rc::new(move |_, cx| {
+                    view_clear_authors
+                        .update(cx, |v, cx| {
+                            v.selected_authors.clear();
+                            v.selected_date = None;
+                            v.recompute_aggregation(cx);
+                            cx.notify();
+                        })
+                        .ok();
+                }),
+                on_merge_selected_authors: Rc::new(move |window, cx| {
+                    view_merge_authors
+                        .update(cx, |v, cx| {
+                            let Some(agg) = &v.aggregation else {
+                                return;
+                            };
+                            let mut emails = Vec::new();
+                            let mut name = String::new();
+                            for info in &agg.all_authors {
+                                if v.selected_authors.contains(&info.canonical_id) {
+                                    if name.is_empty() {
+                                        name = info.display_name.clone();
+                                    }
+                                    for email in &info.emails {
+                                        if !emails.contains(email) {
+                                            emails.push(email.clone());
+                                        }
+                                    }
+                                }
+                            }
+                            if !emails.is_empty() {
+                                (v.host.on_create_alias_group)(name, emails, window, cx);
+                            }
+                        })
+                        .ok();
+                }),
+            },
+            cx,
+        );
+        let main = self.render_activity_main(window, cx);
+
+        v_flex()
+            .id("activity-page")
+            .debug_selector(|| "activity-page".into())
+            .size_full()
+            .bg(colors.background)
+            .text_color(colors.foreground)
+            .child(header)
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(sidebar)
+                    .child(main),
+            )
+    }
+}
+
+fn step_year_month(year: i32, month: u32, delta: i32) -> (i32, u32) {
+    let total = year * 12 + (month as i32 - 1) + delta;
+    let next_year = total.div_euclid(12);
+    let next_month = total.rem_euclid(12) as u32 + 1;
+    (next_year, next_month)
+}
