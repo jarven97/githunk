@@ -1002,7 +1002,12 @@ impl GitHunk {
         match self.tab_state.tabs[index].id {
             AppTabId::Repository(_) => {
                 if let Some(tab) = self.active_tab() {
-                    let path = tab.read(cx).active_worktree.display().to_string();
+                    self.tab_state.tab_activation_seq += 1;
+                    let seq = self.tab_state.tab_activation_seq;
+                    let path = tab.update(cx, |tab, _| {
+                        tab.last_active_seq = seq;
+                        tab.active_worktree.display().to_string()
+                    });
                     app_log::info("app", "switch-tab", path);
                 }
             }
@@ -1014,17 +1019,22 @@ impl GitHunk {
         self.graph_ui
             .commit_graph_scroll
             .set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(0.0)));
-        // A tab restored from the previous session has no snapshot yet: read
-        // its repository now that it is on screen.
+        // A tab restored from the previous session or parked while inactive has
+        // no snapshot yet: transparently reload its repository now that it is on screen.
         let pending_load = self.active_tab().and_then(|tab| {
-            let tab = tab.read(cx);
-            (tab.snapshot.is_none() && self.tab_state.restored_tabs.contains(&tab.id))
-                .then(|| (tab.id, tab.active_worktree.clone()))
+            let state = tab.read(cx);
+            (state.snapshot.is_none() && self.tab_state.restored_tabs.contains(&state.id))
+                .then(|| (tab.clone(), state.id, state.active_worktree.clone()))
         });
-        if let Some((id, path)) = pending_load {
+        if let Some((tab, id, path)) = pending_load {
             self.tab_state.restored_tabs.remove(&id);
+            tab.update(cx, |tab, cx| {
+                tab.begin_unpark();
+                cx.notify();
+            });
             self.start_repository_load(id, path, false, cx);
         }
+        self.enforce_warm_repository_budget(cx);
         self.watch_active(cx);
         if let Some(tab) = self.active_tab() {
             let path = Self::persisted_tab_path(tab.read(cx));
@@ -1055,6 +1065,100 @@ impl GitHunk {
         }
         self.sync_recent_repositories(cx);
         cx.notify();
+    }
+
+    /// Evicts per-tab UI/diff/combobox caches without closing terminal sessions.
+    fn evict_tab_ui_caches(&mut self, tab_id: u64) {
+        retain_cached(&mut self.file_tree_diff.diff_states, |(id, _, _)| {
+            *id != tab_id
+        });
+        retain_cached(
+            &mut self.file_tree_diff.comparison_diff_states,
+            |(id, _, _, _)| *id != tab_id,
+        );
+        retain_cached(
+            &mut self.file_tree_diff.comparison_diffs,
+            |(id, _, _, _)| *id != tab_id,
+        );
+        self.file_tree_diff
+            .comparison_file_requests
+            .retain(|key| key.0 != tab_id);
+        self.search_inputs
+            .commit_author_filter_comboboxes
+            .retain(|key, _| key.0 != tab_id);
+        self.search_inputs
+            .commit_author_filter_subscriptions
+            .retain(|key, _| key.0 != tab_id);
+        self.search_inputs
+            .commit_author_filter_authors
+            .retain(|key, _| key.0 != tab_id);
+        self.search_inputs
+            .branch_switcher_comboboxes
+            .retain(|key, _| key.0 != tab_id);
+        self.search_inputs
+            .branch_switcher_subscriptions
+            .retain(|key, _| key.0 != tab_id);
+        self.search_inputs
+            .branch_switcher_branches
+            .retain(|key, _| key.0 != tab_id);
+        self.git_slots.refresh_snapshot.remove(&tab_id);
+    }
+
+    /// Parks a single idle inactive repository tab, releasing its snapshot and
+    /// caches while marking it for transparent lazy reload on next activation.
+    pub(crate) fn park_repository_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.repository_tab(tab_id, cx) else {
+            return false;
+        };
+        let worktree_path = {
+            let state = tab.read(cx);
+            if !state.can_park() {
+                return false;
+            }
+            state.active_worktree.clone()
+        };
+        tab.update(cx, |tab, cx| {
+            tab.park();
+            cx.notify();
+        });
+        if let Some(snapshot) = self.tab_state.deferred_working_tree.remove(&tab_id) {
+            self.tab_state
+                .pending_repositories
+                .remove(&snapshot.context.work_dir);
+        }
+        self.tab_state.restored_tabs.insert(tab_id);
+        self.evict_tab_ui_caches(tab_id);
+        app_log::info(
+            "repo",
+            "park-tab",
+            format!("{} (tab_id={})", worktree_path.display(), tab_id),
+        );
+        true
+    }
+
+    /// Enforces the MRU warm inactive repository budget by parking the oldest
+    /// idle inactive tabs beyond `warm_inactive_repo_budget`.
+    pub(crate) fn enforce_warm_repository_budget(&mut self, cx: &mut Context<Self>) {
+        let active_repo_id = self.active_tab().map(|tab| tab.read(cx).id);
+        let budget = self.tab_state.warm_inactive_repo_budget;
+        let mut inactive_warm: Vec<(u64, u64)> = self
+            .repository_tabs()
+            .filter_map(|tab| {
+                let state = tab.read(cx);
+                if Some(state.id) == active_repo_id || state.snapshot.is_none() {
+                    return None;
+                }
+                Some((state.id, state.last_active_seq))
+            })
+            .collect();
+        if inactive_warm.len() <= budget {
+            return;
+        }
+        // Most recently active first; keep the top `budget` warm and park older idle ones.
+        inactive_warm.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+        for (tab_id, _) in inactive_warm.into_iter().skip(budget) {
+            self.park_repository_tab(tab_id, cx);
+        }
     }
 
     pub(crate) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {

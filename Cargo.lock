@@ -2363,6 +2363,7 @@ dependencies = [
  "lru",
  "regex",
  "rust-i18n",
+ "rustix",
  "serde",
  "serde_json",
  "sys-locale",
@@ -2403,6 +2404,7 @@ name = "githunk-git-core"
 version = "0.0.1"
 dependencies = [
  "chrono",
+ "futures",
  "githunk-logger",
  "githunk-review-model",
  "gix",

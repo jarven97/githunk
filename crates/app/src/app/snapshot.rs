@@ -94,6 +94,11 @@ impl GitHunk {
             return;
         };
         let carry = snapshot.clone();
+        if tab.read(cx).last_active_seq == 0 {
+            self.tab_state.tab_activation_seq += 1;
+            let seq = self.tab_state.tab_activation_seq;
+            tab.update(cx, |tab, _| tab.last_active_seq = seq);
+        }
         tab.update(cx, |tab, cx| {
             tab.apply_fast_snapshot(snapshot);
             cx.notify();
@@ -117,6 +122,7 @@ impl GitHunk {
             self.tab_state.deferred_working_tree.remove(&id);
             self.start_working_tree_load(id, carry, cx);
         }
+        self.enforce_warm_repository_budget(cx);
         self.sync_recent_repositories(cx);
         cx.notify();
     }
@@ -235,6 +241,7 @@ impl GitHunk {
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
         self.load_active_diff(tab.clone(), cx);
+        self.enforce_warm_repository_budget(cx);
         self.sync_recent_repositories(cx);
         cx.notify();
     }
