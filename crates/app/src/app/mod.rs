@@ -29,7 +29,7 @@ use gpui_kit::component::toolbar::Toolbar;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEvent, TreeState};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IndexPath, Selectable, TitleBar,
+    ActiveTheme, Disableable, Icon, IndexPath, Selectable, Sizable, TitleBar,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::*;
