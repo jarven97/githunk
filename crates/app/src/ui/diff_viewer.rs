@@ -391,6 +391,7 @@ pub(crate) fn render_diff(
             &decorations,
             search_overlays,
             colors,
+            cx,
         )
     } else if has_diff {
         let show_file_headers = diff_state.read(cx).files().len() > 1;
@@ -460,9 +461,12 @@ pub(crate) fn render_diff(
         }
         div()
             .relative()
+            .flex()
+            .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .h_full()
             .child(
                 diff_element
                     .on_text_hover(move |pos, _, window, cx| {
@@ -1083,6 +1087,7 @@ pub(crate) fn render_idea_blame_container(
     _decorations: &[DiffDecoration],
     search_overlays: Vec<AnyElement>,
     colors: ThemeColor,
+    cx: &App,
 ) -> AnyElement {
     if let (Some(path), Some(file_blame)) = (path, blame.file_blame.as_ref())
         && !file_blame.is_empty()
@@ -1094,6 +1099,7 @@ pub(crate) fn render_idea_blame_container(
             span_highlights,
             search_overlays,
             colors,
+            cx,
         );
     }
 
@@ -1112,6 +1118,8 @@ pub(crate) fn render_idea_blame_container(
         .min_w_0()
         .h_full()
         .overflow_hidden()
+        .border_1()
+        .border_color(colors.border)
         .flex()
         .items_center()
         .justify_center()
@@ -1135,6 +1143,7 @@ pub(crate) fn render_idea_blame_view(
     span_highlights: &[DiffSpanHighlight],
     search_overlays: Vec<AnyElement>,
     colors: ThemeColor,
+    cx: &App,
 ) -> AnyElement {
     let path_str = path.display().to_string();
     let line_count = file_blame.lines.len();
@@ -1209,6 +1218,7 @@ pub(crate) fn render_idea_blame_view(
     let on_hover_oid = blame.on_hover_oid.clone();
     let expanded_line_no = blame.expanded_line.as_ref().map(|p| p.line());
     let scroll_handle = blame.scroll_handle.clone();
+    let blame_gutter_width = cx.theme().mono_font_size * 19.5;
 
     div()
         .debug_selector(|| "idea-blame-view".into())
@@ -1218,6 +1228,8 @@ pub(crate) fn render_idea_blame_view(
         .min_w_0()
         .h_full()
         .overflow_hidden()
+        .border_1()
+        .border_color(colors.border)
         .flex()
         .flex_col()
         .bg(colors.background)
@@ -1231,8 +1243,30 @@ pub(crate) fn render_idea_blame_view(
                 .relative()
                 .overflow_hidden()
                 .child(
-                    gpui_kit::uniform_list("idea-blame-rows", line_count, move |range, _, cx| {
-                        let colors = cx.theme().colors;
+                    // Full-height left Blame sidebar backdrop so short files
+                    // still keep the gutter column and divider aligned down to
+                    // the bottom edge, matching Diff's full-height frame.
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .w(blame_gutter_width)
+                        .bg(colors.sidebar.opacity(0.35))
+                        .border_r_1()
+                        .border_color(colors.border),
+                )
+                .child(
+                    gpui_kit::uniform_list("idea-blame-rows", line_count, move |range, window, cx| {
+                        let theme = cx.theme();
+                        let colors = theme.colors;
+                        let rem = window.rem_size();
+                        let font_size = rem * (f32::from(theme.mono_font_size) / 16.);
+                        let font_family = theme.mono_font_family.clone();
+                        let row_height = font_size * 1.6;
+                        let line_digits = line_count.max(1).ilog10() as usize + 1;
+                        let line_number_width = font_size * 0.7 * line_digits as f32 + rem;
+                        let date_width = font_size * 6.4;
                         range
                             .map(|ix| {
                                 let entry = &lines_arc.lines[ix];
@@ -1301,19 +1335,18 @@ pub(crate) fn render_idea_blame_view(
                                 let entry_oid = entry.oid;
                                 div()
                                     .id(("idea-blame-row", ix))
-                                    .h(px(22.0))
+                                    .h(row_height)
                                     .w_full()
                                     .flex()
                                     .items_center()
                                     .bg(code_bg)
-                                    .font_family(
-                                        "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                                    )
-                                    .text_xs()
+                                    .font_family(font_family.clone())
+                                    .text_size(font_size)
+                                    .line_height(row_height)
                                     .child(
                                         div()
                                             .id(("idea-blame-gutter", ix))
-                                            .w(px(244.0))
+                                            .w(blame_gutter_width)
                                             .h_full()
                                             .flex_shrink_0()
                                             .flex()
@@ -1354,7 +1387,7 @@ pub(crate) fn render_idea_blame_view(
                                             .when(!prev_same, |g| {
                                                 g.child(
                                                     div()
-                                                        .w(px(74.0))
+                                                        .w(date_width)
                                                         .flex_shrink_0()
                                                         .text_color(colors.muted_foreground)
                                                         .child(if entry.oid.is_some() {
@@ -1394,7 +1427,7 @@ pub(crate) fn render_idea_blame_view(
                                     )
                                     .child(
                                         div()
-                                            .w(px(48.0))
+                                            .w(line_number_width)
                                             .flex_shrink_0()
                                             .pr_2()
                                             .text_right()
