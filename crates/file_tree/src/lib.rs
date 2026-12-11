@@ -84,4 +84,40 @@ mod tests {
             Some(PathBuf::from("README.md"))
         );
     }
+
+    #[test]
+    fn ascii_case_insensitive_search_and_expansion_checks_work_on_nested_trees() {
+        let files = vec![
+            PathBuf::from("crates/App/Main.rs"),
+            PathBuf::from("crates/App/Sub/Widget.tsx"),
+            PathBuf::from("docs/Guide.MD"),
+        ];
+        let mut expanded = repo_file_expansion_ids(&files);
+        assert!(repo_items_all_expanded(&files, &expanded));
+
+        // Removing one nested folder causes short-circuit to return false.
+        assert!(expanded.remove("dir:crates/App/Sub"));
+        assert!(!repo_items_all_expanded(&files, &expanded));
+
+        // Mixed-case ASCII search matches without lowercasing allocations.
+        let filtered = build_repo_file_items(&files, &expanded, FileTreeView::Tree, "wIdGeT");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id.as_ref(), "dir:crates");
+
+        // Empty query returns all top-level entries.
+        let all = build_repo_file_items(&files, &expanded, FileTreeView::List, "");
+        assert_eq!(all.len(), 3);
+
+        // Commit expansion check also detects missing nested folders.
+        let changes = vec![FileChange {
+            path: PathBuf::from("a/b/c/file.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        }];
+        let mut commit_expanded = commit_expansion_ids(&changes);
+        assert!(commit_items_all_expanded(&changes, &commit_expanded));
+        assert!(commit_expanded.remove("dir:a/b"));
+        assert!(!commit_items_all_expanded(&changes, &commit_expanded));
+    }
 }

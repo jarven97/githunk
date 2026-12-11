@@ -251,6 +251,10 @@ impl RepoTab {
         self.review().viewed.contains(path)
     }
 
+    pub(crate) fn viewed_paths(&self) -> &HashSet<PathBuf> {
+        &self.review().viewed
+    }
+
     pub(crate) fn reviewed_count(&self) -> usize {
         self.review().viewed.len()
     }

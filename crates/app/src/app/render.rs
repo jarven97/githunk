@@ -681,21 +681,17 @@ impl GitHunk {
             return div().into_any_element();
         };
         let tab_ref = tab.read(cx);
-        let changes = tab_ref.changes().to_vec();
+        let changes = tab_ref.changes();
         let reviewed_count = tab_ref.reviewed_count();
-        let reviewed_paths: HashSet<PathBuf> = changes
-            .iter()
-            .filter(|c| tab_ref.is_viewed(&c.path))
-            .map(|c| c.path.clone())
-            .collect();
+        let reviewed_paths = tab_ref.viewed_paths();
         let total = changes.len();
         let busy = tab_ref.busy.is_some();
         let working_tree_loading = tab_ref.is_working_tree_loading();
         let app_weak = cx.weak_entity();
         ui::render_file_tree(
             ui::FileTreeProps {
-                changes: &changes,
-                reviewed_paths: &reviewed_paths,
+                changes,
+                reviewed_paths,
                 reviewed_count,
                 busy,
                 working_tree_loading,
@@ -2004,10 +2000,16 @@ impl Render for GitHunk {
                 let app_weak = cx.weak_entity();
                 let rail_host = Self::sidebar_host(app_weak.clone());
                 let active_panel = self.active_sidebar_panel;
-                let repo_files = active_tab
-                    .as_ref()
-                    .map(|t| t.read(cx).repo_files().to_vec())
-                    .unwrap_or_default();
+                let show_repo_files =
+                    !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree;
+                let repo_files = if show_repo_files {
+                    active_tab
+                        .as_ref()
+                        .map(|t| t.read(cx).repo_files_arc())
+                        .unwrap_or_else(|| Arc::from([]))
+                } else {
+                    Arc::from([])
+                };
                 let repo_tree = self.file_tree_diff.repo_file_tree.clone();
                 let repo_search_input = self.search_inputs.repo_files_search_input.clone();
                 let repo_view = self.file_tree_diff.repo_file_tree_view;
