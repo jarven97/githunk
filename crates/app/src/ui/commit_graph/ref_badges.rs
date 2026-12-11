@@ -275,6 +275,7 @@ pub(crate) struct RefSlotBadge {
     pub(super) raw_refs: Vec<String>,
     pub(crate) tooltip_lines: Vec<String>,
     pub(super) checkout_target: Option<GraphBranchCheckout>,
+    pub(crate) menu_target: Option<crate::ui::commit_menu::RefMenuTarget>,
 }
 
 #[derive(Clone, Debug)]
@@ -460,7 +461,10 @@ pub(crate) fn build_ref_slot_badges(
             has_remote,
             raw_refs,
             tooltip_lines,
-            checkout_target: (!is_head).then_some(GraphBranchCheckout::Local(local_name)),
+            checkout_target: (!is_head).then_some(GraphBranchCheckout::Local(local_name.clone())),
+            menu_target: Some(crate::ui::commit_menu::RefMenuTarget::LocalBranch(
+                local_name,
+            )),
         };
         if is_head {
             head_badges.push(badge);
@@ -490,13 +494,16 @@ pub(crate) fn build_ref_slot_badges(
             has_remote: true,
             raw_refs: vec![raw.clone()],
             tooltip_lines: vec![raw],
-            checkout_target: Some(GraphBranchCheckout::Remote(full_name)),
+            checkout_target: Some(GraphBranchCheckout::Remote(full_name.clone())),
+            menu_target: Some(crate::ui::commit_menu::RefMenuTarget::RemoteBranch(
+                full_name,
+            )),
         });
     }
 
     for (name, raw) in tags {
         badges.push(RefSlotBadge {
-            label: name,
+            label: name.clone(),
             is_head: false,
             leading_icon: Some(AssetIconName::Tag),
             has_local: false,
@@ -504,6 +511,7 @@ pub(crate) fn build_ref_slot_badges(
             raw_refs: vec![raw.clone()],
             tooltip_lines: vec![raw],
             checkout_target: None,
+            menu_target: Some(crate::ui::commit_menu::RefMenuTarget::Tag(name)),
         });
     }
 
@@ -517,6 +525,7 @@ pub(crate) fn build_ref_slot_badges(
             raw_refs: vec![raw.clone()],
             tooltip_lines: vec![raw],
             checkout_target: None,
+            menu_target: None,
         });
     }
 
@@ -535,6 +544,7 @@ pub(crate) fn build_ref_slot_badges(
             raw_refs: vec![first.clone()],
             tooltip_lines: vec![first.clone()],
             checkout_target: None,
+            menu_target: None,
         });
     }
 

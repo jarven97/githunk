@@ -74,6 +74,44 @@ pub fn commit_url_from_remote(remote: &str, oid: &[u8; 20]) -> Option<String> {
     Some(format!("{base_url}/{commit_path}/{}", format_oid_hex(oid)))
 }
 
+pub fn tag_url_from_remote(remote: &str, tag: &str) -> Option<String> {
+    let tag = tag.trim();
+    if tag.is_empty() {
+        return None;
+    }
+    let (base_url, host) = parse_remote_host_path(remote)?;
+    if host == "github.com" || host.contains("github.") {
+        Some(format!("{base_url}/releases/tag/{tag}"))
+    } else if host == "gitlab.com" || host.contains("gitlab.") {
+        Some(format!("{base_url}/-/tags/{tag}"))
+    } else if host == "bitbucket.org" || host.contains("bitbucket.") {
+        Some(format!("{base_url}/src/{tag}"))
+    } else if host == "dev.azure.com" || host.ends_with(".visualstudio.com") {
+        Some(format!("{base_url}?version=GT{tag}"))
+    } else {
+        None
+    }
+}
+
+pub fn branch_url_from_remote(remote: &str, branch: &str) -> Option<String> {
+    let branch = branch.trim();
+    if branch.is_empty() {
+        return None;
+    }
+    let (base_url, host) = parse_remote_host_path(remote)?;
+    if host == "github.com" || host.contains("github.") {
+        Some(format!("{base_url}/tree/{branch}"))
+    } else if host == "gitlab.com" || host.contains("gitlab.") {
+        Some(format!("{base_url}/-/tree/{branch}"))
+    } else if host == "bitbucket.org" || host.contains("bitbucket.") {
+        Some(format!("{base_url}/src/{branch}"))
+    } else if host == "dev.azure.com" || host.ends_with(".visualstudio.com") {
+        Some(format!("{base_url}?version=GB{branch}"))
+    } else {
+        None
+    }
+}
+
 pub fn load_remote_url(context: &RepoContext, cli: &GitCli) -> Result<Option<String>, CliError> {
     let remotes = cli.output(&context.work_dir, &["remote"], None)?;
     let remote_output = String::from_utf8_lossy(&remotes.stdout);

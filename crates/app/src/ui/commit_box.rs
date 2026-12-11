@@ -173,24 +173,19 @@ pub(crate) fn render(
         .items_center()
         .justify_between()
         .gap_1()
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_0p5()
-                .children(CONVENTIONAL_COMMIT_TYPES.iter().copied().map(|kind| {
-                    let on_apply = on_apply_preset.clone();
-                    Button::new(gpui_kit::ElementId::Name(
-                        format!("commit-preset-{kind}-{id}").into(),
-                    ))
-                        .label(kind)
-                        .ghost()
-                        .compact()
-                        .disabled(props.busy)
-                        .on_click(move |_, window, cx| on_apply(kind, window, cx))
-                })),
-        )
+        .child(div().flex().flex_wrap().items_center().gap_0p5().children(
+            CONVENTIONAL_COMMIT_TYPES.iter().copied().map(|kind| {
+                let on_apply = on_apply_preset.clone();
+                Button::new(gpui_kit::ElementId::Name(
+                    format!("commit-preset-{kind}-{id}").into(),
+                ))
+                .label(kind)
+                .ghost()
+                .compact()
+                .disabled(props.busy)
+                .on_click(move |_, window, cx| on_apply(kind, window, cx))
+            }),
+        ))
         .child(
             Button::new(("commit-load-template", id))
                 .label(crate::t!("commit.template").to_string())

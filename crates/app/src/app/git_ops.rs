@@ -1791,6 +1791,15 @@ impl GitHunk {
                             CommitHistoryAction::CreateTag { name, message } => {
                                 create_tag(&cli, &context, name, &oid, message.as_deref())
                             }
+                            CommitHistoryAction::PushTag { remote, tag } => {
+                                githunk_git_core::push_tag(&cli, &context, remote, tag)
+                            }
+                            CommitHistoryAction::AnnotateTag { tag, message } => {
+                                githunk_git_core::annotate_tag(&cli, &context, tag, message)
+                            }
+                            CommitHistoryAction::RebaseOnto(target) => {
+                                githunk_git_core::rebase_onto(&cli, &context, target)
+                            }
                             CommitHistoryAction::CherryPick => {
                                 cherry_pick_commit(&cli, &context, &oid)
                             }
@@ -1917,6 +1926,7 @@ impl GitHunk {
                                 CommitHistoryAction::CherryPick
                                 | CommitHistoryAction::Revert
                                 | CommitHistoryAction::MergeBranch(_)
+                                | CommitHistoryAction::RebaseOnto(_)
                                 | CommitHistoryAction::EditMessage(_)
                                 | CommitHistoryAction::DropCommit
                                 | CommitHistoryAction::MoveDown => match (prev_head, next_head) {
@@ -1932,6 +1942,9 @@ impl GitHunk {
                                             }
                                             CommitHistoryAction::MergeBranch(branch) => {
                                                 format!("Merge {branch}")
+                                            }
+                                            CommitHistoryAction::RebaseOnto(target) => {
+                                                format!("Rebase onto {target}")
                                             }
                                             CommitHistoryAction::EditMessage(_) => {
                                                 t!("commit_menu.edit_message").to_string()

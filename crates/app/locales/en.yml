@@ -548,6 +548,26 @@ commit_menu.delete_tag_everywhere_description: "This deletes both local tag %{na
 commit_menu.deleting_remote_tag: Deleting remote tag…
 commit_menu.remote_tag_deleted: "Deleted remote tag %{name} on %{remote}"
 commit_menu.tag_deleted_everywhere: "Deleted local and remote tag %{name}"
+commit_menu.push_tag: Push tag
+commit_menu.push_tag_named: "Push %{name} to %{remote}"
+commit_menu.pushing_tag: Pushing tag…
+commit_menu.tag_pushed: "Pushed tag %{name} to %{remote}"
+commit_menu.annotate_tag: "Annotate %{name}"
+commit_menu.annotate_tag_title: "Annotate tag %{name}"
+commit_menu.annotate_tag_description: Updates this tag into an annotated tag on the same commit.
+commit_menu.annotating_tag: Annotating tag…
+commit_menu.tag_annotated: "Annotated tag %{name}"
+commit_menu.rebase_onto: "Rebase %{current} onto %{target}"
+commit_menu.rebase_onto_commit: "Rebase %{current} onto this commit"
+commit_menu.rebasing: Rebasing…
+commit_menu.rebased: "Rebased onto %{target}"
+commit_menu.copy_tag_name: Copy tag name
+commit_menu.copy_tag_link: "Copy link to this tag on remote: %{remote}"
+commit_menu.copy_branch_link: "Copy link to this branch on remote: %{remote}"
+commit_menu.delete_tag_locally: "Delete %{name} locally"
+commit_menu.delete_tag_from_remote: "Delete %{name} from %{remote}"
+commit_menu.worktree_from_commit: Create worktree from this commit
+commit_menu.worktree_from_branch: "Create worktree from %{name}"
 commit_menu.branch_name_label: Branch name
 commit_menu.branch_name_placeholder: feature/my-branch
 commit_menu.tag_name_label: Tag name

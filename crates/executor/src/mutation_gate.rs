@@ -52,7 +52,11 @@ impl MutationGate {
     fn lock_for(&self, common_dir: &Path) -> Arc<RwLock<()>> {
         let key = std::fs::canonicalize(common_dir).unwrap_or_else(|_| common_dir.to_path_buf());
         let mut guard = self.locks.lock();
-        Arc::clone(guard.entry(key).or_insert_with(|| Arc::new(RwLock::new(()))))
+        Arc::clone(
+            guard
+                .entry(key)
+                .or_insert_with(|| Arc::new(RwLock::new(()))),
+        )
     }
 
     /// Executes `f` while holding a shared read lock for `common_dir`.

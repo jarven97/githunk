@@ -578,6 +578,82 @@ pub(super) fn open_rename_dialog(
     );
 }
 
+pub(super) fn open_annotate_tag_dialog(
+    target: &CommitMenuTarget,
+    tag: String,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    let target = target.clone();
+    let title = crate::t!("commit_menu.annotate_tag_title", name = &tag).to_string();
+    let description = crate::t!("commit_menu.annotate_tag_description").to_string();
+    let label = crate::t!("commit_menu.tag_message_label").to_string();
+    let placeholder = crate::t!("commit_menu.tag_message_placeholder").to_string();
+    let confirm = crate::t!("commit_menu.annotate_tag", name = &tag).to_string();
+    let required = crate::t!("commit_menu.tag_message_required").to_string();
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+    let focus_input = input.clone();
+    window.defer(cx, move |window, cx| {
+        focus_input.read(cx).focus_handle(cx).focus(window, cx);
+    });
+    let submit_input = input.clone();
+    let submit = move |_: &gpui_kit::ClickEvent, _: &mut Window, cx: &mut gpui_kit::App| {
+        let message = submit_input.read(cx).value().trim().to_string();
+        if message.is_empty() {
+            target.tab.update(cx, |tab, cx| {
+                tab.error = Some(required.clone());
+                cx.notify();
+            });
+            return false;
+        }
+        run_branch_action(
+            &target,
+            CommitHistoryAction::AnnotateTag {
+                tag: tag.clone(),
+                message,
+            },
+            cx,
+        )
+    };
+    let colors = cx.theme().colors;
+    window.open_dialog(cx, move |dialog, window, _cx| {
+        let submit = submit.clone();
+        dialog
+            .title(title.clone())
+            .child(
+                div()
+                    .w(rems(26.).to_pixels(window.rem_size()))
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .text_sm()
+                    .text_color(colors.muted_foreground)
+                    .child(description.clone())
+                    .child(div().text_color(colors.foreground).child(label.clone()))
+                    .child(
+                        Input::new(&input)
+                            .id("annotate-tag-message-input")
+                            .aria_label(label.clone())
+                            .prefix(Icon::new(IconName::Tag))
+                            .cleanable(true)
+                            .w_full(),
+                    ),
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        DialogClose::new()
+                            .trigger(|button| button.label(crate::t!("common.cancel").to_string())),
+                    )
+                    .child(
+                        DialogAction::new()
+                            .child(Button::new("annotate-tag-confirm").label(confirm.clone())),
+                    ),
+            )
+            .on_ok(move |event, window, cx| submit(event, window, cx))
+    });
+}
+
 pub(super) fn open_message_dialog(
     target: &CommitMenuTarget,
     window: &mut Window,

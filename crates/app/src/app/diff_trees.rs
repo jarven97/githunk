@@ -1288,9 +1288,12 @@ impl GitHunk {
             }
             CenterView::Diff => match tab_ref.active_diff_target()? {
                 ActiveDiff::Worktree { path } => Some((tab_id, worktree, path, None)),
-                ActiveDiff::Commit { oid, path } => {
-                    Some((tab_id, worktree, path, Some(githunk_git_core::oid_hex(&oid))))
-                }
+                ActiveDiff::Commit { oid, path } => Some((
+                    tab_id,
+                    worktree,
+                    path,
+                    Some(githunk_git_core::oid_hex(&oid)),
+                )),
                 ActiveDiff::Comparison { comparison, path } => match comparison {
                     Comparison::Commits(pair) => Some((
                         tab_id,
@@ -1494,7 +1497,12 @@ impl GitHunk {
             CenterView::Diff => tab_ref.active_diff_target()?.path().to_path_buf(),
             CenterView::Graph => return None,
         };
-        Some((tab_id, worktree, path, self.file_tree_diff.file_history_range))
+        Some((
+            tab_id,
+            worktree,
+            path,
+            self.file_tree_diff.file_history_range,
+        ))
     }
 
     pub(crate) fn ensure_active_file_history_loaded(&mut self, cx: &mut Context<Self>) {
@@ -1817,10 +1825,9 @@ impl GitHunk {
             {
                 self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
                 if blame_enabled {
-                    self.file_tree_diff.blame_scroll.scroll_to_item(
-                        pos.line().saturating_sub(1),
-                        ScrollStrategy::Center,
-                    );
+                    self.file_tree_diff
+                        .blame_scroll
+                        .scroll_to_item(pos.line().saturating_sub(1), ScrollStrategy::Center);
                 } else {
                     state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
                 }
@@ -1961,10 +1968,9 @@ impl GitHunk {
             {
                 self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
                 if blame_enabled {
-                    self.file_tree_diff.blame_scroll.scroll_to_item(
-                        pos.line().saturating_sub(1),
-                        ScrollStrategy::Center,
-                    );
+                    self.file_tree_diff
+                        .blame_scroll
+                        .scroll_to_item(pos.line().saturating_sub(1), ScrollStrategy::Center);
                 } else {
                     state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
                 }
@@ -3012,11 +3018,7 @@ impl GitHunk {
         )
     }
 
-    pub(crate) fn apply_conventional_commit_preset(
-        &mut self,
-        kind: &str,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn apply_conventional_commit_preset(&mut self, kind: &str, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
         };
@@ -3139,9 +3141,12 @@ impl GitHunk {
         };
         let done_label = match (&remote, delete_local_too) {
             (Some(_), true) => t!("commit_menu.tag_deleted_everywhere", name = &tag).to_string(),
-            (Some(remote), false) => {
-                t!("commit_menu.remote_tag_deleted", name = &tag, remote = remote).to_string()
-            }
+            (Some(remote), false) => t!(
+                "commit_menu.remote_tag_deleted",
+                name = &tag,
+                remote = remote
+            )
+            .to_string(),
             (None, _) => t!("sidebar_menu.tag_deleted", name = &tag).to_string(),
         };
         let operation_generation = tab.update(cx, |tab, cx| {

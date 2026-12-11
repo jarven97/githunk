@@ -6,7 +6,8 @@ pub(crate) type CommitCustomCommandsFn = Rc<dyn Fn(&App) -> Vec<CustomCommand>>;
 pub(crate) type CommitRunOpFn =
     Rc<dyn Fn(Entity<RepoTab>, [u8; 20], CommitHistoryAction, &mut App) -> bool>;
 pub(crate) type CommitAbortRebaseFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
-pub(crate) type CommitInteractiveRebaseFn = Rc<dyn Fn(Entity<RepoTab>, [u8; 20], &mut Window, &mut App)>;
+pub(crate) type CommitInteractiveRebaseFn =
+    Rc<dyn Fn(Entity<RepoTab>, [u8; 20], &mut Window, &mut App)>;
 pub(crate) type CommitBisectStartFn = Rc<dyn Fn(Entity<RepoTab>, [u8; 20], &mut App)>;
 pub(crate) type CommitDeleteTagFn = Rc<dyn Fn(Entity<RepoTab>, String, &mut App)>;
 pub(crate) type CommitDeleteRemoteTagFn = Rc<dyn Fn(Entity<RepoTab>, String, String, &mut App)>;

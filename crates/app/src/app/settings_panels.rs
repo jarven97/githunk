@@ -1183,7 +1183,11 @@ impl GitHunk {
         self.bottom_panel.terminal_tab_drag_cursor_x = Some(f32::from(cursor.x));
         if tabs::auto_scroll_horizontal_tab_bar(&self.bottom_panel.terminal_tabs_scroll, cursor.x) {
             cx.notify();
-            if self.bottom_panel.terminal_tab_drag_auto_scroll_task.is_none() {
+            if self
+                .bottom_panel
+                .terminal_tab_drag_auto_scroll_task
+                .is_none()
+            {
                 let task = cx.spawn(async move |app, cx| {
                     loop {
                         cx.background_executor()
@@ -1250,12 +1254,7 @@ impl GitHunk {
         {
             self.move_terminal_session_with_side(dragged_id, target_id, side, cx);
         } else {
-            self.move_terminal_session_with_side(
-                dragged_id,
-                target_id,
-                DragInsertSide::Before,
-                cx,
-            );
+            self.move_terminal_session_with_side(dragged_id, target_id, DragInsertSide::Before, cx);
         }
     }
 
@@ -1290,7 +1289,10 @@ impl GitHunk {
             return;
         };
         let (Some(from), Some(target_idx)) = (
-            group.instances.iter().position(|inst| inst.id == dragged_id),
+            group
+                .instances
+                .iter()
+                .position(|inst| inst.id == dragged_id),
             group.instances.iter().position(|inst| inst.id == target_id),
         ) else {
             return;

@@ -938,6 +938,7 @@ fn sidebar_menu_button(tab_id: u64, group: &str, identity: &str) -> gpui_kit::El
     )
 }
 
+#[allow(dead_code)]
 fn commit_menu_labels() -> [String; 6] {
     [
         crate::t!("commit_menu.checkout").to_string(),

@@ -299,14 +299,19 @@ pub(crate) fn render_file_preview(
                         .file_history
                         .as_ref()
                         .map(|h| (h.open, h.on_toggle.clone()));
-                    let selection_history = props.diff_state.read(cx).selected_lines().and_then(|range| {
-                        let lo = range.start().min(range.end());
-                        let hi = range.start().max(range.end());
+                    let selection_history =
                         props
-                            .file_history
-                            .as_ref()
-                            .map(|h| (lo, hi, h.on_open_selection.clone()))
-                    });
+                            .diff_state
+                            .read(cx)
+                            .selected_lines()
+                            .and_then(|range| {
+                                let lo = range.start().min(range.end());
+                                let hi = range.start().max(range.end());
+                                props
+                                    .file_history
+                                    .as_ref()
+                                    .map(|h| (lo, hi, h.on_open_selection.clone()))
+                            });
                     header
                         .when_some(selection_history, |header, (lo, hi, on_open_selection)| {
                             header.child(
@@ -323,21 +328,26 @@ pub(crate) fn render_file_preview(
                                     }),
                             )
                         })
-                        .when_some(history_toggle, |header, (history_open, on_toggle_history)| {
-                            header.child(
-                                Button::new("file-preview-toggle-history")
-                                    .label(crate::t!("history.toggle").to_string())
-                                    .when(history_open, |b| b.secondary())
-                                    .when(!history_open, |b| b.ghost())
-                                    .toggled(history_open)
-                                    .tooltip(crate::t!("history.tooltip").to_string())
-                                    .accessibility_label(crate::t!("history.tooltip").to_string())
-                                    .debug_selector(|| "file-preview-toggle-history".into())
-                                    .on_click(move |event, window, cx| {
-                                        on_toggle_history(event, window, cx);
-                                    }),
-                            )
-                        })
+                        .when_some(
+                            history_toggle,
+                            |header, (history_open, on_toggle_history)| {
+                                header.child(
+                                    Button::new("file-preview-toggle-history")
+                                        .label(crate::t!("history.toggle").to_string())
+                                        .when(history_open, |b| b.secondary())
+                                        .when(!history_open, |b| b.ghost())
+                                        .toggled(history_open)
+                                        .tooltip(crate::t!("history.tooltip").to_string())
+                                        .accessibility_label(
+                                            crate::t!("history.tooltip").to_string(),
+                                        )
+                                        .debug_selector(|| "file-preview-toggle-history".into())
+                                        .on_click(move |event, window, cx| {
+                                            on_toggle_history(event, window, cx);
+                                        }),
+                                )
+                            },
+                        )
                         .when_some(blame_toggle, |header, (blame_enabled, on_toggle_blame)| {
                             header.child(
                                 Button::new("file-preview-toggle-blame")

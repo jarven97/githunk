@@ -241,7 +241,8 @@ impl ActivityMemoryCache {
     ) {
         // Evict previous (scope, use_mailmap) snapshots for the same repo so
         // toggling options doesn't pin multiple full-history commit vectors.
-        self.headers.retain(|(dir, _, _), _| dir != &scan.common_dir);
+        self.headers
+            .retain(|(dir, _, _), _| dir != &scan.common_dir);
         let key = (scan.common_dir.clone(), scope, use_mailmap);
         self.headers.insert(key, Arc::new(scan));
     }

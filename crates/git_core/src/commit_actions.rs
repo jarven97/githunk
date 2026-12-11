@@ -1,5 +1,8 @@
 pub use crate::error::CommitActionError;
-pub use crate::remote::{commit_url_from_remote, load_remote_url, remote_web_url};
+pub use crate::remote::{
+    branch_url_from_remote, commit_url_from_remote, load_remote_url, remote_web_url,
+    tag_url_from_remote,
+};
 
 use crate::cli_runner::GitCli;
 use crate::commit_store::CommitInfo;

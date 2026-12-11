@@ -249,7 +249,11 @@ impl GitExecutor {
         Self::with_thread_counts(interactive_n, repo_load_n, diff_n)
     }
 
-    pub fn with_thread_counts(interactive: usize, repo_load: usize, diff_and_metadata: usize) -> Self {
+    pub fn with_thread_counts(
+        interactive: usize,
+        repo_load: usize,
+        diff_and_metadata: usize,
+    ) -> Self {
         let counters = Arc::new(PoolCounters::new());
         Self {
             interactive: WorkerPool::new(

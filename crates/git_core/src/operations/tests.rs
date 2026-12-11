@@ -340,11 +340,7 @@ fn load_commit_template_reads_configured_file_and_strips_comments() {
     .unwrap();
     cli.run(
         &repo.0,
-        &[
-            "config",
-            "commit.template",
-            tpl_path.to_str().unwrap(),
-        ],
+        &["config", "commit.template", tpl_path.to_str().unwrap()],
     )
     .unwrap();
 
@@ -695,6 +691,51 @@ fn deletes_a_tag_on_the_remote() {
         .output(&remote, &["for-each-ref", "refs/tags"], None)
         .unwrap();
     assert!(!String::from_utf8_lossy(&tags.stdout).contains("v1.2.3"));
+    let _ = std::fs::remove_dir_all(&remote);
+}
+
+#[test]
+fn pushes_annotates_and_rebases_onto_a_tag() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = RepoContext::open(&repo.0).unwrap();
+    let remote = add_bare_remote(&repo, "push-annotate-tag");
+    let first = head(&repo, &cli);
+
+    create_tag(&cli, &context, "v0.1.0", &first, None).unwrap();
+    assert_eq!(tag_annotation(&cli, &context, "v0.1.0").unwrap(), None);
+
+    push_tag(&cli, &context, "origin", "v0.1.0").unwrap();
+    let remote_tags = cli
+        .output(&remote, &["for-each-ref", "refs/tags"], None)
+        .unwrap();
+    assert!(String::from_utf8_lossy(&remote_tags.stdout).contains("v0.1.0"));
+
+    annotate_tag(&cli, &context, "v0.1.0", "First beta release").unwrap();
+    assert_eq!(
+        tag_annotation(&cli, &context, "v0.1.0").unwrap().as_deref(),
+        Some("First beta release")
+    );
+    let tagged_commit = String::from_utf8(
+        cli.output(&repo.0, &["rev-parse", "refs/tags/v0.1.0^{commit}"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert_eq!(tagged_commit.trim(), first);
+
+    cli.run(&repo.0, &["switch", "-q", "-c", "feature"])
+        .unwrap();
+    append_commit(&repo, &cli, "feature.txt", "feature\n");
+    cli.run(&repo.0, &["switch", "-q", "main"]).unwrap();
+    let second = append_commit(&repo, &cli, "main2.txt", "main2\n");
+    create_tag(&cli, &context, "v0.2.0", &second, None).unwrap();
+
+    cli.run(&repo.0, &["switch", "-q", "feature"]).unwrap();
+    rebase_onto(&cli, &context, "v0.2.0").unwrap();
+    assert!(repo.0.join("main2.txt").exists());
+    assert!(repo.0.join("feature.txt").exists());
+
     let _ = std::fs::remove_dir_all(&remote);
 }
 

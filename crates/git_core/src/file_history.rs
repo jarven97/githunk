@@ -43,7 +43,8 @@ pub fn load_file_history(
     limit: usize,
 ) -> Result<Vec<FileHistoryEntry>, CliError> {
     let limit_arg = format!("-n{}", limit.clamp(1, 500));
-    let format_arg = format!("--format={RECORD_SEP}%H{FIELD_SEP}%h{FIELD_SEP}%an{FIELD_SEP}%at{FIELD_SEP}%s");
+    let format_arg =
+        format!("--format={RECORD_SEP}%H{FIELD_SEP}%h{FIELD_SEP}%an{FIELD_SEP}%at{FIELD_SEP}%s");
     let output = cli.output(
         &context.work_dir,
         &[

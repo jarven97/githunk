@@ -253,6 +253,86 @@ pub fn delete_remote_tag(
     )
 }
 
+/// Pushes a tag to the specified remote (`git push --progress -- <remote> refs/tags/<tag>`).
+pub fn push_tag(
+    cli: &GitCli,
+    context: &RepoContext,
+    remote: &str,
+    tag: &str,
+) -> Result<(), CliError> {
+    validate_remote_name(cli, context, remote)?;
+    let reference = format!("refs/tags/{tag}");
+    cli.run(&context.work_dir, &["check-ref-format", reference.as_str()])?;
+    cli.run(
+        &context.work_dir,
+        &["push", "--progress", "--", remote, reference.as_str()],
+    )
+}
+
+/// Converts a lightweight tag to an annotated tag or updates an existing
+/// annotated tag's message in place, preserving the commit it points to.
+pub fn annotate_tag(
+    cli: &GitCli,
+    context: &RepoContext,
+    tag: &str,
+    message: &str,
+) -> Result<(), CliError> {
+    let reference = format!("refs/tags/{tag}");
+    cli.run(&context.work_dir, &["check-ref-format", reference.as_str()])?;
+    let peel = format!("refs/tags/{tag}^{{commit}}");
+    let resolved = cli.output(&context.work_dir, &["rev-parse", "--verify", &peel], None)?;
+    let oid = String::from_utf8_lossy(&resolved.stdout).trim().to_owned();
+    if oid.is_empty() {
+        return Err(invalid_remote_input("tag does not resolve to a commit"));
+    }
+    cli.run(
+        &context.work_dir,
+        &["tag", "-f", "-a", "-m", message, "--", tag, &oid],
+    )
+}
+
+/// Reads the annotation message of an annotated tag, returning `None` for
+/// lightweight or missing tags.
+pub fn tag_annotation(
+    cli: &GitCli,
+    context: &RepoContext,
+    tag: &str,
+) -> Result<Option<String>, CliError> {
+    let reference = format!("refs/tags/{tag}");
+    cli.run(&context.work_dir, &["check-ref-format", reference.as_str()])?;
+    let output = cli.output(
+        &context.work_dir,
+        &[
+            "for-each-ref",
+            "--format=%(objecttype)%00%(contents)",
+            reference.as_str(),
+        ],
+        None,
+    )?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let Some((obj_type, contents)) = text.split_once('\0') else {
+        return Ok(None);
+    };
+    if obj_type.trim() != "tag" {
+        return Ok(None);
+    }
+    let trimmed = contents.trim();
+    if trimmed.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(trimmed.to_owned()))
+    }
+}
+
+/// Rebases the current branch onto `target` (branch, tag, or commit OID).
+pub fn rebase_onto(cli: &GitCli, context: &RepoContext, target: &str) -> Result<(), CliError> {
+    let target = target.trim();
+    if target.is_empty() || target.starts_with('-') || target.chars().any(char::is_whitespace) {
+        return Err(invalid_remote_input("invalid rebase target reference"));
+    }
+    cli.run(&context.work_dir, &["rebase", target])
+}
+
 pub fn cherry_pick_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
     cli.run(&context.work_dir, &["cherry-pick", "--", oid])
 }
@@ -666,7 +746,13 @@ pub fn apply_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<
 pub fn stage_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<(), CliError> {
     cli.output(
         &context.work_dir,
-        &["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-"],
+        &[
+            "apply",
+            "--cached",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ],
         Some(patch),
     )
     .map(|_| ())
@@ -693,7 +779,13 @@ pub fn unstage_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Resul
 pub fn discard_patch(cli: &GitCli, context: &RepoContext, patch: &[u8]) -> Result<(), CliError> {
     cli.output(
         &context.work_dir,
-        &["apply", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"],
+        &[
+            "apply",
+            "--reverse",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ],
         Some(patch),
     )
     .map(|_| ())

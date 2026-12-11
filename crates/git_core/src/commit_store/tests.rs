@@ -748,8 +748,14 @@ fn supports_structured_graph_filters() {
     assert_eq!(matching_commit_indexes(&history, "is:merge"), [0]);
     assert_eq!(matching_commit_indexes(&history, "no-merges"), [1, 2]);
     assert_eq!(matching_commit_indexes(&history, "-merge"), [1, 2]);
-    assert_eq!(matching_commit_indexes(&history, "since:2026-11-01"), [0, 1]);
-    assert_eq!(matching_commit_indexes(&history, "until:2026-11-20"), [1, 2]);
+    assert_eq!(
+        matching_commit_indexes(&history, "since:2026-11-01"),
+        [0, 1]
+    );
+    assert_eq!(
+        matching_commit_indexes(&history, "until:2026-11-20"),
+        [1, 2]
+    );
     assert_eq!(
         matching_commit_indexes(&history, "after:2026-10-15 before:2026-11-30"),
         [1]

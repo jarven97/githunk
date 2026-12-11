@@ -20,7 +20,9 @@ pub mod rewrite;
 pub mod status;
 pub mod watcher;
 
-pub use bisect::{BisectMark, BisectStatus, bisect_mark, bisect_reset, bisect_start, bisect_status};
+pub use bisect::{
+    BisectMark, BisectStatus, bisect_mark, bisect_reset, bisect_start, bisect_status,
+};
 pub use blame::{BlameLine, FileBlame, load_file_blame, parse_line_porcelain};
 pub use file_history::{FileHistoryEntry, load_file_history, load_line_history};
 pub use hunk_patch::{
@@ -61,8 +63,9 @@ pub use cli_runner::{
     CliError, GitCli, ShellEnvironment, capture_login_shell_environment, init_process_spawner,
 };
 pub use commit_actions::{
-    CommitActionError, CommitPatchKind, commit_branch_name, commit_url_from_remote,
-    commit_worktree_files, load_commit_patch, load_remote_url, remote_web_url,
+    CommitActionError, CommitPatchKind, branch_url_from_remote, commit_branch_name,
+    commit_url_from_remote, commit_worktree_files, load_commit_patch, load_remote_url,
+    remote_web_url, tag_url_from_remote,
 };
 pub use commit_store::{
     CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HistoryError,
@@ -80,16 +83,16 @@ pub use githunk_executor::{
     interactive_worker_threads, repo_load_worker_threads,
 };
 pub use operations::{
-    PullMode, ResetMode, abort_merge, add_remote, add_submodule, add_worktree, apply_patch,
-    checkout_branch, checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit,
-    clone_repository, commit, continue_merge, create_branch, create_tag, delete_branch,
-    delete_remote_branch, delete_remote_tag, delete_tag, delete_worktree_file, discard_all_changes,
-    discard_file_changes, discard_patch, edit_remote, fetch_all, fetch_remote,
+    PullMode, ResetMode, abort_merge, add_remote, add_submodule, add_worktree, annotate_tag,
+    apply_patch, checkout_branch, checkout_commit, checkout_remote_branch, checkout_tag,
+    cherry_pick_commit, clone_repository, commit, continue_merge, create_branch, create_tag,
+    delete_branch, delete_remote_branch, delete_remote_tag, delete_tag, delete_worktree_file,
+    discard_all_changes, discard_file_changes, discard_patch, edit_remote, fetch_all, fetch_remote,
     head_commit_message, ignore_pattern, ignore_patterns_for_path, infer_repo_name_from_url,
     init_repository, list_repository_files, load_commit_template, merge_branch, pull, pull_branch,
-    pull_with_mode,
-    push, push_branch, remove_remote, remove_worktree, rename_branch, reset_branch_to_remote,
-    reset_commit, revert_commit, set_upstream, stage_all_changes, stage_file, stage_patch,
-    stash_apply, stash_drop, stash_file, stash_pop, stash_push, unstage_all_changes,
-    unstage_file, unstage_patch, update_submodule, write_resolved_file,
+    pull_with_mode, push, push_branch, push_tag, rebase_onto, remove_remote, remove_worktree,
+    rename_branch, reset_branch_to_remote, reset_commit, revert_commit, set_upstream,
+    stage_all_changes, stage_file, stage_patch, stash_apply, stash_drop, stash_file, stash_pop,
+    stash_push, tag_annotation, unstage_all_changes, unstage_file, unstage_patch, update_submodule,
+    write_resolved_file,
 };

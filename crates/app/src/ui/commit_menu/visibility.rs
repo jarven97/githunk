@@ -20,7 +20,7 @@ pub(super) fn solo_submenu(
         match facts.visibility_target_for_branch(focused) {
             VisibilityTarget::LocalBranch(name) => push_unique(&mut priority_local, name),
             VisibilityTarget::RemoteBranch(name) => push_unique(&mut priority_remote, name),
-            VisibilityTarget::Remote(_) => {}
+            VisibilityTarget::Remote(_) | VisibilityTarget::Tag(_) => {}
         }
     } else {
         if let Some(current) = &facts.current_branch {

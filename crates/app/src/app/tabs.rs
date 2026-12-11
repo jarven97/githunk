@@ -2019,11 +2019,17 @@ mod drag_scroll_tests {
         let left_delta = horizontal_drag_scroll_delta(10.0, 0.0, 400.0, 900.0);
         assert!(left_delta > 0.0, "expected positive left scroll delta");
         let past_left = horizontal_drag_scroll_delta(-20.0, 0.0, 400.0, 900.0);
-        assert!(past_left > left_delta, "further past left edge scrolls faster");
+        assert!(
+            past_left > left_delta,
+            "further past left edge scrolls faster"
+        );
 
         let right_delta = horizontal_drag_scroll_delta(390.0, 0.0, 400.0, 900.0);
         assert!(right_delta < 0.0, "expected negative right scroll delta");
         let past_right = horizontal_drag_scroll_delta(430.0, 0.0, 400.0, 900.0);
-        assert!(past_right < right_delta, "further past right edge scrolls faster");
+        assert!(
+            past_right < right_delta,
+            "further past right edge scrolls faster"
+        );
     }
 }

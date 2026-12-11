@@ -407,13 +407,19 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
                 }
             }
             if let Some(since_date) = since {
-                let commit_date = commit.authored_at.get(..since_date.len()).unwrap_or(&commit.authored_at);
+                let commit_date = commit
+                    .authored_at
+                    .get(..since_date.len())
+                    .unwrap_or(&commit.authored_at);
                 if commit_date < since_date {
                     return None;
                 }
             }
             if let Some(until_date) = until {
-                let commit_date = commit.authored_at.get(..until_date.len()).unwrap_or(&commit.authored_at);
+                let commit_date = commit
+                    .authored_at
+                    .get(..until_date.len())
+                    .unwrap_or(&commit.authored_at);
                 if commit_date > until_date {
                     return None;
                 }

@@ -416,9 +416,7 @@ mod tests {
 
     #[test]
     fn stage_unstage_and_discard_individual_hunks() {
-        let initial = (1..=20)
-            .map(|i| format!("line {i}\n"))
-            .collect::<String>();
+        let initial = (1..=20).map(|i| format!("line {i}\n")).collect::<String>();
         let (dir, ctx) = init_repo_with_file(&initial);
         let cli = GitCli::default();
 

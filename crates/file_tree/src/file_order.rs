@@ -123,14 +123,8 @@ mod tests {
             sorted(vec!["part10.ts", "part2.ts", "part1.ts"]),
             ["part1.ts", "part2.ts", "part10.ts"]
         );
-        assert_eq!(
-            compare_file_names("v1.9.0", "v1.10.0"),
-            Ordering::Less
-        );
-        assert_eq!(
-            compare_file_names("file007", "file7"),
-            Ordering::Less
-        );
+        assert_eq!(compare_file_names("v1.9.0", "v1.10.0"), Ordering::Less);
+        assert_eq!(compare_file_names("file007", "file7"), Ordering::Less);
     }
 
     #[test]

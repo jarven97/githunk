@@ -227,6 +227,40 @@ impl CommitGraphBodyState {
     }
 }
 
+const REF_STACK_ROW_HEIGHT: f32 = 22.0;
+const REF_STACK_PADDING_Y: f32 = 2.0;
+
+#[derive(Clone, Debug)]
+pub(super) struct ExpandedRefStack {
+    pub(super) oid: [u8; 20],
+    pub(super) badges: Vec<RefSlotBadge>,
+    pub(super) lane_color: gpui_kit::Hsla,
+    /// Bounds in window coordinates.
+    pub(super) bounds: Bounds<gpui_kit::Pixels>,
+    pub(super) hovered_index: Option<usize>,
+}
+
+impl ExpandedRefStack {
+    pub(super) fn contains(&self, pos: Point<Pixels>) -> bool {
+        pos.x >= self.bounds.left()
+            && pos.x <= self.bounds.right()
+            && pos.y >= self.bounds.top()
+            && pos.y <= self.bounds.bottom()
+    }
+
+    pub(super) fn badge_index_at(&self, pos: Point<Pixels>) -> Option<usize> {
+        if !self.contains(pos) {
+            return None;
+        }
+        let rel_y = f32::from(pos.y - self.bounds.origin.y) - REF_STACK_PADDING_Y;
+        if rel_y < 0.0 {
+            return None;
+        }
+        let idx = (rel_y / REF_STACK_ROW_HEIGHT).floor() as usize;
+        (idx < self.badges.len()).then_some(idx)
+    }
+}
+
 pub(crate) struct CommitGraphBodyView {
     pub(super) host: Option<CommitGraphBodyHost>,
     pub(super) tab: Option<Entity<RepoTab>>,
@@ -234,6 +268,7 @@ pub(crate) struct CommitGraphBodyView {
     pub(super) scroll_handle: ScrollHandle,
     pub(super) horizontal_scroll: ScrollHandle,
     pub(super) hover: CommitGraphHover,
+    pub(super) expanded_ref_stack: Option<ExpandedRefStack>,
     pub(super) text_cache: CommitTextCacheHandle,
     pub(super) scroll_gesture: GraphScrollGesture,
     pub(super) last_scroll_offset: Point<Pixels>,
@@ -255,6 +290,7 @@ impl CommitGraphBodyView {
             scroll_handle,
             horizontal_scroll,
             hover: CommitGraphHover::default(),
+            expanded_ref_stack: None,
             text_cache: CommitTextCacheHandle::default(),
             scroll_gesture: GraphScrollGesture::default(),
             last_scroll_offset: point(px(0.0), px(0.0)),
@@ -266,6 +302,98 @@ impl CommitGraphBodyView {
             #[cfg(test)]
             render_count: 0,
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn update_expanded_ref_stack(
+        &mut self,
+        position: Option<Point<Pixels>>,
+        commits: &githunk_git_core::CommitHistory,
+        layout: &GraphLayout,
+        ref_metadata: &RefSlotMetadata,
+        wip_offset: usize,
+        viewport: Bounds<Pixels>,
+        offset_y: f32,
+        row_height: Pixels,
+        visible_columns: &[CommitGraphColumn],
+        column_widths: [f32; 6],
+        rem_size: Pixels,
+        colors: ThemeColor,
+    ) -> bool {
+        let Some(pos) = position else {
+            return self.expanded_ref_stack.take().is_some();
+        };
+        if let Some(stack) = self.expanded_ref_stack.as_mut()
+            && stack.contains(pos)
+        {
+            let next_hover = stack.badge_index_at(pos);
+            if stack.hovered_index != next_hover {
+                stack.hovered_index = next_hover;
+                return true;
+            }
+            return false;
+        }
+        let in_ref_col = column_text_left_for(
+            viewport,
+            visible_columns,
+            column_widths,
+            CommitGraphColumn::Ref,
+        )
+        .and_then(|col_left| {
+            let left = col_left + refs_inset(rem_size);
+            let width = column_text_width(column_widths, CommitGraphColumn::Ref, rem_size)
+                + px(TAG_HORIZONTAL_PADDING * 2.0);
+            (pos.x >= left && pos.x <= left + width).then_some((left, width))
+        });
+        let Some((pill_left, pill_width)) = in_ref_col else {
+            return self.expanded_ref_stack.take().is_some();
+        };
+        let Some(visual_index) = commit_at_position(
+            pos,
+            viewport,
+            offset_y,
+            row_height,
+            commits.commits.len() + wip_offset,
+        ) else {
+            return self.expanded_ref_stack.take().is_some();
+        };
+        let Some(commit_index) = visual_index.checked_sub(wip_offset) else {
+            return self.expanded_ref_stack.take().is_some();
+        };
+        let Some(commit) = commits.commits.get(commit_index) else {
+            return self.expanded_ref_stack.take().is_some();
+        };
+        let badges = build_ref_slot_badges(&commit.refs, ref_metadata);
+        if badges.len() <= 1 {
+            return self.expanded_ref_stack.take().is_some();
+        }
+        let width = px(f32::from(pill_width).clamp(148.0, 260.0));
+        let height = px(badges.len() as f32 * REF_STACK_ROW_HEIGHT + REF_STACK_PADDING_Y * 2.0);
+        let ideal_top = viewport.top() + row_height * visual_index as f32 - px(offset_y)
+            + (row_height - px(20.0)) / 2.0;
+        let max_top = (viewport.bottom() - height - px(4.0)).max(viewport.top() + px(2.0));
+        let top = ideal_top.clamp(viewport.top() + px(2.0), max_top);
+        let bounds = Bounds::new(point(pill_left, top), size(width, height));
+        let palette = lane_palette(colors);
+        let color = layout
+            .rows
+            .get(commit_index)
+            .map(|row| lane_color(usize::from(row.color), &palette))
+            .unwrap_or(colors.primary);
+        let next = ExpandedRefStack {
+            oid: commit.oid,
+            badges,
+            lane_color: color,
+            bounds,
+            hovered_index: Some(0),
+        };
+        let changed = self.expanded_ref_stack.as_ref().is_none_or(|prev| {
+            prev.oid != next.oid
+                || prev.bounds != next.bounds
+                || prev.hovered_index != next.hovered_index
+        });
+        self.expanded_ref_stack = Some(next);
+        changed
     }
 }
 
@@ -329,6 +457,7 @@ pub(super) fn sync_body(
         });
         if context_changed {
             view.hover = CommitGraphHover::default();
+            view.expanded_ref_stack = None;
             view.scroll_gesture = GraphScrollGesture::default();
         }
         view.host = Some(host);
@@ -505,16 +634,22 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let paint_hovered =
             self.hover
                 .hovered_commit(&commits, wip_offset, viewport, paint_offset_y, row_height);
-        let tooltip_target = self.hover.tooltip_target(
-            &commits,
-            wip_offset,
-            viewport,
-            paint_offset_y,
-            row_height,
-            &visible_columns,
-            column_widths,
-            window.rem_size(),
-        );
+        let tooltip_target = self
+            .hover
+            .tooltip_target(
+                &commits,
+                wip_offset,
+                viewport,
+                paint_offset_y,
+                row_height,
+                &visible_columns,
+                column_widths,
+                window.rem_size(),
+            )
+            .filter(|target| {
+                !(target.column == CommitGraphTooltipColumn::Ref
+                    && self.expanded_ref_stack.is_some())
+            });
         let tooltip_gutter = rems(1.0).to_pixels(window.rem_size());
         let tooltip_viewport_size = size(
             f32::from(viewport.size.width).min(f32::from(window.viewport_size().width)),
@@ -671,17 +806,23 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let click_scroll = self.scroll_handle.clone();
         let click_host = host.clone();
         let hover_commits = commits.clone();
+        let hover_layout = layout.clone();
+        let hover_ref_metadata = state.ref_metadata.clone();
         let hover_visible_columns = visible_columns.clone();
         let hover_rem_size = window.rem_size();
         let move_commits = commits.clone();
+        let move_layout = layout.clone();
+        let move_ref_metadata = state.ref_metadata.clone();
         let move_visible_columns = visible_columns.clone();
         let context_commits = commits.clone();
+        let context_ref_metadata = state.ref_metadata.clone();
+        let context_visible_columns = visible_columns.clone();
         let context_host = host.clone();
         let context_tab = tab.clone();
         let context_scope = crate::ui::commit_menu::CommitMenuScope::new(tab.read(cx));
         let context_text_cache = self.text_cache.clone();
         let context_view = cx.entity();
-        let on_scroll_offset_y = host.on_scroll_offset_y;
+        let on_scroll_offset_y = host.on_scroll_offset_y.clone();
 
         let history_scroll = div()
             .relative()
@@ -755,42 +896,6 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     (click_host.on_select_commit)(oid, cx);
                 }
             })
-            .on_mouse_move(
-                cx.listener(move |view, event: &gpui_kit::MouseMoveEvent, _, cx| {
-                    let viewport = view.scroll_handle.bounds();
-                    let offset_y = f32::from((-view.scroll_handle.offset().y).max(px(0.0)));
-                    if view.hover.update_position(
-                        Some(event.position),
-                        &move_commits,
-                        wip_offset,
-                        viewport,
-                        offset_y,
-                        row_height,
-                        &move_visible_columns,
-                        column_widths,
-                        hover_rem_size,
-                    ) {
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
-                let viewport = view.scroll_handle.bounds();
-                let offset_y = f32::from((-view.scroll_handle.offset().y).max(px(0.0)));
-                if view.hover.update_position(
-                    (*hovered).then_some(window.mouse_position()),
-                    &hover_commits,
-                    wip_offset,
-                    viewport,
-                    offset_y,
-                    row_height,
-                    &hover_visible_columns,
-                    column_widths,
-                    hover_rem_size,
-                ) {
-                    cx.notify();
-                }
-            }))
             .on_scroll(
                 cx.listener(move |view, event: &gpui_kit::ScrollEvent, window, cx| {
                     if event.modifiers.control || event.modifiers.platform {
@@ -811,6 +916,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         let current_x = view.horizontal_scroll.offset().x;
                         let next_x = scrolled_graph_offset(current_x, resolved.x, max_offset);
                         if next_x != current_x {
+                            view.expanded_ref_stack = None;
                             view.horizontal_scroll.set_offset(point(next_x, px(0.0)));
                             view.last_horizontal_offset = next_x;
                             cx.notify();
@@ -820,6 +926,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         let current = view.scroll_handle.offset();
                         let next_y = scrolled_graph_offset(current.y, resolved.y, max_offset);
                         if next_y != current.y {
+                            view.expanded_ref_stack = None;
                             view.scroll_handle.set_offset(point(current.x, next_y));
                             view.last_scroll_offset = view.scroll_handle.offset();
                             let offset_y = f32::from((-next_y).max(px(0.0)));
@@ -833,19 +940,293 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     cx.stop_propagation();
                 }),
             )
+            .child(
+                div()
+                    .id("commit-history-content")
+                    .debug_selector(|| "commit-history-content".into())
+                    .test_support()
+                    .w_full()
+                    .h(content_height)
+                    .when(wip_offset > 0, |content| {
+                        content.child(
+                            div()
+                                .id("commit-history-wip-row")
+                                .debug_selector(|| "commit-history-wip-row".into())
+                                .test_support()
+                                .w_full()
+                                .h(row_height),
+                        )
+                    }),
+            );
+
+        let ref_stack_overlay = self.expanded_ref_stack.as_ref().map(|stack| {
+            let stack_oid = stack.oid;
+            let stack_color = stack.lane_color;
+            let stack_left = stack.bounds.origin.x - viewport.origin.x;
+            let stack_top = stack.bounds.origin.y - viewport.origin.y;
+            let stack_width = stack.bounds.size.width;
+            let stack_height = stack.bounds.size.height;
+            let hovered_idx = stack.hovered_index;
+            let rows = stack
+                .badges
+                .iter()
+                .enumerate()
+                .map(|(idx, badge)| {
+                    let is_hovered = hovered_idx == Some(idx);
+                    let checkout_target = badge.checkout_target.clone();
+                    let is_tag = matches!(
+                        badge.menu_target,
+                        Some(crate::ui::commit_menu::RefMenuTarget::Tag(_))
+                    );
+                    let row_host = host.clone();
+                    div()
+                        .id(gpui_kit::ElementId::Name(
+                            format!("commit-graph-ref-stack-row-{idx}").into(),
+                        ))
+                        .debug_selector(move || format!("commit-graph-ref-stack-row-{idx}"))
+                        .test_support()
+                        .h(px(REF_STACK_ROW_HEIGHT))
+                        .w_full()
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .rounded(px(4.0))
+                        .cursor_pointer()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(colors.foreground)
+                        .when(is_hovered, |row| row.bg(stack_color.opacity(0.28)))
+                        .when(badge.is_head, |row| {
+                            row.child(
+                                Icon::new(AssetIconName::Check)
+                                    .size_3()
+                                    .text_color(stack_color)
+                                    .flex_none(),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(badge.label.clone()),
+                        )
+                        .when(badge.has_local, |row| {
+                            row.child(
+                                Icon::new(AssetIconName::Laptop)
+                                    .size_3()
+                                    .text_color(stack_color)
+                                    .flex_none(),
+                            )
+                        })
+                        .when(badge.has_remote, |row| {
+                            row.child(
+                                Icon::new(AssetIconName::Cloud)
+                                    .size_3()
+                                    .text_color(stack_color)
+                                    .flex_none(),
+                            )
+                        })
+                        .when(is_tag, |row| {
+                            row.child(
+                                Icon::new(AssetIconName::Tag)
+                                    .size_3()
+                                    .text_color(stack_color)
+                                    .flex_none(),
+                            )
+                        })
+                        .on_click(move |event, window, cx| {
+                            cx.stop_propagation();
+                            let modifiers = event.modifiers();
+                            if event.click_count() == 2
+                                && !modifiers.secondary(cx)
+                                && !modifiers.control
+                                && !modifiers.shift
+                                && let Some(target) = checkout_target.clone()
+                            {
+                                match target {
+                                    GraphBranchCheckout::Local(branch) => {
+                                        (row_host.on_checkout_local_branch)(branch, cx);
+                                    }
+                                    GraphBranchCheckout::Remote(remote_branch) => {
+                                        (row_host.on_checkout_remote_branch)(
+                                            remote_branch,
+                                            window,
+                                            cx,
+                                        );
+                                    }
+                                }
+                                return;
+                            }
+                            (row_host.on_select_commit)(stack_oid, cx);
+                        })
+                })
+                .collect::<Vec<_>>();
+
+            div()
+                .id("commit-graph-ref-stack-dropdown")
+                .debug_selector(|| "commit-graph-ref-stack-dropdown".into())
+                .test_support()
+                .absolute()
+                .left(stack_left)
+                .top(stack_top)
+                .w(stack_width)
+                .h(stack_height)
+                .rounded(px(6.0))
+                .bg(colors.popover)
+                .border_1()
+                .border_color(stack_color.opacity(0.75))
+                .shadow_md()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .size_full()
+                        .py(px(REF_STACK_PADDING_Y))
+                        .px(px(2.0))
+                        .bg(stack_color.opacity(0.18))
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                )
+        });
+
+        let horizontal_scrollbar = graph_scrollbar_track(&visible_columns, column_widths).map(
+            |(track_left, track_width)| {
+                let scrollbar_content_width = track_width + max_horizontal;
+                div()
+                    .absolute()
+                    .left(track_left)
+                    .bottom_0()
+                    .w(track_width)
+                    .h(Scrollbar::width())
+                    .id("commit-graph-horizontal-scroll")
+                    .debug_selector(|| "commit-graph-horizontal-scroll".into())
+                    .test_support()
+                    .child(
+                        Scrollbar::horizontal(&self.horizontal_scroll)
+                            .id("commit-graph-horizontal-scrollbar")
+                            .scroll_size(size(scrollbar_content_width, px(0.0)))
+                            .viewport_from_layout(),
+                    )
+            },
+        );
+
+        div()
+            .id("commit-graph-body-root")
+            .relative()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .on_mouse_move(
+                cx.listener(move |view, event: &gpui_kit::MouseMoveEvent, _, cx| {
+                    let viewport = view.scroll_handle.bounds();
+                    let offset_y = f32::from((-view.scroll_handle.offset().y).max(px(0.0)));
+                    let hover_changed = view.hover.update_position(
+                        Some(event.position),
+                        &move_commits,
+                        wip_offset,
+                        viewport,
+                        offset_y,
+                        row_height,
+                        &move_visible_columns,
+                        column_widths,
+                        hover_rem_size,
+                    );
+                    let stack_changed = view.update_expanded_ref_stack(
+                        Some(event.position),
+                        &move_commits,
+                        &move_layout,
+                        &move_ref_metadata,
+                        wip_offset,
+                        viewport,
+                        offset_y,
+                        row_height,
+                        &move_visible_columns,
+                        column_widths,
+                        hover_rem_size,
+                        colors,
+                    );
+                    if hover_changed || stack_changed {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
+                let viewport = view.scroll_handle.bounds();
+                let offset_y = f32::from((-view.scroll_handle.offset().y).max(px(0.0)));
+                let pos = (*hovered).then_some(window.mouse_position());
+                let hover_changed = view.hover.update_position(
+                    pos,
+                    &hover_commits,
+                    wip_offset,
+                    viewport,
+                    offset_y,
+                    row_height,
+                    &hover_visible_columns,
+                    column_widths,
+                    hover_rem_size,
+                );
+                let stack_changed = view.update_expanded_ref_stack(
+                    pos,
+                    &hover_commits,
+                    &hover_layout,
+                    &hover_ref_metadata,
+                    wip_offset,
+                    viewport,
+                    offset_y,
+                    row_height,
+                    &hover_visible_columns,
+                    column_widths,
+                    hover_rem_size,
+                    colors,
+                );
+                if hover_changed || stack_changed {
+                    cx.notify();
+                }
+            }))
+            .child(history_scroll)
+            .child(history_canvas)
+            .when_some(ref_stack_overlay, |this, overlay| this.child(overlay))
+            .when_some(tooltip_trigger, |this, tooltip| this.child(tooltip))
+            .when_some(tooltip_overlay, |this, tooltip| this.child(tooltip))
+            .when_some(horizontal_scrollbar, |this, scrollbar| {
+                this.child(scrollbar)
+            })
+            .vertical_scrollbar(&self.scroll_handle)
             .context_menu(move |menu, window, cx| {
-                let (viewport, offset_y) = context_view.update(cx, |view, cx| {
-                    if view.hover.position.is_some() {
+                let mouse_pos = window.mouse_position();
+                let (viewport, offset_y, dropdown_hit) = context_view.update(cx, |view, cx| {
+                    let hit = view.expanded_ref_stack.as_ref().and_then(|stack| {
+                        let idx = stack.badge_index_at(mouse_pos)?;
+                        let target = stack.badges.get(idx)?.menu_target.clone()?;
+                        Some((stack.oid, target))
+                    });
+                    if view.hover.position.is_some() || view.expanded_ref_stack.is_some() {
                         view.hover.position = None;
+                        view.expanded_ref_stack = None;
                         cx.notify();
                     }
                     (
                         view.scroll_handle.bounds(),
                         f32::from((-view.scroll_handle.offset().y).max(px(0.0))),
+                        hit,
                     )
                 });
+                if let Some((oid, ref_target)) = dropdown_hit {
+                    return crate::ui::commit_menu::build_ref_menu(
+                        menu,
+                        context_host.sidebar_host.commit_menu_host.clone(),
+                        context_tab.clone(),
+                        context_scope.clone(),
+                        Some(oid),
+                        ref_target,
+                        window,
+                        cx,
+                    );
+                }
                 let visual_index = commit_at_position(
-                    window.mouse_position(),
+                    mouse_pos,
                     viewport,
                     offset_y,
                     row_height,
@@ -882,6 +1263,36 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         cx,
                     );
                 }
+                let in_ref_column = column_left_offset(
+                    &context_visible_columns,
+                    column_widths,
+                    CommitGraphColumn::Ref,
+                )
+                .is_some_and(|ref_left| {
+                    let start = viewport.left() + ref_left;
+                    let end =
+                        start + px(column_widths[CommitGraphColumn::Ref.index()]) + px(COLUMN_GAP);
+                    mouse_pos.x >= start && mouse_pos.x < end
+                });
+                if in_ref_column
+                    && let Some(commit) = commit
+                    && let Some(ref_target) =
+                        build_ref_slot_badges(&commit.refs, &context_ref_metadata)
+                            .into_iter()
+                            .next()
+                            .and_then(|badge| badge.menu_target)
+                {
+                    return crate::ui::commit_menu::build_ref_menu(
+                        menu,
+                        context_host.sidebar_host.commit_menu_host.clone(),
+                        context_tab.clone(),
+                        context_scope.clone(),
+                        Some(commit.oid),
+                        ref_target,
+                        window,
+                        cx,
+                    );
+                }
                 let commit_index = visual_index.and_then(|index| index.checked_sub(wip_offset));
                 let oid = commit.map(|commit| commit.oid);
                 let fallback_owner_oid = commit_index.and_then(|index| {
@@ -899,59 +1310,6 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     cx,
                 )
             })
-            .child(
-                div()
-                    .id("commit-history-content")
-                    .debug_selector(|| "commit-history-content".into())
-                    .test_support()
-                    .w_full()
-                    .h(content_height)
-                    .when(wip_offset > 0, |content| {
-                        content.child(
-                            div()
-                                .id("commit-history-wip-row")
-                                .debug_selector(|| "commit-history-wip-row".into())
-                                .test_support()
-                                .w_full()
-                                .h(row_height),
-                        )
-                    }),
-            );
-
-        let horizontal_scrollbar = graph_scrollbar_track(&visible_columns, column_widths).map(
-            |(track_left, track_width)| {
-                let scrollbar_content_width = track_width + max_horizontal;
-                div()
-                    .absolute()
-                    .left(track_left)
-                    .bottom_0()
-                    .w(track_width)
-                    .h(Scrollbar::width())
-                    .id("commit-graph-horizontal-scroll")
-                    .debug_selector(|| "commit-graph-horizontal-scroll".into())
-                    .test_support()
-                    .child(
-                        Scrollbar::horizontal(&self.horizontal_scroll)
-                            .id("commit-graph-horizontal-scrollbar")
-                            .scroll_size(size(scrollbar_content_width, px(0.0)))
-                            .viewport_from_layout(),
-                    )
-            },
-        );
-
-        div()
-            .relative()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .child(history_scroll)
-            .child(history_canvas)
-            .when_some(tooltip_trigger, |this, tooltip| this.child(tooltip))
-            .when_some(tooltip_overlay, |this, tooltip| this.child(tooltip))
-            .when_some(horizontal_scrollbar, |this, scrollbar| {
-                this.child(scrollbar)
-            })
-            .vertical_scrollbar(&self.scroll_handle)
             .into_any_element()
     }
 }
