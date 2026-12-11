@@ -6,7 +6,10 @@ use std::sync::Arc;
 use githunk_git_core::{DiffImageFormat, ImageDiff, ImageDiffSide, SubmoduleDiff};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{Diff, DiffDecoration, DiffMode, DiffSpanHighlight, DiffState};
+use gpui_kit::component::diff::{
+    Diff, DiffDecoration, DiffLinePosition, DiffMode, DiffSpanHighlight, DiffState,
+    DiffTextPosition,
+};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
@@ -50,6 +53,8 @@ pub(crate) type DiffStateCallback = Rc<dyn Fn(Entity<DiffState>, &mut Window, &m
 pub(crate) type DiffClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type DiffPatchCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub(crate) type DiffSubmoduleCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
+pub(crate) type DiffTextHoverCallback = Rc<dyn Fn(&DiffTextPosition, &mut Window, &mut App)>;
+pub(crate) type DiffLineClickCallback = Rc<dyn Fn(&DiffLinePosition, &mut Window, &mut App)>;
 
 pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_set_mode: DiffModeCallback,
@@ -58,6 +63,8 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_toggle_full_context: DiffStateCallback,
     pub(crate) on_toggle_inline_unit: DiffStateCallback,
     pub(crate) on_toggle_search: DiffClickCallback,
+    pub(crate) on_text_hover: DiffTextHoverCallback,
+    pub(crate) on_line_click: DiffLineClickCallback,
     pub(crate) on_copy_patch: DiffPatchCallback,
     pub(crate) on_enter_submodule: DiffSubmoduleCallback,
     pub(crate) on_toggle_viewed: DiffClickCallback,
@@ -134,6 +141,8 @@ pub(crate) fn render_diff(
         render_markdown_preview(markdown_before.as_ref(), markdown_preview.as_ref(), colors)
     } else if has_diff {
         let show_file_headers = diff_state.read(cx).files().len() > 1;
+        let on_text_hover = callbacks.on_text_hover.clone();
+        let on_line_click = callbacks.on_line_click.clone();
         div()
             .relative()
             .flex_1()
@@ -144,7 +153,15 @@ pub(crate) fn render_diff(
                     .size_full()
                     .header_visible(show_file_headers)
                     .span_highlights(span_highlights)
-                    .decorations(decorations),
+                    .decorations(decorations)
+                    .on_text_hover(move |pos, _, window, cx| {
+                        if let Some(pos) = pos {
+                            on_text_hover(pos, window, cx);
+                        }
+                    })
+                    .on_line_click(move |pos, _, window, cx| {
+                        on_line_click(pos, window, cx);
+                    }),
             )
             .children(search_overlay)
             .into_any_element()

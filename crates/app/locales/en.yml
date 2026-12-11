@@ -133,6 +133,8 @@ diff.selection_match_count: "%{total} matches"
 diff.selection_multi_count: "%{selected} / %{total} selected"
 diff.select_next_match: Add Next Occurrence (Cmd/Ctrl+D)
 diff.clear_selection_matches: Clear Selection Matches (Esc)
+diff.search_side_before: Before
+diff.search_side_after: After
 preview.loading: Loading file…
 preview.load_failed: "Could not load file: %{error}"
 preview.close: Close preview
