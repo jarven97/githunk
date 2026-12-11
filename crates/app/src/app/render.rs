@@ -858,16 +858,18 @@ impl GitHunk {
                     let worktree = tab.read(cx).active_worktree.clone();
                     self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
                 }
+                let conflict_result_textarea = (is_worktree && change_is_conflict)
+                    .then(|| self.ensure_conflict_result_textarea(window, cx));
                 let image_view = self.file_tree_diff.image_view.clone();
                 let app_weak = cx.weak_entity();
-                let conflict_layer = (is_worktree && change_is_conflict).then(|| {
+                let conflict_layer = conflict_result_textarea.map(|result_textarea| {
                     let diff_state_for_nav = diff_state.clone();
                     ui::ConflictViewLayer {
                         mode: self.file_tree_diff.conflict_view_mode,
                         show_base: self.file_tree_diff.conflict_show_base,
                         remaining_conflicted_files,
                         model: self.file_tree_diff.conflict_model.clone(),
-                        result_textarea: self.file_tree_diff.conflict_result_textarea.clone(),
+                        result_textarea,
                         on_set_mode: std::rc::Rc::new({
                             let app = app_weak.clone();
                             move |mode, _, cx| {
@@ -4223,6 +4225,7 @@ impl Render for GitHunk {
                         self.ensure_activity_view(window, cx).into_any_element()
                     }
                     Some(AppTabId::Settings) => {
+                        self.ensure_settings_form_initialized(window, cx);
                         let app_entity = cx.weak_entity();
                         let branch_grouping_rules = self
                             .settings_form
@@ -4302,7 +4305,11 @@ impl Render for GitHunk {
                         let has_log_directory = githunk_git_core::oplog::log_directory().is_some();
                         ui::render_settings(
                             ui::SettingsProps {
-                                settings_state: &self.settings_form.settings_view_state,
+                                settings_state: self
+                                    .settings_form
+                                    .settings_view_state
+                                    .as_ref()
+                                    .expect("settings_view_state initialized"),
                                 current_theme: self.settings_form.settings.theme,
                                 current_language: self.settings_form.settings.language,
                                 branch_grouping_rules,

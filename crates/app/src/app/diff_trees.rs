@@ -1147,6 +1147,32 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn ensure_conflict_result_textarea(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        if let Some(textarea) = self.file_tree_diff.conflict_result_textarea.clone() {
+            return textarea;
+        }
+        let textarea = cx.new(|cx| TextareaState::new(window, cx).soft_wrap(false));
+        let subscription = cx.subscribe(&textarea, |app, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value().to_string();
+                if value != app.file_tree_diff.conflict_result_last_synced {
+                    app.file_tree_diff.conflict_result_last_synced = value.clone();
+                    if let Some(model) = app.file_tree_diff.conflict_model.as_mut() {
+                        model.manual_override = Some(value);
+                    }
+                    cx.notify();
+                }
+            }
+        });
+        self.file_tree_diff.conflict_result_textarea = Some(textarea.clone());
+        self.file_tree_diff._conflict_result_subscription = Some(subscription);
+        textarea
+    }
+
     pub(crate) fn sync_conflict_editor_state(
         &mut self,
         tab_id: u64,
@@ -1176,11 +1202,10 @@ impl GitHunk {
         self.file_tree_diff.conflict_model_key = Some(key);
         self.file_tree_diff.conflict_model = Some(model);
         self.file_tree_diff.conflict_result_last_synced = initial_result.clone();
-        self.file_tree_diff
-            .conflict_result_textarea
-            .update(cx, |input, cx| {
-                input.set_value(initial_result, window, cx);
-            });
+        let textarea = self.ensure_conflict_result_textarea(window, cx);
+        textarea.update(cx, |input, cx| {
+            input.set_value(initial_result, window, cx);
+        });
     }
 
     fn sync_conflict_textarea_from_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1194,11 +1219,10 @@ impl GitHunk {
         };
         if self.file_tree_diff.conflict_result_last_synced != text {
             self.file_tree_diff.conflict_result_last_synced = text.clone();
-            self.file_tree_diff
-                .conflict_result_textarea
-                .update(cx, |input, cx| {
-                    input.set_value(text, window, cx);
-                });
+            let textarea = self.ensure_conflict_result_textarea(window, cx);
+            textarea.update(cx, |input, cx| {
+                input.set_value(text, window, cx);
+            });
         }
     }
 
