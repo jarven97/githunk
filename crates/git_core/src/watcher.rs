@@ -200,22 +200,14 @@ fn classify_change(path: &Path, work_roots: &[PathBuf], metadata_paths: &[PathBu
                 matches!(
                     name.to_str(),
                     Some(
-                        "HEAD"
-                            | "packed-refs"
-                            | "MERGE_HEAD"
-                            | "REBASE_HEAD"
-                            | "CHERRY_PICK_HEAD"
+                        "HEAD" | "packed-refs" | "MERGE_HEAD" | "REBASE_HEAD" | "CHERRY_PICK_HEAD"
                     )
                 )
             })
         {
             return WatchScope::REFS_OR_HEAD;
         }
-        if relative
-            .file_name()
-            .and_then(|n| n.to_str())
-            == Some("config")
-        {
+        if relative.file_name().and_then(|n| n.to_str()) == Some("config") {
             return WatchScope::CONFIG;
         }
         if relative

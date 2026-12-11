@@ -235,8 +235,10 @@ pub fn refresh_snapshot_scoped(
         previous.clone()
     };
 
-    let refresh_changes = scope.intersects(WatchScope::WORKTREE_FILES.union(WatchScope::REFS_OR_HEAD));
-    let refresh_submodules = scope.intersects(WatchScope::SUBMODULES.union(WatchScope::REFS_OR_HEAD));
+    let refresh_changes =
+        scope.intersects(WatchScope::WORKTREE_FILES.union(WatchScope::REFS_OR_HEAD));
+    let refresh_submodules =
+        scope.intersects(WatchScope::SUBMODULES.union(WatchScope::REFS_OR_HEAD));
     let refresh_stashes = scope.intersects(WatchScope::STASH.union(WatchScope::REFS_OR_HEAD));
     let refresh_worktrees = scan_other_worktrees
         || scope.intersects(WatchScope::WORKTREES_META.union(WatchScope::REFS_OR_HEAD));
