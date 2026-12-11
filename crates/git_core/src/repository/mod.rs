@@ -7,7 +7,11 @@ pub use crate::remote::RemoteInfo;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use refs::{branch_name, parse_oid_hex, remotes, sidebar_fingerprint, sidebar_refs, stashes};
+pub use refs::{LocalRefsSnapshot, RemoteAndTagRefsSnapshot, load_local_refs, load_remote_and_tag_refs};
+use refs::{
+    branch_name, compute_snapshot_refs_fingerprint, parse_oid_hex, remotes, sidebar_fingerprint,
+    sidebar_refs, stashes,
+};
 use worktrees::{submodules, worktrees, worktrees_with_options};
 
 use crate::cli_runner::GitCli;
@@ -91,6 +95,128 @@ impl RepoSnapshot {
 /// status, worktrees, stashes and submodules can cost hundreds. Callers that
 /// want to paint something immediately load this first and fill the rest in
 /// with [`load_snapshot`] afterwards.
+/// Minimal bootstrap snapshot that reads only `HEAD`, `MERGE_HEAD`, and
+/// configured remote URLs without walking any references.
+///
+/// Designed for Graph-First startup on repositories with 100k+ refs: completes
+/// in a few milliseconds so the commit graph can start immediately while
+/// sidebar refs and working-tree status stream in behind skeleton placeholders.
+pub fn load_snapshot_head_only(
+    path: impl AsRef<std::path::Path>,
+) -> Result<RepoSnapshot, SnapshotError> {
+    let context = RepoContext::open(path)?;
+    let repo = gix::open(&context.work_dir)?;
+    let branch = branch_name(&repo)?;
+    let head = repo
+        .head_id()
+        .ok()
+        .and_then(|head| head.detach().as_slice().try_into().ok());
+    let remotes = remotes(&repo);
+    let remote_url = crate::remote::remote_url_from_remotes(&remotes);
+    let merge_head = read_merge_head(&context.git_dir);
+    let mut branches = Vec::new();
+    let mut branch_tips = Vec::new();
+    if branch != "HEAD" {
+        branches.push(branch.clone());
+        if let Some(oid) = head {
+            branch_tips.push((branch.clone(), oid));
+        }
+    }
+    let mut snapshot = RepoSnapshot {
+        context,
+        branch,
+        head,
+        merge_head,
+        branches,
+        remote_branches: Vec::new(),
+        tags: Vec::new(),
+        branch_tips,
+        tag_tips: Vec::new(),
+        branch_upstreams: Vec::new(),
+        remotes,
+        remote_url,
+        refs_fingerprint: 0,
+        sidebar_fingerprint: 0,
+        stashes: Vec::new(),
+        worktrees: Vec::new(),
+        submodules: Vec::new(),
+        changes: Vec::new(),
+    };
+    snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(&snapshot);
+    snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
+    Ok(snapshot)
+}
+
+/// Merges a freshly loaded [`LocalRefsSnapshot`] into an existing [`RepoSnapshot`]
+/// while preserving any remote branches, tags, or working-tree state already present.
+pub fn apply_local_refs(snapshot: &mut RepoSnapshot, local: LocalRefsSnapshot) {
+    let remote_set: std::collections::HashSet<&str> = snapshot
+        .remote_branches
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut merged_tips: Vec<(String, [u8; 20])> = snapshot
+        .branch_tips
+        .iter()
+        .filter(|(name, _)| remote_set.contains(name.as_str()))
+        .cloned()
+        .collect();
+    merged_tips.extend(local.branch_tips);
+    merged_tips.sort_unstable();
+    merged_tips.dedup();
+
+    let mut branches = local.branches;
+    if !branches.contains(&snapshot.branch) {
+        branches.insert(0, snapshot.branch.clone());
+    }
+    snapshot.branches = branches;
+    snapshot.branch_tips = merged_tips;
+    snapshot.branch_upstreams = local.branch_upstreams;
+    snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(snapshot);
+    snapshot.sidebar_fingerprint = sidebar_fingerprint(snapshot);
+}
+
+/// Merges a freshly loaded [`RemoteAndTagRefsSnapshot`] into an existing
+/// [`RepoSnapshot`] without clobbering local branches or working-tree state.
+pub fn apply_remote_and_tag_refs(
+    snapshot: &mut RepoSnapshot,
+    remote_tags: RemoteAndTagRefsSnapshot,
+) {
+    let local_set: std::collections::HashSet<&str> =
+        snapshot.branches.iter().map(String::as_str).collect();
+    let mut merged_tips: Vec<(String, [u8; 20])> = snapshot
+        .branch_tips
+        .iter()
+        .filter(|(name, _)| local_set.contains(name.as_str()))
+        .cloned()
+        .collect();
+    merged_tips.extend(remote_tags.remote_branch_tips);
+    merged_tips.sort_unstable();
+    merged_tips.dedup();
+
+    snapshot.remote_branches = remote_tags.remote_branches;
+    snapshot.branch_tips = merged_tips;
+    snapshot.tags = remote_tags.tags;
+    snapshot.tag_tips = remote_tags.tag_tips;
+    snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(snapshot);
+    snapshot.sidebar_fingerprint = sidebar_fingerprint(snapshot);
+}
+
+/// Merges only the working-tree half (`changes`, `stashes`, `worktrees`,
+/// `submodules`, `merge_head`, `remote_url`) from `working_tree` into `target`
+/// so concurrently loaded refs are never overwritten.
+pub fn merge_working_tree_into(target: &mut RepoSnapshot, working_tree: RepoSnapshot) {
+    target.merge_head = working_tree.merge_head;
+    target.changes = working_tree.changes;
+    if target.remote_url.is_none() {
+        target.remote_url = working_tree.remote_url;
+    }
+    target.stashes = working_tree.stashes;
+    target.worktrees = working_tree.worktrees;
+    target.submodules = working_tree.submodules;
+    target.sidebar_fingerprint = sidebar_fingerprint(target);
+}
+
 pub fn load_snapshot_fast(
     path: impl AsRef<std::path::Path>,
 ) -> Result<RepoSnapshot, SnapshotError> {

@@ -84,7 +84,7 @@ const HISTORY_FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b
 
 pub fn load_history(context: &RepoContext, cli: &GitCli) -> Result<CommitHistory, HistoryError> {
     let empty = HistoryVisibility::default();
-    load_history_limited(context, cli, None, None, &empty)
+    load_history_limited(context, cli, None, None, &empty, false)
 }
 
 /// Loads the history of one reference instead of every branch, which is what
@@ -106,7 +106,7 @@ pub fn load_history_for(
     if let Some(reference) = args_override {
         return load_history_single_ref(context, cli, None, reference);
     }
-    load_history_limited(context, cli, None, None, &visibility)
+    load_history_limited(context, cli, None, None, &visibility, false)
 }
 
 pub fn load_history_with_visibility(
@@ -114,7 +114,7 @@ pub fn load_history_with_visibility(
     cli: &GitCli,
     visibility: &HistoryVisibility,
 ) -> Result<CommitHistory, HistoryError> {
-    load_history_limited(context, cli, None, None, visibility)
+    load_history_limited(context, cli, None, None, visibility, false)
 }
 
 /// Same as [`load_history_with_visibility`], but reuses an already-known
@@ -125,7 +125,7 @@ pub fn load_history_at_head_with_visibility(
     head: [u8; 20],
     visibility: &HistoryVisibility,
 ) -> Result<CommitHistory, HistoryError> {
-    load_history_limited(context, cli, Some(head), None, visibility)
+    load_history_limited(context, cli, Some(head), None, visibility, false)
 }
 
 /// Load at most `limit` commits for a fast first paint.
@@ -146,7 +146,7 @@ pub fn load_history_page(
     limit: usize,
 ) -> Result<CommitHistory, HistoryError> {
     let empty = HistoryVisibility::default();
-    load_history_limited(context, cli, None, Some(limit), &empty)
+    load_history_limited(context, cli, None, Some(limit), &empty, false)
 }
 
 pub fn load_history_page_for(
@@ -159,7 +159,7 @@ pub fn load_history_page_for(
         return load_history_single_ref(context, cli, Some(limit), reference);
     }
     let empty = HistoryVisibility::default();
-    load_history_limited(context, cli, None, Some(limit), &empty)
+    load_history_limited(context, cli, None, Some(limit), &empty, false)
 }
 
 pub fn load_history_page_with_visibility(
@@ -168,7 +168,7 @@ pub fn load_history_page_with_visibility(
     limit: usize,
     visibility: &HistoryVisibility,
 ) -> Result<CommitHistory, HistoryError> {
-    load_history_limited(context, cli, None, Some(limit), visibility)
+    load_history_limited(context, cli, None, Some(limit), visibility, false)
 }
 
 /// Same as [`load_history_page_with_visibility`], but skips the `git rev-parse`
@@ -182,7 +182,24 @@ pub fn load_history_page_at_head(
     limit: usize,
     visibility: &HistoryVisibility,
 ) -> Result<CommitHistory, HistoryError> {
-    load_history_limited(context, cli, Some(head), Some(limit), visibility)
+    load_history_limited(context, cli, Some(head), Some(limit), visibility, false)
+}
+
+/// Fast first-page history loader designed for repositories with 100k+ refs.
+///
+/// When no custom visibility filter is active, walks `--branches` and `HEAD`
+/// (plus stashes) instead of `--all`, preventing Git from loading 100k remote
+/// branches and tags into its rev-walk queue before painting the first 200
+/// commits. The full `--all` history streams in right behind it.
+pub fn load_history_first_page_fast(
+    context: &RepoContext,
+    cli: &GitCli,
+    head: [u8; 20],
+    limit: usize,
+    visibility: &HistoryVisibility,
+) -> Result<CommitHistory, HistoryError> {
+    let local_only = visibility.solo.is_empty() && visibility.hidden.is_empty();
+    load_history_limited(context, cli, Some(head), Some(limit), visibility, local_only)
 }
 
 fn load_history_single_ref(
@@ -230,6 +247,7 @@ fn load_history_limited(
     known_head: Option<[u8; 20]>,
     limit: Option<usize>,
     visibility: &HistoryVisibility,
+    local_branches_only: bool,
 ) -> Result<CommitHistory, HistoryError> {
     let head = match known_head {
         Some(head) => head,
@@ -285,6 +303,9 @@ fn load_history_limited(
             owned_args.push(hidden.exclude_arg());
         }
         owned_args.push("--all".to_owned());
+    } else if local_branches_only {
+        owned_args.push("--branches".to_owned());
+        owned_args.push("HEAD".to_owned());
     } else {
         owned_args.push("--all".to_owned());
     }
