@@ -214,12 +214,7 @@ fn category_for_target(target: &str) -> &'static str {
 impl log::Log for AppLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         let target = metadata.target();
-        let own_crate = target.starts_with("githunk")
-            || target.starts_with("git_core")
-            || target.starts_with("review_model")
-            || target.starts_with("terminal")
-            || target.starts_with("updater")
-            || target.starts_with("logging");
+        let own_crate = target.starts_with("githunk");
         if own_crate {
             metadata.level() <= log::Level::Info
         } else {

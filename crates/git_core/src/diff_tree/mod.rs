@@ -4,9 +4,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use githunk_review_model::DiffRow;
+use githunk_review_model::diff_engine::{MAX_DIFF_BYTES, skipped_file_diff};
 use gix::Repository;
-use review_model::DiffRow;
-use review_model::diff_engine::{MAX_DIFF_BYTES, skipped_file_diff};
 
 use crate::context::RepoContext;
 use crate::status::{ChangeKind, FileChange};
@@ -187,7 +187,7 @@ fn read_tree_blob(
 }
 
 pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDiff, DiffError> {
-    let diff = review_model::diff_blobs_with_presence(path, Some(before), Some(after))?;
+    let diff = githunk_review_model::diff_blobs_with_presence(path, Some(before), Some(after))?;
     Ok(FileDiff {
         path: path.to_path_buf(),
         rows: diff.rows,
@@ -204,7 +204,7 @@ fn diff_sources(
     after: &BlobSource,
 ) -> Result<FileDiff, DiffError> {
     let mut diff =
-        review_model::diff_blobs_with_presence(path, before.as_deref(), after.as_deref())?;
+        githunk_review_model::diff_blobs_with_presence(path, before.as_deref(), after.as_deref())?;
     diff.patch = patch_with_modes(diff.patch, before, after);
     Ok(FileDiff {
         path: path.to_path_buf(),

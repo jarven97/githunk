@@ -5,7 +5,7 @@ macro_rules! t {
 }
 pub(crate) use t;
 
-pub(crate) use logging::app_log;
+pub(crate) use githunk_logger::app_log;
 mod custom_commands;
 mod drag_drop;
 mod events;
@@ -91,7 +91,7 @@ fn main() {
             let startup_settings = AppSettings::load(&settings::default_path());
             i18n::apply(startup_settings.language);
             if let Some(directory) = settings::default_path().parent() {
-                let _ = git_core::oplog::enable(directory.join("logs"));
+                let _ = githunk_git_core::oplog::enable(directory.join("logs"));
             }
             app_log::install_logger();
             #[cfg(target_os = "macos")]
@@ -104,8 +104,8 @@ fn main() {
             events::set_tray_menu_handler(cx, tray::dispatch_menu);
             events::listen(receiver, cx);
             tray::init(cx);
-            updater::init(cx, updater::default_check_path());
-            updater::set_open_window_handler(cx, update_view::open_first);
+            githunk_updater::init(cx, githunk_updater::default_check_path());
+            githunk_updater::set_open_window_handler(cx, update_view::open_first);
             let initial_size = default_window_size(
                 cx.primary_display()
                     .map(|display| display.visible_bounds().size),
@@ -134,7 +134,7 @@ fn main() {
                 root
             })
             .expect("failed to open GitHunk window");
-            updater::schedule_automatic_check(cx);
+            githunk_updater::schedule_automatic_check(cx);
             let app = app_view.expect("GitHunk window content was created");
             app_log::timed(
                 "app",

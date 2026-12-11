@@ -136,7 +136,7 @@ impl TerminalView {
         self.exited = None;
         self.marked_text = None;
         self.selecting = false;
-        logging::app_log::info(
+        githunk_logger::app_log::info(
             "terminal",
             "restart",
             self.working_dir.display().to_string(),
@@ -154,7 +154,7 @@ impl TerminalView {
             term.scroll_display(Scroll::Bottom);
             term.selection = None;
         }
-        logging::app_log::info("terminal", "clear", self.working_dir.display().to_string());
+        githunk_logger::app_log::info("terminal", "clear", self.working_dir.display().to_string());
         cx.notify();
     }
 
@@ -253,11 +253,15 @@ impl TerminalView {
             }
             TerminalEvent::Exit => {
                 self.exited.get_or_insert(None);
-                logging::app_log::info("terminal", "exit", self.working_dir.display().to_string());
+                githunk_logger::app_log::info(
+                    "terminal",
+                    "exit",
+                    self.working_dir.display().to_string(),
+                );
             }
             TerminalEvent::ChildExit(code) => {
                 self.exited = Some(Some(code));
-                logging::app_log::info(
+                githunk_logger::app_log::info(
                     "terminal",
                     "child-exit",
                     format!("code={code} {}", self.working_dir.display()),
@@ -327,7 +331,7 @@ impl TerminalView {
             Err(error) => {
                 self.session = None;
                 self.spawn_error = Some(error.to_string());
-                logging::app_log::error(
+                githunk_logger::app_log::error(
                     "terminal",
                     "spawn-failed",
                     format!("{}: {error}", self.working_dir.display()),

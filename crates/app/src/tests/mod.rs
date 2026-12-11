@@ -1,4 +1,4 @@
-use review_model::layout_graph;
+use githunk_review_model::layout_graph;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use githunk_review_model::DiffRow;
 use gpui_kit::component::Theme;
 use gpui_kit::component::diff::DiffMode;
 use gpui_kit::test::{TestEventExt, TestQueryExt, TestWindowExt};
 use gpui_kit::{AppContext, Entity, Focusable, InputEvent, VisualContext};
-use review_model::DiffRow;
 
 use super::{
     ActiveDiff, AppTab, AppTabId, CommitGraphColumn, GitHunk, RecentRepositories, RepoTab,
@@ -21,7 +21,7 @@ use crate::custom_commands::CustomCommand;
 use crate::state::repo_tab::CenterView;
 use crate::state::repo_tab::Comparison;
 use crate::state::repo_tab::SidebarGroup;
-use git_core::{
+use githunk_git_core::{
     CommitHistory, FileChange, FileDiff, GitCli, RepoSnapshot, ShellEnvironment, load_commit_files,
     load_history, load_history_page, load_snapshot,
 };
@@ -38,7 +38,7 @@ struct TestRepo {
     path: PathBuf,
     snapshot: RepoSnapshot,
     history: CommitHistory,
-    graph: review_model::GraphLayout,
+    graph: githunk_review_model::GraphLayout,
     commit_files: Vec<FileChange>,
     extra_paths: Vec<PathBuf>,
 }

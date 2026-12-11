@@ -83,14 +83,14 @@ pub(super) fn paint_wip_connector_line(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_history(
     bounds: Bounds<gpui_kit::Pixels>,
-    commits: &Arc<git_core::CommitHistory>,
+    commits: &Arc<githunk_git_core::CommitHistory>,
     layout: &Arc<GraphLayout>,
     wip_row: Option<WipRowState>,
     working_tree_selected: bool,
     selected: &SelectedCommits,
     hovered_wip: bool,
     hovered: Option<HoveredCommit>,
-    comparison_pair: Option<git_core::CommitPair>,
+    comparison_pair: Option<githunk_git_core::CommitPair>,
     search_match: Option<[u8; 20]>,
     search_query: &SharedString,
     author_filter_active: bool,

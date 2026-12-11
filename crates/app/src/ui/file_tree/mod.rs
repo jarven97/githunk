@@ -13,7 +13,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, The
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Entity, SharedString, div, px, relative};
 
-use git_core::FileChange;
+use githunk_git_core::FileChange;
 
 use crate::file_order::compare_file_names;
 use crate::file_order::compare_paths;

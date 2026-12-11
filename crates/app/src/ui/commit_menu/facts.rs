@@ -7,7 +7,7 @@ pub(crate) type CommitRunOpFn =
     Rc<dyn Fn(Entity<RepoTab>, [u8; 20], CommitHistoryAction, &mut App) -> bool>;
 pub(crate) type CommitAbortRebaseFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
 pub(crate) type CommitContextMenuFn =
-    Rc<dyn Fn(&Entity<RepoTab>, git_core::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
+    Rc<dyn Fn(&Entity<RepoTab>, githunk_git_core::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
 pub(crate) type CommitRunCustomCmdFn =
     Rc<dyn Fn(Entity<RepoTab>, CustomCommand, [u8; 20], &mut App)>;
 pub(crate) type CommitAddSoloFn = Rc<dyn Fn(&Entity<RepoTab>, Vec<VisibilityTarget>, &mut App)>;
@@ -208,7 +208,7 @@ pub(super) fn facts(
         mid_rebase: tab
             .snapshot
             .as_ref()
-            .is_some_and(|snapshot| git_core::rebase_in_progress(&snapshot.context)),
+            .is_some_and(|snapshot| githunk_git_core::rebase_in_progress(&snapshot.context)),
         ..CommitMenuFacts::default()
     };
     let Some(snapshot) = tab.snapshot.as_ref() else {
@@ -288,7 +288,7 @@ pub(super) fn facts(
 }
 
 pub(super) fn branch_tip_is(
-    snapshot: &git_core::RepoSnapshot,
+    snapshot: &githunk_git_core::RepoSnapshot,
     branch: &str,
     oid: [u8; 20],
 ) -> bool {

@@ -58,7 +58,7 @@ impl CommitGraphHover {
 
     pub(super) fn hovered_commit(
         &self,
-        commits: &git_core::CommitHistory,
+        commits: &githunk_git_core::CommitHistory,
         wip_offset: usize,
         viewport: Bounds<gpui_kit::Pixels>,
         offset_y: f32,
@@ -77,7 +77,7 @@ impl CommitGraphHover {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn tooltip_target(
         &self,
-        commits: &git_core::CommitHistory,
+        commits: &githunk_git_core::CommitHistory,
         wip_offset: usize,
         viewport: Bounds<gpui_kit::Pixels>,
         offset_y: f32,
@@ -101,7 +101,7 @@ impl CommitGraphHover {
     pub(super) fn update_position(
         &mut self,
         position: Option<gpui_kit::Point<gpui_kit::Pixels>>,
-        commits: &git_core::CommitHistory,
+        commits: &githunk_git_core::CommitHistory,
         wip_offset: usize,
         viewport: Bounds<gpui_kit::Pixels>,
         offset_y: f32,
@@ -153,7 +153,7 @@ impl CommitGraphHover {
 }
 
 pub(super) fn hovered_commit_at_position(
-    commits: &git_core::CommitHistory,
+    commits: &githunk_git_core::CommitHistory,
     wip_offset: usize,
     position: gpui_kit::Point<gpui_kit::Pixels>,
     viewport: Bounds<gpui_kit::Pixels>,
@@ -296,7 +296,7 @@ pub(super) fn tooltip_target_bounds(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tooltip_target_at_position(
-    commits: &git_core::CommitHistory,
+    commits: &githunk_git_core::CommitHistory,
     wip_offset: usize,
     position: gpui_kit::Point<gpui_kit::Pixels>,
     viewport: Bounds<gpui_kit::Pixels>,

@@ -279,7 +279,7 @@ pub(super) fn open_name_dialog(
                     .text_color(colors.muted_foreground)
                     .child(crate::t!(
                         "commit_menu.from_commit",
-                        oid = git_core::oid_hex(&oid)[..8].to_string()
+                        oid = githunk_git_core::oid_hex(&oid)[..8].to_string()
                     ))
                     .child(
                         div()
@@ -459,7 +459,7 @@ pub(super) fn open_message_dialog(
         target,
         crate::t!(
             "commit_menu.edit_message_title",
-            oid = git_core::oid_hex(&target.oid)[..8].to_string()
+            oid = githunk_git_core::oid_hex(&target.oid)[..8].to_string()
         )
         .to_string(),
         crate::t!("commit_menu.edit_message_description").to_string(),
@@ -486,7 +486,7 @@ pub(super) fn open_worktree_dialog(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "worktree".to_owned());
-    let short = git_core::oid_hex(&target.oid)[..8].to_string();
+    let short = githunk_git_core::oid_hex(&target.oid)[..8].to_string();
     let suggestion = worktree
         .parent()
         .map(|parent| parent.join(format!("{name}-{short}")))
@@ -604,7 +604,7 @@ pub(super) fn confirm_hard_reset(
                 .title(crate::t!("commit_menu.hard_reset_title").to_string())
                 .description(crate::t!(
                     "commit_menu.hard_reset_description",
-                    oid = git_core::oid_hex(&target.oid)[..8].to_string()
+                    oid = githunk_git_core::oid_hex(&target.oid)[..8].to_string()
                 ))
                 .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
                 .confirm()

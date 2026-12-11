@@ -1,5 +1,5 @@
 use super::*;
-use git_core::{RepoContext, RepoSnapshot, StashInfo, WorktreeInfo};
+use githunk_git_core::{RepoContext, RepoSnapshot, StashInfo, WorktreeInfo};
 
 fn key(tab: &RepoTab) -> SidebarKey {
     SidebarKey {
@@ -518,12 +518,12 @@ fn remote_host_rows_are_excluded_from_leaf_counts_and_reflect_visibility() {
     let mut tab = tab();
     let mut snapshot = tab.snapshot.clone().expect("test snapshot");
     snapshot.remotes = vec![
-        git_core::RemoteInfo {
+        githunk_git_core::RemoteInfo {
             name: "empty".into(),
             fetch_url: "https://example.invalid/empty.git".into(),
             push_url: None,
         },
-        git_core::RemoteInfo {
+        githunk_git_core::RemoteInfo {
             name: "origin".into(),
             fetch_url: "https://example.invalid/origin.git".into(),
             push_url: None,
@@ -612,7 +612,7 @@ fn stashes_and_worktrees_omit_trailing_path_or_ref_suffixes_and_capture_worktree
 fn resolves_remote_branch_checkout_to_tracking_local_or_new_local_branch() {
     let mut tab = tab();
     let mut snapshot = tab.snapshot.clone().expect("test snapshot");
-    snapshot.remotes = vec![git_core::RemoteInfo {
+    snapshot.remotes = vec![githunk_git_core::RemoteInfo {
         name: "origin".into(),
         fetch_url: "https://example.invalid/repo.git".into(),
         push_url: None,

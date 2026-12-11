@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn empty_file_additions_and_deletions_are_accepted_by_native_diff() {
         for (before, after) in [(None, Some(b"".as_slice())), (Some(b"".as_slice()), None)] {
-            let diff = review_model::diff_engine::diff_blobs_with_presence(
+            let diff = githunk_review_model::diff_engine::diff_blobs_with_presence(
                 Path::new("empty.txt"),
                 before,
                 after,
@@ -318,8 +318,12 @@ mod tests {
 
     #[test]
     fn generated_patch_is_accepted_by_native_diff() {
-        let diff = git_core::diff_contents(Path::new("src/a b.rs"), b"one\ntwo\n", b"one\nthree\n")
-            .unwrap();
+        let diff = githunk_git_core::diff_contents(
+            Path::new("src/a b.rs"),
+            b"one\ntwo\n",
+            b"one\nthree\n",
+        )
+        .unwrap();
         let files = DiffFile::parse(&diff.patch).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path(), "src/a b.rs");
@@ -327,7 +331,8 @@ mod tests {
 
     #[test]
     fn generated_binary_patch_is_accepted_by_native_diff() {
-        let diff = git_core::diff_contents(Path::new("image.png"), b"abc", b"a\0c").unwrap();
+        let diff =
+            githunk_git_core::diff_contents(Path::new("image.png"), b"abc", b"a\0c").unwrap();
         let files = DiffFile::parse(&diff.patch).unwrap();
         assert_eq!(files.len(), 1);
         assert!(files[0].is_binary());
@@ -335,7 +340,8 @@ mod tests {
 
     #[gpui_kit::test]
     fn native_diff_state_switches_modes_without_replacing_files(cx: &mut gpui_kit::TestAppContext) {
-        let diff = git_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
+        let diff =
+            githunk_git_core::diff_contents(Path::new("a.rs"), b"before\n", b"after\n").unwrap();
         let files = DiffFile::parse(&diff.patch).unwrap();
         let state = cx.new(|cx| DiffState::new(files, cx));
         assert_eq!(cx.update(|cx| state.read(cx).mode()), DiffMode::Unified);

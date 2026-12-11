@@ -24,13 +24,16 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台桌面 Git 客
 
 ## Workspace 与依赖边界
 
-| Crate | 职责 |
-| --- | --- |
-| `crates/review_model` | 与 UI 解耦的 diff 行模型、diff 引擎、提交图布局和审阅会话 |
-| `crates/git_core` | 仓库发现、状态、历史、diff、暂存/提交、Git CLI 和文件监听 |
-| `crates/app` | GPUI Kit 桌面应用、状态编排、界面、设置、国际化和系统集成 |
+| Crate | 包名 | 职责 |
+| --- | --- | --- |
+| `crates/logger` | `githunk-logger` | 共享应用日志 (`app_log`) 与仓库操作日志 (`oplog`) |
+| `crates/review_model` | `githunk-review-model` | 与 UI 解耦的 diff 行模型、diff 引擎、提交图布局和审阅会话 |
+| `crates/git_core` | `githunk-git-core` | 仓库发现、状态、历史、diff、暂存/提交、Git CLI 和文件监听 |
+| `crates/terminal` | `githunk-terminal` | 内嵌 PTY 终端视图与会话管理 |
+| `crates/updater` | `githunk-updater` | 版本检查、下载校验与更新安装编排 |
+| `crates/app` | `githunk` | GPUI Kit 桌面应用、状态编排、界面、设置、国际化和系统集成 |
 
-保持依赖方向：`app -> git_core -> review_model`，同时 `app` 可直接依赖 `review_model`。不要把 GPUI 类型放进 `git_core` 或 `review_model`。
+保持依赖方向：`githunk -> githunk-git-core -> githunk-review-model`，同时 `githunk` 可直接依赖 `githunk-review-model`。不要把 GPUI 类型放进 `githunk-logger`、`githunk-git-core` 或 `githunk-review-model`。
 
 应用只通过 `gpui-kit` 使用 GPUI，不要新增直接的 `gpui` 依赖。共享依赖和版本集中在根 `Cargo.toml` 的 `[workspace.dependencies]`；不要绕过 workspace 配置，也不要手动编辑 `Cargo.lock`。
 
@@ -54,8 +57,11 @@ cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 
 # 按 crate 快速迭代
-cargo test --locked -p review-model
-cargo test --locked -p git-core
+cargo test --locked -p githunk-logger
+cargo test --locked -p githunk-review-model
+cargo test --locked -p githunk-git-core
+cargo test --locked -p githunk-terminal
+cargo test --locked -p githunk-updater
 cargo test --locked -p githunk
 ```
 

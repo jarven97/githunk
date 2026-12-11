@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use lru::LruCache;
 
+use githunk_review_model::{GraphLayout, GraphRow, LaneIndex};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{
@@ -41,7 +42,6 @@ use gpui_kit::{
     Window, canvas, deferred, div, fill, linear_color_stop, linear_gradient, point, px, relative,
     rems, size,
 };
-use review_model::{GraphLayout, GraphRow, LaneIndex};
 
 use crate::{CommitGraphColumn, state::RepoTab, state::repo_tab::CommitAuthor};
 
@@ -120,7 +120,7 @@ pub(crate) struct WipRowState {
 }
 
 pub(crate) fn wip_row_for(
-    history: &git_core::CommitHistory,
+    history: &githunk_git_core::CommitHistory,
     layout: &GraphLayout,
     working_tree_change_count: usize,
 ) -> Option<WipRowState> {
@@ -556,7 +556,7 @@ pub(crate) fn render(
         .when(props.commit_search_open, |this| this.child(search_overlay))
 }
 
-fn format_visibility_names(targets: &[git_core::VisibilityTarget]) -> String {
+fn format_visibility_names(targets: &[githunk_git_core::VisibilityTarget]) -> String {
     let names = targets.iter().take(2).map(|target| target.label());
     let head = names.collect::<Vec<_>>().join(", ");
     let extra = targets.len().saturating_sub(2);
@@ -568,7 +568,7 @@ fn format_visibility_names(targets: &[git_core::VisibilityTarget]) -> String {
 }
 
 fn visibility_banner_content(
-    visibility: &git_core::HistoryVisibility,
+    visibility: &githunk_git_core::HistoryVisibility,
 ) -> Option<(AssetIconName, String)> {
     if !visibility.solo.is_empty() {
         let names = format_visibility_names(&visibility.solo);
@@ -587,7 +587,10 @@ fn visibility_banner_content(
     }
 }
 
-fn stash_reference_for_commit(commit: &git_core::CommitInfo, tab: &RepoTab) -> Option<String> {
+fn stash_reference_for_commit(
+    commit: &githunk_git_core::CommitInfo,
+    tab: &RepoTab,
+) -> Option<String> {
     if let Some(snapshot) = tab.snapshot.as_ref()
         && let Some(stash) = snapshot
             .stashes

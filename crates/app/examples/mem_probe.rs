@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use git_core::{CommitInfo, GitCli, RepoContext, load_history};
-use review_model::{GraphRow, layout_graph};
+use githunk_git_core::{CommitInfo, GitCli, RepoContext, load_history};
+use githunk_review_model::{GraphRow, layout_graph};
 
 fn main() {
     let path = PathBuf::from(std::env::args().nth(1).expect("repository path"));
@@ -46,7 +46,8 @@ fn main() {
     for row in &layout.rows {
         for lane_vec in [&row.incoming_lanes, &row.outgoing_lanes] {
             if lane_vec.spilled() {
-                vec_bytes += lane_vec.capacity() * std::mem::size_of::<review_model::LaneIndex>();
+                vec_bytes +=
+                    lane_vec.capacity() * std::mem::size_of::<githunk_review_model::LaneIndex>();
                 vec_count += 1;
             }
         }

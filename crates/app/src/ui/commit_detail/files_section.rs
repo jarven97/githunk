@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) struct CommitFilesSection<'a> {
     pub(super) tree: Entity<TreeState>,
-    pub(super) files: &'a [git_core::FileChange],
+    pub(super) files: &'a [githunk_git_core::FileChange],
     pub(super) loading: bool,
     pub(super) view: FileTreeView,
     pub(super) all_expanded: bool,

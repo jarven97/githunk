@@ -177,7 +177,7 @@ pub(crate) enum SidebarGitAction {
 /// Resolves double-clicking or checking out a remote branch like `origin/feat`
 /// to `(local_branch_name, create_tracking)`.
 pub(crate) fn resolve_remote_branch_checkout(
-    snapshot: &git_core::RepoSnapshot,
+    snapshot: &githunk_git_core::RepoSnapshot,
     remote_branch: &str,
 ) -> Option<(String, bool)> {
     if let Some((local, _)) = snapshot

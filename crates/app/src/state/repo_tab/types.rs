@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use git_core::{CommitHistory, CommitPair};
+use githunk_git_core::{CommitHistory, CommitPair};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct SidebarFolderId {

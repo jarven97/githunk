@@ -1,5 +1,5 @@
 use super::*;
-use git_core::ChangeKind;
+use githunk_git_core::ChangeKind;
 
 fn change(path: &str) -> FileChange {
     FileChange {

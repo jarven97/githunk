@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use git_core::ShellEnvironment;
+use githunk_git_core::ShellEnvironment;
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "shell-env.json";

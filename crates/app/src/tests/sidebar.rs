@@ -1249,7 +1249,7 @@ fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContex
         .expect("read checked out HEAD");
     assert_eq!(
         String::from_utf8(head.stdout).unwrap().trim(),
-        git_core::oid_hex(&tip),
+        githunk_git_core::oid_hex(&tip),
         "the menu acts on the branch tip commit"
     );
 }
@@ -2050,7 +2050,7 @@ fn sidebar_remote_host_menu_edit_copy_visibility_and_remove() {
         with_app(cx, |cx| {
             assert_eq!(
                 tab.read(cx).history_visibility().solo,
-                vec![git_core::VisibilityTarget::Remote("origin".into())]
+                vec![githunk_git_core::VisibilityTarget::Remote("origin".into())]
             );
         });
         cx.update(|window, cx| window.click("graph-solo-exit", cx));
@@ -2074,7 +2074,7 @@ fn sidebar_remote_host_menu_edit_copy_visibility_and_remove() {
         with_app(cx, |cx| {
             assert_eq!(
                 tab.read(cx).history_visibility().hidden,
-                vec![git_core::VisibilityTarget::Remote("origin".into())]
+                vec![githunk_git_core::VisibilityTarget::Remote("origin".into())]
             );
         });
         cx.update(|window, cx| window.click("graph-solo-exit", cx));
@@ -2280,7 +2280,7 @@ fn run_remote_and_graph_double_click_checkout_and_status_dismiss(
     let cli = GitCli::default();
     cli.run(&repo.path, &["switch", "main"]).unwrap();
     let base_oid = repo.history.commits[1].oid;
-    let base_hex = git_core::oid_hex(&base_oid);
+    let base_hex = githunk_git_core::oid_hex(&base_oid);
     cli.run(
         &repo.path,
         &[

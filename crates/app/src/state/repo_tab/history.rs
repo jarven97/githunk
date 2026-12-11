@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use git_core::{CommitHistory, CommitInfo, HistoryVisibility, VisibilityTarget};
-use review_model::GraphLayout;
+use githunk_git_core::{CommitHistory, CommitInfo, HistoryVisibility, VisibilityTarget};
+use githunk_review_model::GraphLayout;
 
 use super::*;
 
@@ -170,7 +170,7 @@ impl RepoTab {
         let Some(history) = self.review().history.clone() else {
             return;
         };
-        let has_stash = review_model::head_has_stash_above(
+        let has_stash = githunk_review_model::head_has_stash_above(
             history
                 .commits
                 .iter()
@@ -184,7 +184,7 @@ impl RepoTab {
             let review = self.review();
             (!review.base_commit_colors.is_empty()).then_some(review.base_commit_colors.clone())
         };
-        let layout = review_model::layout_graph_with_head_and_colors(
+        let layout = githunk_review_model::layout_graph_with_head_and_colors(
             history
                 .commits
                 .iter()

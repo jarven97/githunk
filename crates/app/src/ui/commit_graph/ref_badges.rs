@@ -8,7 +8,7 @@ pub(super) struct RefSlotMetadata {
 }
 
 impl RefSlotMetadata {
-    pub(super) fn from_snapshot(snapshot: Option<&git_core::RepoSnapshot>) -> Self {
+    pub(super) fn from_snapshot(snapshot: Option<&githunk_git_core::RepoSnapshot>) -> Self {
         let Some(snapshot) = snapshot else {
             return Self::default();
         };
@@ -40,7 +40,7 @@ impl RefSlotMetadata {
 }
 
 pub(super) fn compute_commit_branch_owners(
-    commits: &git_core::CommitHistory,
+    commits: &githunk_git_core::CommitHistory,
     layout: &GraphLayout,
     ref_metadata: &RefSlotMetadata,
 ) -> Vec<Option<usize>> {
@@ -670,7 +670,7 @@ pub(super) fn prepare_ref_slot_with_mode(
     );
     let text_budget = (max_width - used_decor).max(px(0.0));
     let ref_ranges = if !search_query.is_empty() {
-        git_core::fuzzy_match_ranges(&primary.label, search_query).unwrap_or_default()
+        githunk_git_core::fuzzy_match_ranges(&primary.label, search_query).unwrap_or_default()
     } else {
         Vec::new()
     };

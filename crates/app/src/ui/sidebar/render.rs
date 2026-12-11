@@ -690,7 +690,7 @@ pub(super) fn sidebar_highlight_ranges(
     is_folder: bool,
     query: &str,
 ) -> Vec<std::ops::Range<usize>> {
-    if !is_folder && let Some(ranges) = git_core::fuzzy_match_ranges(text, query) {
+    if !is_folder && let Some(ranges) = githunk_git_core::fuzzy_match_ranges(text, query) {
         return ranges;
     }
 
@@ -699,7 +699,7 @@ pub(super) fn sidebar_highlight_ranges(
         && let Some(prefix_len) = full.len().checked_sub(text.len())
         && full.is_char_boundary(prefix_len)
         && &full[prefix_len..] == text
-        && let Some(full_ranges) = git_core::fuzzy_match_ranges(full, query)
+        && let Some(full_ranges) = githunk_git_core::fuzzy_match_ranges(full, query)
     {
         let projected: Vec<std::ops::Range<usize>> = full_ranges
             .into_iter()
@@ -720,7 +720,7 @@ pub(super) fn sidebar_highlight_ranges(
 
     let mut token_ranges = Vec::new();
     for token in query.split_whitespace() {
-        if let Some(ranges) = git_core::fuzzy_match_ranges(text, token) {
+        if let Some(ranges) = githunk_git_core::fuzzy_match_ranges(text, token) {
             token_ranges.extend(ranges);
         }
     }

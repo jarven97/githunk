@@ -36,7 +36,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use lru::LruCache;
 
-use git_core::{
+use githunk_git_core::{
     CliError, CommitPatchKind, FileChange, FileDiff, GitCli, HISTORY_FIRST_PAGE_SIZE, RepoSnapshot,
     ResetMode, Rewrite, VisibilityTarget, WatchEvent, add_remote, add_worktree, apply_patch,
     capture_login_shell_environment, checkout_branch, checkout_commit, checkout_remote_branch,
@@ -56,7 +56,7 @@ use crate::settings::{AppSettings, LanguagePreference, ThemePreference};
 use crate::state::repo_tab::{
     ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup,
 };
-use review_model::layout_graph_with_head_and_colors;
+use githunk_review_model::layout_graph_with_head_and_colors;
 
 use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CommitActive, FocusCommitSearch,
@@ -393,7 +393,7 @@ impl SearchInputState {
 
 #[derive(Default)]
 pub(crate) struct WatcherState {
-    pub(crate) _watcher: Option<Box<dyn git_core::RepositoryWatcher>>,
+    pub(crate) _watcher: Option<Box<dyn githunk_git_core::RepositoryWatcher>>,
     pub(crate) watch_receiver: Option<Receiver<WatchEvent>>,
     pub(crate) watched_worktree: Option<PathBuf>,
     pub(crate) watch_generation: u64,
@@ -536,19 +536,19 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
 
 #[cfg(test)]
 pub(crate) fn layout_history_graph(
-    history: &git_core::CommitHistory,
+    history: &githunk_git_core::CommitHistory,
     complete: bool,
     reserve_wip_lane: bool,
-) -> review_model::GraphLayout {
+) -> githunk_review_model::GraphLayout {
     layout_history_graph_with_colors(history, complete, reserve_wip_lane, None)
 }
 
 pub(crate) fn layout_history_graph_with_colors(
-    history: &git_core::CommitHistory,
+    history: &githunk_git_core::CommitHistory,
     complete: bool,
     reserve_wip_lane: bool,
     pinned_colors: Option<&std::collections::HashMap<[u8; 20], usize>>,
-) -> review_model::GraphLayout {
+) -> githunk_review_model::GraphLayout {
     let commits = history.commits.iter().map(|commit| {
         (
             &commit.oid,
