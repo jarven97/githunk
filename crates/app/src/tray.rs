@@ -76,7 +76,7 @@ pub(crate) fn dispatch_menu(id: &str, cx: &mut App) {
     match command {
         TrayCommand::OpenRepository => events::perform_action(&AppAction::OpenRepository, cx),
         TrayCommand::Refresh => events::perform_action(&AppAction::Refresh, cx),
-        TrayCommand::CheckUpdates => crate::updater::check(true, cx),
+        TrayCommand::CheckUpdates => updater::check(true, cx),
         TrayCommand::Quit => cx.quit(),
     }
 }

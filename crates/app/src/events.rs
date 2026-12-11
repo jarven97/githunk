@@ -121,7 +121,7 @@ pub(crate) fn dispatch(event: AppEvent, cx: &mut App) {
                 log::debug!("Ignoring unknown tray menu id: {id}");
             }
         }
-        AppEvent::CheckUpdates => crate::updater::check(true, cx),
+        AppEvent::CheckUpdates => updater::check(true, cx),
         AppEvent::Action(action) => perform_action(&action, cx),
     }
 }

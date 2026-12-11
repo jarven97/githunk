@@ -10,6 +10,7 @@ git-core = { path = "../git_core" }
 logging = { path = "../logging" }
 review-model = { path = "../review_model" }
 terminal = { path = "../terminal" }
+updater = { path = "../updater" }
 gpui-kit.workspace = true
 lru.workspace = true
 anyhow.workspace = true
@@ -21,7 +22,6 @@ serde_json.workspace = true
 regex.workspace = true
 rust-i18n = "4.2"
 sys-locale = "0.3"
-sha2.workspace = true
 image.workspace = true
 tray-icon = { version = "0.27", default-features = false }
 
@@ -31,6 +31,7 @@ embed-resource = "3"
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 terminal = { path = "../terminal", features = ["test-support"] }
+updater = { path = "../updater", features = ["test-support"] }
 
 [lints]
 workspace = true

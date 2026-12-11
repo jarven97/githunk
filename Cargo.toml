@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/logging", "crates/terminal", "crates/git_core", "crates/review_model", "crates/app"]
+members = ["crates/logging", "crates/terminal", "crates/updater", "crates/git_core", "crates/review_model", "crates/app"]
 resolver = "2"
 
 [workspace.package]
