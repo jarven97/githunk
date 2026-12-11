@@ -20,6 +20,7 @@ use crate::custom_commands::CustomCommand;
 use crate::{CommitHistoryAction, state::RepoTab};
 
 use dialogs::*;
+pub(crate) use dialogs::open_worktree_dialog_for_tab;
 use facts::*;
 pub(crate) use facts::{CommitMenuHost, CommitMenuScope};
 use visibility::*;

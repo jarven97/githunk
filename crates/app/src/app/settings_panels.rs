@@ -329,7 +329,7 @@ impl GitHunk {
         let collapsed = width < rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
         if !collapsed {
             self.sidebar_expanded_width = width.clamp(
-                rems(SIDEBAR_MIN_EXPANDED_WIDTH).to_pixels(rem_size),
+                rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size),
                 rems(SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
             );
         }

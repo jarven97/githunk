@@ -338,6 +338,5 @@ pub(crate) const SIDEBAR_RAIL_WIDTH: f32 = 2.25;
 /// The divider only snaps to the rail once it is essentially on top of it, so
 /// narrow-but-usable widths stay expanded.
 pub(crate) const SIDEBAR_COLLAPSE_SLACK: f32 = 0.5;
-pub(crate) const SIDEBAR_MIN_EXPANDED_WIDTH: f32 = 6.25;
 pub(crate) const SIDEBAR_MAX_WIDTH: f32 = 24.;
 pub(crate) const SIDEBAR_COLLAPSE_THRESHOLD: f32 = SIDEBAR_RAIL_WIDTH + SIDEBAR_COLLAPSE_SLACK;

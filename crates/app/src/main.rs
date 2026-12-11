@@ -15,6 +15,7 @@ mod recent_repositories;
 mod settings;
 mod shell_environment;
 mod state;
+mod themes;
 mod tray;
 mod ui;
 mod update_view;

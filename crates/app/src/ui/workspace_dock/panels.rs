@@ -1,82 +1,8 @@
 use super::*;
 
-pub(super) struct WorkspaceSidebarPanel {
-    pub(super) sidebar_view: Entity<ui::sidebar::SidebarView>,
-    pub(super) focus_handle: FocusHandle,
-    pub(super) _subscriptions: Vec<Subscription>,
-}
-
-impl WorkspaceSidebarPanel {
-    pub(super) fn new<H: 'static>(
-        host: &Entity<H>,
-        sidebar_view: Entity<ui::sidebar::SidebarView>,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        let subscriptions = vec![
-            cx.observe(host, |_, _, cx| cx.notify()),
-            cx.observe(&sidebar_view, |_, _, cx| cx.notify()),
-        ];
-        Self {
-            sidebar_view,
-            focus_handle: cx.focus_handle(),
-            _subscriptions: subscriptions,
-        }
-    }
-}
-
-impl EventEmitter<PanelEvent> for WorkspaceSidebarPanel {}
-
-impl Focusable for WorkspaceSidebarPanel {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus_handle.clone()
-    }
-}
-
-impl BasePanel for WorkspaceSidebarPanel {
-    fn panel_name(&self) -> &'static str {
-        "WorkspaceSidebarPanel"
-    }
-
-    fn closable(&self, _: &App) -> bool {
-        false
-    }
-
-    fn zoomable(&self, _: &App) -> bool {
-        false
-    }
-}
-
-impl Panel for WorkspaceSidebarPanel {
-    fn title(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        crate::t!("dock.sidebar").to_string()
-    }
-
-    fn title_bar(&self, _: &App) -> bool {
-        false
-    }
-
-    fn inner_padding(&self, _: &App) -> bool {
-        false
-    }
-
-    fn zoom_control(&self, _: &App) -> Option<PanelControl> {
-        None
-    }
-}
-
-impl Render for WorkspaceSidebarPanel {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .debug_selector(|| "workspace-sidebar".into())
-            .child(self.sidebar_view.clone())
-    }
-}
-
 pub(super) struct WorkspaceCenterPanel {
     pub(super) render_content: DockPanelRenderFn,
+    pub(super) bottom_open: Rc<Cell<bool>>,
     pub(super) focus_handle: FocusHandle,
     pub(super) _subscriptions: Vec<Subscription>,
 }
@@ -85,11 +11,13 @@ impl WorkspaceCenterPanel {
     pub(super) fn new<H: 'static>(
         host: &Entity<H>,
         render_content: DockPanelRenderFn,
+        bottom_open: Rc<Cell<bool>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![cx.observe(host, |_, _, cx| cx.notify())];
         Self {
             render_content,
+            bottom_open,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -138,6 +66,7 @@ impl Panel for WorkspaceCenterPanel {
 
 impl Render for WorkspaceCenterPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _ = self.bottom_open.get();
         let content = (self.render_content)(window, cx);
         div()
             .size_full()
@@ -216,6 +145,7 @@ impl Render for WorkspaceInspectorPanel {
             .size_full()
             .min_w_0()
             .min_h_0()
+            .bg(cx.theme().colors.sidebar)
             .debug_selector(|| "workspace-inspector".into())
             .child(content)
     }
@@ -291,7 +221,6 @@ impl Render for WorkspaceLogPanel {
 pub(super) struct SidebarResizeTracker {
     pub(super) on_notify: DockNotifyCallback,
     pub(super) on_commit_sidebar_width: DockSidebarWidthCallback,
-    pub(super) area: WeakEntity<DockArea>,
     pub(super) drag: Rc<RefCell<SidebarDragState>>,
 }
 
@@ -340,36 +269,18 @@ impl Element for SidebarResizeTracker {
     ) {
         let drag = self.drag.clone();
         let on_notify = self.on_notify.clone();
-        let area = self.area.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if !phase.bubble() || !drag.borrow().active {
                 return;
             }
             let rem_size = window.rem_size();
+            let min_width = rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size);
             let max_width = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
-            let live = {
+            {
                 let mut state = drag.borrow_mut();
-                let live = (event.position.x - state.origin_x).clamp(px(0.), max_width);
+                let live = (event.position.x - state.origin_x).clamp(min_width, max_width);
                 state.live_width = Some(live);
-                live
-            };
-            let show_rail = live < rems(crate::app::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
-            let min_expanded = rems(crate::app::SIDEBAR_MIN_EXPANDED_WIDTH)
-                .to_pixels(rem_size)
-                .max(PANEL_MIN_SIZE);
-            let dock_width = live.clamp(min_expanded, max_width);
-            _ = area.update(cx, |area, cx| {
-                if show_rail {
-                    if area.is_dock_open(DockPlacement::Left) {
-                        area.toggle_dock(DockPlacement::Left, window, cx);
-                    }
-                } else {
-                    if !area.is_dock_open(DockPlacement::Left) {
-                        area.toggle_dock(DockPlacement::Left, window, cx);
-                    }
-                    area.set_dock_size(DockPlacement::Left, dock_width, window, cx);
-                }
-            });
+            }
             on_notify(cx);
         });
 

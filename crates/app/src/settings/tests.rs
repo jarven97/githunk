@@ -130,6 +130,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     custom_commands: Vec::new(),
                     diff_mode: DiffMode::Split,
                     dock: DockSettings::default(),
+                    commit_graph_column_widths: None,
                 };
                 save(&path, &settings).expect("save settings");
                 assert_eq!(AppSettings::load(&path), settings);
@@ -213,6 +214,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         custom_commands: Vec::new(),
         diff_mode: DiffMode::Unified,
         dock: DockSettings::default(),
+        commit_graph_column_widths: None,
     };
 
     save(&path, &settings).expect("save settings");
@@ -373,6 +375,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         ],
         diff_mode: DiffMode::Split,
         dock: DockSettings::default(),
+        commit_graph_column_widths: None,
     };
     save(&path, &expected).expect("save custom commands");
     let loaded = AppSettings::load(&path);
@@ -415,4 +418,22 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
     assert_eq!(loaded.dock.bottom_height, Some(520.5));
     assert!(loaded.dock.bottom_open);
     assert_eq!(loaded.dock.bottom_tab, BottomPanelTab::RepoLog);
+}
+
+#[test]
+fn commit_graph_column_widths_round_trip_and_sanitize_invalid_values() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    let widths = [210.0, 280.0, 0.0, 88.0, 112.0, 64.0];
+    let settings = AppSettings {
+        commit_graph_column_widths: Some(widths),
+        ..AppSettings::default()
+    };
+    save(&path, &settings).expect("save column widths");
+    assert_eq!(AppSettings::load(&path).commit_graph_column_widths, Some(widths));
+
+    fs::write(&path, br#"{"commit_graph_column_widths":[176,0,0,80,100,52]}"#)
+        .expect("write invalid column widths");
+    assert_eq!(AppSettings::load(&path).commit_graph_column_widths, None);
 }

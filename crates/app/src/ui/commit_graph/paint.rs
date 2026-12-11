@@ -158,10 +158,21 @@ pub(super) fn paint_history(
     let lane_step = px(snap_physical_pixels(f32::from(lane_step), scale_factor));
     let lane_origin = snapped_lane_origin(graph_left, scale_factor);
     let lane_x = |lane: LaneIndex| lane_origin + lane_step * f32::from(lane);
-    let lane_visible = |lane: LaneIndex| {
-        let x = lane_x(lane);
-        x >= graph_viewport.left() - px(12.0) && x <= graph_viewport.right() + px(12.0)
+    let edge_padding = graph_metrics.node_radius + px(GRAPH_NODE_EDGE_GAP);
+    let (clamp_min_x, clamp_max_x) = if graph_viewport.size.width <= edge_padding * 2.0 {
+        let center_x = graph_viewport.center().x;
+        (center_x, center_x)
+    } else {
+        (
+            graph_viewport.left() + edge_padding,
+            graph_viewport.right() - edge_padding,
+        )
     };
+    let lane_in_interior = |lane: LaneIndex| {
+        let x = lane_x(lane);
+        x >= clamp_min_x && x <= clamp_max_x
+    };
+    let clamped_lane_x = |lane: LaneIndex| lane_x(lane).clamp(clamp_min_x, clamp_max_x);
     let head_oid = commits.head;
     let visuals = |index: usize| -> RowVisuals {
         let commit = &commits.commits[index];
@@ -302,7 +313,7 @@ pub(super) fn paint_history(
             });
             if let Some((wip, placement)) = wip_rail_placement
                 && placement.edge.is_none()
-                && lane_visible(wip.lane)
+                && lane_in_interior(wip.lane)
             {
                 let wip_lane_color = lane_color(wip.color, &lane_palette);
                 paint_wip_connector_line(
@@ -355,7 +366,7 @@ pub(super) fn paint_history(
                         let palette_color =
                             |color: usize| lane_color(color, &lane_palette).opacity(opacity);
                         for &(lane, color) in through_lanes {
-                            if lane_visible(lane) {
+                            if lane_in_interior(lane) {
                                 runs.push(
                                     &mut out,
                                     index,
@@ -369,7 +380,7 @@ pub(super) fn paint_history(
                             }
                         }
                         for &lane in &row.incoming_lanes {
-                            if lane == row.lane && lane_visible(lane) {
+                            if lane == row.lane && lane_in_interior(lane) {
                                 runs.push(
                                     &mut out,
                                     index,
@@ -383,7 +394,7 @@ pub(super) fn paint_history(
                             }
                         }
                         for &lane in &row.outgoing_lanes {
-                            if lane == row.lane && lane_visible(lane) {
+                            if lane == row.lane && lane_in_interior(lane) {
                                 runs.push(
                                     &mut out,
                                     index,
@@ -402,8 +413,10 @@ pub(super) fn paint_history(
                 runs.finish(&mut out);
             }
 
-            let vis_left = graph_viewport.left() - px(4.0);
-            let vis_right = graph_viewport.right() + px(4.0);
+            let vis_left = clamp_min_x;
+            let vis_right = clamp_max_x;
+            let mut edge_curves_normal = CurveBuffers::new(lane_palette.len());
+            let mut edge_curves_dimmed = CurveBuffers::new(lane_palette.len());
             for index in first_row..last_row {
                 let row = &layout.rows[index];
                 let row_bounds =
@@ -411,12 +424,8 @@ pub(super) fn paint_history(
                 let (row_top, center_y, bottom_y) =
                     graph_row_geometry(row_bounds, graph_metrics, scale_factor);
                 let opacity = visuals(index).opacity;
-                let curves = if opacity < 1.0 {
-                    &mut curves_dimmed
-                } else {
-                    &mut curves_normal
-                };
-                let to_row_x = lane_x(row.lane);
+                let row_clamped = !lane_in_interior(row.lane);
+                let to_row_x = clamped_lane_x(row.lane);
 
                 for &lane in &row.incoming_lanes {
                     if lane == row.lane {
@@ -424,8 +433,15 @@ pub(super) fn paint_history(
                     }
                     let color = layout.incoming_lane_color(row, lane);
                     let dashed = row.dashed_incoming_lanes.contains(&lane);
-                    let from = point(lane_x(lane), row_top);
+                    let from = point(clamped_lane_x(lane), row_top);
                     let to = point(to_row_x, center_y);
+                    let touches_edge = row_clamped || !lane_in_interior(lane);
+                    let curves = match (touches_edge, opacity < 1.0) {
+                        (true, true) => &mut edge_curves_dimmed,
+                        (true, false) => &mut edge_curves_normal,
+                        (false, true) => &mut curves_dimmed,
+                        (false, false) => &mut curves_normal,
+                    };
                     match plan_bend_draw(from, to, graph_metrics, true, vis_left, vis_right) {
                         BendDraw::Skip => {}
                         BendDraw::HorizontalBridge { left, right, y } => {
@@ -463,7 +479,14 @@ pub(super) fn paint_history(
                     let color = layout.outgoing_lane_color(row, lane);
                     let dashed = row.dashed_outgoing_lanes.contains(&lane);
                     let from = point(to_row_x, center_y);
-                    let to = point(lane_x(lane), bottom_y);
+                    let to = point(clamped_lane_x(lane), bottom_y);
+                    let touches_edge = row_clamped || !lane_in_interior(lane);
+                    let curves = match (touches_edge, opacity < 1.0) {
+                        (true, true) => &mut edge_curves_dimmed,
+                        (true, false) => &mut edge_curves_normal,
+                        (false, true) => &mut curves_dimmed,
+                        (false, false) => &mut curves_normal,
+                    };
                     match plan_bend_draw(from, to, graph_metrics, false, vis_left, vis_right) {
                         BendDraw::Skip => {}
                         BendDraw::HorizontalBridge { left, right, y } => {
@@ -613,7 +636,6 @@ pub(super) fn paint_history(
                 );
             }
 
-            let edge_padding = graph_metrics.node_radius + px(GRAPH_NODE_EDGE_GAP);
             let any_lane_can_clamp = layout.lane_count > 0
                 && (lane_x(0) < graph_viewport.left() + edge_padding
                     || lane_x((layout.lane_count - 1) as LaneIndex)
@@ -687,12 +709,15 @@ pub(super) fn paint_history(
                     paint_vertical_line(window, run.x, run.top, run.bottom, run.color, line_width);
                 }
             }
+            edge_curves_normal.paint(|color| lane_color(color, &lane_palette), window);
+            edge_curves_dimmed.paint(
+                |color| lane_color(color, &lane_palette).opacity(0.28),
+                window,
+            );
             if let Some((wip, placement)) = wip_rail_placement
                 && placement.edge.is_some()
             {
-                let placeholder_opacity = 1.0 - 0.35 * placement.edge_progress;
-                let wip_lane_color =
-                    lane_color(wip.color, &lane_palette).opacity(placeholder_opacity);
+                let wip_lane_color = lane_color(wip.color, &lane_palette);
                 paint_wip_connector_line(
                     window,
                     bounds,
@@ -707,8 +732,7 @@ pub(super) fn paint_history(
                 );
             }
             if let Some(placement) = clamped_wip {
-                let placeholder_opacity = 1.0 - 0.35 * placement.edge_progress;
-                paint_wip_node(placement.x, placeholder_opacity, true, window);
+                paint_wip_node(placement.x, 1.0, true, window);
             }
             for (index, placement) in clamped_nodes {
                 let row = &layout.rows[index];
@@ -716,9 +740,8 @@ pub(super) fn paint_history(
                     history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
                 let (_, center_y, _) = graph_row_geometry(row_bounds, graph_metrics, scale_factor);
                 let visuals = visuals(index);
-                let placeholder_opacity = visuals.opacity * (1.0 - 0.35 * placement.edge_progress);
                 let node_fill =
-                    lane_color(usize::from(row.color), &lane_palette).opacity(placeholder_opacity);
+                    lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
                 let author_initial = if row.is_stash {
                     None
                 } else {
@@ -736,7 +759,7 @@ pub(super) fn paint_history(
                     row,
                     visuals.highlight,
                     visuals.is_head,
-                    placeholder_opacity,
+                    visuals.opacity,
                     true,
                     colors,
                     visuals.background,

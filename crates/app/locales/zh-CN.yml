@@ -6,6 +6,7 @@ welcome.drop_hint: 也可以将仓库文件夹拖入此窗口
 welcome.recent: 最近仓库
 welcome.empty_recent: 最近打开的仓库会显示在这里。
 welcome.open_error: 无法打开 %{error}
+common.choose_directory: 选择目录…
 settings.title: 设置
 settings.general: 通用
 settings.appearance: 外观
@@ -109,6 +110,8 @@ sidebar.search_placeholder: 搜索分支、标签…
 sidebar.search_no_results: 未找到匹配项
 sidebar.more_actions: 更多操作
 sidebar.add_remote: "添加远程仓库…"
+sidebar.add_worktree: "添加工作树…"
+sidebar.add_submodule: "添加子模块…"
 sidebar_menu.context_action: "%{name}，右键菜单"
 sidebar_menu.deleting_tag: 正在删除标签…
 sidebar_menu.tag_deleted: "已删除标签 %{name}"
@@ -118,6 +121,8 @@ sidebar_menu.popping_stash: 正在弹出 stash…
 sidebar_menu.dropping_stash: 正在丢弃 stash…
 sidebar_menu.stash_dropped: 已丢弃 stash
 sidebar_menu.removing_worktree: 正在移除工作树…
+sidebar_menu.adding_submodule: 正在添加子模块…
+sidebar_menu.submodule_added: 已添加子模块
 sidebar_menu.worktree_removed: 已移除工作树
 sidebar_menu.updating_submodule: 正在更新子模块…
 sidebar_menu.submodule_updated: 已更新子模块
@@ -175,6 +180,13 @@ remote_dialog.name_invalid: "远程名称不能包含空格或以 '-' 开头。"
 remote_dialog.name_exists: "远程仓库 %{name} 已存在。"
 remote_dialog.fetch_url_required: 请输入拉取地址。
 remote_dialog.url_invalid: "地址不能以 '-' 开头。"
+submodule_dialog.add_title: 添加子模块
+submodule_dialog.url_label: 仓库地址（URL）
+submodule_dialog.url_placeholder: "https://github.com/org/repo.git"
+submodule_dialog.path_label: 路径（选填）
+submodule_dialog.path_placeholder: "libs/repo"
+submodule_dialog.add_submit: 添加
+submodule_dialog.url_required: 请输入子模块仓库地址。
 graph.no_commits: 暂无提交
 graph.loading_history: 正在加载历史…
 graph.history_not_loaded: 提交历史尚未加载
@@ -197,11 +209,12 @@ graph.clear_author_filter: 清除作者筛选
 graph.solo_banner: "Solo：%{name}"
 graph.hidden_banner: "已隐藏：%{name}"
 graph.visibility_more: "%{names} 等 +%{count}"
-graph.column_ref: 引用
+graph.column_refs: 引用
+graph.column_graph: 分支图
 graph.column_description: 描述
 graph.column_date: 日期
 graph.column_author: 作者
-graph.column_commit: 提交
+graph.column_commit: 哈希
 graph.month.jan: "1"
 graph.month.feb: "2"
 graph.month.mar: "3"

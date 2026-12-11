@@ -2181,10 +2181,30 @@ fn narrow_viewports_keep_minimum_widths_and_overflow() {
     let widths = resolved_column_widths(DEFAULT_COLUMN_WIDTHS, 400.0);
     assert_eq!(widths[CommitGraphColumn::Description.index()], 120.0);
     assert_eq!(
-        widths.iter().sum::<f32>() + COLUMN_GAP * COLUMN_GAP_COUNT as f32,
-        848.0
+        widths,
+        [
+            CommitGraphColumn::Ref.min_width(),
+            CommitGraphColumn::Graph.min_width(),
+            CommitGraphColumn::Description.min_width(),
+            CommitGraphColumn::Date.min_width(),
+            CommitGraphColumn::Author.min_width(),
+            CommitGraphColumn::Commit.min_width(),
+        ]
     );
     assert_eq!(resolved_column_widths(widths, f32::NEG_INFINITY), widths);
+}
+
+#[test]
+fn wide_graph_column_shrinks_when_viewport_narrows_so_hash_stays_visible() {
+    let wide = [160.0, 700.0, 0.0, 112.0, 120.0, 76.0];
+    let narrowed = resolved_column_widths(wide, 820.0);
+    assert_eq!(narrowed.iter().sum::<f32>(), 820.0);
+    assert_eq!(
+        narrowed[CommitGraphColumn::Commit.index()],
+        wide[CommitGraphColumn::Commit.index()]
+    );
+    assert!(narrowed[CommitGraphColumn::Graph.index()] < wide[CommitGraphColumn::Graph.index()]);
+    assert!(narrowed[CommitGraphColumn::Graph.index()] >= CommitGraphColumn::Graph.min_width());
 }
 
 #[test]
@@ -2367,7 +2387,7 @@ fn resizing_handles_viewports_smaller_than_the_minimum_table_width() {
             );
             assert_eq!(
                 resized[..CommitGraphColumn::Commit.index()],
-                [176.0, 120.0, 120.0, 80.0, 100.0]
+                [96.0, 120.0, 120.0, 64.0, 80.0]
             );
         }
     }
@@ -2484,26 +2504,17 @@ fn resizing_moves_only_the_adjacent_column() {
 
 #[test]
 fn double_click_reset_restores_the_column_and_compensates_its_neighbor() {
-    let widths = resize_column_widths(
-        [176.0, 120.0, 300.0, 80.0, 100.0, 52.0],
-        CommitGraphColumn::Date,
-        24.0,
-        900.0,
-    );
+    let base = [160.0, 200.0, 300.0, 112.0, 120.0, 76.0];
+    let widths = resize_column_widths(base, CommitGraphColumn::Date, 24.0, 1000.0);
     assert_eq!(
-        reset_column_widths(widths, CommitGraphColumn::Date, 900.0),
-        [176.0, 120.0, 300.0, 80.0, 100.0, 52.0]
+        reset_column_widths(widths, CommitGraphColumn::Date, 1000.0),
+        base
     );
 
-    let widths = resize_column_widths(
-        [176.0, 120.0, 300.0, 80.0, 100.0, 52.0],
-        CommitGraphColumn::Commit,
-        28.0,
-        900.0,
-    );
+    let widths = resize_column_widths(base, CommitGraphColumn::Commit, 28.0, 1000.0);
     assert_eq!(
-        reset_column_widths(widths, CommitGraphColumn::Commit, 900.0),
-        [176.0, 120.0, 300.0, 80.0, 100.0, 52.0]
+        reset_column_widths(widths, CommitGraphColumn::Commit, 1000.0),
+        base
     );
 }
 
@@ -2517,7 +2528,7 @@ fn double_click_reset_restores_automatic_description_width() {
     );
     assert_eq!(
         reset_column_widths(widths, CommitGraphColumn::Description, 900.0),
-        [176.0, 260.0, 0.0, 64.0, 100.0, 52.0]
+        [160.0, 200.0, 0.0, 64.0, 120.0, 76.0]
     );
 }
 
@@ -3132,6 +3143,59 @@ fn reveal_sidebar_commit_scrolls_horizontally_to_offscreen_node(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
+fn select_commit_scrolls_horizontally_to_offscreen_node(cx: &mut gpui_kit::TestAppContext) {
+    let make_oid = |index: usize| {
+        let mut oid = [0u8; 20];
+        oid[..8].copy_from_slice(&(index as u64 + 1).to_le_bytes());
+        oid
+    };
+    let (app, cx) = mount_wide_graph(cx, 32);
+
+    // Selecting a commit on an offscreen-right lane scrolls horizontally to center it.
+    app.update(cx, |app, cx| {
+        app.select_commit(make_oid(24), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let right_offset = cx.read(|cx| {
+        app.read(cx)
+            .graph_ui
+            .commit_graph_horizontal_scroll
+            .offset()
+            .x
+    });
+    assert!(
+        right_offset < px(-100.0),
+        "expected select_commit to scroll horizontally toward offscreen right node, got {right_offset:?}"
+    );
+
+    // Selecting a commit on lane 0 scrolls back left into the viewport.
+    app.update(cx, |app, cx| {
+        app.select_commit(make_oid(0), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let left_offset = cx.read(|cx| {
+        app.read(cx)
+            .graph_ui
+            .commit_graph_horizontal_scroll
+            .offset()
+            .x
+    });
+    assert!(
+        left_offset > right_offset,
+        "expected select_commit to scroll back left, got {left_offset:?} vs {right_offset:?}"
+    );
+    assert_eq!(left_offset, px(0.0));
+}
+
+#[gpui_kit::test]
 fn unrelated_app_notify_reuses_cached_commit_graph_body_view(cx: &mut gpui_kit::TestAppContext) {
     let (app, cx) = mount_graph(cx);
     // One extra draw populates GPUI's ViewElementState cache entry after mount.
@@ -3628,4 +3692,131 @@ fn ref_slot_badges_derive_double_click_checkout_targets_for_local_and_remote_bra
 
     let tag = build_ref_slot_badges(&["tag: v1.0.0".into()], &metadata);
     assert_eq!(tag[0].checkout_target, None);
+}
+
+#[gpui_kit::test]
+fn graph_lines_stop_at_clamped_edges_when_scrolled_past_dots(cx: &mut gpui_kit::TestAppContext) {
+    let (app, cx) = mount_wide_graph(cx, 24);
+    // Scroll slightly past lane 0 so lane 0 is clamped on the left edge,
+    // while its raw X is still inside the graph viewport's left margin.
+    app.update(cx, |app, cx| {
+        app.graph_ui
+            .commit_graph_horizontal_scroll
+            .set_offset(point(px(-14.0), px(0.0)));
+        cx.notify();
+    });
+    cx.run_until_parked();
+
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+
+        let app_ref = app.read(cx);
+        let viewport = app_ref.graph_ui.commit_graph_scroll.bounds();
+        let widths = resolved_column_widths(
+            app_ref.graph_ui.commit_graph_column_widths,
+            available_table_width(f32::from(viewport.size.width)),
+        );
+        let ref_width = px(widths[CommitGraphColumn::Ref.index()]);
+        let graph_viewport_width = px(widths[CommitGraphColumn::Graph.index()]);
+        let (track_left_offset, track_width) =
+            horizontal_scrollbar_track(ref_width, graph_viewport_width);
+        let graph_left = viewport.left() + track_left_offset;
+        let graph_right = graph_left + track_width;
+        let row_height = px(app_ref.graph_ui.commit_graph_row_height);
+        let lane_step = px(app_ref.graph_ui.commit_graph_lane_step);
+        let metrics = GraphMetrics::new(row_height, lane_step);
+        let edge_padding = metrics.node_radius + px(GRAPH_NODE_EDGE_GAP);
+        let clamp_min_x = graph_left + edge_padding;
+        let clamp_max_x = graph_right - edge_padding;
+        let scale = window.scale_factor();
+
+        // No 2px vertical graph lane quad should ever drift past clamp_min_x or clamp_max_x.
+        for quad in window.painted_quads() {
+            let w = quad.bounds.size.width.as_f32() / scale;
+            let h = quad.bounds.size.height.as_f32() / scale;
+            let mask_left = quad.content_mask.bounds.origin.x.as_f32() / scale;
+            let mask_right = (quad.content_mask.bounds.origin.x.as_f32()
+                + quad.content_mask.bounds.size.width.as_f32())
+                / scale;
+            let in_graph_mask = (mask_left - f32::from(graph_left)).abs() < 1.0
+                && (mask_right - f32::from(graph_right)).abs() < 1.0;
+            if in_graph_mask && (w - f32::from(metrics.line_width)).abs() < 0.25 && h >= 4.0 {
+                let center_x = (quad.bounds.origin.x.as_f32()
+                    + quad.bounds.size.width.as_f32() / 2.0)
+                    / scale;
+                assert!(
+                    center_x >= f32::from(clamp_min_x) - 0.5
+                        && center_x <= f32::from(clamp_max_x) + 0.5,
+                    "vertical graph line at x={center_x} drifted outside clamped range [{clamp_min_x:?}, {clamp_max_x:?}]"
+                );
+            }
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn double_clicking_column_header_scrolls_commit_graph_to_top(cx: &mut gpui_kit::TestAppContext) {
+    let (app, cx) = mount_graph(cx);
+    app.update(cx, |app, cx| {
+        app.graph_ui
+            .commit_graph_scroll
+            .set_offset(point(px(0.0), px(-360.0)));
+        app.graph_ui.commit_graph_offset_y = 360.0;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.read(|cx| app.read(cx).graph_ui.commit_graph_scroll.offset().y) < px(0.0),
+        "graph should start scrolled down"
+    );
+
+    let header_center = cx.update(|window, _| {
+        window
+            .find("commit-graph-column-header")
+            .bounds()
+            .center()
+    });
+    let modifiers = gpui_kit::Modifiers::default();
+    cx.update(|window, cx| {
+        for click_count in 1..=2 {
+            window.dispatch_event(
+                gpui_kit::MouseDownEvent {
+                    position: header_center,
+                    modifiers,
+                    button: gpui_kit::MouseButton::Left,
+                    click_count,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            window.dispatch_event(
+                gpui_kit::MouseUpEvent {
+                    position: header_center,
+                    modifiers,
+                    button: gpui_kit::MouseButton::Left,
+                    click_count,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        }
+        window.render_frame(cx);
+    });
+    cx.run_until_parked();
+
+    let (offset_y, handle_y) = cx.read(|cx| {
+        let app = app.read(cx);
+        (
+            app.graph_ui.commit_graph_offset_y,
+            app.graph_ui.commit_graph_scroll.offset().y,
+        )
+    });
+    assert_eq!(offset_y, 0.0);
+    assert_eq!(handle_y, px(0.0));
 }

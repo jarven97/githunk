@@ -218,8 +218,9 @@ pub(super) fn render_groups<V: Render>(
         .flex_col()
         .flex_1()
         .min_h_0()
-        .p_1()
-        .gap_1();
+        .py_1()
+        .px_0()
+        .gap_0();
     let header_px = rems(HEADER_HEIGHT).to_pixels(window.rem_size());
     let row_px = rems(ROW_HEIGHT).to_pixels(window.rem_size());
     for group in GROUPS {
@@ -359,6 +360,233 @@ pub(super) fn render_entries<V: Render>(
         )
 }
 
+fn open_add_submodule_dialog(
+    tab: &Entity<RepoTab>,
+    on_run_git_action: SidebarRunGitActionFn,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let url_input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(crate::t!("submodule_dialog.url_placeholder").to_string())
+    });
+    let path_input = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder(crate::t!("submodule_dialog.path_placeholder").to_string())
+    });
+    let validation_error = cx.new(|_| Option::<String>::None);
+    let submit_tab = tab.clone();
+    let tab = tab.clone();
+    let submit_url = url_input.clone();
+    let submit_path = path_input.clone();
+    let submit_error = validation_error.clone();
+    let submit = move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+        let url = submit_url.read(cx).value().trim().to_string();
+        if url.is_empty() {
+            submit_error.update(cx, |error, cx| {
+                *error = Some(crate::t!("submodule_dialog.url_required").to_string());
+                cx.notify();
+            });
+            return false;
+        }
+        if url.starts_with('-') {
+            submit_error.update(cx, |error, cx| {
+                *error = Some(crate::t!("remote_dialog.url_invalid").to_string());
+                cx.notify();
+            });
+            return false;
+        }
+        let path = submit_path.read(cx).value().trim().to_string();
+        let path = (!path.is_empty()).then_some(path);
+        submit_error.update(cx, |error, cx| {
+            *error = None;
+            cx.notify();
+        });
+        let worktree = submit_tab.read(cx).active_worktree.clone();
+        on_run_git_action(
+            submit_tab.clone(),
+            SidebarGitAction::AddSubmodule { url, path },
+            worktree,
+            window,
+            cx,
+        );
+        true
+    };
+
+    window.defer(cx, move |window, cx| {
+        let focus_target = url_input.clone();
+        window.defer(cx, move |window, cx| {
+            focus_target.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        window.open_dialog(cx, move |dialog, _window, cx| {
+            let colors = cx.theme().colors;
+            let error_message = validation_error.read(cx).clone();
+            let submit = submit.clone();
+            dialog
+                .title(crate::t!("submodule_dialog.add_title").to_string())
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .text_sm()
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.foreground)
+                                        .child(crate::t!("submodule_dialog.url_label")),
+                                )
+                                .child(
+                                    Input::new(&url_input)
+                                        .id("submodule-url-input")
+                                        .aria_label(
+                                            crate::t!("submodule_dialog.url_label").to_string(),
+                                        )
+                                        .prefix(Icon::new(AssetIconName::Link))
+                                        .cleanable(true)
+                                        .w_full(),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.foreground)
+                                        .child(crate::t!("submodule_dialog.path_label")),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .child(
+                                            Input::new(&path_input)
+                                                .id("submodule-path-input")
+                                                .aria_label(
+                                                    crate::t!("submodule_dialog.path_label")
+                                                        .to_string(),
+                                                )
+                                                .prefix(Icon::new(AssetIconName::Folder))
+                                                .cleanable(true)
+                                                .flex_1()
+                                                .min_w_0(),
+                                        )
+                                        .child({
+                                            let browse_input = path_input.clone();
+                                            let repo_root =
+                                                tab.read(cx).active_worktree.clone();
+                                            let browse_label =
+                                                crate::t!("common.choose_directory").to_string();
+                                            Button::new("submodule-path-browse")
+                                                .icon(Icon::new(AssetIconName::FolderOpen))
+                                                .outline()
+                                                .flex_none()
+                                                .tooltip(browse_label.clone())
+                                                .accessibility_label(browse_label.clone())
+                                                .on_click(move |_, window, cx| {
+                                                    let browse_input = browse_input.clone();
+                                                    let repo_root = repo_root.clone();
+                                                    let paths = cx.prompt_for_paths(
+                                                        gpui_kit::PathPromptOptions {
+                                                            files: false,
+                                                            directories: true,
+                                                            multiple: false,
+                                                            prompt: Some(
+                                                                browse_label.clone().into(),
+                                                            ),
+                                                        },
+                                                    );
+                                                    let window_handle = window.window_handle();
+                                                    cx.spawn(async move |cx| {
+                                                        if let Ok(Ok(Some(mut paths))) =
+                                                            paths.await
+                                                            && let Some(chosen) = paths.pop()
+                                                        {
+                                                            let canonical_root =
+                                                                std::fs::canonicalize(&repo_root)
+                                                                    .unwrap_or_else(|_| {
+                                                                        repo_root.clone()
+                                                                    });
+                                                            let canonical_chosen =
+                                                                std::fs::canonicalize(&chosen)
+                                                                    .unwrap_or_else(|_| {
+                                                                        chosen.clone()
+                                                                    });
+                                                            let display = canonical_chosen
+                                                                .strip_prefix(&canonical_root)
+                                                                .unwrap_or(&chosen)
+                                                                .to_string_lossy()
+                                                                .into_owned();
+                                                            let _ = window_handle.update(
+                                                                cx,
+                                                                |_, window, cx| {
+                                                                    browse_input.update(
+                                                                        cx,
+                                                                        |input, cx| {
+                                                                            input.set_value(
+                                                                                display, window,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    );
+                                                                },
+                                                            );
+                                                        }
+                                                    })
+                                                    .detach();
+                                                })
+                                        }),
+                                ),
+                        )
+                        .when_some(error_message, |container, message| {
+                            container.child(
+                                div()
+                                    .id("submodule-dialog-error")
+                                    .text_xs()
+                                    .text_color(colors.danger)
+                                    .child(message),
+                            )
+                        }),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            DialogClose::new().trigger(|button| {
+                                button.label(crate::t!("common.cancel").to_string())
+                            }),
+                        )
+                        .child(
+                            DialogAction::new().child(
+                                Button::new("submodule-dialog-submit")
+                                    .primary()
+                                    .label(
+                                        crate::t!("submodule_dialog.add_submit").to_string(),
+                                    ),
+                            ),
+                        ),
+                )
+                .on_ok(move |event, window, cx| submit(event, window, cx))
+        });
+    });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_expanded_header<V: Render>(
     id: ElementId,
@@ -373,12 +601,127 @@ pub(super) fn render_expanded_header<V: Render>(
 ) -> gpui_kit::AnyElement {
     let tab = actions.tab.clone();
     let host = actions.host.clone();
-    let button = render_header(id.clone(), group, count, collapsed, actions, cx);
-    if group != SidebarGroup::Remote {
-        return button.into_any_element();
+    let has_add_action = matches!(
+        group,
+        SidebarGroup::Remote | SidebarGroup::Worktrees | SidebarGroup::Submodules
+    );
+    if !has_add_action {
+        return render_header(id, group, count, collapsed, actions, None, cx).into_any_element();
     }
     let header_group: SharedString = format!("sidebar-header:{id:?}").into();
     let entry_id = namespaced_id(&id, "sidebar-header-menu");
+    let open = group == SidebarGroup::Remote && context_menu_entry.as_ref() == Some(&entry_id);
+    let button = render_header(
+        id.clone(),
+        group,
+        count,
+        collapsed,
+        actions,
+        Some((header_group.clone(), open)),
+        cx,
+    )
+    .relative()
+    .group(header_group.clone());
+    let add_button = match group {
+        SidebarGroup::Remote => {
+            let add_label = crate::t!("sidebar.add_remote").to_string();
+            let on_add_remote = host.on_add_remote.clone();
+            let add_tab = tab.clone();
+            Button::new(namespaced_id(&id, "add-remote"))
+                .icon(Icon::new(AssetIconName::Plus))
+                .xsmall()
+                .ghost()
+                .w_4()
+                .h_5()
+                .p_0()
+                .focus_ring(false)
+                .flex_none()
+                .opacity(if open { 1. } else { 0. })
+                .group_hover(header_group.clone(), |this| this.opacity(1.))
+                .focus_visible(|this| this.opacity(1.))
+                .debug_selector(|| "sidebar-remote-add".into())
+                .accessibility_label(add_label.clone())
+                .tooltip(add_label)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    let on_add_remote = on_add_remote.clone();
+                    let tab = add_tab.clone();
+                    crate::ui::remote_dialog::open_add_remote_dialog(
+                        &add_tab,
+                        Rc::new(move |name, fetch_url, push_url, cx| {
+                            on_add_remote(tab.clone(), name, fetch_url, push_url, cx);
+                        }),
+                        window,
+                        cx,
+                    );
+                })
+        }
+        SidebarGroup::Worktrees => {
+            let add_label = crate::t!("sidebar.add_worktree").to_string();
+            let commit_menu_host = host.commit_menu_host.clone();
+            let add_tab = tab.clone();
+            Button::new(namespaced_id(&id, "add-worktree"))
+                .icon(Icon::new(AssetIconName::Plus))
+                .xsmall()
+                .ghost()
+                .w_4()
+                .h_5()
+                .p_0()
+                .focus_ring(false)
+                .flex_none()
+                .opacity(0.)
+                .group_hover(header_group.clone(), |this| this.opacity(1.))
+                .focus_visible(|this| this.opacity(1.))
+                .debug_selector(|| "sidebar-worktree-add".into())
+                .accessibility_label(add_label.clone())
+                .tooltip(add_label)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    crate::ui::commit_menu::open_worktree_dialog_for_tab(
+                        &add_tab,
+                        &commit_menu_host,
+                        window,
+                        cx,
+                    );
+                })
+        }
+        SidebarGroup::Submodules => {
+            let add_label = crate::t!("sidebar.add_submodule").to_string();
+            let on_run_git_action = host.on_run_git_action.clone();
+            let add_tab = tab.clone();
+            Button::new(namespaced_id(&id, "add-submodule"))
+                .icon(Icon::new(AssetIconName::Plus))
+                .xsmall()
+                .ghost()
+                .w_4()
+                .h_5()
+                .p_0()
+                .focus_ring(false)
+                .flex_none()
+                .opacity(0.)
+                .group_hover(header_group.clone(), |this| this.opacity(1.))
+                .focus_visible(|this| this.opacity(1.))
+                .debug_selector(|| "sidebar-submodule-add".into())
+                .accessibility_label(add_label.clone())
+                .tooltip(add_label)
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    open_add_submodule_dialog(&add_tab, on_run_git_action.clone(), window, cx);
+                })
+        }
+        _ => unreachable!(),
+    };
+    let add_overlay = div()
+        .absolute()
+        .right(px(-2.))
+        .top_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .child(add_button);
+    if group != SidebarGroup::Remote {
+        return button.child(add_overlay).into_any_element();
+    }
     let ui_state = window.use_keyed_state(namespaced_id(&id, "sidebar-header-ui"), cx, |_, cx| {
         let focus = cx.new(|cx| SidebarEntryFocus(cx.focus_handle()));
         SidebarEntryUiState {
@@ -392,37 +735,8 @@ pub(super) fn render_expanded_header<V: Render>(
         }
     });
     let focus = ui_state.read(cx).focus.clone();
-    let open = context_menu_entry.as_ref() == Some(&entry_id);
     let row_bounds = ui_state.read(cx).bounds.clone();
     let bounds_slot = row_bounds;
-    let add_label = crate::t!("sidebar.add_remote").to_string();
-    let on_add_remote = host.on_add_remote.clone();
-    let add_tab = tab.clone();
-    let add_button = Button::new(namespaced_id(&id, "add-remote"))
-        .icon(Icon::new(AssetIconName::Plus))
-        .xsmall()
-        .ghost()
-        .focus_ring(false)
-        .flex_none()
-        .opacity(if open { 1. } else { 0. })
-        .group_hover(header_group.clone(), |this| this.opacity(1.))
-        .focus_visible(|this| this.opacity(1.))
-        .debug_selector(|| "sidebar-remote-add".into())
-        .accessibility_label(add_label.clone())
-        .tooltip(add_label)
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            let on_add_remote = on_add_remote.clone();
-            let tab = add_tab.clone();
-            crate::ui::remote_dialog::open_add_remote_dialog(
-                &add_tab,
-                Rc::new(move |name, fetch_url, push_url, cx| {
-                    on_add_remote(tab.clone(), name, fetch_url, push_url, cx);
-                }),
-                window,
-                cx,
-            );
-        });
     let pointer_owner = owner.downgrade();
     let pointer_entry = entry_id.clone();
     let pointer_state = ui_state.clone();
@@ -433,7 +747,6 @@ pub(super) fn render_expanded_header<V: Render>(
     let keyboard_target = menu_target_for(&tab, &host, SidebarTarget::RemoteGroup);
     let button = button
         .track_focus(&focus)
-        .group(header_group)
         .child(
             canvas(move |bounds, _, _| bounds_slot.set(bounds), |_, _, _, _| {})
                 .absolute()
@@ -441,7 +754,7 @@ pub(super) fn render_expanded_header<V: Render>(
                 .top_0()
                 .left_0(),
         )
-        .child(add_button)
+        .child(add_overlay)
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             cx.stop_propagation();
             window.prevent_default();
@@ -517,6 +830,7 @@ pub(super) fn render_header(
     count: usize,
     collapsed: bool,
     actions: SidebarActions,
+    hide_count_group: Option<(SharedString, bool)>,
     cx: &App,
 ) -> Button {
     let compact = actions.compact;
@@ -568,15 +882,17 @@ pub(super) fn render_header(
                 colors.muted_foreground
             };
             let icon_color = if expanded {
-                colors.foreground.opacity(0.85)
+                colors.foreground
             } else {
-                colors.muted_foreground
+                colors.muted_foreground.opacity(0.75)
             };
-            this.px_2()
+            this.rounded_none()
+                .border_0()
+                .px_2p5()
                 .py_0()
                 .gap_1()
                 .text_color(text_color)
-                .when(expanded, |this| this.bg(colors.accent.opacity(0.35)))
+                .when(expanded, |this| this.bg(colors.accent.opacity(0.65)))
                 .child(
                     div()
                         .flex_1()
@@ -585,16 +901,6 @@ pub(super) fn render_header(
                         .flex()
                         .items_center()
                         .gap_1p5()
-                        .child(
-                            Icon::new(if expanded {
-                                AssetIconName::ChevronDown
-                            } else {
-                                AssetIconName::ChevronRight
-                            })
-                            .size_3()
-                            .flex_none()
-                            .text_color(icon_color),
-                        )
                         .child(
                             Icon::new(group.icon())
                                 .size_3p5()
@@ -613,11 +919,7 @@ pub(super) fn render_header(
                                         .w_full()
                                         .truncate()
                                         .text_xs()
-                                        .font_weight(if expanded {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::MEDIUM
-                                        })
+                                        .font_weight(FontWeight::MEDIUM)
                                         .child(title),
                                 ),
                         )
@@ -629,6 +931,10 @@ pub(super) fn render_header(
                                 .text_xs()
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(colors.muted_foreground)
+                                .when_some(hide_count_group, |this, (group_name, hidden)| {
+                                    this.when(hidden, |this| this.opacity(0.))
+                                        .group_hover(group_name, |this| this.opacity(0.))
+                                })
                                 .child(count.to_string()),
                         ),
                 )
@@ -947,7 +1253,7 @@ pub(super) fn render_entry<V: Render>(
         .when(compact, |this| this.p_2().gap_0())
         .when(!compact, |this| {
             this.pl(rems(entry_left_padding_rems(depth, folder.is_some())))
-                .pr_2()
+                .pr_1p5()
                 .py_0()
         })
         .text_xs()
@@ -1264,6 +1570,9 @@ pub(super) fn render_entry<V: Render>(
         .icon(Icon::new(AssetIconName::EllipsisVertical))
         .xsmall()
         .ghost()
+        .w_5()
+        .h_5()
+        .p_0()
         .focus_ring(false)
         .flex_none()
         .opacity(if menu_open { 1. } else { 0. })
@@ -1368,7 +1677,7 @@ pub(crate) fn render_collapsed(
     let rem_size = window.rem_size();
     // Keep rail flyouts inside the workspace band: below the command toolbar
     // and above the status bar, using Popover's native `boundary` clamp.
-    let workspace_top = px(34.) + rems(2.).to_pixels(rem_size);
+    let workspace_top = px(34.) + rems(2.25).to_pixels(rem_size);
     let statusbar_height = rems(1.75).to_pixels(rem_size);
     let flyout_margin = px(8.);
     let workspace_bounds = Bounds {
@@ -1417,6 +1726,7 @@ pub(crate) fn render_collapsed(
             count,
             !open,
             actions.clone(),
+            None,
             cx,
         );
         let header = if (search_active && cached.visible_entries.is_empty())

@@ -23,6 +23,30 @@ pub(super) fn resolved_column_widths(mut widths: [f32; 6], available_width: f32)
     }
     .max(CommitGraphColumn::Description.min_width());
     widths[description_index] = description_width;
+
+    // When the viewport narrows (for example after expanding a sidebar while
+    // Graph was dragged very wide), temporarily shrink wider columns down to
+    // their minimum width—starting with Graph since it scrolls horizontally—so
+    // trailing columns like Date, Author, and Hash stay visible.
+    let mut overflow = widths.iter().sum::<f32>() - available_width;
+    if overflow > 0.0 {
+        for column in [
+            CommitGraphColumn::Graph,
+            CommitGraphColumn::Ref,
+            CommitGraphColumn::Author,
+            CommitGraphColumn::Date,
+            CommitGraphColumn::Commit,
+        ] {
+            if overflow <= 0.0 {
+                break;
+            }
+            let index = column.index();
+            let reducible = (widths[index] - column.min_width()).max(0.0);
+            let shrink = overflow.min(reducible);
+            widths[index] -= shrink;
+            overflow -= shrink;
+        }
+    }
     widths
 }
 
@@ -64,7 +88,7 @@ pub(crate) fn resize_column_widths(
         maximum_delta = maximum_delta.max(minimum_delta);
         widths[index] = old_width + delta.clamp(minimum_delta, maximum_delta);
     }
-    if automatic_description && column != CommitGraphColumn::Description {
+    if automatic_description {
         widths[CommitGraphColumn::Description.index()] = 0.0;
     }
     widths
@@ -163,6 +187,7 @@ pub(super) enum GraphNodeEdge {
 pub(super) struct ClampedNodePlacement {
     pub(super) x: gpui_kit::Pixels,
     pub(super) edge: Option<GraphNodeEdge>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) edge_progress: f32,
 }
 
@@ -321,8 +346,8 @@ pub(super) fn collect_clamped_edge_rails(
             let (top, center, bottom) = row_geometry(index);
             let base_opacity = row_opacity(index);
             let row_placement = placement_of(row.lane);
-            let color_for = |color_idx: usize, progress: f32| {
-                lane_color(color_idx, lane_palette).opacity(base_opacity * (1.0 - 0.35 * progress))
+            let color_for = |color_idx: usize, _progress: f32| {
+                lane_color(color_idx, lane_palette).opacity(base_opacity)
             };
             let through_for_edge = |edge: GraphNodeEdge| {
                 let mut picked = None;
@@ -431,33 +456,6 @@ pub(super) fn collect_clamped_edge_rails(
                         color_for(color_idx, placement.edge_progress),
                         row.dashed_lanes.contains(&lane),
                     );
-                } else {
-                    if let Some((lane, placement)) = list_for_edge(&row.incoming_lanes, edge) {
-                        push_edge_rail_segment(
-                            runs,
-                            placement.x,
-                            top,
-                            center,
-                            color_for(
-                                layout.incoming_lane_color(row, lane),
-                                placement.edge_progress,
-                            ),
-                            row.dashed_incoming_lanes.contains(&lane),
-                        );
-                    }
-                    if let Some((lane, placement)) = list_for_edge(&row.outgoing_lanes, edge) {
-                        push_edge_rail_segment(
-                            runs,
-                            placement.x,
-                            center,
-                            bottom,
-                            color_for(
-                                layout.outgoing_lane_color(row, lane),
-                                placement.edge_progress,
-                            ),
-                            row.dashed_outgoing_lanes.contains(&lane),
-                        );
-                    }
                 }
             }
         },

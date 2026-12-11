@@ -197,6 +197,7 @@ pub(super) struct CommitGraphBodyState {
     pub(super) ref_metadata: Arc<RefSlotMetadata>,
     pub(super) working_tree_change_count: usize,
     pub(super) working_tree_selected: bool,
+    pub(super) raw_column_widths: [f32; 6],
     pub(super) column_widths: [f32; 6],
 }
 
@@ -215,6 +216,8 @@ impl CommitGraphBodyState {
             && self.ref_metadata.fingerprint == other.ref_metadata.fingerprint
             && self.working_tree_change_count == other.working_tree_change_count
             && self.working_tree_selected == other.working_tree_selected
+            && self.raw_column_widths.map(f32::to_bits)
+                == other.raw_column_widths.map(f32::to_bits)
             && self.column_widths.map(f32::to_bits) == other.column_widths.map(f32::to_bits)
     }
 }
@@ -442,6 +445,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let search_query = state.search_query;
         let author_filter_active = state.author_filter_active;
         let author_filter_matches = state.author_filter_matches;
+        let raw_column_widths = state.raw_column_widths;
         let column_widths = state.column_widths;
         let colors = cx.theme().colors;
 
@@ -553,6 +557,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let paint_ref_metadata = state.ref_metadata.clone();
         let paint_horizontal_scroll = self.horizontal_scroll.clone();
         let paint_text_cache = self.text_cache.clone();
+        let rendered_viewport_width = f32::from(viewport.size.width);
         let history_canvas = div()
             .absolute()
             .inset_0()
@@ -561,8 +566,26 @@ impl gpui_kit::Render for CommitGraphBodyView {
             .test_support()
             .child(
                 canvas(
-                    move |_, _, _| (),
+                    move |bounds, window, _| {
+                        let live_width = f32::from(bounds.size.width);
+                        if rendered_viewport_width > 0.0
+                            && (live_width - rendered_viewport_width).abs() > 0.5
+                        {
+                            window.refresh();
+                        }
+                    },
                     move |bounds, _, window, cx| {
+                        let live_width = f32::from(bounds.size.width);
+                        let (paint_widths, paint_graph_viewport_width) = if live_width > 0.0 {
+                            let widths = resolved_column_widths(
+                                raw_column_widths,
+                                available_table_width(live_width),
+                            );
+                            let graph_w = px(widths[CommitGraphColumn::Graph.index()]);
+                            (widths, graph_w)
+                        } else {
+                            (column_widths, graph_viewport_width)
+                        };
                         window.with_content_mask(
                             Some(gpui_kit::ContentMask { bounds }),
                             |window| {
@@ -585,8 +608,8 @@ impl gpui_kit::Render for CommitGraphBodyView {
                                     paint_offset_y,
                                     paint_horizontal_scroll.clone(),
                                     row_height,
-                                    column_widths,
-                                    graph_viewport_width,
+                                    paint_widths,
+                                    paint_graph_viewport_width,
                                     lane_step,
                                     &paint_text_cache,
                                     window,

@@ -9,7 +9,7 @@ use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Focusable, Window, div, rems};
+use gpui_kit::{App, Entity, Focusable, Window, div};
 
 use crate::state::RepoTab;
 
@@ -189,7 +189,7 @@ fn open_remote_dialog(
                 focus_target.update(cx, |input, cx| input.select_all(window, cx));
             }
         });
-        window.open_dialog(cx, move |dialog, window, cx| {
+        window.open_dialog(cx, move |dialog, _window, cx| {
             let colors = cx.theme().colors;
             let error_message = validation_error.read(cx).clone();
             let submit = submit.clone();
@@ -197,13 +197,16 @@ fn open_remote_dialog(
                 .title(title.clone())
                 .child(
                     div()
-                        .w(rems(28.).to_pixels(window.rem_size()))
+                        .w_full()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_3()
                         .text_sm()
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .gap_1()
@@ -226,6 +229,8 @@ fn open_remote_dialog(
                         )
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .gap_1()
@@ -248,6 +253,8 @@ fn open_remote_dialog(
                         )
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .gap_1()

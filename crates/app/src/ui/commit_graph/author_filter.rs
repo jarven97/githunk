@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use gpui_kit::component::FocusableExt as _;
+
 use super::*;
 
 #[derive(Clone)]
@@ -185,43 +187,66 @@ pub(crate) fn author_filter_control<H: 'static>(
         scope.1.display()
     );
 
-    Combobox::new(&state)
-        .xsmall()
-        .appearance(false)
-        .disabled(disabled)
-        .menu_width(px(320.))
-        .menu_max_h(px(360.))
-        .search_placeholder(crate::t!("graph.filter_by_author").to_string())
-        .render_trigger(move |trigger, _, _| {
-            Button::new(trigger_id.clone())
-                .label(crate::t!("graph.author").to_string())
-                .icon(Icon::new(AssetIconName::Funnel))
-                .dropdown_caret(true)
+    div()
+        .w_full()
+        .h_6()
+        .flex()
+        .items_center()
+        .child(
+            Combobox::new(&state)
                 .xsmall()
-                .ghost()
-                .selected(!trigger.selection().is_empty())
-                .on_click(|_, _, _| {})
-                .into_any_element()
-        })
-        .footer(move |_, _| {
-            let clear_id = clear_id.clone();
-            let clear_state = clear_state.clone();
-            div()
-                .id("commit-author-filter-clear")
-                .flex()
-                .justify_center()
-                .child(
-                    Button::new(clear_id)
-                        .label(crate::t!("graph.clear_author_filter").to_string())
+                .appearance(false)
+                .p_0()
+                .border_0()
+                .h_6()
+                .w_full()
+                .disabled(disabled)
+                .menu_width(px(320.))
+                .menu_max_h(px(360.))
+                .search_placeholder(crate::t!("graph.filter_by_author").to_string())
+                .render_trigger(move |trigger, _, cx| {
+                    let colors = cx.theme().colors;
+                    let active = !trigger.selection().is_empty();
+                    Button::new(trigger_id.clone())
+                        .dropdown_caret(true)
                         .xsmall()
                         .ghost()
-                        .on_click(move |_, _, cx| {
-                            if let Some(state) = clear_state.upgrade() {
-                                state.update(cx, |state, cx| state.clear_selection(cx));
-                            }
-                        }),
-                )
-                .into_any_element()
-        })
+                        .focus_ring(false)
+                        .px_2()
+                        .h_6()
+                        .w_full()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(if active {
+                            colors.foreground
+                        } else {
+                            colors.muted_foreground
+                        })
+                        .selected(active)
+                        .label(crate::t!("graph.column_author").to_string())
+                        .on_click(|_, _, _| {})
+                        .into_any_element()
+                })
+                .footer(move |_, _| {
+                    let clear_id = clear_id.clone();
+                    let clear_state = clear_state.clone();
+                    div()
+                        .id("commit-author-filter-clear")
+                        .flex()
+                        .justify_center()
+                        .child(
+                            Button::new(clear_id)
+                                .label(crate::t!("graph.clear_author_filter").to_string())
+                                .xsmall()
+                                .ghost()
+                                .on_click(move |_, _, cx| {
+                                    if let Some(state) = clear_state.upgrade() {
+                                        state.update(cx, |state, cx| state.clear_selection(cx));
+                                    }
+                                }),
+                        )
+                        .into_any_element()
+                }),
+        )
         .into_any_element()
 }

@@ -367,6 +367,9 @@ impl GitHunk {
                             move |cx| {
                                 app.update(cx, |app, cx| {
                                     if app.graph_ui.commit_graph_resize_origin.take().is_some() {
+                                        app.settings_form.settings.commit_graph_column_widths =
+                                            Some(app.graph_ui.commit_graph_column_widths);
+                                        app.save_settings();
                                         cx.notify();
                                     }
                                 })
@@ -386,6 +389,22 @@ impl GitHunk {
                                             column,
                                             available_width,
                                         );
+                                    app.settings_form.settings.commit_graph_column_widths =
+                                        Some(app.graph_ui.commit_graph_column_widths);
+                                    app.save_settings();
+                                    cx.notify();
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_scroll_to_top: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |cx| {
+                                app.update(cx, |app, cx| {
+                                    app.graph_ui
+                                        .commit_graph_scroll
+                                        .set_offset(point(px(0.0), px(0.0)));
+                                    app.graph_ui.commit_graph_offset_y = 0.0;
                                     cx.notify();
                                 })
                                 .ok();
@@ -947,14 +966,14 @@ impl GitHunk {
             .max_w(rems(16.).to_pixels(window.rem_size()))
             .child(
                 Combobox::new(&state)
-                    .small()
+                    .xsmall()
                     .appearance(false)
                     .menu_width(px(320.))
                     .menu_max_h(px(360.))
                     .search_placeholder(t!("navigation.search_branch").to_string())
                     .render_trigger(move |_, _, _| {
                         Button::new(trigger_id.clone())
-                            .small()
+                            .xsmall()
                             .ghost()
                             .dropdown_caret(true)
                             .tooltip(worktree_tooltip.clone())
@@ -966,11 +985,18 @@ impl GitHunk {
                                     .debug_selector(move || worktree_selector.into())
                                     .child(
                                         Icon::new(worktree_icon)
-                                            .size_3p5()
+                                            .size_3()
                                             .text_color(worktree_icon_color),
                                     ),
                             )
-                            .child(div().min_w_0().truncate().child(branch.clone()))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(branch.clone()),
+                            )
                             .on_click(|_, _, _| {})
                             .into_any_element()
                     }),
@@ -1020,10 +1046,12 @@ impl GitHunk {
         let separator = || {
             div()
                 .flex_shrink_0()
+                .flex()
+                .items_center()
                 .child(
                     Icon::new(gpui_kit::component::IconName::ChevronRight)
-                        .size_3p5()
-                        .text_color(colors.muted_foreground),
+                        .size_3()
+                        .text_color(colors.muted_foreground.opacity(0.65)),
                 )
                 .into_any_element()
         };
@@ -1032,7 +1060,7 @@ impl GitHunk {
             let target = chain[0].clone();
             Button::new(("repo-crumb", tab_id))
                 .label(repo_name)
-                .small()
+                .xsmall()
                 .ghost()
                 .on_click(move |_, _, cx| {
                     app.update(cx, |app, cx| {
@@ -1042,8 +1070,11 @@ impl GitHunk {
                 })
                 .into_any_element()
         } else {
-            BreadcrumbItem::new(repo_name)
-                .text_color(colors.muted_foreground)
+            div()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(colors.foreground)
+                .child(repo_name)
                 .into_any_element()
         };
         let mut breadcrumb = div()
@@ -1051,8 +1082,7 @@ impl GitHunk {
             .min_w_0()
             .flex()
             .items_center()
-            .gap_1p5()
-            .text_sm()
+            .gap_1()
             .child(
                 div()
                     .id("repo-breadcrumb")
@@ -1074,7 +1104,14 @@ impl GitHunk {
                     .debug_selector(|| "submodule-breadcrumb".into())
                     .max_w(rems(10.).to_pixels(window.rem_size()))
                     .overflow_hidden()
-                    .child(BreadcrumbItem::new(label).text_color(colors.muted_foreground));
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(label),
+                    );
             } else {
                 let app = cx.weak_entity();
                 let target = path.clone();
@@ -1084,7 +1121,7 @@ impl GitHunk {
                         format!("submodule-crumb-button:{}", path.display()).into(),
                     ))
                     .label(label)
-                    .small()
+                    .xsmall()
                     .ghost()
                     .on_click(move |_, _, cx| {
                         app.update(cx, |app, cx| {
@@ -1346,13 +1383,22 @@ impl Render for GitHunk {
             .debug_selector(|| "app-titlebar".into())
             .flex_shrink_0()
             .child(TitleBar::new().child(tab_bar).child(titlebar_actions));
+        let toolbar_divider = || {
+            div()
+                .h_3p5()
+                .w_px()
+                .mx_1()
+                .flex_shrink_0()
+                .bg(colors.border)
+        };
         let toolbar = Toolbar::new("app-toolbar")
+            .xsmall()
             .size_full()
             .min_h_0()
             .h_full()
             .p_0()
-            .px_2()
-            .gap_1()
+            .px_3()
+            .gap_0p5()
             .when(self.active_tab().is_some(), |toolbar| {
                 toolbar.content(
                     div()
@@ -1363,9 +1409,9 @@ impl Render for GitHunk {
                 )
             })
             .content(div().flex_1().min_w_2())
-            .content(div().h_4().w_px().flex_shrink_0().bg(colors.border))
             .child(
                 Button::new("pull")
+                    .icon(Icon::new(AssetIconName::ArrowDownToLine).size_3p5())
                     .label(t!("toolbar.pull").to_string())
                     .tooltip(t!("toolbar.pull_tooltip").to_string())
                     .disabled(busy || self.active_tab().is_none())
@@ -1383,6 +1429,7 @@ impl Render for GitHunk {
             )
             .child(
                 Button::new("push")
+                    .icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
                     .label(t!("toolbar.push").to_string())
                     .tooltip(t!("toolbar.push_tooltip").to_string())
                     .disabled(busy || self.active_tab().is_none())
@@ -1398,12 +1445,17 @@ impl Render for GitHunk {
                         }
                     })),
             )
+            .content(toolbar_divider())
             .child(
                 DropdownButton::new("toolbar-branch")
+                    .ghost()
+                    .xsmall()
                     .button(
                         Button::new("branch")
+                            .icon(Icon::new(AssetIconName::GitBranch).size_3p5())
                             .label(t!("toolbar.branch").to_string())
-                            .small(),
+                            .ghost()
+                            .xsmall(),
                     )
                     .menu_accessibility_label(t!("navigation.switch_branch").to_string())
                     .dropdown_menu({
@@ -1441,6 +1493,7 @@ impl Render for GitHunk {
             )
             .child(
                 Button::new("stash")
+                    .icon(Icon::new(AssetIconName::Archive).size_3p5())
                     .label(t!("toolbar.stash").to_string())
                     .tooltip(t!("toolbar.stash_tooltip").to_string())
                     .disabled(busy || self.active_tab().is_none())
@@ -1450,6 +1503,7 @@ impl Render for GitHunk {
             )
             .child(
                 Button::new("pop")
+                    .icon(Icon::new(AssetIconName::ArchiveRestore).size_3p5())
                     .label(t!("toolbar.pop").to_string())
                     .tooltip(t!("toolbar.pop_tooltip").to_string())
                     .disabled(busy || self.active_tab().is_none())
@@ -1459,7 +1513,7 @@ impl Render for GitHunk {
             )
             .child(
                 Button::new("header-refresh")
-                    .icon(Icon::new(AssetIconName::RefreshCw))
+                    .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
                     .tooltip(t!("common.refresh").to_string())
                     .accessibility_label(t!("common.refresh").to_string())
                     .disabled(busy)
@@ -1469,9 +1523,10 @@ impl Render for GitHunk {
                         }
                     })),
             )
-            .content(div().h_4().w_px().bg(colors.border))
+            .content(toolbar_divider())
             .child(
                 Button::new("open")
+                    .icon(Icon::new(AssetIconName::FolderOpen).size_3p5())
                     .label(t!("toolbar.open").to_string())
                     .on_click(
                         cx.listener(|app, _: &ClickEvent, window, cx| app.open_picker(window, cx)),
@@ -1526,9 +1581,11 @@ impl Render for GitHunk {
                 this.child(
                     div()
                         .debug_selector(|| "app-command-toolbar".into())
-                        .h_8()
+                        .h_9()
                         .flex_shrink_0()
                         .bg(colors.sidebar)
+                        .border_b_1()
+                        .border_color(colors.border)
                         .child(toolbar),
                 )
             })

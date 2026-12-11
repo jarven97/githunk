@@ -136,7 +136,8 @@ impl SidebarMenuTarget {
             SidebarGitAction::CheckoutTag(_)
             | SidebarGitAction::DeleteTag(_)
             | SidebarGitAction::Stash { .. }
-            | SidebarGitAction::UpdateSubmodule(_) => true,
+            | SidebarGitAction::UpdateSubmodule(_)
+            | SidebarGitAction::AddSubmodule { .. } => true,
         }
     }
 }

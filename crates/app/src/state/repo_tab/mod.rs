@@ -481,10 +481,10 @@ impl RepoTab {
         self.path == path
             || self.active_worktree == path
             || self.snapshot_cache.iter().any(|(cached, _)| cached == path)
-            || self
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.context.work_dir == path)
+            || self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.context.work_dir == path
+                    || snapshot.worktrees.iter().any(|wt| wt.path == path)
+            })
     }
 
     pub(crate) fn owns_repository(&self, common_dir: &Path) -> bool {
