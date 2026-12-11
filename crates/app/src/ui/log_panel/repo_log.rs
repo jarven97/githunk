@@ -162,6 +162,7 @@ pub(super) fn render_repo_log_sections(
                             summary,
                             extra,
                             is_running,
+                            is_failed,
                             inline_preview,
                             inline_preview_is_error,
                             detail_stdout,
@@ -173,6 +174,7 @@ pub(super) fn render_repo_log_sections(
                                 colors.info,
                                 format!("{name} {detail}"),
                                 None,
+                                false,
                                 false,
                                 None,
                                 false,
@@ -208,12 +210,8 @@ pub(super) fn render_repo_log_sections(
                                 };
                                 let detail = if *running {
                                     Some("…".to_string())
-                                } else if stderr.is_empty() {
-                                    Some(format!("{duration_ms}ms"))
                                 } else {
-                                    let first_line =
-                                        stderr.lines().next().unwrap_or(stderr).trim();
-                                    Some(format!("{duration_ms}ms · {first_line}"))
+                                    Some(format!("{duration_ms}ms"))
                                 };
                                 let (preview, preview_is_err) = if *running {
                                     let live = if !stderr.is_empty() {
@@ -253,6 +251,7 @@ pub(super) fn render_repo_log_sections(
                                     format!("{program} {arguments}"),
                                     detail,
                                     *running,
+                                    !*running && !*succeeded,
                                     preview,
                                     preview_is_err,
                                     stdout.clone(),
@@ -439,14 +438,26 @@ pub(super) fn render_repo_log_sections(
                                                 div()
                                                     .p_1p5()
                                                     .rounded_xs()
-                                                    .bg(colors.danger.opacity(0.08))
+                                                    .bg(if is_failed {
+                                                        colors.danger.opacity(0.08)
+                                                    } else {
+                                                        colors.background
+                                                    })
                                                     .border_1()
-                                                    .border_color(colors.danger.opacity(0.25))
+                                                    .border_color(if is_failed {
+                                                        colors.danger.opacity(0.25)
+                                                    } else {
+                                                        colors.border.opacity(0.6)
+                                                    })
                                                     .text_xs()
                                                     .font_family(
                                                         "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
                                                     )
-                                                    .text_color(colors.danger)
+                                                    .text_color(if is_failed {
+                                                        colors.danger
+                                                    } else {
+                                                        colors.foreground
+                                                    })
                                                     .child(detail_stderr),
                                             )
                                         }),
