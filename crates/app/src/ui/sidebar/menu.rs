@@ -355,6 +355,45 @@ fn append_branch_review_menu(
     menu
 }
 
+pub(crate) fn build_unified_ref_context_menu(
+    menu: PopupMenu,
+    host: SidebarHost,
+    tab: Entity<RepoTab>,
+    scope: crate::ui::commit_menu::CommitMenuScope,
+    oid: Option<[u8; 20]>,
+    ref_target: crate::ui::commit_menu::RefMenuTarget,
+    window: &mut Window,
+    cx: &mut gpui_kit::Context<PopupMenu>,
+) -> PopupMenu {
+    let branch_name = match &ref_target {
+        crate::ui::commit_menu::RefMenuTarget::LocalBranch(name)
+        | crate::ui::commit_menu::RefMenuTarget::RemoteBranch(name) => Some(name.clone()),
+        crate::ui::commit_menu::RefMenuTarget::Tag(_) => None,
+    };
+    let menu = crate::ui::commit_menu::build_ref_menu(
+        menu,
+        host.commit_menu_host.clone(),
+        tab.clone(),
+        scope.clone(),
+        oid,
+        ref_target,
+        window,
+        cx,
+    );
+    if let Some(name) = branch_name {
+        let worktree = tab.read(cx).active_worktree.clone();
+        let target = SidebarMenuTarget {
+            host,
+            tab,
+            worktree,
+            target: SidebarTarget::Branch(name.clone()),
+        };
+        append_branch_review_menu(menu, &target, name, cx)
+    } else {
+        menu
+    }
+}
+
 pub(super) fn build_sidebar_context_menu(
     menu: PopupMenu,
     target: &SidebarMenuTarget,

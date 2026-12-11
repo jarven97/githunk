@@ -82,7 +82,7 @@ impl SidebarGroup {
 }
 
 use cache::*;
-pub(crate) use menu::build_stash_context_menu;
+pub(crate) use menu::{build_stash_context_menu, build_unified_ref_context_menu};
 use menu::*;
 use model::*;
 pub(crate) use model::{
