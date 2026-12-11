@@ -111,9 +111,8 @@ jobs:
           - key: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
-          # Cross-compiled on x64 (same as SnapIt): shares windows-latest cache and host fxc.
           - key: windows-aarch64
-            os: windows-latest
+            os: windows-11-arm
             target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     defaults:
