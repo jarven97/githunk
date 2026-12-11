@@ -22,17 +22,28 @@ def monochrome_tray_svg(source: pathlib.Path) -> bytes:
     tree = ElementTree.parse(source)
     root = tree.getroot()
     namespace = "{http://www.w3.org/2000/svg}"
-    for child in list(root):
-        if (
-            child.tag == f"{namespace}rect"
-            and child.get("width") == "1024"
-            and child.get("height") == "1024"
-        ):
-            root.remove(child)
+
+    def prune_excluded(parent: ElementTree.Element) -> None:
+        for child in list(parent):
+            if (
+                child.get("data-tray-exclude") == "true"
+                or child.tag == f"{namespace}defs"
+                or (
+                    child.tag == f"{namespace}rect"
+                    and child.get("width") == "1024"
+                    and child.get("height") == "1024"
+                )
+            ):
+                parent.remove(child)
+            else:
+                prune_excluded(child)
+
+    prune_excluded(root)
     for element in root.iter():
+        element.attrib.pop("filter", None)
         for attribute in ("fill", "stroke"):
             value = element.get(attribute)
-            if value and value.startswith("#"):
+            if value and value != "none":
                 element.set(attribute, "#000000")
     ElementTree.register_namespace("", "http://www.w3.org/2000/svg")
     return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
