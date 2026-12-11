@@ -1,0 +1,955 @@
+use super::*;
+
+impl GitHunk {
+    pub(crate) fn render_workspace_center(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let center_view = self
+            .active_tab()
+            .map(|tab| tab.read(cx).center_view())
+            .unwrap_or(CenterView::Graph);
+        match center_view {
+            CenterView::Graph => ui::render_commit_graph(self, cx, window).into_any_element(),
+            CenterView::Diff => ui::render_diff(self, cx).into_any_element(),
+        }
+    }
+
+    pub(crate) fn render_workspace_inspector(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active_diff = self
+            .active_tab()
+            .and_then(|tab| tab.read(cx).active_diff_target());
+        match active_diff {
+            None if self
+                .active_tab()
+                .is_some_and(|tab| tab.read(cx).selected_commit().is_some()) =>
+            {
+                ui::render_commit_detail(self, cx, window).into_any_element()
+            }
+            Some(ActiveDiff::Worktree { .. }) | None => v_resizable("review-inspector")
+                .child(resizable_panel().child(ui::render_file_tree(self, cx, window)))
+                .child(
+                    resizable_panel()
+                        .size(rems(11.).to_pixels(window.rem_size()))
+                        .size_range(
+                            rems(9.).to_pixels(window.rem_size())
+                                ..rems(32.).to_pixels(window.rem_size()),
+                        )
+                        .child(ui::render_commit_box(self, cx)),
+                )
+                .into_any_element(),
+            Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
+                ui::render_commit_detail(self, cx, window).into_any_element()
+            }
+        }
+    }
+
+    pub(crate) fn render_workspace_log_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        ui::render_log_panel(self, window, cx).into_any_element()
+    }
+
+    pub(crate) fn branch_switcher_state(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        tab: &Entity<RepoTab>,
+    ) -> Entity<BranchSwitcherComboboxState> {
+        let (scope, branches, current) = {
+            let tab = tab.read(cx);
+            let branches = tab
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.branches.clone())
+                .unwrap_or_default();
+            let current = tab
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.branch.clone())
+                .unwrap_or_default();
+            ((tab.id, tab.active_worktree.clone()), branches, current)
+        };
+        let desired = if branches.contains(&current) {
+            vec![current]
+        } else {
+            Vec::new()
+        };
+        if let Some(state) = self.branch_switcher_comboboxes.get(&scope) {
+            let items_stale = self
+                .branch_switcher_branches
+                .get(&scope)
+                .is_none_or(|cached| cached != &branches);
+            if items_stale {
+                state.update(cx, |state, state_cx| {
+                    state.set_items(
+                        SearchableVec::new(branch_switcher_items(&branches)),
+                        window,
+                        state_cx,
+                    )
+                });
+                self.branch_switcher_branches
+                    .insert(scope.clone(), branches.clone());
+            }
+            if state.read(cx).selected_values() != desired {
+                state.update(cx, |state, state_cx| {
+                    state.set_selected_values(&desired, window, state_cx)
+                });
+            }
+            return state.clone();
+        }
+
+        let indices = desired
+            .first()
+            .and_then(|branch| {
+                branches
+                    .iter()
+                    .position(|candidate| candidate == branch)
+                    .map(|index| IndexPath::default().row(index))
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        let state = cx.new(|state_cx| {
+            ComboboxState::new(
+                SearchableVec::new(branch_switcher_items(&branches)),
+                indices,
+                window,
+                state_cx,
+            )
+            .multiple(false)
+            .searchable(true)
+        });
+        let subscription_scope = scope.clone();
+        let subscription = cx.subscribe(
+            &state,
+            move |app, _, event: &ComboboxEvent<SearchableVec<BranchSwitcherItem>>, cx| {
+                if let ComboboxEvent::Change(values) = event
+                    && let Some(branch) = values.first()
+                {
+                    let is_active = app.active_tab().is_some_and(|tab| {
+                        let tab = tab.read(cx);
+                        (tab.id, tab.active_worktree.clone()) == subscription_scope
+                    });
+                    if is_active {
+                        app.switch_branch(branch.clone(), cx);
+                    }
+                }
+            },
+        );
+        self.branch_switcher_comboboxes
+            .insert(scope.clone(), state.clone());
+        self.branch_switcher_subscriptions
+            .insert(scope.clone(), subscription);
+        self.branch_switcher_branches.insert(scope, branches);
+        state
+    }
+
+    pub(crate) fn render_branch_switcher(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(tab) = self.active_tab() else {
+            return div().into_any_element();
+        };
+        let colors = cx.theme().colors;
+        let tab_ref = tab.read(cx);
+        let tab_id = tab_ref.id;
+        let snapshot = tab_ref.snapshot.as_ref();
+        let branch = snapshot.map_or_else(
+            || t!("common.loading").to_string(),
+            |snapshot| snapshot.branch.clone(),
+        );
+        let current_worktree =
+            snapshot.and_then(|snapshot| snapshot.worktrees.iter().find(|wt| wt.is_current));
+        let is_linked_worktree = current_worktree.map_or_else(
+            || {
+                snapshot.is_some_and(|snapshot| {
+                    snapshot.context.git_dir != snapshot.context.common_dir
+                        && snapshot.context.parent_stack.is_empty()
+                })
+            },
+            |wt| !wt.is_main,
+        );
+        let worktree_label = tab_ref.worktree_label();
+        let worktree_tooltip = if is_linked_worktree {
+            t!("worktree.breadcrumb_linked", name = worktree_label).to_string()
+        } else {
+            t!("worktree.breadcrumb_main").to_string()
+        };
+        let worktree_icon = if is_linked_worktree {
+            AssetIconName::FolderGit2
+        } else {
+            AssetIconName::House
+        };
+        let worktree_icon_color = if is_linked_worktree {
+            colors.primary
+        } else {
+            colors.muted_foreground
+        };
+        let worktree_selector = if is_linked_worktree {
+            "branch-breadcrumb-worktree-linked"
+        } else {
+            "branch-breadcrumb-worktree-main"
+        };
+        let state = self.branch_switcher_state(window, cx, &tab);
+        let trigger_id = format!("branch-label:{tab_id}");
+        div()
+            .id("branch-breadcrumb")
+            .debug_selector(|| "branch-breadcrumb".into())
+            .max_w(rems(16.).to_pixels(window.rem_size()))
+            .child(
+                Combobox::new(&state)
+                    .small()
+                    .appearance(false)
+                    .menu_width(px(320.))
+                    .menu_max_h(px(360.))
+                    .search_placeholder(t!("navigation.search_branch").to_string())
+                    .render_trigger(move |_, _, _| {
+                        Button::new(trigger_id.clone())
+                            .small()
+                            .ghost()
+                            .dropdown_caret(true)
+                            .tooltip(worktree_tooltip.clone())
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .debug_selector(move || worktree_selector.into())
+                                    .child(
+                                        Icon::new(worktree_icon)
+                                            .size_3p5()
+                                            .text_color(worktree_icon_color),
+                                    ),
+                            )
+                            .child(div().min_w_0().truncate().child(branch.clone()))
+                            .on_click(|_, _, _| {})
+                            .into_any_element()
+                    }),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn render_toolbar_breadcrumb(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(tab) = self.active_tab() else {
+            return div().into_any_element();
+        };
+        let colors = cx.theme().colors;
+        let tab = tab.read(cx);
+        let tab_id = tab.id;
+        let chain = tab.snapshot.as_ref().map_or_else(
+            || vec![tab.path.clone()],
+            |snapshot| {
+                if snapshot.context.parent_stack.is_empty() {
+                    vec![snapshot.context.work_dir.clone()]
+                } else {
+                    let mut chain = snapshot.context.parent_stack.clone();
+                    chain.push(snapshot.context.work_dir.clone());
+                    chain
+                }
+            },
+        );
+        let repo_name = tab
+            .snapshot
+            .as_ref()
+            .map(|snapshot| {
+                if let Some(root) = snapshot.context.parent_stack.first() {
+                    root.clone()
+                } else if let Some(parent) = snapshot.context.common_dir.parent() {
+                    parent.to_path_buf()
+                } else {
+                    snapshot.context.work_dir.clone()
+                }
+            })
+            .unwrap_or_else(|| tab.path.clone())
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| tab.repo_name());
+        let separator = || {
+            div()
+                .flex_shrink_0()
+                .child(
+                    Icon::new(gpui_kit::component::IconName::ChevronRight)
+                        .size_3p5()
+                        .text_color(colors.muted_foreground),
+                )
+                .into_any_element()
+        };
+        let root_chip = if chain.len() > 1 {
+            let app = cx.weak_entity();
+            let target = chain[0].clone();
+            Button::new(("repo-crumb", tab_id))
+                .label(repo_name)
+                .small()
+                .ghost()
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.switch_view(tab_id, target.clone(), Vec::new(), cx)
+                    })
+                    .ok();
+                })
+                .into_any_element()
+        } else {
+            BreadcrumbItem::new(repo_name)
+                .text_color(colors.muted_foreground)
+                .into_any_element()
+        };
+        let mut breadcrumb = div()
+            .flex_shrink_0()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .text_sm()
+            .child(
+                div()
+                    .id("repo-breadcrumb")
+                    .debug_selector(|| "repo-breadcrumb".into())
+                    .flex_shrink_0()
+                    .child(root_chip),
+            );
+        for (index, path) in chain.iter().enumerate().skip(1) {
+            let label = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let is_last = index + 1 == chain.len();
+            let crumb_id =
+                gpui_kit::ElementId::Name(format!("submodule-crumb:{}", path.display()).into());
+            let mut chip = div().id(crumb_id).flex_shrink_0();
+            if is_last {
+                chip = chip
+                    .debug_selector(|| "submodule-breadcrumb".into())
+                    .max_w(rems(10.).to_pixels(window.rem_size()))
+                    .overflow_hidden()
+                    .child(BreadcrumbItem::new(label).text_color(colors.muted_foreground));
+            } else {
+                let app = cx.weak_entity();
+                let target = path.clone();
+                let ancestors = chain[..index].to_vec();
+                chip = chip.child(
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("submodule-crumb-button:{}", path.display()).into(),
+                    ))
+                    .label(label)
+                    .small()
+                    .ghost()
+                    .on_click(move |_, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.switch_view(tab_id, target.clone(), ancestors.clone(), cx)
+                        })
+                        .ok();
+                    }),
+                );
+            }
+            breadcrumb = breadcrumb.child(separator()).child(chip);
+        }
+        breadcrumb
+            .child(separator())
+            .child(self.render_branch_switcher(window, cx))
+            .into_any_element()
+    }
+}
+
+impl Render for GitHunk {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_commit_input(window, cx);
+        self.sync_commit_search_input(window, cx);
+        self.sync_sidebar_search_input(window, cx);
+        ui::sidebar::sync(&self.sidebar_view, self, cx);
+        let colors = cx.theme().colors;
+        let busy = self
+            .active_tab()
+            .is_some_and(|tab| tab.read(cx).busy.is_some());
+        let active = self.active_app_tab().map(|tab| tab.id);
+        let repository_names = self
+            .tabs
+            .iter()
+            .filter_map(|tab| {
+                tab.repository
+                    .as_ref()
+                    .map(|repository| repository.read(cx).repo_name())
+            })
+            .collect::<Vec<_>>();
+        let duplicate_repository_names = repository_names
+            .iter()
+            .filter(|name| {
+                repository_names
+                    .iter()
+                    .filter(|candidate| *candidate == *name)
+                    .count()
+                    > 1
+            })
+            .cloned()
+            .collect::<HashSet<_>>();
+        let tab_names: Vec<_> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                let name = tab.repository.as_ref().map_or_else(
+                    || match tab.id {
+                        AppTabId::Welcome => t!("welcome.tab").to_string(),
+                        AppTabId::Settings => t!("settings.title").to_string(),
+                        AppTabId::Repository(_) => unreachable!(),
+                    },
+                    |repository| {
+                        repository_tab_label(repository.read(cx), &duplicate_repository_names)
+                    },
+                );
+                let path = tab.repository.as_ref().map(|repository| {
+                    let repository = repository.read(cx);
+                    repository
+                        .snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.context.work_dir.clone())
+                        .unwrap_or_else(|| repository.active_worktree.clone())
+                });
+                (index, tab.id, name, path)
+            })
+            .collect();
+        let hover_background = if cx.theme().mode.is_dark() {
+            colors.accent.opacity(0.5)
+        } else {
+            colors.accent
+        };
+        let tab_button_variant = ButtonCustomVariant::new(cx)
+            .hover(cx.theme().transparent)
+            .active(cx.theme().transparent);
+        let tab_bar_scroll = self.tab_bar_scroll.clone();
+        let tab_bar_app = cx.weak_entity();
+        let tab_bar = div()
+            .debug_selector(|| "app-tab-bar".into())
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .child(
+                div()
+                    .id("app-tabs-viewport")
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .overflow_x_scroll()
+                    .lock_scroll_axis()
+                    .track_scroll(&self.tab_bar_scroll)
+                    .on_scroll(move |event, window, cx| {
+                        let gpui_kit::ScrollDelta::Lines(lines) = event.delta else {
+                            return;
+                        };
+                        if lines.x != 0.0 || lines.y == 0.0 {
+                            return;
+                        }
+                        let delta = lines.y * window.line_height();
+                        let content =
+                            gpui_kit::base::ScrollbarHandle::content_size(&tab_bar_scroll);
+                        let viewport =
+                            gpui_kit::base::ScrollbarHandle::viewport_bounds(&tab_bar_scroll);
+                        let max_offset =
+                            (content.width - viewport.size.width).max(gpui_kit::px(0.0));
+                        let current = tab_bar_scroll
+                            .offset()
+                            .x
+                            .clamp(-max_offset, gpui_kit::px(0.0));
+                        let next = (current + delta).clamp(-max_offset, gpui_kit::px(0.0));
+                        if next != current {
+                            tab_bar_scroll.set_offset(gpui_kit::point(next, gpui_kit::px(0.0)));
+                            tab_bar_app.update(cx, |_, cx| cx.notify()).ok();
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    })
+                    .children(tab_names.into_iter().map(|(index, id, name, path)| {
+                        let selected = active == Some(id);
+                        let key = id.key();
+                        let element_kind = match id {
+                            AppTabId::Repository(_) => "repo-tab",
+                            _ => "tool-tab",
+                        };
+                        let container_kind = match id {
+                            AppTabId::Repository(_) => "repo-tab-container",
+                            _ => "tool-tab-container",
+                        };
+                        let hover_group = gpui_kit::SharedString::from(format!("app-tab-{key}"));
+                        let drag_label = name.clone();
+                        div()
+                            .id((container_kind, key))
+                            .group(hover_group.clone())
+                            .relative()
+                            .flex()
+                            .flex_row()
+                            .flex_shrink_0()
+                            .max_w(rems(15.).to_pixels(window.rem_size()))
+                            .h_7()
+                            .items_center()
+                            .rounded_sm()
+                            .when(selected, |tab| tab.bg(colors.accent))
+                            .when(!selected, |tab| {
+                                tab.group_hover(hover_group, |tab| tab.bg(hover_background))
+                            })
+                            .on_drag(id, move |_, _, _, cx| {
+                                cx.new(|_| DraggedAppTabLabel(drag_label.clone()))
+                            })
+                            .on_drop(cx.listener(move |app, dragged: &AppTabId, _, cx| {
+                                app.move_app_tab(*dragged, id, cx);
+                            }))
+                            .child(
+                                Button::new((element_kind, key))
+                                    .label(name.clone())
+                                    .small()
+                                    .custom(tab_button_variant)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .when_some(path, |button, path| {
+                                        button
+                                            .tooltip(path.display().to_string())
+                                            .accessibility_label(format!(
+                                                "{name}: {}",
+                                                path.display()
+                                            ))
+                                    })
+                                    .when(selected, |tab| tab.text_color(colors.accent_foreground))
+                                    .when(!selected, |tab| tab.text_color(colors.muted_foreground))
+                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                        app.activate_app_tab(index, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new(("close-app-tab", key))
+                                    .icon(Icon::new(AssetIconName::X))
+                                    .small()
+                                    .custom(tab_button_variant)
+                                    .w_6()
+                                    .h_6()
+                                    .p_0()
+                                    .flex_shrink_0()
+                                    .accessibility_label(
+                                        t!("titlebar.close_tab", name = name).to_string(),
+                                    )
+                                    .when(selected, |tab| tab.text_color(colors.accent_foreground))
+                                    .when(!selected, |tab| tab.text_color(colors.muted_foreground))
+                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                        app.close_tab(index, cx);
+                                    })),
+                            )
+                    })),
+            );
+        let titlebar_actions = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .pl_2()
+            .when(!cfg!(target_os = "windows"), |actions| actions.pr_2())
+            .when(cfg!(target_os = "windows"), |actions| {
+                actions.pr(rems(10.5).to_pixels(window.rem_size()))
+            })
+            .child(
+                Button::new("titlebar-add-repository")
+                    .icon(Icon::new(AssetIconName::Plus))
+                    .small()
+                    .ghost()
+                    .w_6()
+                    .h_6()
+                    .p_0()
+                    .tooltip(t!("welcome.open").to_string())
+                    .accessibility_label(t!("welcome.open").to_string())
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_welcome(cx))),
+            )
+            .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
+            .child(
+                Button::new("titlebar-settings")
+                    .icon(Icon::new(AssetIconName::Settings))
+                    .small()
+                    .ghost()
+                    .w_6()
+                    .h_6()
+                    .p_0()
+                    .tooltip(t!("settings.title").to_string())
+                    .accessibility_label(t!("settings.title").to_string())
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_settings(cx))),
+            );
+
+        let titlebar = div()
+            .debug_selector(|| "app-titlebar".into())
+            .flex_shrink_0()
+            .child(TitleBar::new().child(tab_bar).child(titlebar_actions));
+        let toolbar = Toolbar::new("app-toolbar")
+            .size_full()
+            .min_h_0()
+            .h_full()
+            .p_0()
+            .px_2()
+            .gap_1()
+            .when(self.active_tab().is_some(), |toolbar| {
+                toolbar.content(
+                    div()
+                        .max_w(rems(40.).to_pixels(window.rem_size()))
+                        .min_w_0()
+                        .overflow_hidden()
+                        .child(self.render_toolbar_breadcrumb(window, cx)),
+                )
+            })
+            .content(div().flex_1().min_w_2())
+            .content(div().h_4().w_px().flex_shrink_0().bg(colors.border))
+            .child(
+                Button::new("pull")
+                    .label(t!("toolbar.pull").to_string())
+                    .tooltip(t!("toolbar.pull_tooltip").to_string())
+                    .disabled(busy || self.active_tab().is_none())
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                        if let Some(tab) = app.active_tab() {
+                            app.run_toolbar_git_operation(
+                                tab,
+                                t!("commit.pulling").to_string(),
+                                vec!["pull".into(), "--ff-only".into()],
+                                Some(t!("commit.pull_complete").to_string()),
+                                cx,
+                            );
+                        }
+                    })),
+            )
+            .child(
+                Button::new("push")
+                    .label(t!("toolbar.push").to_string())
+                    .tooltip(t!("toolbar.push_tooltip").to_string())
+                    .disabled(busy || self.active_tab().is_none())
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                        if let Some(tab) = app.active_tab() {
+                            app.run_toolbar_git_operation(
+                                tab,
+                                t!("commit.pushing").to_string(),
+                                vec!["push".into()],
+                                Some(t!("commit.push_complete").to_string()),
+                                cx,
+                            );
+                        }
+                    })),
+            )
+            .child(
+                DropdownButton::new("toolbar-branch")
+                    .button(
+                        Button::new("branch")
+                            .label(t!("toolbar.branch").to_string())
+                            .small(),
+                    )
+                    .menu_accessibility_label(t!("navigation.switch_branch").to_string())
+                    .dropdown_menu({
+                        let app = cx.weak_entity();
+                        move |menu, _, menu_cx| {
+                            let mut menu = menu;
+                            if let Some(tab) = app
+                                .update(menu_cx, |app, _| app.active_tab())
+                                .ok()
+                                .flatten()
+                            {
+                                let snapshot = tab.read(menu_cx).snapshot.clone();
+                                if let Some(snapshot) = snapshot {
+                                    for branch in snapshot.branches {
+                                        let app = app.clone();
+                                        let current = branch == snapshot.branch;
+                                        let label = branch.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(branch).checked(current).on_click(
+                                                move |_, _, cx| {
+                                                    app.update(cx, |app, cx| {
+                                                        app.switch_branch(label.clone(), cx)
+                                                    })
+                                                    .ok();
+                                                },
+                                            ),
+                                        );
+                                    }
+                                }
+                            }
+                            menu
+                        }
+                    })
+                    .disabled(busy || self.active_tab().is_none()),
+            )
+            .child(
+                Button::new("stash")
+                    .label(t!("toolbar.stash").to_string())
+                    .tooltip(t!("toolbar.stash_tooltip").to_string())
+                    .disabled(busy || self.active_tab().is_none())
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                        app.stash_changes(false, cx);
+                    })),
+            )
+            .child(
+                Button::new("pop")
+                    .label(t!("toolbar.pop").to_string())
+                    .tooltip(t!("toolbar.pop_tooltip").to_string())
+                    .disabled(busy || self.active_tab().is_none())
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                        app.stash_changes(true, cx);
+                    })),
+            )
+            .child(
+                Button::new("header-refresh")
+                    .icon(Icon::new(AssetIconName::RefreshCw))
+                    .tooltip(t!("common.refresh").to_string())
+                    .accessibility_label(t!("common.refresh").to_string())
+                    .disabled(busy)
+                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                        if let Some(tab) = app.active_tab() {
+                            app.refresh_tab(tab, cx);
+                        }
+                    })),
+            )
+            .content(div().h_4().w_px().bg(colors.border))
+            .child(
+                Button::new("open")
+                    .label(t!("toolbar.open").to_string())
+                    .on_click(
+                        cx.listener(|app, _: &ClickEvent, window, cx| app.open_picker(window, cx)),
+                    ),
+            );
+
+        let status = self.active_tab().and_then(|tab| {
+            let tab = tab.read(cx);
+            tab.error
+                .clone()
+                .map(|error| (error, colors.danger))
+                .or_else(|| tab.notice.clone().map(|notice| (notice, colors.success)))
+        });
+        let has_repository_tab = self.active_tab().is_some();
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(colors.background)
+            .text_color(colors.foreground)
+            .track_focus(&self.focus_handle)
+            .key_context("GitHunk")
+            .on_action(
+                cx.listener(|app, _: &OpenRepository, window, cx| app.open_picker(window, cx)),
+            )
+            .on_action(cx.listener(|app, _: &Refresh, _, cx| {
+                if let Some(tab) = app.active_tab() {
+                    app.refresh_tab(tab, cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &CommitActive, _, cx| app.commit_active(cx)))
+            .on_action(cx.listener(|app, _: &CloseDiff, _, cx| {
+                let dismissed = app
+                    .sidebar_view
+                    .update(cx, |view, cx| view.dismiss_context_menu(cx));
+                if dismissed {
+                    return;
+                }
+                if app
+                    .active_tab()
+                    .is_some_and(|tab| tab.read(cx).center_view() == CenterView::Diff)
+                {
+                    app.show_graph(cx);
+                }
+            }))
+            .on_action(cx.listener(|app, _: &FocusCommitSearch, window, cx| {
+                app.focus_commit_search(window, cx)
+            }))
+            .child(titlebar)
+            .when(has_repository_tab, move |this| {
+                this.child(
+                    div()
+                        .debug_selector(|| "app-command-toolbar".into())
+                        .h_8()
+                        .flex_shrink_0()
+                        .bg(colors.sidebar)
+                        .child(toolbar),
+                )
+            })
+            .child(if !has_repository_tab {
+                let page = match self.active_app_tab().map(|tab| tab.id) {
+                    Some(AppTabId::Settings) => {
+                        ui::render_settings(self, cx, window).into_any_element()
+                    }
+                    _ => ui::render_welcome(self, cx, window).into_any_element(),
+                };
+                if self.log_panel_open {
+                    let bottom_panel = self.render_workspace_log_panel(window, cx);
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().flex_1().min_h_0().flex().flex_col().child(page))
+                        .child(
+                            div()
+                                .h(rems(ui::LOG_PANEL_DEFAULT_HEIGHT))
+                                .flex_shrink_0()
+                                .child(bottom_panel),
+                        )
+                        .into_any_element()
+                } else {
+                    page
+                }
+            } else {
+                self.workspace_dock.clone().render(self, window, cx)
+            })
+            .child(
+                div()
+                    .debug_selector(|| "app-status-bar".into())
+                    .h_7()
+                    .flex_shrink_0()
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .text_xs()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .bg(colors.sidebar)
+                    .child(div().when(has_repository_tab, |left| {
+                        let collapsed = self
+                            .active_tab()
+                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+                        let label = if collapsed {
+                            t!("sidebar.expand").to_string()
+                        } else {
+                            t!("sidebar.collapse").to_string()
+                        };
+                        left.debug_selector(|| "status-bar-sidebar-toggle".into())
+                            .child(
+                                Button::new("status-bar-sidebar-toggle")
+                                    .icon(
+                                        Icon::new(if collapsed {
+                                            AssetIconName::PanelLeftOpen
+                                        } else {
+                                            AssetIconName::PanelLeftClose
+                                        })
+                                        .size_3p5(),
+                                    )
+                                    .xsmall()
+                                    .when(collapsed, |button| button.ghost())
+                                    .when(!collapsed, |button| button.secondary())
+                                    .selected(!collapsed)
+                                    .toggled(!collapsed)
+                                    .tooltip(label.clone())
+                                    .accessibility_label(label)
+                                    .on_click(cx.listener(|app, _, window, cx| {
+                                        let collapsed = app
+                                            .active_tab()
+                                            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+                                        app.set_sidebar_collapsed(!collapsed, window, cx);
+                                    })),
+                            )
+                    }))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .when_some(status, |right, (message, color)| {
+                                let full_message = message.clone();
+                                right
+                                    .child(
+                                        div()
+                                            .id("status-bar-status-message")
+                                            .debug_selector(|| "status-bar-status-message".into())
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(color)
+                                            .tooltip(move |window, cx| {
+                                                Tooltip::new(full_message.clone()).build(window, cx)
+                                            })
+                                            .child(message),
+                                    )
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "status-bar-dismiss-status".into())
+                                            .child(
+                                                Button::new("status-bar-dismiss-status")
+                                                    .icon(Icon::new(AssetIconName::X).size_3())
+                                                    .xsmall()
+                                                    .ghost()
+                                                    .tooltip(t!("common.dismiss").to_string())
+                                                    .accessibility_label(
+                                                        t!("common.dismiss").to_string(),
+                                                    )
+                                                    .on_click(cx.listener(|app, _, _, cx| {
+                                                        app.dismiss_active_status(cx)
+                                                    })),
+                                            ),
+                                    )
+                            })
+                            .child({
+                                let open = self.log_panel_open;
+                                div()
+                                    .debug_selector(|| "status-bar-log-toggle".into())
+                                    .child(
+                                        Button::new("status-bar-log-toggle")
+                                            .icon(Icon::new(AssetIconName::Terminal).size_3p5())
+                                            .xsmall()
+                                            .when(open, |button| button.secondary())
+                                            .when(!open, |button| button.ghost())
+                                            .selected(open)
+                                            .toggled(open)
+                                            .tooltip(t!("log_panel.tooltip").to_string())
+                                            .accessibility_label(
+                                                t!("log_panel.tooltip").to_string(),
+                                            )
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.toggle_log_panel(window, cx)
+                                            })),
+                                    )
+                            })
+                            .when(has_repository_tab, |right| {
+                                right.child(
+                                    div()
+                                        .debug_selector(|| "status-bar-inspector-toggle".into())
+                                        .child({
+                                            let collapsed = self.inspector_collapsed;
+                                            let label = if collapsed {
+                                                t!("inspector.expand").to_string()
+                                            } else {
+                                                t!("inspector.collapse").to_string()
+                                            };
+                                            Button::new("status-bar-inspector-toggle")
+                                                .icon(
+                                                    Icon::new(if collapsed {
+                                                        AssetIconName::PanelRightOpen
+                                                    } else {
+                                                        AssetIconName::PanelRightClose
+                                                    })
+                                                    .size_3p5(),
+                                                )
+                                                .xsmall()
+                                                .when(collapsed, |button| button.ghost())
+                                                .when(!collapsed, |button| button.secondary())
+                                                .selected(!collapsed)
+                                                .toggled(!collapsed)
+                                                .tooltip(label.clone())
+                                                .accessibility_label(label)
+                                                .on_click(cx.listener(|app, _, window, cx| {
+                                                    let collapsed = app.inspector_collapsed;
+                                                    app.set_inspector_collapsed(
+                                                        !collapsed, window, cx,
+                                                    );
+                                                }))
+                                        }),
+                                )
+                            }),
+                    ),
+            )
+    }
+}

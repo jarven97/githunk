@@ -5,8 +5,8 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, ClickEvent, div};
 
-use crate::ActiveDiff;
 use crate::GitHunk;
+use crate::state::repo_tab::ActiveDiff;
 
 pub(crate) fn render_diff(
     app: &mut GitHunk,

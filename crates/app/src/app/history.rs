@@ -1,0 +1,786 @@
+use super::*;
+
+impl GitHunk {
+    pub(crate) fn set_commit_author_filter_for_scope(
+        &mut self,
+        scope: &(u64, PathBuf),
+        identities: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        if !ui::author_filter_scope_is_active(self, cx, scope) {
+            return;
+        }
+        let Some(tab) = self.repository_tabs().find(|tab| {
+            let tab = tab.read(cx);
+            tab.id == scope.0 && tab.active_worktree == scope.1
+        }) else {
+            return;
+        };
+        tab.update(cx, |tab, _| tab.set_commit_author_filter(identities));
+        cx.notify();
+    }
+
+    pub(crate) fn show_graph(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab() {
+            tab.update(cx, |tab, cx| {
+                tab.show_graph();
+                cx.notify();
+            });
+            self.sync_file_tree(cx);
+            self.sync_commit_file_tree(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn select_commit(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        // Any selection made from the graph replaces a sidebar jump that was
+        // still waiting for its row to be loaded.
+        self.pending_reveal = None;
+        if let Some(tab) = self.active_tab() {
+            tab.update(cx, |tab, cx| {
+                tab.select_commit_single(oid);
+                cx.notify();
+            });
+            self.load_commit_files(tab, oid, cx);
+            self.sync_commit_file_tree(cx);
+        }
+        cx.notify();
+    }
+
+    /// Selects a commit picked in the sidebar and puts its row in the middle of
+    /// the graph.
+    ///
+    /// Branches, tags and stashes are rows in the sidebar but commits in the
+    /// graph, so clicking one moves the graph to that commit instead of only
+    /// highlighting the sidebar row. When the commit is not in the loaded page
+    /// yet (an old tag clicked while the history is still loading) the jump is
+    /// remembered and retried as soon as the history lands.
+    pub(crate) fn reveal_sidebar_commit(
+        &mut self,
+        tab_id: u64,
+        oid: [u8; 20],
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (current_id, center_view, has_history) = {
+            let tab = tab.read(cx);
+            (tab.id, tab.center_view(), tab.history().is_some())
+        };
+        if current_id != tab_id {
+            return;
+        }
+        if center_view == CenterView::Diff {
+            self.show_graph(cx);
+        }
+        self.select_commit(oid, cx);
+        if !self.reveal_commit_row(oid, cx) {
+            self.pending_reveal = Some((tab_id, oid));
+            if center_view == CenterView::Diff && has_history {
+                cx.spawn(async move |app, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(16))
+                        .await;
+                    app.update(cx, |app, cx| app.apply_pending_reveal(cx)).ok();
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Brings a commit on screen, moving the graph only on the axes that need
+    /// it.
+    ///
+    /// Centering a row that the reader can already see makes the list jump for
+    /// no gain, so a sidebar click on a commit near the current scroll position
+    /// leaves the graph where it is and only changes the selection. The same
+    /// goes for the lanes: a commit far to the right is off screen even when
+    /// its row is in view, so the graph scrolls sideways until its node shows.
+    pub(crate) fn reveal_commit_row(&mut self, oid: [u8; 20], cx: &mut Context<Self>) -> bool {
+        let Some((index, total_rows, visual_index)) = self.commit_row_position(oid, cx) else {
+            return false;
+        };
+        let viewport_height = f32::from(self.commit_graph_scroll.bounds().size.height);
+        if viewport_height <= 0.0 {
+            return false;
+        }
+        let row_height = self.commit_graph_row_height;
+        let top = visual_index as f32 * row_height;
+        let mut moved = false;
+        if top < self.commit_graph_offset_y - 0.5
+            || top + row_height > self.commit_graph_offset_y + viewport_height + 0.5
+        {
+            self.scroll_row_to_middle(visual_index, total_rows, viewport_height);
+            moved = true;
+        }
+        moved |= self.reveal_commit_lane(index, cx);
+        if moved {
+            cx.notify();
+        }
+        true
+    }
+
+    /// Where `oid` sits in the graph: its index in the history, the number of
+    /// painted rows, and its row in the painted order (the working-tree row, if
+    /// any, comes first).
+    pub(crate) fn commit_row_position(
+        &self,
+        oid: [u8; 20],
+        cx: &gpui_kit::App,
+    ) -> Option<(usize, usize, usize)> {
+        let tab = self.active_tab()?;
+        let tab = tab.read(cx);
+        let index = tab.commit_index_by_oid(oid)?;
+        let total_commits = tab
+            .history()
+            .map(|history| history.commits.len())
+            .unwrap_or(0);
+        let wip_offset = ui::commit_row_offset_for_tab(tab);
+        Some((index, total_commits + wip_offset, index + wip_offset))
+    }
+
+    /// Scrolls the graph sideways when the node of row `index` is outside the
+    /// graph column.
+    pub(crate) fn reveal_commit_lane(&mut self, index: usize, cx: &gpui_kit::App) -> bool {
+        let Some((lane, lane_count)) = self.active_tab().and_then(|tab| {
+            let tab = tab.read(cx);
+            let layout = tab.graph_layout()?;
+            Some((layout.rows.get(index)?.lane, layout.lane_count))
+        }) else {
+            return false;
+        };
+        ui::reveal_commit_lane(self, lane, lane_count)
+    }
+
+    /// Scrolls the row of `oid` to the vertical middle of the graph view,
+    /// revealing its lane at the same time.
+    ///
+    /// Returns whether the commit is in the loaded history; the viewport is
+    /// `0` before the graph has been laid out once, in which case there is
+    /// nothing to center yet.
+    pub(crate) fn center_commit_row(&mut self, oid: [u8; 20], cx: &mut Context<Self>) -> bool {
+        let Some((index, total_rows, visual_index)) = self.commit_row_position(oid, cx) else {
+            return false;
+        };
+        let viewport_height = f32::from(self.commit_graph_scroll.bounds().size.height);
+        if viewport_height <= 0.0 {
+            return false;
+        }
+        self.scroll_row_to_middle(visual_index, total_rows, viewport_height);
+        self.reveal_commit_lane(index, cx);
+        cx.notify();
+        true
+    }
+
+    /// Puts a row in the vertical middle of the graph, clamped to the ends.
+    pub(crate) fn scroll_row_to_middle(
+        &mut self,
+        visual_index: usize,
+        total_rows: usize,
+        viewport_height: f32,
+    ) {
+        let content_height = self.commit_graph_row_height * total_rows as f32;
+        let max_offset = (content_height - viewport_height).max(0.0);
+        let target = (visual_index as f32 * self.commit_graph_row_height
+            - (viewport_height - self.commit_graph_row_height) * 0.5)
+            .clamp(0.0, max_offset);
+        self.commit_graph_offset_y = target;
+        self.commit_graph_scroll
+            .set_offset(point(px(0.0), px(-target)));
+    }
+
+    /// Finishes a sidebar jump whose commit was not in the history yet.
+    pub(crate) fn apply_pending_reveal(&mut self, cx: &mut Context<Self>) {
+        let Some((tab_id, oid)) = self.pending_reveal else {
+            return;
+        };
+        let active_matches = self
+            .active_tab()
+            .is_some_and(|tab| tab.read(cx).id == tab_id);
+        if !active_matches || self.reveal_commit_row(oid, cx) {
+            self.pending_reveal = None;
+        }
+    }
+
+    pub(crate) fn select_working_tree(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab() {
+            tab.update(cx, |tab, cx| {
+                tab.clear_commit_selection();
+                cx.notify();
+            });
+            self.sync_file_tree(cx);
+            self.load_active_diff(tab, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_commit_selection(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        self.select_commit_for_comparison(oid, cx);
+    }
+
+    pub(crate) fn select_commit_for_comparison(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let pair = tab.update(cx, |tab, cx| {
+            let pair = tab.toggle_commit_selection(oid);
+            cx.notify();
+            pair
+        });
+        self.sync_commit_file_tree(cx);
+        if let Some(pair) = pair {
+            self.load_comparison_files(tab.clone(), pair.into(), cx);
+            self.load_comparison_diff(tab, cx);
+        } else if let Some(oid) = tab.read(cx).selected_commit() {
+            self.load_commit_files(tab, oid, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn swap_comparison(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let pair = tab.update(cx, |tab, cx| {
+            tab.swap_comparison();
+            cx.notify();
+            tab.comparison_pair()
+        });
+        self.sync_commit_file_tree(cx);
+        if let Some(target) = pair.map(Comparison::from) {
+            self.load_comparison_files(tab.clone(), target, cx);
+            self.load_comparison_diff(tab, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn update_visibility(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        cx: &mut Context<Self>,
+        mutate: impl FnOnce(&mut RepoTab) -> bool,
+    ) {
+        let (changed, summary) = tab.update(cx, |tab, cx| {
+            if !mutate(tab) {
+                return (false, String::new());
+            }
+            tab.error = None;
+            let vis = tab.history_visibility();
+            let summary = if vis.is_empty() {
+                "clear".to_string()
+            } else {
+                format!("solo={}, hide={}", vis.solo.len(), vis.hidden.len())
+            };
+            cx.notify();
+            (true, summary)
+        });
+        if changed {
+            app_log::info("history", "visibility", summary);
+            self.load_history(tab.clone(), cx);
+        }
+    }
+
+    /// Toggles narrowing the graph to a branch or remote host.
+    pub(crate) fn toggle_solo(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        target: VisibilityTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_visibility(tab, cx, move |tab| tab.toggle_solo(target));
+    }
+
+    /// Adds multiple solo targets together (for example, a branch and its linked remote).
+    pub(crate) fn add_solo_targets(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        targets: Vec<VisibilityTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_visibility(tab, cx, move |tab| tab.add_solo_targets(targets));
+    }
+
+    /// Toggles excluding a branch or remote host from the graph.
+    pub(crate) fn toggle_hide(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        target: VisibilityTarget,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_visibility(tab, cx, move |tab| tab.toggle_hide(target));
+    }
+
+    /// Restores the whole repository graph without Solo or Hide filters.
+    pub(crate) fn clear_history_visibility(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_visibility(tab, cx, RepoTab::clear_history_visibility);
+    }
+
+    /// Starts loading the commit history of a tab.
+    ///
+    /// Returns whether a load was started. `false` means the tab already has
+    /// its history, in which case the caller can start the working-tree scan
+    /// immediately instead of waiting for [`Self::after_history_first_page`].
+    pub(crate) fn load_history(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) -> bool {
+        let Some((
+            id,
+            context,
+            head,
+            generation,
+            worktree,
+            history_generation,
+            visibility,
+            has_changes,
+            has_existing_history,
+            pinned_colors,
+        )) = tab.update(cx, |tab, _| {
+            let snapshot = tab.snapshot.as_ref()?;
+            let context = snapshot.context.clone();
+            let head = snapshot.head;
+            let has_existing_history = tab.history().is_some();
+            let history_generation = tab.begin_history_load()?;
+            let visibility = tab.history_visibility().clone();
+            let base_colors = tab.base_commit_colors();
+            let pinned_colors =
+                (!visibility.is_empty() && !base_colors.is_empty()).then_some(base_colors);
+            Some((
+                tab.id,
+                context,
+                head,
+                tab.generation,
+                tab.active_worktree.clone(),
+                history_generation,
+                visibility,
+                !tab.changes().is_empty(),
+                has_existing_history,
+                pinned_colors,
+            ))
+        })
+        else {
+            return false;
+        };
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        let page_pinned_colors = pinned_colors.clone();
+        let history_path = context.work_dir.clone();
+        let filter_desc = if visibility.is_empty() {
+            "all".to_string()
+        } else {
+            format!(
+                "solo={}, hide={}",
+                visibility.solo.len(),
+                visibility.hidden.len()
+            )
+        };
+        cx.spawn(async move |_, cx| {
+            // Skip the truncated 200-commit first page when previous history is
+            // already visible on screen, avoiding a shrink-then-expand flash.
+            if !has_existing_history {
+                let page_started = Instant::now();
+                // First paint: a small page using git's default order. `--topo-order`
+                // must walk the entire graph before emitting even one commit, which
+                // dominates open time on large repositories.
+                let page = cx
+                    .background_executor()
+                    .spawn({
+                        let context = context.clone();
+                        let cli = cli.clone();
+                        let visibility = visibility.clone();
+                        async move {
+                            // The snapshot already knows `HEAD`; asking git for it
+                            // again costs a whole subprocess on the first paint.
+                            let history = match head {
+                                Some(head) => load_history_page_at_head(
+                                    &context,
+                                    &cli,
+                                    head,
+                                    HISTORY_FIRST_PAGE_SIZE,
+                                    &visibility,
+                                )?,
+                                None => load_history_page_with_visibility(
+                                    &context,
+                                    &cli,
+                                    HISTORY_FIRST_PAGE_SIZE,
+                                    &visibility,
+                                )?,
+                            };
+                            let layout_started = Instant::now();
+                            let layout = layout_history_graph_with_colors(
+                                &history,
+                                history.is_complete(),
+                                has_changes,
+                                page_pinned_colors.as_deref(),
+                            );
+                            let layout_ms = layout_started.elapsed().as_millis();
+                            let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
+                            Ok::<_, git_core::HistoryError>((history, layout, authors, layout_ms))
+                        }
+                    })
+                    .await;
+                // A short page (where git did not hit the page limit) means `git log -n`
+                // ran out of commits: the page is already the complete history, so the
+                // second full walk would only repeat the same work.
+                let page_is_complete = matches!(
+                    &page,
+                    Ok((history, _, _, _)) if history.is_complete()
+                );
+                let applied = app.update(cx, |app, cx| {
+                    // The graph's first page has arrived (or failed) and `git log`
+                    // is no longer reading the disk, so the working-tree scan can
+                    // start without slowing it down. The sidebar's change list
+                    // fills in behind the graph that is already on screen.
+                    app.after_history_first_page(id, cx);
+                    let Some(current) = app.repository_tab(id, cx) else {
+                        return false;
+                    };
+                    let applied = current.update(cx, |tab, cx| {
+                        if tab.generation != generation
+                            || tab.active_worktree != worktree
+                            || !tab.accepts_history_result(history_generation)
+                        {
+                            return false;
+                        }
+                        match page {
+                            Ok((history, layout, authors, layout_ms)) if page_is_complete => {
+                                app_log::timed(
+                                    "history",
+                                    "history-first-page",
+                                    format!(
+                                        "{} (complete=true, commits={}, lanes={}, layout={}ms, filter={})",
+                                        history_path.display(),
+                                        history.commits.len(),
+                                        layout.lane_count,
+                                        layout_ms,
+                                        filter_desc
+                                    ),
+                                    page_started,
+                                );
+                                tab.apply_history_with_authors(history, layout, authors);
+                                if tab.changes().is_empty() == has_changes {
+                                    tab.sync_graph_layout_wip_reservation();
+                                }
+                            }
+                            Ok((history, layout, authors, layout_ms)) => {
+                                app_log::timed(
+                                    "history",
+                                    "history-first-page",
+                                    format!(
+                                        "{} (complete=false, commits={}, lanes={}, layout={}ms, filter={})",
+                                        history_path.display(),
+                                        history.commits.len(),
+                                        layout.lane_count,
+                                        layout_ms,
+                                        filter_desc
+                                    ),
+                                    page_started,
+                                );
+                                tab.apply_history_page_with_authors(history, layout, authors);
+                                if tab.changes().is_empty() == has_changes {
+                                    tab.sync_graph_layout_wip_reservation();
+                                }
+                            }
+                            Err(error) => {
+                                app_log::timed_level(
+                                    app_log::AppLogLevel::Error,
+                                    "history",
+                                    "history-first-page",
+                                    format!("{}: {error}", history_path.display()),
+                                    page_started,
+                                );
+                                tab.finish_history_load();
+                                tab.error = Some(error.to_string());
+                            }
+                        }
+                        cx.notify();
+                        true
+                    });
+                    if applied {
+                        app.after_history_applied(current, cx);
+                    }
+                    applied
+                });
+                if !applied || page_is_complete {
+                    return;
+                }
+            }
+
+            let full_started = Instant::now();
+            // Then load the complete history in the background. The session
+            // stays open until this result arrives, so stale results from a
+            // switched tab are still rejected. Both loads share the same
+            // ordering, so the full history keeps the visible page as its
+            // prefix and the graph does not re-lay out underneath the user.
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let history = load_history_with_visibility(&context, &cli, &visibility)?;
+                    let layout_started = Instant::now();
+                    let layout = layout_history_graph_with_colors(
+                        &history,
+                        true,
+                        has_changes,
+                        pinned_colors.as_deref(),
+                    );
+                    let layout_ms = layout_started.elapsed().as_millis();
+                    let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
+                    Ok::<_, git_core::HistoryError>((history, layout, authors, layout_ms))
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let applied = current.update(cx, |tab, cx| {
+                    if tab.generation != generation
+                        || tab.active_worktree != worktree
+                        || !tab.accepts_history_result(history_generation)
+                    {
+                        return false;
+                    }
+                    match result {
+                        Ok((history, layout, authors, layout_ms)) => {
+                            app_log::timed(
+                                "history",
+                                "history-full",
+                                format!(
+                                    "{} (commits={}, lanes={}, layout={}ms, filter={})",
+                                    history_path.display(),
+                                    history.commits.len(),
+                                    layout.lane_count,
+                                    layout_ms,
+                                    filter_desc
+                                ),
+                                full_started,
+                            );
+                            tab.apply_history_with_authors(history, layout, authors);
+                            if tab.changes().is_empty() == has_changes {
+                                tab.sync_graph_layout_wip_reservation();
+                            }
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "history",
+                                "history-full",
+                                format!("{}: {error}", history_path.display()),
+                                full_started,
+                            );
+                            tab.finish_history_load();
+                            tab.error = Some(error.to_string());
+                        }
+                    }
+                    cx.notify();
+                    true
+                });
+                if applied {
+                    app.after_history_applied(current, cx);
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
+    /// Reload whatever the detail pane shows once a history result has been
+    /// applied, so the diff or file list matches the refreshed commits.
+    pub(crate) fn after_history_applied(
+        &mut self,
+        current: Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) {
+        // A commit picked in the sidebar may only have become addressable now
+        // that the page (or the full history) holding it has arrived.
+        self.apply_pending_reveal(cx);
+        let (center_view, comparison_target, selected_commit) = {
+            let tab = current.read(cx);
+            (
+                tab.center_view(),
+                tab.comparison_target(),
+                tab.selected_commit(),
+            )
+        };
+        if center_view == CenterView::Diff {
+            self.load_active_diff(current, cx);
+        } else if let Some(target) = comparison_target {
+            self.load_comparison_files(current.clone(), target, cx);
+            self.sync_commit_file_tree(cx);
+            self.load_comparison_diff(current, cx);
+        } else if let Some(oid) = selected_commit {
+            self.load_commit_files(current, oid, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn sync_commit_search_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (scope, query) = self
+            .active_tab()
+            .map(|tab| {
+                let tab = tab.read(cx);
+                (
+                    Some((tab.id, tab.active_worktree.clone())),
+                    tab.commit_search_query().to_string(),
+                )
+            })
+            .unwrap_or_default();
+        if self.commit_search_input_scope != scope
+            || self.commit_search_input.read(cx).value().as_ref() != query.as_str()
+        {
+            self.commit_search_input_scope = scope;
+            self.commit_search_input.update(cx, |input, cx| {
+                input.set_value(query, window, cx);
+            });
+        }
+    }
+
+    pub(crate) fn set_commit_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let scope = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone())
+        };
+        if self.commit_search_input_scope.as_ref() != Some(&scope) {
+            return;
+        }
+        let oid = tab.update(cx, |tab, _| tab.set_commit_search_query(query));
+        self.activate_commit_search_match(tab, oid, cx);
+    }
+
+    pub(crate) fn step_commit_search(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let oid = tab.update(cx, |tab, _| tab.step_commit_search(forward));
+        self.activate_commit_search_match(tab, oid, cx);
+    }
+
+    pub(crate) fn activate_commit_search_match(
+        &mut self,
+        tab: Entity<RepoTab>,
+        oid: Option<[u8; 20]>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(oid) = oid {
+            self.load_commit_files(tab.clone(), oid, cx);
+            self.sync_commit_file_tree(cx);
+            self.queue_commit_search_reveal(tab, oid, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn queue_commit_search_reveal(
+        &mut self,
+        tab: Entity<RepoTab>,
+        oid: [u8; 20],
+        cx: &mut Context<Self>,
+    ) {
+        let scope = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone())
+        };
+        self.commit_search_reveal_generation += 1;
+        let generation = self.commit_search_reveal_generation;
+        let app = cx.weak_entity();
+        cx.defer(move |cx| {
+            app.update(cx, |app, cx| {
+                let current_scope = app.active_tab().map(|tab| {
+                    let tab = tab.read(cx);
+                    (tab.id, tab.active_worktree.clone())
+                });
+                if app.commit_search_reveal_generation != generation
+                    || current_scope.as_ref() != Some(&scope)
+                {
+                    return;
+                }
+                app.reveal_commit_search_match(oid, cx);
+            })
+            .ok();
+        });
+    }
+
+    pub(crate) fn reveal_commit_search_match(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        self.center_commit_row(oid, cx);
+    }
+
+    pub(crate) fn focus_commit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_tab().is_none() {
+            return;
+        }
+        if self
+            .active_tab()
+            .is_some_and(|tab| tab.read(cx).center_view() == CenterView::Diff)
+        {
+            self.show_graph(cx);
+        }
+        self.commit_search_open = true;
+        cx.notify();
+        let input = self.commit_search_input.clone();
+        cx.defer_in(window, move |_, window, cx| {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        });
+    }
+
+    pub(crate) fn clear_commit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_search_open = false;
+        self.commit_search_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
+        self.set_commit_search_query(String::new(), cx);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn sync_sidebar_search_input(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (scope, query) = self
+            .active_tab()
+            .map(|tab| {
+                let tab = tab.read(cx);
+                (
+                    Some((tab.id, tab.active_worktree.clone())),
+                    tab.sidebar_search_query().to_string(),
+                )
+            })
+            .unwrap_or_default();
+        if self.sidebar_search_input_scope != scope
+            || self.sidebar_search_input.read(cx).value().as_ref() != query.as_str()
+        {
+            self.sidebar_search_input_scope = scope;
+            self.sidebar_search_input.update(cx, |input, cx| {
+                input.set_value(query, window, cx);
+            });
+        }
+    }
+
+    pub(crate) fn set_sidebar_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let scope = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone())
+        };
+        if self.sidebar_search_input_scope.as_ref() != Some(&scope) {
+            return;
+        }
+        tab.update(cx, |tab, _| tab.set_sidebar_search_query(query));
+        cx.notify();
+    }
+
+    pub(crate) fn clear_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sidebar_search_input.update(cx, |input, cx| {
+            input.set_value(String::new(), window, cx);
+        });
+        self.set_sidebar_search_query(String::new(), cx);
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+}

@@ -1,0 +1,1603 @@
+use super::*;
+
+pub(crate) fn stage_all_changes(
+    cli: &GitCli,
+    context: &git_core::RepoContext,
+) -> Result<(), git_core::CliError> {
+    cli.run(
+        &context.work_dir,
+        &["--literal-pathspecs", "add", "--all", "--"],
+    )
+}
+
+pub(crate) fn custom_command_result_is_stale(
+    tab: &RepoTab,
+    worktree: &Path,
+    generation: u64,
+    operation_generation: u64,
+) -> bool {
+    tab.active_worktree != worktree
+        || tab.generation != generation
+        || !tab.accepts_operation(operation_generation)
+}
+
+pub(crate) fn unstage_all_changes(
+    cli: &GitCli,
+    context: &git_core::RepoContext,
+) -> Result<(), git_core::CliError> {
+    let has_head = cli
+        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
+        .status
+        .success();
+    if has_head {
+        cli.run(
+            &context.work_dir,
+            &["--literal-pathspecs", "reset", "--quiet", "HEAD", "--"],
+        )
+    } else {
+        cli.run(
+            &context.work_dir,
+            &[
+                "--literal-pathspecs",
+                "rm",
+                "-r",
+                "--cached",
+                "--quiet",
+                "--",
+                ".",
+            ],
+        )
+    }
+}
+
+impl GitHunk {
+    pub(crate) fn commit_context_menu(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        commit: git_core::CommitInfo,
+        menu: PopupMenu,
+        cx: &mut Context<Self>,
+    ) -> PopupMenu {
+        let tab = tab.clone();
+        let tab_state = tab.read(cx);
+        let id = tab_state.id;
+        let worktree = tab_state.active_worktree.clone();
+        let generation = tab_state.generation;
+        let remote = tab_state
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.remote_url.clone());
+        let scope = (id, worktree.clone(), generation);
+        let full_oid = git_core::oid_hex(&commit.oid);
+        let branch = commit_branch_name(&commit).map(str::to_owned);
+        let remote_url = remote.and_then(|remote| commit_url_from_remote(&remote, &commit.oid));
+        let app = cx.weak_entity();
+        // The items below are appended to the commit menu itself, so they must
+        // not constrain its width or height, and they form one GitKraken-style
+        // group instead of several.
+        let mut menu = menu;
+
+        let branch_item = match branch {
+            Some(branch) => {
+                let app = app.clone();
+                let tab = tab.clone();
+                let value = branch.clone();
+                let scope = scope.clone();
+                PopupMenuItem::new(t!("commit_menu.copy_branch").to_string())
+                    .icon(AssetIconName::GitBranch)
+                    .on_click(move |_, _, cx| {
+                        let scope = scope.clone();
+                        app.update(cx, |app, cx| {
+                            app.copy_commit_text(
+                                &tab,
+                                scope,
+                                value.clone(),
+                                t!("commit_menu.branch_copied").to_string(),
+                                cx,
+                            )
+                        })
+                        .ok();
+                    })
+            }
+            None => PopupMenuItem::new(t!("commit_menu.copy_branch_unavailable").to_string())
+                .icon(AssetIconName::GitBranch)
+                .disabled(true),
+        };
+        menu = menu.item(branch_item);
+
+        for (label, value, icon, notice) in [
+            (
+                t!("commit_menu.copy_sha").to_string(),
+                full_oid.clone(),
+                AssetIconName::Copy,
+                t!("commit_menu.sha_copied").to_string(),
+            ),
+            (
+                t!("commit_menu.copy_short_sha").to_string(),
+                commit.short_oid(),
+                AssetIconName::Hash,
+                t!("commit_menu.short_sha_copied").to_string(),
+            ),
+        ] {
+            let app = app.clone();
+            let tab = tab.clone();
+            let scope = scope.clone();
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .icon(icon)
+                    .on_click(move |_, _, cx| {
+                        let scope = scope.clone();
+                        app.update(cx, |app, cx| {
+                            app.copy_commit_text(&tab, scope, value.clone(), notice.clone(), cx)
+                        })
+                        .ok();
+                    }),
+            );
+        }
+
+        let link_item = match remote_url {
+            Some(url) => {
+                let app = app.clone();
+                let tab = tab.clone();
+                let scope = scope.clone();
+                PopupMenuItem::new(t!("commit_menu.copy_remote_link").to_string())
+                    .icon(AssetIconName::Link)
+                    .on_click(move |_, _, cx| {
+                        let scope = scope.clone();
+                        app.update(cx, |app, cx| {
+                            app.copy_commit_text(
+                                &tab,
+                                scope,
+                                url.clone(),
+                                t!("commit_menu.link_copied").to_string(),
+                                cx,
+                            )
+                        })
+                        .ok();
+                    })
+            }
+            None => PopupMenuItem::new(t!("commit_menu.copy_remote_link_unavailable").to_string())
+                .icon(AssetIconName::Link)
+                .disabled(true),
+        };
+        menu = menu.item(link_item);
+
+        for (kind, label, icon, notice) in [
+            (
+                CommitPatchKind::FormatPatch,
+                t!("commit_menu.create_patch_from_commit").to_string(),
+                AssetIconName::FileDiff,
+                t!("commit_menu.format_patch_copied").to_string(),
+            ),
+            (
+                CommitPatchKind::ParentDiff,
+                t!("commit_menu.create_patch").to_string(),
+                AssetIconName::FileCode,
+                t!("commit_menu.patch_copied").to_string(),
+            ),
+        ] {
+            let app = app.clone();
+            let tab = tab.clone();
+            let scope = scope.clone();
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .icon(icon)
+                    .on_click(move |_, _, cx| {
+                        let scope = scope.clone();
+                        app.update(cx, |app, cx| {
+                            app.copy_commit_patch(&tab, commit.oid, kind, scope, notice.clone(), cx)
+                        })
+                        .ok();
+                    }),
+            );
+        }
+
+        let app = app.clone();
+        let scope = scope.clone();
+        menu.item(
+            PopupMenuItem::new(t!("commit_menu.compare_worktree").to_string())
+                .icon(AssetIconName::GitCompareArrows)
+                .on_click(move |_, _, cx| {
+                    let scope = scope.clone();
+                    app.update(cx, |app, cx| {
+                        app.compare_commit_with_worktree(&tab, commit.oid, scope, cx)
+                    })
+                    .ok();
+                }),
+        )
+    }
+
+    pub(crate) fn copy_commit_text(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        scope: (u64, PathBuf, u64),
+        value: String,
+        notice: String,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .active_tab()
+            .is_some_and(|active| active.read(cx).id == scope.0);
+        tab.update(cx, |tab, cx| {
+            if !current || tab.active_worktree != scope.1 || tab.generation != scope.2 {
+                return;
+            }
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(value));
+            tab.error = None;
+            tab.notice = Some(notice);
+            cx.notify();
+        });
+    }
+
+    pub(crate) fn copy_commit_patch(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        oid: [u8; 20],
+        kind: CommitPatchKind,
+        scope: (u64, PathBuf, u64),
+        notice: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = tab
+            .read(cx)
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.context.clone())
+        else {
+            return;
+        };
+        let cli = self.cli.clone();
+        let tab = tab.clone();
+        let app = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { load_commit_patch(&context, &cli, oid, kind) })
+                .await;
+            app.update(cx, |app, cx| {
+                let current = app
+                    .active_tab()
+                    .is_some_and(|active| active.read(cx).id == scope.0);
+                tab.update(cx, |tab, cx| {
+                    if !current || tab.active_worktree != scope.1 || tab.generation != scope.2 {
+                        return;
+                    }
+                    match result {
+                        Ok(patch) => {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(patch));
+                            tab.error = None;
+                            tab.notice = Some(notice);
+                        }
+                        Err(error) => {
+                            tab.notice = None;
+                            tab.error = Some(error.to_string());
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn compare_commit_with_worktree(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        oid: [u8; 20],
+        scope: (u64, PathBuf, u64),
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .active_tab()
+            .is_some_and(|active| active.read(cx).id == scope.0);
+        tab.update(cx, |tab, cx| {
+            if !current || tab.active_worktree != scope.1 || tab.generation != scope.2 {
+                return;
+            }
+            tab.select_commit_single(oid);
+            tab.compare_commit_with_worktree(oid);
+            tab.error = None;
+            tab.notice = None;
+            cx.notify();
+        });
+        let target = Comparison::Worktree { oid };
+        self.sync_commit_file_tree(cx);
+        self.load_comparison_files(tab.clone(), target, cx);
+        self.load_comparison_diff(tab.clone(), cx);
+        cx.notify();
+    }
+
+    /// Leaves a rewrite that stopped on a conflict, putting the branch back.
+    pub(crate) fn abort_rebase(&mut self, tab: &Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.run_toolbar_git_operation(
+            tab.clone(),
+            t!("commit_menu.aborting_rebase").to_string(),
+            vec!["rebase".into(), "--abort".into()],
+            Some(t!("commit_menu.rebase_aborted").to_string()),
+            cx,
+        );
+    }
+
+    pub(crate) fn stage_selected(&mut self, cx: &mut Context<Self>) {
+        let Some((path, unstage)) = self.active_tab().and_then(|tab| {
+            let tab = tab.read(cx);
+            tab.selected_change()
+                .map(|change| (change.path.clone(), tab.selected_change_is_staged()))
+        }) else {
+            return;
+        };
+        self.stage_path(path, unstage, cx);
+    }
+
+    pub(crate) fn stage_path(&mut self, path: PathBuf, unstage: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some()
+                || !tab.changes().iter().any(|change| {
+                    change.path == path
+                        && ((!unstage && change.unstaged.is_some())
+                            || (unstage && change.staged.is_some()))
+                })
+            {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(if unstage {
+                t!("commit.unstaging").to_string()
+            } else {
+                t!("commit.staging").to_string()
+            });
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let started = Instant::now();
+        let action_path = path.clone();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if unstage {
+                        unstage_file(&cli, &context, &path)
+                    } else {
+                        stage_file(&cli, &context, &path)
+                    }
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    let op = if unstage {
+                        "unstage-file"
+                    } else {
+                        "stage-file"
+                    };
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", op, action_path.display().to_string(), started);
+                            tab.finish_operation(operation_generation)
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op,
+                                format!("{}: {error}", action_path.display()),
+                                started,
+                            );
+                            if !tab.finish_operation(operation_generation) {
+                                return false;
+                            }
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn stage_all(&mut self, cx: &mut Context<Self>) {
+        self.set_all_staged(true, cx);
+    }
+
+    pub(crate) fn unstage_all(&mut self, cx: &mut Context<Self>) {
+        self.set_all_staged(false, cx);
+    }
+
+    pub(crate) fn set_all_staged(&mut self, staged: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some()
+                || !tab.changes().iter().any(|change| {
+                    if staged {
+                        change.staged.is_none() && change.unstaged.is_some()
+                    } else {
+                        change.staged.is_some()
+                    }
+                })
+            {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(if staged {
+                t!("commit.staging").to_string()
+            } else {
+                t!("commit.unstaging").to_string()
+            });
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if staged {
+                        stage_all_changes(&cli, &context)
+                    } else {
+                        unstage_all_changes(&cli, &context)
+                    }
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    let op = if staged { "stage-all" } else { "unstage-all" };
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", op, worktree.display().to_string(), started);
+                            tab.finish_operation(operation_generation)
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op,
+                                format!("{}: {error}", worktree.display()),
+                                started,
+                            );
+                            if !tab.finish_operation(operation_generation) {
+                                return false;
+                            }
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn set_amend(&mut self, id: u64, amend: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.repository_tab(id, cx) else {
+            return;
+        };
+        let Some((context, worktree, generation)) = tab.update(cx, |tab, cx| {
+            let should_load = tab.set_amend(amend);
+            if !amend {
+                return None;
+            }
+            if !tab.can_amend() {
+                tab.error = Some(t!("commit.amend_no_head").to_string());
+                cx.notify();
+                return None;
+            }
+            if !should_load {
+                tab.notice = Some(t!("commit.amend_draft_kept").to_string());
+                cx.notify();
+                return None;
+            }
+            let generation = tab.begin_amend_message_load()?;
+            let context = tab.snapshot.as_ref()?.context.clone();
+            tab.busy = Some(t!("commit.loading_head_message").to_string());
+            tab.error = None;
+            tab.notice = None;
+            cx.notify();
+            Some((context, tab.active_worktree.clone(), generation))
+        }) else {
+            return;
+        };
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { head_commit_message(&cli, &context) })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
+                        return;
+                    }
+                    match result {
+                        Ok(Some(message)) => {
+                            tab.apply_amend_message(generation, message);
+                        }
+                        Ok(None) => {
+                            tab.error = Some(t!("commit.amend_no_head").to_string());
+                        }
+                        Err(error) => tab.error = Some(error.to_string()),
+                    }
+                    tab.finish_operation(generation);
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn commit_active(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, message, no_verify, amend, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() || !tab.can_commit() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.commit_message().to_string(),
+                tab.no_verify(),
+                tab.amend(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(if amend {
+                t!("commit.amending").to_string()
+            } else {
+                t!("commit.committing").to_string()
+            });
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { commit(&cli, &context, &message, no_verify, amend) })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    let op = if amend { "amend-commit" } else { "commit" };
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", op, worktree.display().to_string(), started);
+                            if !tab.finish_operation(operation_generation) {
+                                return false;
+                            }
+                            tab.clear_commit_draft();
+                            tab.notice = Some(if amend {
+                                t!("commit.amended").to_string()
+                            } else {
+                                t!("commit.created").to_string()
+                            });
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                op,
+                                format!("{}: {error}", worktree.display()),
+                                started,
+                            );
+                            if !tab.finish_operation(operation_generation) {
+                                return false;
+                            }
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn sync_commit_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (scope, message) = self
+            .active_tab()
+            .map(|tab| {
+                let tab = tab.read(cx);
+                (
+                    Some((tab.id, tab.active_worktree.clone())),
+                    tab.commit_message().to_string(),
+                )
+            })
+            .unwrap_or_default();
+        if self.commit_input_scope != scope
+            || self.commit_input.read(cx).value().as_ref() != message.as_str()
+        {
+            self.commit_input_scope = scope;
+            self.commit_input.update(cx, |input, cx| {
+                input.set_value(message, window, cx);
+            });
+        }
+    }
+
+    pub(crate) fn commit_action_is_current(
+        &self,
+        tab_id: u64,
+        worktree: &Path,
+        oid: [u8; 20],
+        cx: &gpui_kit::App,
+    ) -> bool {
+        self.repository_tab(tab_id, cx).is_some_and(|tab| {
+            let tab = tab.read(cx);
+            tab.active_worktree.as_path() == worktree
+                && tab
+                    .history()
+                    .is_some_and(|history| history.commits.iter().any(|commit| commit.oid == oid))
+        })
+    }
+
+    pub(crate) fn run_custom_command(
+        &mut self,
+        tab: Entity<RepoTab>,
+        command: CustomCommand,
+        oid: [u8; 20],
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (id, worktree) = {
+            let current = tab.read(cx);
+            if current.busy.is_some() {
+                return false;
+            }
+            (current.id, current.active_worktree.clone())
+        };
+        if !self
+            .active_tab()
+            .is_some_and(|active| active.read(cx).id == id)
+            || !self.commit_action_is_current(id, &worktree, oid, cx)
+        {
+            return false;
+        }
+
+        let placeholders = tab.update(cx, |tab, _| {
+            let snapshot = tab.snapshot.as_ref()?;
+            let commit = git_core::oid_hex(&oid);
+            let repo = snapshot
+                .context
+                .common_dir
+                .parent()
+                .unwrap_or(&snapshot.context.work_dir);
+            let file = (tab.selected_commit() == Some(oid))
+                .then(|| tab.selected_commit_path())
+                .flatten()
+                .map(|path| path.to_string_lossy().into_owned());
+            Some(CommandPlaceholders::new(
+                commit,
+                repo.to_string_lossy().into_owned(),
+                tab.active_worktree.to_string_lossy().into_owned(),
+                snapshot.branch.clone(),
+                file,
+            ))
+        });
+        let Some(placeholders) = placeholders else {
+            return false;
+        };
+        let args = match custom_commands::parse_command(&command, &placeholders) {
+            Ok(args) => args,
+            Err(error) => {
+                tab.update(cx, |tab, cx| {
+                    tab.error = Some(error.message());
+                    cx.notify();
+                });
+                return false;
+            }
+        };
+        let name = command.name.clone();
+        let program = command.program;
+        let (generation, operation_generation) = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("custom_command.running", name = name).to_string());
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            cx.notify();
+            (tab.generation, tab.begin_operation())
+        });
+        cx.notify();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        let command_worktree = worktree.clone();
+        let background_worktree = command_worktree.clone();
+        let result_name = name.clone();
+        let started = Instant::now();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { cli.run_program(&background_worktree, &program, &args) })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if custom_command_result_is_stale(
+                        tab,
+                        &command_worktree,
+                        generation,
+                        operation_generation,
+                    ) || !tab.finish_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed(
+                                "command",
+                                format!("custom-command:{result_name}"),
+                                command_worktree.display().to_string(),
+                                started,
+                            );
+                            tab.notice = Some(
+                                t!("custom_command.completed", name = result_name).to_string(),
+                            );
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "command",
+                                format!("custom-command:{result_name}"),
+                                error.to_string(),
+                                started,
+                            );
+                            tab.error = Some(
+                                t!(
+                                    "custom_command.error.failed",
+                                    name = result_name,
+                                    error = error
+                                )
+                                .to_string(),
+                            );
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        true
+    }
+
+    pub(crate) fn run_commit_operation(
+        &mut self,
+        tab: Entity<RepoTab>,
+        oid: [u8; 20],
+        action: CommitHistoryAction,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
+            // Deleting a branch is about the branch, not the commit being on
+            // screen: a branch whose tip sits past the loaded page of history
+            // is still a branch the sidebar row can name.
+            let needs_commit = action.needs_commit();
+            let commit_loaded = tab
+                .history()
+                .is_some_and(|history| history.commits.iter().any(|commit| commit.oid == oid));
+            if tab.busy.is_some() || (needs_commit && !commit_loaded) {
+                return None;
+            }
+            let context = tab.snapshot.as_ref()?.context.clone();
+            let worktree = tab.active_worktree.clone();
+            tab.busy = Some(action.busy_message());
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            let generation = tab.generation;
+            cx.notify();
+            Some((tab.id, context, worktree, generation))
+        }) else {
+            return false;
+        };
+        let operation_generation = tab.update(cx, |tab, _| tab.begin_operation());
+        git_core::oplog::repo_action(
+            &worktree,
+            "commit-op",
+            &format!("{action:?} oid={}", git_core::oid_hex(&oid)),
+        );
+        let started = Instant::now();
+        let log_action = format!("{action:?}");
+        let log_oid = git_core::oid_hex(&oid);
+        let success_message = action.success_message();
+        let cli = self.cli.clone();
+        let operation_worktree = worktree.clone();
+        let operation_oid = git_core::oid_hex(&oid);
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let context = context;
+                    let oid = operation_oid;
+                    match action {
+                        CommitHistoryAction::Checkout => checkout_commit(&cli, &context, &oid),
+                        CommitHistoryAction::CheckoutBranch(branch) => {
+                            checkout_branch(&cli, &context, &branch)
+                        }
+                        CommitHistoryAction::CreateBranch(name) => {
+                            create_branch(&cli, &context, &name, &oid)
+                        }
+                        CommitHistoryAction::DeleteBranch(name) => {
+                            delete_branch(&cli, &context, &name)
+                        }
+                        CommitHistoryAction::DeleteRemoteBranch { remote, branch } => {
+                            delete_remote_branch(&cli, &context, &remote, &branch)
+                        }
+                        CommitHistoryAction::DeleteBranchEverywhere { remote, branch } => {
+                            delete_remote_branch(&cli, &context, &remote, &branch)
+                                .and_then(|()| delete_branch(&cli, &context, &branch))
+                        }
+                        CommitHistoryAction::RenameBranch { from, to } => {
+                            rename_branch(&cli, &context, &from, &to)
+                        }
+                        CommitHistoryAction::CreateTag { name, message } => {
+                            create_tag(&cli, &context, &name, &oid, message.as_deref())
+                        }
+                        CommitHistoryAction::CherryPick => cherry_pick_commit(&cli, &context, &oid),
+                        CommitHistoryAction::Reset(mode) => {
+                            reset_commit(&cli, &context, &oid, mode)
+                        }
+                        CommitHistoryAction::Revert => revert_commit(&cli, &context, &oid),
+                        CommitHistoryAction::Pull => pull(&cli, &context),
+                        CommitHistoryAction::Push => push(&cli, &context),
+                        CommitHistoryAction::SetUpstream { tracking, branch } => {
+                            set_upstream(&cli, &context, &tracking, &branch)
+                        }
+                        CommitHistoryAction::AddWorktree {
+                            path,
+                            branch,
+                            start,
+                        } => add_worktree(&cli, &context, &path, branch.as_deref(), &start),
+                        CommitHistoryAction::ApplyPatch(patch) => {
+                            apply_patch(&cli, &context, &patch)
+                        }
+                        CommitHistoryAction::EditMessage(message) => {
+                            rewrite(&cli, &context, &oid, Rewrite::Message, Some(&message)).map_err(
+                                |error| match error {
+                                    git_core::RewriteError::Cli(error) => error,
+                                    _ => CliError::Spawn {
+                                        program: "git rebase".into(),
+                                        source: std::io::Error::other(error.to_string()),
+                                    },
+                                },
+                            )
+                        }
+                        CommitHistoryAction::DropCommit => {
+                            rewrite(&cli, &context, &oid, Rewrite::Drop, None).map_err(|error| {
+                                match error {
+                                    git_core::RewriteError::Cli(error) => error,
+                                    _ => CliError::Spawn {
+                                        program: "git rebase".into(),
+                                        source: std::io::Error::other(error.to_string()),
+                                    },
+                                }
+                            })
+                        }
+                        CommitHistoryAction::MoveDown => {
+                            rewrite(&cli, &context, &oid, Rewrite::MoveDown, None).map_err(
+                                |error| match error {
+                                    git_core::RewriteError::Cli(error) => error,
+                                    _ => CliError::Spawn {
+                                        program: "git rebase".into(),
+                                        source: std::io::Error::other(error.to_string()),
+                                    },
+                                },
+                            )
+                        }
+                    }
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut failed = false;
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != operation_worktree
+                        || tab.generation != generation
+                        || !tab.accepts_operation(operation_generation)
+                        || !tab.finish_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed(
+                                "git",
+                                "commit-op",
+                                format!("{log_action} oid={log_oid}"),
+                                started,
+                            );
+                            tab.notice = Some(success_message);
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "commit-op",
+                                format!("{log_action} oid={log_oid}: {error}"),
+                                started,
+                            );
+                            tab.error = Some(error.to_string());
+                            failed = true;
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        true
+    }
+
+    pub(crate) fn run_toolbar_git_operation(
+        &mut self,
+        tab: Entity<RepoTab>,
+        operation: String,
+        args: Vec<String>,
+        success: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_toolbar_git_operation_inner(tab, operation, args, success, false, cx);
+    }
+
+    pub(crate) fn run_toolbar_git_operation_inner(
+        &mut self,
+        tab: Entity<RepoTab>,
+        operation: String,
+        args: Vec<String>,
+        success: Option<String>,
+        clear_commit_draft: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, worktree, generation)) = tab.update(cx, |tab, cx| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            let worktree = tab.active_worktree.clone();
+            tab.busy = Some(operation);
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            cx.notify();
+            Some((tab.id, worktree, tab.begin_operation()))
+        }) else {
+            return;
+        };
+        cx.notify();
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        let operation_worktree = worktree.clone();
+        let log_args = args.join(" ");
+        let log_command = format!("git {log_args}");
+        git_core::oplog::repo_action(&worktree, "git-op", &log_command);
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let worktree = operation_worktree;
+                    let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+                    cli.output(&worktree, &args, None).map(|_| ())
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut failed = false;
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
+                        return false;
+                    }
+                    if !tab.finish_operation(generation) {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", "git-op", &log_command, started);
+                            if clear_commit_draft {
+                                tab.clear_commit_draft();
+                            }
+                            tab.notice = success;
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "git-op",
+                                format!("{log_command}: {error}"),
+                                started,
+                            );
+                            tab.error = Some(error.to_string());
+                            failed = true;
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                } else if failed {
+                    app.refresh_tab_after_failure(current, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn switch_branch(&mut self, branch: String, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab
+            .read(cx)
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.branch.as_str())
+            == Some(branch.as_str())
+        {
+            return;
+        }
+        self.run_toolbar_git_operation(
+            tab,
+            t!("commit.switching_branch").to_string(),
+            vec!["switch".into(), "--".into(), branch],
+            Some(t!("commit.branch_switched").to_string()),
+            cx,
+        );
+    }
+
+    pub(crate) fn checkout_local_branch_ref(&mut self, branch: String, cx: &mut Context<Self>) {
+        self.switch_branch(branch, cx);
+    }
+
+    pub(crate) fn checkout_remote_branch_ref(
+        &mut self,
+        remote_branch: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.checkout_remote_branch_for_tab(tab, remote_branch, cx);
+    }
+
+    pub(crate) fn checkout_remote_branch_for_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        remote_branch: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((id, worktree, context, local_branch, create_tracking, generation)) =
+            tab.update(cx, |tab, cx| {
+                if tab.busy.is_some() {
+                    return None;
+                }
+                let snapshot = tab.snapshot.as_ref()?;
+                let (local_branch, create_tracking) =
+                    ui::sidebar::resolve_remote_branch_checkout(snapshot, &remote_branch)?;
+                if !create_tracking && snapshot.branch == local_branch {
+                    return None;
+                }
+                let context = snapshot.context.clone();
+                let worktree = tab.active_worktree.clone();
+                tab.busy = Some(t!("commit.switching_branch").to_string());
+                tab.error = None;
+                tab.notice = None;
+                tab.generation += 1;
+                cx.notify();
+                Some((
+                    tab.id,
+                    worktree,
+                    context,
+                    local_branch,
+                    create_tracking,
+                    tab.begin_operation(),
+                ))
+            })
+        else {
+            return false;
+        };
+        let cli = self.cli.clone();
+        git_core::oplog::repo_action(
+            &worktree,
+            "git-op",
+            &format!("checkout remote {remote_branch} -> {local_branch}"),
+        );
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    checkout_remote_branch(
+                        &cli,
+                        &context,
+                        &remote_branch,
+                        &local_branch,
+                        create_tracking,
+                    )
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
+                        return false;
+                    }
+                    if !tab.finish_operation(generation) {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            tab.notice = Some(t!("commit.branch_switched").to_string());
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        true
+    }
+
+    pub(crate) fn sidebar_action_is_current(
+        &self,
+        tab: &Entity<RepoTab>,
+        worktree: &Path,
+        cx: &gpui_kit::App,
+    ) -> bool {
+        self.active_tab().is_some_and(|active| {
+            let active = active.read(cx);
+            active.id == tab.read(cx).id && active.active_worktree == worktree
+        })
+    }
+
+    pub(crate) fn sidebar_action_can_run(
+        tab: &RepoTab,
+        action: &ui::sidebar::SidebarGitAction,
+    ) -> bool {
+        if tab.busy.is_some() {
+            return false;
+        }
+        use ui::sidebar::SidebarGitAction;
+        let current = tab
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.branch.as_str());
+        match action {
+            SidebarGitAction::CheckoutBranch(branch) => current != Some(branch.as_str()),
+            SidebarGitAction::CheckoutRemoteBranch(remote_branch) => {
+                tab.snapshot.as_ref().is_some_and(|snapshot| {
+                    ui::sidebar::resolve_remote_branch_checkout(snapshot, remote_branch)
+                        .is_some_and(|(local, create_tracking)| {
+                            create_tracking || snapshot.branch != local
+                        })
+                })
+            }
+            SidebarGitAction::RemoveWorktree(path) => tab.active_worktree != *path,
+            _ => true,
+        }
+    }
+
+    pub(crate) fn run_sidebar_git_action(
+        &mut self,
+        tab: Entity<RepoTab>,
+        action: ui::sidebar::SidebarGitAction,
+        worktree: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if action.is_dangerous() {
+            let (title, description, confirm) = action.confirmation();
+            let app = cx.weak_entity();
+            let confirm_action = action.clone();
+            let confirm_tab = tab.clone();
+            let confirm_worktree = worktree.clone();
+            window.open_alert_dialog(cx, move |alert, _window, cx| {
+                let app = app.clone();
+                let action = confirm_action.clone();
+                let tab = confirm_tab.clone();
+                let worktree = confirm_worktree.clone();
+                alert
+                    .title(title.clone())
+                    .description(description.clone())
+                    .icon(
+                        Icon::new(AssetIconName::TriangleAlert)
+                            .text_color(cx.theme().colors.danger),
+                    )
+                    .confirm()
+                    .ok_text(confirm.clone())
+                    .cancel_text(t!("common.cancel").to_string())
+                    .ok_variant(ButtonVariant::Danger)
+                    .on_ok(move |_, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.execute_sidebar_git_action(
+                                tab.clone(),
+                                action.clone(),
+                                worktree.clone(),
+                                window,
+                                cx,
+                            )
+                        })
+                        .unwrap_or(false)
+                    })
+            });
+            return;
+        }
+        self.execute_sidebar_git_action(tab, action, worktree, window, cx);
+    }
+
+    pub(crate) fn execute_sidebar_git_action(
+        &mut self,
+        tab: Entity<RepoTab>,
+        action: ui::sidebar::SidebarGitAction,
+        worktree: PathBuf,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.sidebar_action_is_current(&tab, &worktree, cx)
+            || !Self::sidebar_action_can_run(tab.read(cx), &action)
+        {
+            return false;
+        }
+        if let ui::sidebar::SidebarGitAction::CheckoutRemoteBranch(remote_branch) = action {
+            return self.checkout_remote_branch_for_tab(tab, remote_branch, cx);
+        }
+        let args = action.command_args();
+        self.run_toolbar_git_operation(
+            tab,
+            action.busy_message(),
+            args,
+            Some(action.success_message()),
+            cx,
+        );
+        true
+    }
+
+    pub(crate) fn fetch_remote(
+        &mut self,
+        tab: Entity<RepoTab>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let log_detail = format!("git fetch --prune {name}");
+        let op_name = name.clone();
+        self.run_remote_operation(
+            tab,
+            t!("sidebar_menu.fetching_remote", name = &name).to_string(),
+            t!("sidebar_menu.remote_fetched", name = &name).to_string(),
+            log_detail,
+            move |cli, context| fetch_remote(cli, context, &op_name),
+            |_| {},
+            cx,
+        );
+    }
+
+    pub(crate) fn add_remote(
+        &mut self,
+        tab: Entity<RepoTab>,
+        name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let log_detail = format!("git remote add {name} {fetch_url}");
+        let op_name = name.clone();
+        self.run_remote_operation(
+            tab,
+            t!("sidebar_menu.adding_remote", name = &name).to_string(),
+            t!("sidebar_menu.remote_added", name = &name).to_string(),
+            log_detail,
+            move |cli, context| add_remote(cli, context, &op_name, &fetch_url, push_url.as_deref()),
+            |tab| tab.expand_sidebar_group(SidebarGroup::Remote),
+            cx,
+        );
+    }
+
+    pub(crate) fn edit_remote(
+        &mut self,
+        tab: Entity<RepoTab>,
+        current_name: String,
+        new_name: String,
+        fetch_url: String,
+        push_url: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let log_detail = format!("git remote edit {current_name} -> {new_name}");
+        let old_name = current_name.clone();
+        let renamed_to = new_name.clone();
+        self.run_remote_operation(
+            tab,
+            t!("sidebar_menu.editing_remote", name = &current_name).to_string(),
+            t!("sidebar_menu.remote_updated", name = &new_name).to_string(),
+            log_detail,
+            move |cli, context| {
+                edit_remote(
+                    cli,
+                    context,
+                    &current_name,
+                    &new_name,
+                    &fetch_url,
+                    push_url.as_deref(),
+                )
+            },
+            move |tab| tab.rename_remote_visibility(&old_name, &renamed_to),
+            cx,
+        );
+    }
+
+    pub(crate) fn remove_remote(
+        &mut self,
+        tab: Entity<RepoTab>,
+        name: String,
+        cx: &mut Context<Self>,
+    ) {
+        let log_detail = format!("git remote remove {name}");
+        let op_name = name.clone();
+        self.run_remote_operation(
+            tab,
+            t!("sidebar_menu.removing_remote", name = &name).to_string(),
+            t!("sidebar_menu.remote_removed", name = &name).to_string(),
+            log_detail,
+            move |cli, context| remove_remote(cli, context, &op_name),
+            |_| {},
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_remote_operation(
+        &mut self,
+        tab: Entity<RepoTab>,
+        busy_message: String,
+        success_message: String,
+        log_detail: String,
+        operation: impl FnOnce(&GitCli, &git_core::RepoContext) -> Result<(), CliError> + Send + 'static,
+        on_success: impl FnOnce(&mut RepoTab) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
+            let context = tab.snapshot.as_ref()?.context.clone();
+            if tab.busy.is_some() {
+                return None;
+            }
+            let worktree = tab.active_worktree.clone();
+            tab.busy = Some(busy_message);
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            cx.notify();
+            Some((tab.id, context, worktree, tab.begin_operation()))
+        }) else {
+            return;
+        };
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        git_core::oplog::repo_action(&worktree, "remote-op", &log_detail);
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { operation(&cli, &context) })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut on_success = Some(on_success);
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || !tab.accepts_operation(generation) {
+                        return false;
+                    }
+                    if !tab.finish_operation(generation) {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed("git", "remote-op", &log_detail, started);
+                            if let Some(callback) = on_success.take() {
+                                callback(tab);
+                            }
+                            tab.notice = Some(success_message);
+                            cx.notify();
+                            true
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "remote-op",
+                                format!("{log_detail}: {error}"),
+                                started,
+                            );
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn stash_changes(&mut self, pop: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if pop {
+            if tab
+                .read(cx)
+                .snapshot
+                .as_ref()
+                .is_none_or(|snapshot| snapshot.stashes.is_empty())
+            {
+                tab.update(cx, |tab, cx| {
+                    tab.notice = Some(t!("commit.no_stash").to_string());
+                    cx.notify();
+                });
+                return;
+            }
+            self.run_toolbar_git_operation(
+                tab,
+                t!("commit.popping_stash").to_string(),
+                vec!["stash".into(), "pop".into()],
+                Some(t!("commit.stash_popped").to_string()),
+                cx,
+            );
+        } else {
+            let (has_changes, draft) = {
+                let state = tab.read(cx);
+                (
+                    !state.changes().is_empty(),
+                    state.commit_message().trim().to_owned(),
+                )
+            };
+            if !has_changes {
+                tab.update(cx, |tab, cx| {
+                    tab.notice = Some(t!("commit.no_changes_to_stash").to_string());
+                    cx.notify();
+                });
+                return;
+            }
+            let (args, clear_commit_draft) = if draft.is_empty() {
+                (vec!["stash".into(), "push".into()], false)
+            } else {
+                (
+                    vec!["stash".into(), "push".into(), "-m".into(), draft],
+                    true,
+                )
+            };
+            self.run_toolbar_git_operation_inner(
+                tab,
+                t!("commit.stashing_changes").to_string(),
+                args,
+                Some(t!("commit.changes_stashed").to_string()),
+                clear_commit_draft,
+                cx,
+            );
+        }
+    }
+}

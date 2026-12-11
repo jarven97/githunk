@@ -1,0 +1,481 @@
+use super::*;
+
+impl GitHunk {
+    pub(crate) fn start_repository_load(
+        &mut self,
+        id: u64,
+        path: PathBuf,
+        report_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repository_tab(id, cx).is_none() || !self.pending_repositories.insert(path.clone())
+        {
+            return;
+        }
+        let started = Instant::now();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let fast_path = path.clone();
+            let fast = cx
+                .background_executor()
+                .spawn(async move { load_snapshot_fast(&fast_path) })
+                .await;
+            app.update(cx, |app, cx| match fast {
+                Ok(snapshot) => {
+                    app_log::timed(
+                        "repo",
+                        "snapshot-fast",
+                        format!(
+                            "{} (branches={}, remotes={}, tags={})",
+                            snapshot.context.work_dir.display(),
+                            snapshot.branches.len(),
+                            snapshot.remote_branches.len(),
+                            snapshot.tags.len()
+                        ),
+                        started,
+                    );
+                    app.paint_repository_tab(id, &path, snapshot, cx);
+                }
+                Err(error) => {
+                    app_log::timed_level(
+                        app_log::AppLogLevel::Error,
+                        "repo",
+                        "snapshot-fast",
+                        format!("{}: {error}", path.display()),
+                        started,
+                    );
+                    app.pending_repositories.remove(&path);
+                    let error = error.to_string();
+                    app.fail_repository_load(id, &path, &error, report_error, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Puts a tab on screen from the refs alone and starts its history.
+    ///
+    /// The refs-only snapshot is also parked for the working-tree half, so that
+    /// read can start from it later without opening the repository and walking
+    /// its refs a second time. It is parked before the history request is made:
+    /// a history page that came back before the snapshot was recorded would
+    /// otherwise leave the tab waiting for a working tree that never starts.
+    pub(crate) fn paint_repository_tab(
+        &mut self,
+        id: u64,
+        path: &Path,
+        snapshot: RepoSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = self.repository_tabs().find(|tab| {
+            let tab = tab.read(cx);
+            tab.id != id && tab.owns_repository(&snapshot.context.common_dir)
+        });
+        if let Some(existing) = existing {
+            let existing_id = existing.read(cx).id;
+            if let Some(placeholder_index) = self.app_tab_index(AppTabId::Repository(id)) {
+                self.close_tab(placeholder_index, cx);
+            }
+            if let Some(index) = self.app_tab_index(AppTabId::Repository(existing_id)) {
+                self.activate_app_tab(index, cx);
+            }
+            self.switch_worktree(existing_id, snapshot.context.work_dir, cx);
+            self.pending_repositories.remove(path);
+            return;
+        }
+        let Some(tab) = self.repository_tab(id, cx) else {
+            self.pending_repositories.remove(path);
+            return;
+        };
+        let carry = snapshot.clone();
+        tab.update(cx, |tab, cx| {
+            tab.apply_fast_snapshot(snapshot);
+            cx.notify();
+        });
+        self.watch_active(cx);
+        self.deferred_working_tree.insert(id, carry.clone());
+        // The graph is what the first paint shows; its page is requested before
+        // the working tree is allowed to start. When history is already loaded
+        // (switching back to a tab) there is nothing to wait for, so the scan
+        // starts right away.
+        if !self.load_history(tab, cx) {
+            self.deferred_working_tree.remove(&id);
+            self.start_working_tree_load(id, carry, cx);
+        }
+        self.sync_recent_repositories(cx);
+        cx.notify();
+    }
+
+    /// Reads the working-tree half of a tab that is already showing its graph.
+    pub(crate) fn start_working_tree_load(
+        &mut self,
+        id: u64,
+        snapshot: RepoSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repository_tab(id, cx).is_none() {
+            self.pending_repositories.remove(&snapshot.context.work_dir);
+            return;
+        }
+        let started = Instant::now();
+        let path = snapshot.context.work_dir.clone();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let full_path = path.clone();
+            let full = cx
+                .background_executor()
+                .spawn(async move { load_working_tree_snapshot(snapshot, &cli) })
+                .await;
+            app.update(cx, |app, cx| {
+                app.pending_repositories.remove(&full_path);
+                match full {
+                    Ok(snapshot) => {
+                        app_log::timed(
+                            "repo",
+                            "working-tree-scan",
+                            format!(
+                                "{} (changes={}, stashes={}, worktrees={}, submodules={})",
+                                snapshot.context.work_dir.display(),
+                                snapshot.changes.len(),
+                                snapshot.stashes.len(),
+                                snapshot.worktrees.len(),
+                                snapshot.submodules.len()
+                            ),
+                            started,
+                        );
+                        app.apply_working_tree_snapshot(id, snapshot, cx);
+                    }
+                    // The tab is already on screen with its graph; a working
+                    // tree that cannot be read only costs it the change list.
+                    Err(error) => {
+                        app_log::timed_level(
+                            app_log::AppLogLevel::Warn,
+                            "repo",
+                            "working-tree-scan",
+                            format!("{}: {error}", full_path.display()),
+                            started,
+                        );
+                        log::warn!(
+                            "Could not read the working tree of {}: {error}",
+                            full_path.display()
+                        );
+                        app.finish_working_tree_load(id, cx);
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Starts a deferred working-tree scan once the graph of that tab is up.
+    pub(crate) fn after_history_first_page(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(snapshot) = self.deferred_working_tree.remove(&id) else {
+            return;
+        };
+        // The tab may have been switched to another worktree while its first
+        // history page was in flight; reading that old checkout now would put
+        // the wrong change list on screen.
+        let still_current = self
+            .repository_tab(id, cx)
+            .is_some_and(|tab| tab.read(cx).active_worktree == snapshot.context.work_dir);
+        if !still_current {
+            self.pending_repositories.remove(&snapshot.context.work_dir);
+            return;
+        }
+        self.start_working_tree_load(id, snapshot, cx);
+    }
+
+    /// Fills in the working-tree half of a tab that is already on screen.
+    pub(crate) fn apply_working_tree_snapshot(
+        &mut self,
+        id: u64,
+        snapshot: RepoSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.repository_tab(id, cx) else {
+            return;
+        };
+        // Reading a large checkout takes long enough that the tab can be
+        // switched to another worktree in the meantime; that result describes
+        // the checkout that is no longer shown.
+        if tab.read(cx).active_worktree != snapshot.context.work_dir {
+            return;
+        }
+        tab.update(cx, |tab, cx| {
+            tab.apply_snapshot(snapshot);
+            cx.notify();
+        });
+        self.file_tree_revision = None;
+        self.commit_file_tree_revision = None;
+        self.sync_file_tree(cx);
+        self.sync_commit_file_tree(cx);
+        self.load_active_diff(tab.clone(), cx);
+        self.sync_recent_repositories(cx);
+        cx.notify();
+    }
+
+    /// Releases the sidebar skeleton of a tab whose working tree failed to load.
+    pub(crate) fn finish_working_tree_load(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(tab) = self.repository_tab(id, cx) {
+            tab.update(cx, |tab, cx| {
+                tab.finish_working_tree_load();
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    /// Drops the placeholder of a repository that could not be read.
+    pub(crate) fn fail_repository_load(
+        &mut self,
+        id: u64,
+        path: &Path,
+        error: &str,
+        report_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        log::warn!("Could not load repository {}: {error}", path.display());
+        let missing = matches!(
+            std::fs::metadata(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        );
+        // Closing the placeholder clears the last active repository. A load
+        // that failed only for the snapshot — a directory that is still there
+        // but not a repository, say — keeps it as the recorded choice, so the
+        // next start still offers it.
+        let last_active = self.last_active_repository.clone();
+        if let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
+            self.close_tab(index, cx);
+        }
+        if !missing && self.last_active_repository.is_none() {
+            self.last_active_repository = last_active;
+        }
+        if missing {
+            self.recent_repositories.remove(path);
+            self.save_recent_repositories();
+        }
+        if report_error {
+            self.open_error = Some(format!("{}: {error}", path.display()));
+        }
+        if self.repository_tabs().next().is_none()
+            && self.active_app_tab().map(|tab| tab.id) != Some(AppTabId::Settings)
+        {
+            self.show_initial_welcome(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_tab(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.refresh_tab_inner(tab, cx, true, false);
+    }
+
+    /// Reloads a tab after a Git command failed. The command may still have
+    /// changed the repository (a rebase that stopped on a conflict, a
+    /// cherry-pick waiting to be resolved), so the snapshot has to be re-read
+    /// even though the action did not succeed — and the message that explains
+    /// the failure must survive that reload.
+    pub(crate) fn refresh_tab_after_failure(
+        &mut self,
+        tab: Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh_tab_inner(tab, cx, true, true);
+    }
+
+    pub(crate) fn refresh_tab_inner(
+        &mut self,
+        tab: Entity<RepoTab>,
+        cx: &mut Context<Self>,
+        invalidate_generation: bool,
+        keep_messages: bool,
+    ) {
+        let (id, path, parent_stack, generation) = tab.update(cx, |tab, _| {
+            if invalidate_generation {
+                tab.generation += 1;
+            }
+            (
+                tab.id,
+                tab.active_worktree.clone(),
+                tab.parent_stack.clone(),
+                tab.generation,
+            )
+        });
+        tab.update(cx, |tab, cx| {
+            tab.loading = tab.snapshot.is_none();
+            if !keep_messages {
+                tab.error = None;
+            }
+            if invalidate_generation {
+                tab.clear_commit_files_loading();
+            }
+            cx.notify();
+        });
+        cx.notify();
+        let started = Instant::now();
+        let refresh_path = path.clone();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { load_snapshot_with_parents(&path, parent_stack, &cli) })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut applied = false;
+                current.update(cx, |tab, cx| {
+                    if tab.generation != generation {
+                        cx.notify();
+                        return;
+                    }
+                    applied = true;
+                    match result {
+                        Ok(snapshot) => {
+                            app_log::timed(
+                                "repo",
+                                "refresh-snapshot",
+                                format!(
+                                    "{} (branch={}, changes={})",
+                                    refresh_path.display(),
+                                    snapshot.branch,
+                                    snapshot.changes.len()
+                                ),
+                                started,
+                            );
+                            tab.apply_snapshot(snapshot);
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "repo",
+                                "refresh-snapshot",
+                                format!("{}: {error}", refresh_path.display()),
+                                started,
+                            );
+                            tab.loading = false;
+                            tab.error = Some(error.to_string());
+                        }
+                    }
+                    cx.notify();
+                });
+                if applied {
+                    app.watch_active(cx);
+                    app.sync_file_tree(cx);
+                    app.sync_commit_file_tree(cx);
+                    app.load_active_diff(current.clone(), cx);
+                    if current.read(cx).history_needs_load() {
+                        app.load_history(current, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn suppress_watcher_after_internal_op(&mut self) {
+        self.watch_suppress_until = Some(Instant::now() + Duration::from_millis(750));
+    }
+
+    pub(crate) fn watch_active(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.active_tab().and_then(|tab| {
+            tab.read(cx)
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.context.work_dir.clone())
+        }) else {
+            self.watch_generation += 1;
+            self._watcher = None;
+            self.watch_receiver = None;
+            self.watched_worktree = None;
+            return;
+        };
+        if self.watched_worktree.as_ref() == Some(&path) && self._watcher.is_some() {
+            return;
+        }
+        self.watch_generation += 1;
+        let generation = self.watch_generation;
+        self._watcher = None;
+        self.watch_receiver = None;
+        self.watched_worktree = Some(path.clone());
+        let (watcher, receiver) = spawn_watcher(vec![path]);
+        self._watcher = Some(watcher);
+        self.watch_receiver = Some(receiver);
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
+                let (running, changed, retry_watcher) = app.update(cx, |app_cx, cx| {
+                    if app_cx.watch_generation != generation {
+                        return (false, false, false);
+                    }
+                    let mut changed_event = false;
+                    let mut failed_error = None;
+                    if let Some(receiver) = app_cx.watch_receiver.as_ref() {
+                        while let Ok(event) = receiver.try_recv() {
+                            match event {
+                                WatchEvent::Changed => changed_event = true,
+                                WatchEvent::Failed(error) => {
+                                    failed_error = Some(error);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(error) = failed_error {
+                        let message = t!("commit.file_watcher", error = error).to_string();
+                        if let Some(tab) = app_cx.active_tab() {
+                            tab.update(cx, |tab, _| tab.notice = Some(message));
+                        }
+                        app_cx._watcher = None;
+                        app_cx.watch_receiver = None;
+                        app_cx.watched_worktree = None;
+                        (true, false, true)
+                    } else if changed_event {
+                        let suppressed = app_cx
+                            .watch_suppress_until
+                            .is_some_and(|until| Instant::now() < until);
+                        if !suppressed {
+                            app_cx.watch_suppress_until = None;
+                        }
+                        (true, !suppressed, false)
+                    } else {
+                        (true, false, false)
+                    }
+                });
+                if !running {
+                    break;
+                }
+                if changed {
+                    let keep_watching = app.update(cx, |app, cx| {
+                        if let Some(tab) = app.active_tab() {
+                            let path = tab.read(cx).active_worktree.display().to_string();
+                            app_log::info("watcher", "repo-changed", path);
+                            app.refresh_tab(tab, cx);
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if !keep_watching {
+                        break;
+                    }
+                }
+                if retry_watcher {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    app.update(cx, |app, cx| {
+                        if app.watch_generation == generation {
+                            app.watch_active(cx);
+                        }
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+}
