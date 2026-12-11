@@ -936,3 +936,100 @@ fn rejects_gitignore_symlink_and_repo_preview_symlink_escape() {
     let _ = std::fs::remove_file(&outside);
     let _ = std::fs::remove_dir_all(&outside_dir);
 }
+
+#[test]
+fn checkout_branch_and_commit_recurse_into_submodules() {
+    let parent = TestRepo::new(true);
+    let sub_origin = TestRepo::new(true);
+    let cli = GitCli::default();
+
+    // Add sub_origin as a submodule on main.
+    let sub_url = sub_origin.0.to_str().unwrap();
+    cli.run(
+        &parent.0,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            sub_url,
+            "vendor/lib",
+        ],
+    )
+    .unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "add submodule"])
+        .unwrap();
+    let main_commit = head(&parent, &cli);
+    let sub_v1 = String::from_utf8(
+        cli.output(&parent.0.join("vendor/lib"), &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+
+    // Create a feature branch where the submodule advances to a second commit.
+    cli.run(&parent.0, &["switch", "-c", "feature/sub"])
+        .unwrap();
+    std::fs::write(parent.0.join("vendor/lib/tracked.txt"), "v2\n").unwrap();
+    cli.run(&parent.0.join("vendor/lib"), &["add", "tracked.txt"])
+        .unwrap();
+    cli.run(
+        &parent.0.join("vendor/lib"),
+        &[
+            "-c",
+            "user.name=GitHunk Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "sub v2",
+        ],
+    )
+    .unwrap();
+    let sub_v2 = String::from_utf8(
+        cli.output(&parent.0.join("vendor/lib"), &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    assert_ne!(sub_v1, sub_v2);
+    cli.run(&parent.0, &["add", "vendor/lib"]).unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "bump submodule"])
+        .unwrap();
+
+    let ctx = context(&parent);
+    let sub_head = || {
+        String::from_utf8(
+            cli.output(&parent.0.join("vendor/lib"), &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned()
+    };
+
+    // Switching back to main must also move the submodule back to sub_v1.
+    checkout_branch(&cli, &ctx, "main").unwrap();
+    assert_eq!(sub_head(), sub_v1);
+    assert_eq!(
+        std::fs::read_to_string(parent.0.join("vendor/lib/tracked.txt")).unwrap(),
+        "original\n"
+    );
+
+    // Switching back to feature/sub must move the submodule to sub_v2.
+    checkout_branch(&cli, &ctx, "feature/sub").unwrap();
+    assert_eq!(sub_head(), sub_v2);
+    assert_eq!(
+        std::fs::read_to_string(parent.0.join("vendor/lib/tracked.txt")).unwrap(),
+        "v2\n"
+    );
+
+    // Detaching at main_commit must also move the submodule to sub_v1.
+    checkout_commit(&cli, &ctx, &main_commit).unwrap();
+    assert_eq!(sub_head(), sub_v1);
+}
