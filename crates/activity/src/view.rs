@@ -1824,6 +1824,7 @@ impl ActivityView {
             let on_reveal = Rc::clone(&self.host.on_reveal_commit);
             let on_review_target = Rc::clone(&self.host.on_open_review_target);
             let on_export = Rc::clone(&self.host.on_export_file);
+            let on_preview_md = Rc::clone(&self.host.on_preview_markdown);
             let on_toast = Rc::clone(&self.host.on_notify_toast);
 
             return div()
@@ -1967,6 +1968,7 @@ impl ActivityView {
                         on_reveal_commit: on_reveal,
                         on_open_review_target: on_review_target,
                         on_export_file: on_export,
+                        on_preview_markdown: on_preview_md,
                         on_notify_toast: on_toast,
                     },
                     cx,

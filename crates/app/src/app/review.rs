@@ -752,7 +752,22 @@ impl GitHunk {
         crate::app_log::info("review", "copy-markdown", record.repo_name);
     }
 
-    #[allow(dead_code)]
+    pub(crate) fn preview_review_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let draft = self
+            .review
+            .drafts
+            .get(&context.key)
+            .cloned()
+            .unwrap_or_else(|| new_draft(&context));
+        let record = self.build_record(&context, &draft, cx);
+        let markdown = format_review_markdown(&record);
+        let filename = suggested_review_markdown_filename(&record);
+        open_markdown_preview_dialog(record.repo_name, filename, markdown, window, cx);
+    }
+
     pub(crate) fn export_review_markdown_file(&mut self, cx: &mut Context<Self>) {
         let Some(context) = self.review_context(cx) else {
             return;
@@ -766,36 +781,7 @@ impl GitHunk {
         let record = self.build_record(&context, &draft, cx);
         let markdown = format_review_markdown(&record);
         let filename = suggested_review_markdown_filename(&record);
-        let initial_dir = default_export_directory();
-        let receiver = cx.prompt_for_new_path(&initial_dir, Some(&filename));
-        let bytes = markdown.into_bytes();
-        cx.spawn(async move |_, cx| {
-            let Ok(Ok(Some(dest))) = receiver.await else {
-                return;
-            };
-            let write_path = dest.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move { std::fs::write(&write_path, bytes) })
-                .await;
-            match result {
-                Ok(()) => {
-                    crate::app_log::info(
-                        "review",
-                        "export-markdown",
-                        dest.display().to_string(),
-                    );
-                }
-                Err(error) => {
-                    crate::app_log::warn(
-                        "review",
-                        "export-markdown-failed",
-                        format!("{}: {error}", dest.display()),
-                    );
-                }
-            }
-        })
-        .detach();
+        export_markdown_bytes_to_downloads(filename, markdown.into_bytes(), cx);
     }
 
     pub(crate) fn restore_review_record(
@@ -1343,6 +1329,122 @@ pub(crate) fn extract_code_excerpt_from_rows(
     } else {
         Some(lines.join("\n"))
     }
+}
+
+pub(crate) fn export_markdown_bytes_to_downloads(
+    filename: String,
+    bytes: Vec<u8>,
+    cx: &mut App,
+) {
+    let initial_dir = default_export_directory();
+    let receiver = cx.prompt_for_new_path(&initial_dir, Some(&filename));
+    cx.spawn(async move |cx| {
+        let Ok(Ok(Some(dest))) = receiver.await else {
+            return;
+        };
+        let write_path = dest.clone();
+        let result = cx
+            .background_executor()
+            .spawn(async move { std::fs::write(&write_path, bytes) })
+            .await;
+        match result {
+            Ok(()) => {
+                crate::app_log::info("review", "export-markdown", dest.display().to_string());
+            }
+            Err(error) => {
+                crate::app_log::warn(
+                    "review",
+                    "export-markdown-failed",
+                    format!("{}: {error}", dest.display()),
+                );
+            }
+        }
+    })
+    .detach();
+}
+
+pub(crate) fn open_markdown_preview_dialog(
+    title: String,
+    filename: String,
+    markdown: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    use gpui_kit::assets::IconName as AssetIconName;
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::component::button::{Button, ButtonVariants as _};
+    use gpui_kit::component::scroll::ScrollableElement as _;
+    use gpui_kit::component::text::TextView;
+    use gpui_kit::component::{ActiveTheme as _, Icon};
+    use gpui_kit::{ClipboardItem, SharedString, div, px};
+
+    let md_shared: SharedString = markdown.clone().into();
+    let dialog_title = crate::t!("review.preview_title", name = title).to_string();
+    window.open_dialog(cx, move |dialog, _window, cx| {
+        let colors = cx.theme().colors;
+        let md_for_copy = markdown.clone();
+        let md_for_export = markdown.clone();
+        let file_for_export = filename.clone();
+        dialog
+            .title(dialog_title.clone())
+            .w(px(760.0))
+            .child(
+                div()
+                    .w_full()
+                    .max_h(px(520.0))
+                    .overflow_y_scrollbar()
+                    .p_3()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.background)
+                    .child(
+                        TextView::markdown("review-markdown-preview-body", md_shared.clone())
+                            .selectable(true),
+                    ),
+            )
+            .footer(
+                div()
+                    .flex()
+                    .flex_row()
+                    .w_full()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new("review-preview-copy")
+                            .icon(Icon::new(AssetIconName::Copy))
+                            .label(crate::t!("review.copy_markdown").to_string())
+                            .ghost()
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    md_for_copy.clone(),
+                                ));
+                            }),
+                    )
+                    .child(
+                        Button::new("review-preview-export")
+                            .icon(Icon::new(AssetIconName::Download))
+                            .label(crate::t!("review.export_markdown").to_string())
+                            .secondary()
+                            .on_click(move |_, _, cx| {
+                                export_markdown_bytes_to_downloads(
+                                    file_for_export.clone(),
+                                    md_for_export.as_bytes().to_vec(),
+                                    cx,
+                                );
+                            }),
+                    )
+                    .child(
+                        Button::new("review-preview-close")
+                            .label(crate::t!("common.dismiss").to_string())
+                            .primary()
+                            .on_click(|_, window, cx| {
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
+    });
 }
 
 pub(crate) fn default_export_directory() -> PathBuf {

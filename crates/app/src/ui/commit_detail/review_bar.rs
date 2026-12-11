@@ -66,6 +66,7 @@ pub(crate) struct ReviewBarCallbacks {
     pub(crate) on_delete_comment: ReviewStringCallback,
     pub(crate) on_toggle_bookmark: ReviewActionCallback,
     pub(crate) on_toggle_update_existing: ReviewActionCallback,
+    pub(crate) on_preview_markdown: ReviewWindowActionCallback,
     pub(crate) on_copy: ReviewActionCallback,
     pub(crate) on_export_markdown: ReviewActionCallback,
     pub(crate) on_save: ReviewWindowActionCallback,
@@ -721,6 +722,7 @@ fn render_finish_tab(
             .on_click(move |_, _, cx| callback(cx))
     });
 
+    let on_preview = callbacks.on_preview_markdown.clone();
     let on_copy = callbacks.on_copy.clone();
     let on_export = callbacks.on_export_markdown.clone();
     let on_save = callbacks.on_save.clone();
@@ -733,6 +735,16 @@ fn render_finish_tab(
         .when_some(bookmark, |row, bookmark| row.child(bookmark))
         .when_some(update_toggle, |row, toggle| row.child(toggle))
         .child(div().flex_1())
+        .child(
+            Button::new("review-preview-md")
+                .compact()
+                .icon(Icon::new(AssetIconName::Eye).size_3())
+                .tooltip(crate::t!("review.preview_markdown").to_string())
+                .accessibility_label(crate::t!("review.preview_markdown").to_string())
+                .ghost()
+                .disabled(!props.has_content)
+                .on_click(move |_, window, cx| on_preview(window, cx)),
+        )
         .child(
             Button::new("review-copy")
                 .compact()

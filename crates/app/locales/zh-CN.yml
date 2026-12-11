@@ -828,6 +828,7 @@ activity.weekday.sun: 周日
 activity.monthly.title: 产出与 Code Review 报表
 activity.monthly.local_source_hint: "数据源：本地 Review（远程平台留占位）"
 activity.monthly.export: 导出报表
+activity.monthly.preview_markdown: 预览 Markdown
 activity.monthly.copy_markdown: 复制 Markdown 摘要
 activity.monthly.export_markdown: 导出 Markdown (.md)
 activity.monthly.export_csv: 导出 CSV (.csv)
@@ -1106,3 +1107,5 @@ review.save_as_new: 另存为新评审
 review.restored_badge: 历史回放
 review.hide_annotations: 隐藏行内批注
 review.show_annotations: 显示行内批注
+review.preview_markdown: 预览 Markdown
+review.preview_title: "审阅预览 · %{name}"
