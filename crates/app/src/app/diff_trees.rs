@@ -3017,6 +3017,77 @@ impl GitHunk {
                 .into_any_element(),
         )
     }
+
+    pub(crate) fn apply_conventional_commit_preset(
+        &mut self,
+        kind: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        tab.update(cx, |tab, cx| {
+            let (summary, description) = ui::split_commit_message(tab.commit_message());
+            let next_summary = ui::apply_conventional_commit_type(&summary, kind);
+            let joined = ui::join_commit_message(&next_summary, &description);
+            tab.set_commit_message(joined);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn load_commit_template_into_box(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || githunk_git_core::load_commit_template(&cli, &context),
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree {
+                        return;
+                    }
+                    match result {
+                        Ok(Some(template)) => {
+                            tab.set_commit_message(template);
+                            tab.notice = Some(t!("commit.template_loaded").to_string());
+                        }
+                        Ok(None) => {
+                            tab.notice = Some(t!("commit.template_missing").to_string());
+                        }
+                        Err(err) => {
+                            tab.error = Some(err.to_string());
+                        }
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 fn scroll_diff_to_first_change(state: &mut DiffState, patch: &str, cx: &mut Context<DiffState>) {

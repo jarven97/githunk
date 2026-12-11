@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Entity, Window, div, relative, rems};
 
 const SUMMARY_SOFT_LIMIT: usize = 72;
+const CONVENTIONAL_COMMIT_TYPES: &[&str] = &["feat", "fix", "refactor", "docs", "test", "chore"];
 
 pub(crate) struct CommitBoxProps<'a> {
     pub(crate) tab_id: u64,
@@ -48,6 +49,40 @@ pub(crate) fn join_commit_message(summary: &str, description: &str) -> String {
     format!("{summary}\n\n{description}")
 }
 
+/// Applies or replaces a Conventional Commit prefix (`feat:`, `fix(scope):`, etc.)
+/// on `current` while preserving any existing scope, `!` breaking marker, and subject.
+pub(crate) fn apply_conventional_commit_type(current: &str, kind: &str) -> String {
+    let trimmed = current.trim_start();
+    if let Some((prefix, rest)) = trimmed.split_once(':') {
+        let prefix_no_bang = prefix.strip_suffix('!').unwrap_or(prefix);
+        let bang = if prefix.ends_with('!') { "!" } else { "" };
+        let (existing_type, scope) = match prefix_no_bang.split_once('(') {
+            Some((t, s)) if s.ends_with(')') => (t, Some(format!("({s}"))),
+            _ => (prefix_no_bang, None),
+        };
+        if !existing_type.is_empty()
+            && existing_type
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            let rest_trimmed = rest.trim_start();
+            let scope_str = scope.as_deref().unwrap_or("");
+            return if rest_trimmed.is_empty() {
+                format!("{kind}{scope_str}{bang}: ")
+            } else {
+                format!("{kind}{scope_str}{bang}: {rest_trimmed}")
+            };
+        }
+    }
+    if trimmed.is_empty() {
+        format!("{kind}: ")
+    } else {
+        format!("{kind}: {trimmed}")
+    }
+}
+
+pub(crate) type CommitPresetCallback = std::rc::Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     props: CommitBoxProps<'_>,
@@ -55,6 +90,8 @@ pub(crate) fn render(
     on_no_verify_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_amend_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_push_after_commit_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    on_apply_preset: CommitPresetCallback,
+    on_load_template: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_commit: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
@@ -129,6 +166,41 @@ pub(crate) fn render(
             .child(header);
     }
 
+    let presets_row = div()
+        .debug_selector(|| "commit-presets-row".into())
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_0p5()
+                .children(CONVENTIONAL_COMMIT_TYPES.iter().copied().map(|kind| {
+                    let on_apply = on_apply_preset.clone();
+                    Button::new(gpui_kit::ElementId::Name(
+                        format!("commit-preset-{kind}-{id}").into(),
+                    ))
+                        .label(kind)
+                        .ghost()
+                        .compact()
+                        .disabled(props.busy)
+                        .on_click(move |_, window, cx| on_apply(kind, window, cx))
+                })),
+        )
+        .child(
+            Button::new(("commit-load-template", id))
+                .label(crate::t!("commit.template").to_string())
+                .tooltip(crate::t!("commit.template_tooltip").to_string())
+                .ghost()
+                .compact()
+                .disabled(props.busy)
+                .on_click(on_load_template),
+        );
+
     div()
         .debug_selector(|| "commit-box".into())
         .size_full()
@@ -150,6 +222,7 @@ pub(crate) fn render(
                 .gap_2()
                 .px_3()
                 .py_2()
+                .child(presets_row)
                 .child(
                     div()
                         .id("commit-summary")
@@ -268,5 +341,23 @@ mod tests {
             join_commit_message("", "Subject line\nBody details"),
             "Subject line\nBody details"
         );
+    }
+
+    #[test]
+    fn apply_conventional_commit_type_prepends_or_replaces_prefix() {
+        assert_eq!(apply_conventional_commit_type("", "feat"), "feat: ");
+        assert_eq!(
+            apply_conventional_commit_type("add login", "feat"),
+            "feat: add login"
+        );
+        assert_eq!(
+            apply_conventional_commit_type("feat: add login", "fix"),
+            "fix: add login"
+        );
+        assert_eq!(
+            apply_conventional_commit_type("feat(auth)!: add login", "refactor"),
+            "refactor(auth)!: add login"
+        );
+        assert_eq!(apply_conventional_commit_type("docs: ", "chore"), "chore: ");
     }
 }

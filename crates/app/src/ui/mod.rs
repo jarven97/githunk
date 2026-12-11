@@ -26,7 +26,8 @@ pub(crate) use command_palette::{
 #[cfg(test)]
 pub(crate) use command_palette::{CommandPaletteCatalog, PaletteQueryMode};
 pub(crate) use commit_box::{
-    CommitBoxProps, join_commit_message, render as render_commit_box, split_commit_message,
+    CommitBoxProps, apply_conventional_commit_type, join_commit_message,
+    render as render_commit_box, split_commit_message,
 };
 pub(crate) use commit_detail::{
     CommitDetailCallbacks, CommitDetailProps, ReviewActionCallback, ReviewBarCallbacks,
