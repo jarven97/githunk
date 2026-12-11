@@ -544,8 +544,11 @@ fn add_bare_remote(repo: &TestRepo, name: &str) -> PathBuf {
         repo.0.file_name().unwrap().to_string_lossy()
     ));
     let cli = GitCli::default();
-    cli.run(&repo.0, &["init", "-q", "--bare", path.to_str().unwrap()])
-        .unwrap();
+    cli.run(
+        &repo.0,
+        &["init", "-q", "--bare", "-b", "main", path.to_str().unwrap()],
+    )
+    .unwrap();
     cli.run(
         &repo.0,
         &["remote", "add", "origin", path.to_str().unwrap()],
@@ -756,12 +759,26 @@ fn adds_fetches_edits_and_removes_remotes() {
     ));
     cli.run(
         &repo.0,
-        &["init", "-q", "--bare", bare_path.to_str().unwrap()],
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            bare_path.to_str().unwrap(),
+        ],
     )
     .unwrap();
     cli.run(
         &repo.0,
-        &["init", "-q", "--bare", second_bare.to_str().unwrap()],
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            second_bare.to_str().unwrap(),
+        ],
     )
     .unwrap();
 
@@ -814,7 +831,14 @@ fn checkout_remote_branch_creates_tracking_local_or_switches_existing() {
     ));
     cli.run(
         &repo.0,
-        &["init", "-q", "--bare", bare_path.to_str().unwrap()],
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            bare_path.to_str().unwrap(),
+        ],
     )
     .unwrap();
     let bare_url = bare_path.to_str().unwrap();
@@ -1108,7 +1132,14 @@ fn reset_branch_to_remote_resets_both_other_and_current_local_branch() {
     ));
     cli.run(
         &repo.0,
-        &["init", "-q", "--bare", bare_path.to_str().unwrap()],
+        &[
+            "init",
+            "-q",
+            "--bare",
+            "-b",
+            "main",
+            bare_path.to_str().unwrap(),
+        ],
     )
     .unwrap();
     cli.run(
