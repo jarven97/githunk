@@ -705,3 +705,64 @@ fn loads_all_stashes_beyond_stash_zero_and_normalizes_their_helpers() {
         }));
     }
 }
+
+#[test]
+fn supports_structured_graph_filters() {
+    let history = CommitHistory {
+        head: Some([1; 20]),
+        commits: vec![
+            CommitInfo {
+                oid: [1; 20],
+                parents: SmallVec::from_slice(&[[2; 20], [3; 20]]),
+                author_name: "Ada Lovelace".into(),
+                author_email: "ada@example.com".into(),
+                authored_at: "2026-12-01T10:00:00Z".into(),
+                subject: "Merge branch 'feat/auth'".into(),
+                body: String::new(),
+                refs: vec!["HEAD -> main".into()],
+            },
+            CommitInfo {
+                oid: [2; 20],
+                parents: SmallVec::from_slice(&[[3; 20]]),
+                author_name: "Grace Hopper".into(),
+                author_email: "grace@example.com".into(),
+                authored_at: "2026-11-15T08:00:00Z".into(),
+                subject: "feat: add OAuth login".into(),
+                body: String::new(),
+                refs: vec!["feat/auth".into()],
+            },
+            CommitInfo {
+                oid: [3; 20],
+                parents: SmallVec::new(),
+                author_name: "Ada Lovelace".into(),
+                author_email: "ada@example.com".into(),
+                authored_at: "2026-10-01T08:00:00Z".into(),
+                subject: "chore: initial repo".into(),
+                body: String::new(),
+                refs: vec!["tag: v0.1.0".into()],
+            },
+        ],
+        truncated: false,
+    };
+
+    assert_eq!(matching_commit_indexes(&history, "is:merge"), [0]);
+    assert_eq!(matching_commit_indexes(&history, "no-merges"), [1, 2]);
+    assert_eq!(matching_commit_indexes(&history, "-merge"), [1, 2]);
+    assert_eq!(matching_commit_indexes(&history, "since:2026-11-01"), [0, 1]);
+    assert_eq!(matching_commit_indexes(&history, "until:2026-11-20"), [1, 2]);
+    assert_eq!(
+        matching_commit_indexes(&history, "after:2026-10-15 before:2026-11-30"),
+        [1]
+    );
+    assert_eq!(matching_commit_indexes(&history, "author:grace"), [1]);
+    assert_eq!(
+        matching_commit_indexes(&history, "author:ada no-merges"),
+        [2]
+    );
+    assert_eq!(matching_commit_indexes(&history, "ref:v0.1"), [2]);
+    assert_eq!(matching_commit_indexes(&history, "branch:feat/auth"), [1]);
+    assert_eq!(
+        matching_commit_indexes(&history, "no-merges since:2026-11-01 oauth"),
+        [1]
+    );
+}

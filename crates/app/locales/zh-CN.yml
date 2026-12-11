@@ -307,7 +307,7 @@ submodule_dialog.url_required: 请输入子模块仓库地址。
 graph.no_commits: 暂无提交
 graph.loading_history: 正在加载历史…
 graph.history_not_loaded: 提交历史尚未加载
-graph.search_commits: 搜索提交
+graph.search_commits: "搜索提交（since: until: author: no-merges）"
 graph.search_empty: 0/0
 graph.search_position: "%{position}/%{count}"
 graph.previous_match: 上一个提交匹配项
