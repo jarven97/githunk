@@ -2348,6 +2348,7 @@ dependencies = [
  "chrono",
  "embed-resource",
  "futures",
+ "githunk-file-tree",
  "githunk-git-core",
  "githunk-logger",
  "githunk-review-model",
@@ -2363,6 +2364,14 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tray-icon",
+]
+
+[[package]]
+name = "githunk-file-tree"
+version = "0.0.1"
+dependencies = [
+ "githunk-git-core",
+ "gpui-kit",
 ]
 
 [[package]]

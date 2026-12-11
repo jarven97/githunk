@@ -9,7 +9,6 @@ pub(crate) use githunk_logger::app_log;
 mod custom_commands;
 mod drag_drop;
 mod events;
-mod file_order;
 mod i18n;
 mod recent_repositories;
 mod settings;

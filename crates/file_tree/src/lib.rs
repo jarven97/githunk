@@ -1,0 +1,87 @@
+pub mod changed_files;
+pub mod file_order;
+pub mod language_icons;
+pub mod repo_files;
+pub mod tree_builder;
+
+pub use changed_files::{
+    FileTreeActionCallback, FileTreeBoolCallback, FileTreeCallbacks, FileTreeLabels,
+    FileTreePathCallback, FileTreePathFlagCallback, FileTreeProps, FileTreeStringCallback,
+    FileTreeViewCallback, render_changed_files,
+};
+pub use file_order::{compare_file_names, compare_paths};
+pub use language_icons::{FileIconAccent, FileIconSpec, file_icon_for_path};
+pub use repo_files::{
+    RepoFilesActionCallback, RepoFilesBoolCallback, RepoFilesCallbacks, RepoFilesLabels,
+    RepoFilesPathCallback, RepoFilesProps, RepoFilesViewCallback, render_repo_files,
+};
+pub use tree_builder::{
+    ChangeSection, FileTreeView, all_file_items_expanded, build_change_items, build_commit_items,
+    build_repo_file_items, change_expansion_ids, commit_expansion_ids, commit_items_all_expanded,
+    file_action_id, file_path_from_tree_id, file_selection_from_item_id, path_from_file_tree_id,
+    path_from_item_id, repo_file_expansion_ids, repo_items_all_expanded,
+    selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
+    selection_from_item_id,
+};
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::path::PathBuf;
+
+    use githunk_git_core::{ChangeKind, FileChange};
+
+    use super::*;
+
+    #[test]
+    fn builds_repo_file_tree_with_folders_before_files_and_search_filter() {
+        let files = vec![
+            PathBuf::from("src/main.rs"),
+            PathBuf::from("src/lib.rs"),
+            PathBuf::from("README.md"),
+            PathBuf::from("Cargo.toml"),
+        ];
+        let expanded = repo_file_expansion_ids(&files);
+        let items = build_repo_file_items(&files, &expanded, FileTreeView::Tree, "");
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0].id.as_ref(), "dir:src");
+        assert_eq!(items[1].id.as_ref(), "file:Cargo.toml");
+        assert_eq!(items[2].id.as_ref(), "file:README.md");
+
+        let filtered = build_repo_file_items(&files, &expanded, FileTreeView::List, "main");
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id.as_ref(), "file:src/main.rs");
+    }
+
+    #[test]
+    fn builds_change_and_commit_trees_with_expected_ids() {
+        let changes = vec![
+            FileChange {
+                path: PathBuf::from("src/app.ts"),
+                old_path: None,
+                staged: Some(ChangeKind::Modified),
+                unstaged: Some(ChangeKind::Modified),
+            },
+            FileChange {
+                path: PathBuf::from("README.md"),
+                old_path: None,
+                staged: None,
+                unstaged: Some(ChangeKind::Added),
+            },
+        ];
+        let expanded = change_expansion_ids(&changes);
+        assert!(all_file_items_expanded(&changes, &expanded));
+
+        let items = build_change_items(&changes, &expanded, FileTreeView::Tree);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id.as_ref(), "group:unstaged");
+        assert_eq!(items[1].id.as_ref(), "group:staged");
+
+        let commit_items = build_commit_items(&changes, &HashSet::new(), FileTreeView::List);
+        assert_eq!(commit_items.len(), 2);
+        assert_eq!(
+            file_path_from_tree_id(commit_items[0].id.as_ref()),
+            Some(PathBuf::from("README.md"))
+        );
+    }
+}

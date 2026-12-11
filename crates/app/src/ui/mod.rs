@@ -3,7 +3,6 @@ mod commit_detail;
 mod commit_graph;
 mod commit_menu;
 mod diff_viewer;
-mod file_tree;
 mod log_panel;
 mod remote_dialog;
 mod settings;
@@ -27,11 +26,11 @@ pub(crate) use commit_graph::{
 };
 pub(crate) use commit_menu::CommitMenuHost;
 pub(crate) use diff_viewer::{DiffViewerCallbacks, DiffViewerProps, render_diff};
-pub(crate) use file_tree::{
-    FileTreeCallbacks, FileTreeProps, FileTreeView, build_change_items, build_commit_items,
-    change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
-    file_selection_from_item_id, render as render_file_tree, selected_file_id_for_section,
-    selected_item_id_for_section, selected_tree_item_id,
+pub(crate) use githunk_file_tree::{
+    FileTreeCallbacks, FileTreeLabels, FileTreeProps, FileTreeView, build_change_items,
+    build_commit_items, change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
+    file_selection_from_item_id, render_changed_files as render_file_tree,
+    selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
 };
 pub(crate) use githunk_terminal::{TerminalLabels, TerminalView};
 pub(crate) use log_panel::{LogPanelCallbacks, LogPanelProps, render as render_log_panel};

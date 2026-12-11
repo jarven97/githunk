@@ -576,7 +576,7 @@ impl RepoTab {
         }
         snapshot
             .changes
-            .sort_by(|a, b| crate::file_order::compare_paths(&a.path, &b.path));
+            .sort_by(|a, b| githunk_file_tree::compare_paths(&a.path, &b.path));
         let review = self.review_mut();
         let worktree_comparisons = review
             .comparison_files

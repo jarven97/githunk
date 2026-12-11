@@ -1,10 +1,7 @@
-//! Ordering for the file and folder names shown in the change lists.
+//! Ordering for the file and folder names shown in file trees and change lists.
 //!
-//! The lists used to sort by raw bytes, which puts `README.md` before `app.ts`
-//! and `part10.ts` before `part2.ts`. Editors order names the way a person
-//! reads them: case is ignored first, and a run of digits is one number. The
-//! tree, the flat list and the change navigation all sort through here so they
-//! never disagree about what file comes next.
+//! Case is ignored first, and runs of ASCII digits compare as numbers without
+//! heap allocation per comparison.
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -14,13 +11,13 @@ use std::path::Path;
 /// Case is ignored unless the names only differ in case, and runs of digits
 /// compare as numbers. The byte order of the original names breaks ties so the
 /// result is total: `app.ts` < `README.md` and `part2.ts` < `part10.ts`.
-pub(crate) fn compare_file_names(left: &str, right: &str) -> Ordering {
+pub fn compare_file_names(left: &str, right: &str) -> Ordering {
     compare_naturally(left, right).then_with(|| left.cmp(right))
 }
 
 /// Orders two paths segment by segment with [`compare_file_names`], so a
 /// directory's files stay together exactly as they do in the tree view.
-pub(crate) fn compare_paths(left: &Path, right: &Path) -> Ordering {
+pub fn compare_paths(left: &Path, right: &Path) -> Ordering {
     let mut left = left.components();
     let mut right = right.components();
     loop {
@@ -42,46 +39,61 @@ pub(crate) fn compare_paths(left: &Path, right: &Path) -> Ordering {
 }
 
 fn compare_naturally(left: &str, right: &str) -> Ordering {
-    let left: Vec<char> = left.chars().collect();
-    let right: Vec<char> = right.chars().collect();
-    let mut i = 0;
-    let mut j = 0;
-    while i < left.len() && j < right.len() {
-        if left[i].is_ascii_digit() && right[j].is_ascii_digit() {
-            let left_digits = take_digits(&left, &mut i);
-            let right_digits = take_digits(&right, &mut j);
-            let ordering = left_digits
-                .len()
-                .cmp(&right_digits.len())
-                .then_with(|| left_digits.cmp(&right_digits));
+    let mut lb = left.as_bytes();
+    let mut rb = right.as_bytes();
+
+    while !lb.is_empty() && !rb.is_empty() {
+        if lb[0].is_ascii_digit() && rb[0].is_ascii_digit() {
+            let (ld, lrest) = take_digits_bytes(lb);
+            let (rd, rrest) = take_digits_bytes(rb);
+            let ordering = ld.len().cmp(&rd.len()).then_with(|| ld.cmp(rd));
             if ordering != Ordering::Equal {
                 return ordering;
             }
+            lb = lrest;
+            rb = rrest;
             continue;
         }
-        let ordering = lowercase(left[i]).cmp(&lowercase(right[j]));
+
+        // Fast ASCII path avoids UTF-8 decoding and allocation for typical paths.
+        if lb[0].is_ascii() && rb[0].is_ascii() {
+            let ordering = lb[0].to_ascii_lowercase().cmp(&rb[0].to_ascii_lowercase());
+            if ordering != Ordering::Equal {
+                return ordering;
+            }
+            lb = &lb[1..];
+            rb = &rb[1..];
+            continue;
+        }
+
+        let ls = std::str::from_utf8(lb).unwrap_or("");
+        let rs = std::str::from_utf8(rb).unwrap_or("");
+        let mut lchars = ls.chars();
+        let mut rchars = rs.chars();
+        let (Some(lc), Some(rc)) = (lchars.next(), rchars.next()) else {
+            break;
+        };
+        let ordering = lowercase(lc).cmp(&lowercase(rc));
         if ordering != Ordering::Equal {
             return ordering;
         }
-        i += 1;
-        j += 1;
+        lb = &lb[lc.len_utf8()..];
+        rb = &rb[rc.len_utf8()..];
     }
-    (left.len() - i).cmp(&(right.len() - j))
+    lb.len().cmp(&rb.len())
 }
 
-/// Takes the run of ASCII digits at `index`, without its leading zeros, and
-/// moves `index` past the run.
-fn take_digits(chars: &[char], index: &mut usize) -> Vec<char> {
-    let start = *index;
-    while *index < chars.len() && chars[*index].is_ascii_digit() {
-        *index += 1;
-    }
-    let digits = &chars[start..*index];
+fn take_digits_bytes(bytes: &[u8]) -> (&[u8], &[u8]) {
+    let end = bytes
+        .iter()
+        .position(|b| !b.is_ascii_digit())
+        .unwrap_or(bytes.len());
+    let digits = &bytes[..end];
     let significant = digits
         .iter()
-        .position(|digit| *digit != '0')
+        .position(|b| *b != b'0')
         .unwrap_or(digits.len());
-    digits[significant..].to_vec()
+    (&digits[significant..], &bytes[end..])
 }
 
 fn lowercase(character: char) -> char {
@@ -101,8 +113,7 @@ mod tests {
     fn names_compare_case_insensitively() {
         assert_eq!(
             sorted(vec!["README.md", "app.ts", "Button.tsx", "index.ts"]),
-            ["app.ts", "Button.tsx", "index.ts", "README.md"],
-            "upper case names mix into the alphabet instead of leading it"
+            ["app.ts", "Button.tsx", "index.ts", "README.md"]
         );
     }
 
@@ -114,13 +125,11 @@ mod tests {
         );
         assert_eq!(
             compare_file_names("v1.9.0", "v1.10.0"),
-            Ordering::Less,
-            "a version keeps its numeric order"
+            Ordering::Less
         );
         assert_eq!(
             compare_file_names("file007", "file7"),
-            Ordering::Less,
-            "names that only differ in padding still have a stable order"
+            Ordering::Less
         );
     }
 

@@ -17,7 +17,7 @@ pub(super) fn render_comparison(
             .unwrap_or_default();
         let loading = target.is_some_and(|target| tab_state.comparison_files_loading(target));
         let all_expanded =
-            crate::ui::file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
+            githunk_file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
         file_tree_section(
             CommitFilesSection {
                 tree: props.comparison_file_tree.clone(),
