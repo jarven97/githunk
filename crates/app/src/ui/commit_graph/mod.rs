@@ -882,9 +882,10 @@ fn column_header(
                             .take()
                             .map(|control| {
                                 div()
-                                    .ml(px(-8.0))
-                                    .w(px(widths[column.index()] + 8.0))
-                                    .flex_shrink_0()
+                                    .w_full()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
                                     .child(control)
                                     .into_any_element()
                             })

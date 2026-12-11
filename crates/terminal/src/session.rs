@@ -153,18 +153,15 @@ impl Drop for TerminalSession {
     }
 }
 
-pub(super) fn default_shell() -> Option<Shell> {
-    #[cfg(target_os = "windows")]
+#[cfg(not(target_os = "windows"))]
+fn default_shell_program() -> Option<String> {
+    #[cfg(any(test, feature = "test-support"))]
     {
-        None
+        Some("/bin/sh".to_owned())
     }
-    #[cfg(all(any(test, feature = "test-support"), not(target_os = "windows")))]
+    #[cfg(not(any(test, feature = "test-support")))]
     {
-        Some(Shell::new("/bin/sh".to_owned(), Vec::new()))
-    }
-    #[cfg(all(not(any(test, feature = "test-support")), not(target_os = "windows")))]
-    {
-        let program = std::env::var("SHELL")
+        std::env::var("SHELL")
             .ok()
             .filter(|shell| !shell.trim().is_empty())
             .or_else(|| {
@@ -173,8 +170,48 @@ pub(super) fn default_shell() -> Option<Shell> {
                 } else {
                     Some("/bin/sh".to_owned())
                 }
-            })?;
-        Some(Shell::new(program, vec!["-l".to_owned()]))
+            })
+    }
+}
+
+pub(super) fn default_shell_name() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var("COMSPEC")
+            .ok()
+            .and_then(|path| {
+                Path::new(&path)
+                    .file_stem()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "powershell".to_owned())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        default_shell_program()
+            .and_then(|program| {
+                Path::new(&program)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "sh".to_owned())
+    }
+}
+
+pub(super) fn default_shell() -> Option<Shell> {
+    #[cfg(target_os = "windows")]
+    {
+        None
+    }
+    #[cfg(all(any(test, feature = "test-support"), not(target_os = "windows")))]
+    {
+        default_shell_program().map(|program| Shell::new(program, Vec::new()))
+    }
+    #[cfg(all(not(any(test, feature = "test-support")), not(target_os = "windows")))]
+    {
+        default_shell_program().map(|program| Shell::new(program, vec!["-l".to_owned()]))
     }
 }
 

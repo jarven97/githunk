@@ -114,6 +114,11 @@ impl GitHunk {
                 }
                 let mode = self.file_tree_diff.diff_mode;
                 let full_context = self.file_tree_diff.diff_full_context;
+                let inline_unit = Some(if self.file_tree_diff.diff_char_inline {
+                    gpui_kit::component::diff::DiffInlineUnit::Character
+                } else {
+                    gpui_kit::component::diff::DiffInlineUnit::Word
+                });
                 let overview_patch = if !diff.full_patch.is_empty() {
                     diff.full_patch.as_str()
                 } else {
@@ -125,6 +130,7 @@ impl GitHunk {
                     if state.mode() != mode {
                         state.set_mode(mode, cx);
                     }
+                    state.set_inline_unit(inline_unit, cx);
                     if full_context {
                         state.set_context_lines(None, cx);
                         state.expand_unchanged(cx);
@@ -313,10 +319,16 @@ impl GitHunk {
             });
             let mode = self.file_tree_diff.diff_mode;
             let full_context = self.file_tree_diff.diff_full_context;
+            let inline_unit = Some(if self.file_tree_diff.diff_char_inline {
+                gpui_kit::component::diff::DiffInlineUnit::Character
+            } else {
+                gpui_kit::component::diff::DiffInlineUnit::Word
+            });
             state.update(cx, |state, cx| {
                 if state.mode() != mode {
                     state.set_mode(mode, cx);
                 }
+                state.set_inline_unit(inline_unit, cx);
                 if full_context {
                     state.set_context_lines(None, cx);
                     state.expand_unchanged(cx);
@@ -388,6 +400,11 @@ impl GitHunk {
                                 state
                             };
                             let full_context = app.file_tree_diff.diff_full_context;
+                            let inline_unit = Some(if app.file_tree_diff.diff_char_inline {
+                                gpui_kit::component::diff::DiffInlineUnit::Character
+                            } else {
+                                gpui_kit::component::diff::DiffInlineUnit::Word
+                            });
                             let overview_patch = if !diff.full_patch.is_empty() {
                                 diff.full_patch.as_str()
                             } else {
@@ -398,6 +415,7 @@ impl GitHunk {
                                 if state.mode() != mode {
                                     state.set_mode(mode, cx);
                                 }
+                                state.set_inline_unit(inline_unit, cx);
                                 if full_context {
                                     state.set_context_lines(None, cx);
                                     state.expand_unchanged(cx);
@@ -885,7 +903,10 @@ impl GitHunk {
     }
 
     pub(crate) fn toggle_diff_markdown_preview(&mut self, cx: &mut Context<Self>) {
-        self.file_tree_diff.diff_markdown_preview = !self.file_tree_diff.diff_markdown_preview;
+        let next = !self.file_tree_diff.diff_markdown_preview;
+        self.file_tree_diff.diff_markdown_preview = next;
+        self.settings_form.settings.diff_markdown_preview = next;
+        self.save_settings();
         cx.notify();
     }
 
@@ -923,6 +944,8 @@ impl GitHunk {
         for s in cached {
             apply(&s, cx);
         }
+        self.settings_form.settings.diff_full_context = next;
+        self.save_settings();
         cx.notify();
     }
 
@@ -954,6 +977,8 @@ impl GitHunk {
         for s in cached {
             s.update(cx, |s, cx| s.set_inline_unit(unit, cx));
         }
+        self.settings_form.settings.diff_char_inline = next;
+        self.save_settings();
         cx.notify();
     }
 

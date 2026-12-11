@@ -2,6 +2,8 @@ _version: 1
 welcome.title: Welcome to GitHunk
 welcome.subtitle: Review Git history and changes in a fast, focused workspace.
 welcome.open: Open repository
+welcome.open_workspace: Open workspace
+welcome.workspace_empty: "No Git repositories found in %{path}"
 welcome.drop_hint: Or drag a repository folder into this window
 welcome.recent: Recent repositories
 welcome.empty_recent: Your recently opened repositories will appear here.

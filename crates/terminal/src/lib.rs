@@ -78,6 +78,7 @@ impl Default for TerminalLabels {
 pub struct TerminalView {
     working_dir: PathBuf,
     labels: TerminalLabels,
+    shell_name: String,
     session: Option<TerminalSession>,
     spawn_error: Option<String>,
     exited: Option<Option<i32>>,
@@ -107,6 +108,7 @@ impl TerminalView {
         let mut view = Self {
             working_dir,
             labels,
+            shell_name: default_shell_name(),
             session: None,
             spawn_error: None,
             exited: None,
@@ -128,6 +130,22 @@ impl TerminalView {
 
     pub fn working_dir(&self) -> &Path {
         &self.working_dir
+    }
+
+    pub fn shell_name(&self) -> &str {
+        &self.shell_name
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.title.as_deref()
+    }
+
+    pub fn display_title(&self) -> &str {
+        self.title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or(&self.shell_name)
     }
 
     pub fn restart(&mut self, cx: &mut Context<Self>) {
@@ -240,7 +258,8 @@ impl TerminalView {
         match event {
             TerminalEvent::Wakeup => {}
             TerminalEvent::Title(title) => {
-                self.title = Some(title);
+                let trimmed = title.trim();
+                self.title = (!trimmed.is_empty()).then(|| trimmed.to_owned());
             }
             TerminalEvent::ResetTitle => {
                 self.title = None;

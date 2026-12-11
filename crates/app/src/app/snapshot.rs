@@ -254,23 +254,37 @@ impl GitHunk {
             std::fs::metadata(path),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound
         );
-        // Closing the placeholder clears the last active repository. A load
-        // that failed only for the snapshot — a directory that is still there
-        // but not a repository, say — keeps it as the recorded choice, so the
-        // next start still offers it.
+        // Closing the placeholder clears the last active repository. When
+        // restoring a previous session (`!report_error`) for a directory that
+        // still exists, keep it recorded; when the user explicitly tries to
+        // open an invalid path (`report_error`) or the path is missing, never
+        // keep it in recent repositories.
         let last_active = self.tab_state.last_active_repository.clone();
         if let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
             self.close_tab(index, cx);
         }
-        if !missing && self.tab_state.last_active_repository.is_none() {
+        if !missing && !report_error && self.tab_state.last_active_repository.is_none() {
             self.tab_state.last_active_repository = last_active;
         }
-        if missing {
+        if missing || report_error {
             self.tab_state.recent_repositories.remove(path);
+            if self.tab_state.last_active_repository.as_deref() == Some(path) {
+                self.tab_state.last_active_repository = None;
+            }
             self.save_recent_repositories();
         }
         if report_error {
-            self.tab_state.open_error = Some(format!("{}: {error}", path.display()));
+            let full_error = format!("{}: {error}", path.display());
+            self.tab_state.open_error = Some(full_error.clone());
+            if let Some(welcome_index) = self.app_tab_index(AppTabId::Welcome) {
+                self.activate_app_tab(welcome_index, cx);
+            } else if let Some(active_tab) = self.active_tab() {
+                let message = t!("welcome.open_error", error = full_error).to_string();
+                active_tab.update(cx, |tab, cx| {
+                    tab.error = Some(message);
+                    cx.notify();
+                });
+            }
         }
         if self.repository_tabs().next().is_none()
             && !matches!(

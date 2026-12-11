@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor};
@@ -53,6 +54,7 @@ pub(crate) struct LogPanelProps<'a> {
     pub(crate) terminal: Option<Entity<TerminalView>>,
     pub(crate) terminal_tabs: Vec<TerminalTabItem>,
     pub(crate) active_terminal_index: usize,
+    pub(crate) terminal_tabs_scroll: ScrollHandle,
     pub(crate) repo_log_directories: Vec<PathBuf>,
     pub(crate) repo_log_errors_only: bool,
     pub(crate) repo_log_expanded_entry: Option<u64>,
@@ -103,10 +105,12 @@ fn bottom_tab_item(selector: &'static str, icon: AssetIconName, label: String) -
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_terminal_tab(
     terminal: Option<Entity<TerminalView>>,
     terminal_tabs: Vec<TerminalTabItem>,
     active_index: usize,
+    terminal_tabs_scroll: ScrollHandle,
     on_new_terminal: LogWindowCallback,
     on_select_terminal: TerminalIndexCallback,
     on_close_terminal: TerminalIndexCallback,
@@ -118,13 +122,41 @@ fn render_terminal_tab(
     let restart_term = terminal.clone();
     let clear_term = terminal.clone();
     let can_close = terminal_tabs.len() > 1;
+    let scroll_for_wheel = terminal_tabs_scroll.clone();
 
-    let session_tabs = div()
+    let scrollable_tabs = div()
+        .id("terminal-session-tabs-scroll")
+        .flex_1()
+        .min_w_0()
         .flex()
+        .flex_row()
         .items_center()
         .gap_1()
-        .min_w_0()
-        .overflow_hidden()
+        .overflow_x_scroll()
+        .lock_scroll_axis()
+        .track_scroll(&terminal_tabs_scroll)
+        .on_scroll(move |event, window, cx| {
+            let gpui_kit::ScrollDelta::Lines(lines) = event.delta else {
+                return;
+            };
+            if lines.x != 0.0 || lines.y == 0.0 {
+                return;
+            }
+            let delta = gpui_kit::px(lines.y * f32::from(window.line_height()));
+            let content = gpui_kit::base::ScrollbarHandle::content_size(&scroll_for_wheel);
+            let viewport = gpui_kit::base::ScrollbarHandle::viewport_bounds(&scroll_for_wheel);
+            let max_offset = (content.width - viewport.size.width).max(gpui_kit::px(0.0));
+            let current = scroll_for_wheel
+                .offset()
+                .x
+                .clamp(-max_offset, gpui_kit::px(0.0));
+            let next = (current + delta).clamp(-max_offset, gpui_kit::px(0.0));
+            if next != current {
+                scroll_for_wheel.set_offset(gpui_kit::point(next, gpui_kit::px(0.0)));
+                window.prevent_default();
+                cx.stop_propagation();
+            }
+        })
         .children(terminal_tabs.into_iter().enumerate().map(|(ix, item)| {
             let selected = ix == active_index;
             let on_select = on_select_terminal.clone();
@@ -132,9 +164,11 @@ fn render_terminal_tab(
             let id = item.id;
             div()
                 .id(("terminal-session-tab", id))
+                .flex_shrink_0()
+                .max_w(gpui_kit::px(160.0))
                 .flex()
                 .items_center()
-                .gap_0p5()
+                .gap_1()
                 .px_1p5()
                 .py_0p5()
                 .rounded_sm()
@@ -147,8 +181,8 @@ fn render_terminal_tab(
                         .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
                 })
                 .on_click(move |_, window, cx| on_select(ix, window, cx))
-                .child(Icon::new(AssetIconName::Terminal).size_3())
-                .child(div().text_xs().child(item.title))
+                .child(Icon::new(AssetIconName::Terminal).size_3().flex_shrink_0())
+                .child(div().text_xs().min_w_0().truncate().child(item.title))
                 .when(can_close, |d| {
                     d.child(
                         Button::new(ElementId::Name(format!("terminal-session-close-{id}").into()))
@@ -156,6 +190,7 @@ fn render_terminal_tab(
                             .small()
                             .ghost()
                             .p_0()
+                            .flex_shrink_0()
                             .tooltip(crate::t!("terminal.close").to_string())
                             .on_click(move |_, window, cx| {
                                 cx.stop_propagation();
@@ -163,16 +198,27 @@ fn render_terminal_tab(
                             }),
                     )
                 })
-        }))
+        }));
+
+    let session_tabs = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(scrollable_tabs)
         .child(
-            div().debug_selector(|| "terminal-panel-new".into()).child(
-                Button::new("terminal-panel-new")
-                    .icon(Icon::new(AssetIconName::Plus).size_3p5())
-                    .small()
-                    .ghost()
-                    .tooltip(crate::t!("terminal.new").to_string())
-                    .on_click(move |_, window, cx| on_new_terminal(window, cx)),
-            ),
+            div()
+                .flex_shrink_0()
+                .debug_selector(|| "terminal-panel-new".into())
+                .child(
+                    Button::new("terminal-panel-new")
+                        .icon(Icon::new(AssetIconName::Plus).size_3p5())
+                        .small()
+                        .ghost()
+                        .tooltip(crate::t!("terminal.new").to_string())
+                        .on_click(move |_, window, cx| on_new_terminal(window, cx)),
+                ),
         );
 
     let toolbar = div()
@@ -284,6 +330,7 @@ pub(crate) fn render(
             props.terminal,
             props.terminal_tabs,
             props.active_terminal_index,
+            props.terminal_tabs_scroll,
             callbacks.on_new_terminal,
             callbacks.on_select_terminal,
             callbacks.on_close_terminal,

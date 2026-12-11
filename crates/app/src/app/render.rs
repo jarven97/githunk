@@ -1377,7 +1377,7 @@ impl GitHunk {
             }
             Some(ActiveDiff::Worktree { .. }) | None => {
                 let rem_size = window.rem_size();
-                let min_height = rems(9.).to_pixels(rem_size);
+                let min_height = rems(13.5).to_pixels(rem_size);
                 let max_height = rems(32.).to_pixels(rem_size);
                 let commit_box_height = self
                     .settings_form
@@ -1385,7 +1385,7 @@ impl GitHunk {
                     .dock
                     .commit_box_height
                     .map(gpui_kit::px)
-                    .unwrap_or_else(|| rems(11.).to_pixels(rem_size))
+                    .unwrap_or_else(|| rems(15.5).to_pixels(rem_size))
                     .clamp(min_height, max_height);
                 v_resizable("review-inspector")
                     .on_resize(cx.listener(
@@ -1492,6 +1492,7 @@ impl GitHunk {
         } else {
             Vec::new()
         };
+        let terminal_tabs_scroll = self.bottom_panel.terminal_tabs_scroll.clone();
         let repo_log_scroll = self.bottom_panel.log_panel_scroll.clone();
         let app_log_scroll = self.bottom_panel.app_log_scroll.clone();
         let app_weak = cx.weak_entity();
@@ -1502,6 +1503,7 @@ impl GitHunk {
                 terminal,
                 terminal_tabs,
                 active_terminal_index,
+                terminal_tabs_scroll,
                 repo_log_directories,
                 repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
                 repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
@@ -2433,7 +2435,7 @@ impl Render for GitHunk {
                                 self.settings_form.settings.open_in_app.as_deref(),
                             );
                             let selected_id = selected_app.id;
-                            let selected_label = selected_app.display_label();
+                            let selected_label = open_in::display_label(&selected_app);
                             let tooltip = t!("open_in.tooltip", app = selected_label).to_string();
                             DropdownButton::new("toolbar-open-in")
                                 .ghost()
@@ -2472,7 +2474,7 @@ impl Render for GitHunk {
                                         for candidate in open_in::installed_apps() {
                                             let app = app.clone();
                                             let candidate_id = candidate.id;
-                                            let label = candidate.display_label();
+                                            let label = open_in::display_label(candidate);
                                             let is_selected = candidate_id == current_id;
                                             let icon_app = candidate.clone();
                                             let item_label = label.clone();
@@ -2880,6 +2882,9 @@ impl Render for GitHunk {
                             },
                             cx.listener(|app, _: &ClickEvent, window, cx| {
                                 app.open_picker(window, cx)
+                            }),
+                            cx.listener(|app, _: &ClickEvent, window, cx| {
+                                app.open_workspace_picker(window, cx)
                             }),
                             cx.listener(|app, _: &ClickEvent, window, cx| {
                                 app.open_activity(None, window, cx)

@@ -2349,6 +2349,7 @@ dependencies = [
  "embed-resource",
  "futures",
  "githunk-activity",
+ "githunk-external-apps",
  "githunk-file-tree",
  "githunk-git-core",
  "githunk-logger",
@@ -2383,6 +2384,10 @@ dependencies = [
  "serde",
  "sha2 0.11.3",
 ]
+
+[[package]]
+name = "githunk-external-apps"
+version = "0.0.1"
 
 [[package]]
 name = "githunk-file-tree"

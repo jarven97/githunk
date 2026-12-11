@@ -2,6 +2,8 @@ _version: 1
 welcome.title: 欢迎使用 GitHunk
 welcome.subtitle: 在快速、专注的工作区中审阅 Git 历史和改动。
 welcome.open: 打开仓库
+welcome.open_workspace: 打开工作区
+welcome.workspace_empty: "在 %{path} 中未找到有效的 Git 仓库"
 welcome.drop_hint: 也可以将仓库文件夹拖入此窗口
 welcome.recent: 最近仓库
 welcome.empty_recent: 最近打开的仓库会显示在这里。
