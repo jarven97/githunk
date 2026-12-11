@@ -4,14 +4,16 @@ mod worktrees;
 pub use crate::error::SnapshotError;
 pub use crate::remote::RemoteInfo;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use refs::{branch_name, parse_oid_hex, remotes, sidebar_fingerprint, sidebar_refs, stashes};
-use worktrees::{submodules, worktrees};
+use worktrees::{submodules, worktrees, worktrees_with_options};
 
 use crate::cli_runner::GitCli;
 use crate::context::RepoContext;
 use crate::status::FileChange;
+use crate::watcher::WatchScope;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct WorktreeInfo {
@@ -183,6 +185,144 @@ pub fn load_working_tree_snapshot(
     snapshot.stashes = stash_list;
     snapshot.worktrees = worktree_list;
     snapshot.submodules = submodule_list;
+    snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
+    Ok(snapshot)
+}
+
+/// Incrementally refreshes an existing [`RepoSnapshot`] according to `scope`,
+/// avoiding redundant ref walks, `.gitmodules` reads, stash queries, and
+/// non-current worktree `git status` subprocesses when only a subset of the
+/// repository changed.
+pub fn refresh_snapshot_scoped(
+    previous: &RepoSnapshot,
+    scope: WatchScope,
+    scan_other_worktrees: bool,
+    cli: &GitCli,
+) -> Result<RepoSnapshot, SnapshotError> {
+    let work_dir = previous.context.work_dir.clone();
+    // Ultra-fast path: ordinary working-tree file edit with no metadata change.
+    if scope.is_worktree_files_only() && !scan_other_worktrees {
+        let repo = gix::open(&work_dir)?;
+        let changes = crate::status::list_changes(&repo)?;
+        let mut snapshot = previous.clone();
+        let current_changes = changes.len();
+        if let Some(current) = snapshot
+            .worktrees
+            .iter_mut()
+            .find(|worktree| worktree.is_current)
+        {
+            current.uncommitted_changes = current_changes;
+        }
+        snapshot.merge_head = read_merge_head(&snapshot.context.git_dir);
+        snapshot.changes = changes;
+        snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
+        return Ok(snapshot);
+    }
+
+    let refresh_refs = scope.intersects(
+        WatchScope::REFS_OR_HEAD
+            .union(WatchScope::CONFIG)
+            .union(WatchScope::WORKTREES_META),
+    );
+    let mut snapshot = if refresh_refs {
+        let mut fresh = snapshot_refs(previous.context.clone())?;
+        fresh.stashes = previous.stashes.clone();
+        fresh.worktrees = previous.worktrees.clone();
+        fresh.submodules = previous.submodules.clone();
+        fresh.changes = previous.changes.clone();
+        fresh
+    } else {
+        previous.clone()
+    };
+
+    let refresh_changes = scope.intersects(WatchScope::WORKTREE_FILES.union(WatchScope::REFS_OR_HEAD));
+    let refresh_submodules = scope.intersects(WatchScope::SUBMODULES.union(WatchScope::REFS_OR_HEAD));
+    let refresh_stashes = scope.intersects(WatchScope::STASH.union(WatchScope::REFS_OR_HEAD));
+    let refresh_worktrees = scan_other_worktrees
+        || scope.intersects(WatchScope::WORKTREES_META.union(WatchScope::REFS_OR_HEAD));
+
+    let prev_counts: HashMap<PathBuf, usize> = previous
+        .worktrees
+        .iter()
+        .map(|wt| (wt.path.clone(), wt.uncommitted_changes))
+        .collect();
+    let branch_tips = &snapshot.branch_tips;
+    let branch_upstreams = &snapshot.branch_upstreams;
+    let repo = gix::open(&work_dir)?;
+
+    let (changes, stash_list, submodule_list, worktree_list) = std::thread::scope(|scope| {
+        let status_handle = refresh_changes.then(|| {
+            let status_dir = work_dir.clone();
+            scope.spawn(move || {
+                let repo = gix::open(&status_dir)?;
+                crate::status::list_changes(&repo)
+            })
+        });
+        let submodule_handle = refresh_submodules.then(|| scope.spawn(|| submodules(&work_dir)));
+        let worktree_handle = refresh_worktrees.then(|| {
+            let worktree_dir = work_dir.clone();
+            let prev_counts_ref = &prev_counts;
+            scope.spawn(move || {
+                worktrees_with_options(
+                    &worktree_dir,
+                    cli,
+                    branch_tips,
+                    branch_upstreams,
+                    scan_other_worktrees,
+                    Some(prev_counts_ref),
+                )
+            })
+        });
+        let stash_list = if refresh_stashes {
+            Some(stashes(&repo, cli, &work_dir)?)
+        } else {
+            None
+        };
+        let changes = match status_handle {
+            Some(handle) => match handle.join() {
+                Ok(result) => Some(result?),
+                Err(_) => return Err(SnapshotError::StatusTaskPanicked),
+            },
+            None => None,
+        };
+        let submodule_list = match submodule_handle {
+            Some(handle) => match handle.join() {
+                Ok(result) => Some(result?),
+                Err(_) => return Err(SnapshotError::StatusTaskPanicked),
+            },
+            None => None,
+        };
+        let worktree_list = match worktree_handle {
+            Some(handle) => match handle.join() {
+                Ok(result) => Some(result?),
+                Err(_) => return Err(SnapshotError::StatusTaskPanicked),
+            },
+            None => None,
+        };
+        Ok::<_, SnapshotError>((changes, stash_list, submodule_list, worktree_list))
+    })?;
+
+    if let Some(changes) = changes {
+        snapshot.changes = changes;
+    }
+    if let Some(stash_list) = stash_list {
+        snapshot.stashes = stash_list;
+    }
+    if let Some(submodule_list) = submodule_list {
+        snapshot.submodules = submodule_list;
+    }
+    if let Some(worktree_list) = worktree_list {
+        snapshot.worktrees = worktree_list;
+    }
+    let current_changes = snapshot.changes.len();
+    if let Some(current) = snapshot
+        .worktrees
+        .iter_mut()
+        .find(|worktree| worktree.is_current)
+    {
+        current.uncommitted_changes = current_changes;
+    }
+    snapshot.merge_head = read_merge_head(&snapshot.context.git_dir);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
     Ok(snapshot)
 }
