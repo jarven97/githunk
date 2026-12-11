@@ -572,9 +572,9 @@ commit_menu.patch_copied: Parent-relative patch copied to clipboard
 graph.loading_repository: Loading repository…
 graph.wip_label: // WIP
 graph.merge_wip_label: // Merging
-log_panel.button: Log
-log_panel.tooltip: Toggle terminal and log panel
-log_panel.title: Execution Log
+log_panel.button: Console
+log_panel.tooltip: Toggle Console
+log_panel.title: Console
 log_panel.tab_terminal: Terminal
 log_panel.tab_repo: Repo Log
 log_panel.tab_app: App Log
@@ -588,7 +588,7 @@ log_panel.copy_all: Copy All
 log_panel.copied: Log copied to clipboard
 log_panel.entry_copied: Log entry copied to clipboard
 log_panel.clear: Clear
-log_panel.close: Close Log Panel
+log_panel.close: Close Console
 log_panel.empty: No operations recorded for this repository yet.
 log_panel.empty_errors: No failed commands recorded for this repository.
 log_panel.app_empty: No application log entries recorded yet.
@@ -836,8 +836,8 @@ command_palette.action.open_sidebar: Open Sidebar
 command_palette.action.close_sidebar: Close Sidebar
 command_palette.action.open_inspector: Open Inspector
 command_palette.action.close_inspector: Close Inspector
-command_palette.action.open_log_panel: Open Log Panel
-command_palette.action.close_log_panel: Close Bottom Panel
+command_palette.action.open_log_panel: Open Console
+command_palette.action.close_log_panel: Close Console
 command_palette.action.open_terminal: Open Terminal
 command_palette.action.close_terminal: Close Current Terminal
 command_palette.action.open_settings_general: Open General Settings
@@ -888,8 +888,8 @@ repo_dialog.init_path_is_file: "%{path} is an existing file, not a directory."
 repo_dialog.initializing_status: "Initializing repository at %{target}…"
 repo_dialog.dir_required: Please choose or enter a directory path.
 repo_dialog.branch_invalid: Branch name cannot start with '-' or contain whitespace.
-log_panel.minimize: Minimize to header
-log_panel.restore: Expand panel
-terminal.close_running_title: Close panel and terminate running tasks?
-terminal.close_running_description: "There are %{count} running terminal task(s) (%{commands}). Closing the panel will terminate them. Minimize the panel instead to keep them running."
+log_panel.minimize: Minimize Console to header
+log_panel.restore: Expand Console
+terminal.close_running_title: Close Console and terminate running tasks?
+terminal.close_running_description: "There are %{count} running terminal task(s) (%{commands}). Closing Console will terminate them. Minimize Console instead to keep them running."
 terminal.close_running_confirm: Close & Terminate

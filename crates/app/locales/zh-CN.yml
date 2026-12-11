@@ -572,9 +572,9 @@ commit_menu.patch_copied: 相对父提交的补丁已复制到剪贴板
 graph.loading_repository: 正在加载仓库…
 graph.wip_label: // WIP
 graph.merge_wip_label: // 合并中
-log_panel.button: 日志
-log_panel.tooltip: 切换终端与日志面板
-log_panel.title: 执行日志
+log_panel.button: 控制台
+log_panel.tooltip: 切换控制台
+log_panel.title: 控制台
 log_panel.tab_terminal: 终端
 log_panel.tab_repo: 仓库日志
 log_panel.tab_app: APP 日志
@@ -588,7 +588,7 @@ log_panel.copy_all: 复制全部
 log_panel.copied: 日志已复制到剪贴板
 log_panel.entry_copied: 日志条目已复制到剪贴板
 log_panel.clear: 清空
-log_panel.close: 关闭日志面板
+log_panel.close: 关闭控制台
 log_panel.empty: 当前仓库尚无执行日志。
 log_panel.empty_errors: 当前仓库没有失败的命令。
 log_panel.app_empty: 尚无应用运行日志。
@@ -836,8 +836,8 @@ command_palette.action.open_sidebar: 打开侧边栏
 command_palette.action.close_sidebar: 关闭侧边栏
 command_palette.action.open_inspector: 打开检查器
 command_palette.action.close_inspector: 关闭检查器
-command_palette.action.open_log_panel: 打开底部日志面板
-command_palette.action.close_log_panel: 关闭底部面板
+command_palette.action.open_log_panel: 打开控制台
+command_palette.action.close_log_panel: 关闭控制台
 command_palette.action.open_terminal: 打开终端
 command_palette.action.close_terminal: 关闭当前终端
 command_palette.action.open_settings_general: 打开通用设置
@@ -888,8 +888,8 @@ repo_dialog.init_path_is_file: "%{path} 是已存在的文件，不是目录。"
 repo_dialog.initializing_status: "正在初始化仓库 %{target}…"
 repo_dialog.dir_required: 请选择或输入目录路径。
 repo_dialog.branch_invalid: "分支名不能以 '-' 开头或包含空白字符。"
-log_panel.minimize: 最小化到头部
-log_panel.restore: 展开面板
-terminal.close_running_title: 终端仍有运行中的任务，确认关闭？
-terminal.close_running_description: "当前有 %{count} 个终端任务正在运行（%{commands}）。直接关闭日志面板会同时终止终端任务；如需保留任务运行，可将面板最小化到底部头部。"
+log_panel.minimize: 最小化控制台到头部
+log_panel.restore: 展开控制台
+terminal.close_running_title: 终端仍有运行中的任务，确认关闭控制台？
+terminal.close_running_description: "当前有 %{count} 个终端任务正在运行（%{commands}）。直接关闭控制台会同时终止终端任务；如需保留任务运行，可将控制台最小化到底部头部。"
 terminal.close_running_confirm: 关闭并终止任务
