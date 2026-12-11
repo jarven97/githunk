@@ -3945,3 +3945,129 @@ fn commit_graph_columns_reorder_hide_and_resolve_dynamic_geometry() {
         None
     );
 }
+
+#[gpui_kit::test]
+fn single_click_after_resize_handle_released_outside_still_selects_commit(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (app, cx) = mount_graph(cx);
+    let (row_height, handle_bounds, scroll_bounds) = cx.update(|window, cx| {
+        (
+            px(app.read(cx).graph_ui.commit_graph_row_height),
+            window.find("commit-ref-resize-body").bounds(),
+            window.find("commit-history-scroll").bounds(),
+        )
+    });
+    let modifiers = gpui_kit::Modifiers::default();
+    let press_pos = handle_bounds.center();
+    let outside_pos = point(px(2.0), px(2.0));
+
+    // Press on a column resize handle and release outside the graph without a drop.
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui_kit::MouseDownEvent {
+                position: press_pos,
+                modifiers,
+                button: gpui_kit::MouseButton::Left,
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+        window.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: outside_pos,
+                pressed_button: Some(gpui_kit::MouseButton::Left),
+                modifiers,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.dispatch_event(
+            gpui_kit::MouseUpEvent {
+                position: outside_pos,
+                modifiers,
+                button: gpui_kit::MouseButton::Left,
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
+    });
+    cx.run_until_parked();
+
+    // Now single-click commit row 1 in the commit graph.
+    let click_pos = point(
+        scroll_bounds.left() + px(20.0),
+        scroll_bounds.top() + row_height * 1.5,
+    );
+    cx.update(|window, cx| {
+        window.click_at("commit-history-scroll", click_pos - scroll_bounds.origin, cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.read(|cx| {
+            app.read(cx)
+                .active_tab()
+                .and_then(|tab| tab.read(cx).selected_commit())
+        }),
+        Some([1; 20]),
+        "single-click must select commit even after a column resize ends outside the handle"
+    );
+}
+
+#[gpui_kit::test]
+fn single_click_selection_persists_visually_across_cached_redraws(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (app, cx) = mount_graph(cx);
+    let (row_height, viewport) = cx.read(|cx| {
+        let app = app.read(cx);
+        (
+            px(app.graph_ui.commit_graph_row_height),
+            app.graph_ui.commit_graph_scroll.bounds(),
+        )
+    });
+
+    for row in [0usize, 1usize] {
+        cx.update(|window, cx| {
+            window.click_at(
+                "commit-history-scroll",
+                point(px(20.0), row_height * (row as f32 + 0.5)),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        // Simulate an unrelated app repaint (e.g., commit files finishing) so
+        // `CommitGraphBodyView` takes the `.cached(...)` path.
+        app.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.read(|cx| {
+                app.read(cx)
+                    .active_tab()
+                    .and_then(|tab| tab.read(cx).selected_commit())
+            }),
+            Some([row as u8; 20])
+        );
+        let accent = cx.read(|cx| cx.theme().colors.accent);
+        let expected_y = viewport.top() + row_height * row as f32 + px(1.0);
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let scale = window.scale_factor();
+            let has_selected_row = window.painted_quads().into_iter().any(|quad| {
+                (quad.bounds.origin.y.as_f32() - f32::from(expected_y) * scale).abs() < 0.5
+                    && quad.background == fill(window.bounds(), accent).background
+            });
+            assert!(
+                has_selected_row,
+                "row {row} must remain visually selected after cached redraw"
+            );
+        });
+    }
+}
