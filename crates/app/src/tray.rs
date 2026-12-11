@@ -1,15 +1,20 @@
 //! Resident tray icon. Native menu callbacks are forwarded through `events`.
 
+use std::path::PathBuf;
+
 use anyhow::{Context as _, Result};
 use gpui_kit::{App, Global};
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
-    menu::{Menu, MenuItem, PredefinedMenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
 };
 
+use crate::dock::{self, RecentMenuEntry};
 use crate::events::{self, AppAction};
+use crate::recent_repositories::{self, RecentRepositories};
 
 const ICON_SIZE: u32 = 32;
+const RECENT_REPO_ID_PREFIX: &str = "recent-repo:";
 #[cfg(target_os = "macos")]
 const ICON_BYTES: &[u8] = include_bytes!("../../../assets/githunk-tray.png");
 #[cfg(not(target_os = "macos"))]
@@ -19,14 +24,16 @@ const ICON_BYTES: &[u8] = include_bytes!("../../../assets/githunk-icon.png");
 pub(crate) enum TrayCommand {
     OpenRepository,
     Refresh,
+    Settings,
     CheckUpdates,
     Quit,
 }
 
 impl TrayCommand {
-    const ITEMS: [(Self, &str); 4] = [
+    const ITEMS: [(Self, &str); 5] = [
         (Self::OpenRepository, "open-repository"),
         (Self::Refresh, "refresh"),
+        (Self::Settings, "settings"),
         (Self::CheckUpdates, "check-updates"),
         (Self::Quit, "quit"),
     ];
@@ -42,6 +49,7 @@ impl TrayCommand {
         match self {
             Self::OpenRepository => crate::t!("tray.open_repository").to_string(),
             Self::Refresh => crate::t!("tray.refresh").to_string(),
+            Self::Settings => crate::t!("tray.settings").to_string(),
             Self::CheckUpdates => crate::t!("tray.check_updates").to_string(),
             Self::Quit => crate::t!("tray.quit").to_string(),
         }
@@ -51,6 +59,7 @@ impl TrayCommand {
 #[derive(Default)]
 struct TrayService {
     _icon: Option<TrayIcon>,
+    recent_paths: Vec<PathBuf>,
 }
 
 impl Global for TrayService {}
@@ -58,55 +67,138 @@ impl Global for TrayService {}
 /// Create the resident icon on the GPUI main thread. `events::install()` must
 /// already have registered the native menu callback before this is called.
 pub(crate) fn init(cx: &mut App) {
-    cx.defer(|cx| match attach() {
-        Ok(icon) => {
-            cx.set_global(TrayService { _icon: Some(icon) });
-            log::info!("Tray icon ready");
+    cx.defer(|cx| {
+        let recent_entries = dock::recent_menu_entries(
+            &RecentRepositories::load(&recent_repositories::default_path()).paths(),
+        );
+        let recent_paths = recent_entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect();
+        match attach(&recent_entries) {
+            Ok(icon) => {
+                cx.set_global(TrayService {
+                    _icon: Some(icon),
+                    recent_paths,
+                });
+                log::info!("Tray icon ready");
+            }
+            Err(error) => log::error!("Tray icon unavailable: {error:#}"),
         }
-        Err(error) => log::error!("Tray icon unavailable: {error:#}"),
     });
 }
 
 /// Resolve a native menu id. Updater-owned commands work without application
-/// wiring; repository commands are dispatched to the caller-installed handler.
+/// wiring; repository and settings commands are dispatched to the caller-installed
+/// handler so they can reopen the main window when needed.
 pub(crate) fn dispatch_menu(id: &str, cx: &mut App) {
+    if let Some(index) = parse_recent_repo_id(id) {
+        let path = cx
+            .try_global::<TrayService>()
+            .and_then(|service| service.recent_paths.get(index).cloned());
+        if let Some(path) = path {
+            events::perform_action(&AppAction::OpenRecentRepository(path), cx);
+        }
+        return;
+    }
+
     let Some(command) = TrayCommand::from_id(id) else {
         return;
     };
     match command {
         TrayCommand::OpenRepository => events::perform_action(&AppAction::OpenRepository, cx),
         TrayCommand::Refresh => events::perform_action(&AppAction::Refresh, cx),
+        TrayCommand::Settings => events::perform_action(&AppAction::OpenSettings, cx),
         TrayCommand::CheckUpdates => githunk_updater::check(true, cx),
         TrayCommand::Quit => cx.quit(),
     }
 }
 
 pub(crate) fn refresh(cx: &mut App) {
-    if let Some(service) = cx.try_global::<TrayService>()
-        && let Some(icon) = &service._icon
-    {
-        match build_menu() {
-            Ok(menu) => icon.set_menu(Some(Box::new(menu))),
-            Err(error) => log::error!("Could not refresh tray menu: {error:#}"),
+    let paths = RecentRepositories::load(&recent_repositories::default_path()).paths();
+    refresh_with_recent(&paths, cx);
+}
+
+pub(crate) fn refresh_with_recent(paths: &[PathBuf], cx: &mut App) {
+    let entries = dock::recent_menu_entries(paths);
+    if cx.has_global::<TrayService>() {
+        let service = cx.global_mut::<TrayService>();
+        service.recent_paths = entries.iter().map(|entry| entry.path.clone()).collect();
+        if let Some(icon) = &service._icon {
+            match build_menu(&entries) {
+                Ok(menu) => icon.set_menu(Some(Box::new(menu))),
+                Err(error) => log::error!("Could not refresh tray menu: {error:#}"),
+            }
         }
     }
 }
 
-fn build_menu() -> Result<Menu> {
+fn recent_repo_menu_id(index: usize) -> String {
+    format!("{RECENT_REPO_ID_PREFIX}{index}")
+}
+
+fn parse_recent_repo_id(id: &str) -> Option<usize> {
+    id.strip_prefix(RECENT_REPO_ID_PREFIX)?.parse().ok()
+}
+
+fn build_menu(recent: &[RecentMenuEntry]) -> Result<Menu> {
     let menu = Menu::new();
-    for (index, (command, id)) in TrayCommand::ITEMS.into_iter().enumerate() {
-        if index == 3 {
-            menu.append(&PredefinedMenuItem::separator())
-                .context("Could not add tray separator")?;
+
+    let open_item = MenuItem::with_id(
+        "open-repository",
+        TrayCommand::OpenRepository.label(),
+        true,
+        None,
+    );
+    menu.append(&open_item)
+        .context("Could not add open repository tray menu item")?;
+
+    let recent_submenu = Submenu::new(crate::t!("tray.recent_repositories").to_string(), true);
+    if recent.is_empty() {
+        let empty = MenuItem::with_id(
+            "recent-repo-empty",
+            crate::t!("tray.no_recent_repositories").to_string(),
+            false,
+            None,
+        );
+        recent_submenu
+            .append(&empty)
+            .context("Could not add empty recent placeholder")?;
+    } else {
+        for (index, entry) in recent.iter().enumerate() {
+            let item = MenuItem::with_id(recent_repo_menu_id(index), &entry.label, true, None);
+            recent_submenu
+                .append(&item)
+                .context("Could not add recent repository tray item")?;
         }
+    }
+    menu.append(&recent_submenu)
+        .context("Could not add recent repositories tray submenu")?;
+
+    menu.append(&PredefinedMenuItem::separator())
+        .context("Could not add tray separator")?;
+
+    for (command, id) in [
+        (TrayCommand::Refresh, "refresh"),
+        (TrayCommand::Settings, "settings"),
+        (TrayCommand::CheckUpdates, "check-updates"),
+    ] {
         let item = MenuItem::with_id(id, command.label(), true, None);
         menu.append(&item).context("Could not add tray menu item")?;
     }
+
+    menu.append(&PredefinedMenuItem::separator())
+        .context("Could not add tray separator")?;
+
+    let quit_item = MenuItem::with_id("quit", TrayCommand::Quit.label(), true, None);
+    menu.append(&quit_item)
+        .context("Could not add quit tray menu item")?;
+
     Ok(menu)
 }
 
-fn attach() -> Result<TrayIcon> {
-    let menu = build_menu()?;
+fn attach(recent: &[RecentMenuEntry]) -> Result<TrayIcon> {
+    let menu = build_menu(recent)?;
     let (rgba, width, height) = tray_icon_rgba()?;
     let icon = Icon::from_rgba(rgba, width, height).context("Invalid tray icon")?;
     let builder = TrayIconBuilder::new()
@@ -178,6 +270,8 @@ mod tests {
             assert_eq!(TrayCommand::from_id(id), Some(command));
         }
         assert_eq!(TrayCommand::from_id("unknown"), None);
-        assert_eq!(TrayCommand::ITEMS.len(), 4);
+        assert_eq!(TrayCommand::ITEMS.len(), 5);
+        assert_eq!(parse_recent_repo_id(&recent_repo_menu_id(3)), Some(3));
+        assert_eq!(parse_recent_repo_id("recent-repo:bad"), None);
     }
 }

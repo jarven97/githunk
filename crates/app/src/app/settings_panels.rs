@@ -70,6 +70,7 @@ impl GitHunk {
         self.settings_form.settings.language = language;
         i18n::apply(language);
         tray::refresh(cx);
+        crate::dock::refresh(cx);
         self.search_inputs.commit_input.update(cx, |input, cx| {
             input.set_placeholder(t!("commit.message_label").to_string(), window, cx);
         });

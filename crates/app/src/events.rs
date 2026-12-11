@@ -1,10 +1,10 @@
-//! Main-thread event bus for native tray callbacks and forwarded commands.
+//! Main-thread event bus for native tray callbacks, Dock file drops, and
+//! forwarded commands.
 //!
 //! `install()` registers tray-icon's process-global callback before any tray is
-//! created. `listen()` drains on GPUI's foreground executor. Open Repository and
-//! Refresh are application-owned actions: install a handler to dispatch the
-//! existing GPUI actions without coupling this module to `main.rs`.
+//! created. `listen()` drains on GPUI's foreground executor.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures::StreamExt as _;
@@ -12,9 +12,11 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gpui_kit::{App, Global};
 use tray_icon::menu::MenuEvent;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AppAction {
     OpenRepository,
+    OpenRecentRepository(PathBuf),
+    OpenSettings,
     Refresh,
 }
 
@@ -23,12 +25,14 @@ pub(crate) enum AppEvent {
     TrayMenu(String),
     CheckUpdates,
     Action(AppAction),
+    OpenPaths(Vec<PathBuf>),
 }
 
 impl AppEvent {
     pub(crate) fn from_tray_menu_id(id: &str) -> Option<Self> {
         match id {
             "open-repository" => Some(Self::Action(AppAction::OpenRepository)),
+            "settings" => Some(Self::Action(AppAction::OpenSettings)),
             "refresh" => Some(Self::Action(AppAction::Refresh)),
             "check-updates" => Some(Self::CheckUpdates),
             "quit" => Some(Self::TrayMenu("quit".to_string())),
@@ -58,6 +62,11 @@ struct TrayMenuHandler(Arc<TrayMenuCallback>);
 
 impl Global for TrayMenuHandler {}
 
+type OpenPathsCallback = dyn Fn(Vec<PathBuf>, &mut App) + Send + Sync;
+struct OpenPathsHandler(Arc<OpenPathsCallback>);
+
+impl Global for OpenPathsHandler {}
+
 pub(crate) fn set_tray_menu_handler(
     cx: &mut App,
     handler: impl Fn(&str, &mut App) + Send + Sync + 'static,
@@ -65,14 +74,22 @@ pub(crate) fn set_tray_menu_handler(
     cx.set_global(TrayMenuHandler(Arc::new(handler)));
 }
 
-/// Install a handler for Open Repository and Refresh during application setup.
-/// The handler runs on the GPUI main thread and should dispatch the app's
-/// existing actions, e.g. `cx.dispatch_action(&OpenRepository)`.
+/// Install a handler for application actions (Open Repository, Open Recent,
+/// Settings, Refresh) during application setup.
 pub(crate) fn set_action_handler(
     cx: &mut App,
     handler: impl Fn(&AppAction, &mut App) + Send + Sync + 'static,
 ) {
     cx.set_global(ActionHandler(Arc::new(handler)));
+}
+
+/// Install a handler for external file/folder paths opened via macOS Dock drop
+/// (`application:openURLs:`) or CLI arguments.
+pub(crate) fn set_open_paths_handler(
+    cx: &mut App,
+    handler: impl Fn(Vec<PathBuf>, &mut App) + Send + Sync + 'static,
+) {
+    cx.set_global(OpenPathsHandler(Arc::new(handler)));
 }
 
 pub(crate) fn perform_action(action: &AppAction, cx: &mut App) {
@@ -123,6 +140,19 @@ pub(crate) fn dispatch(event: AppEvent, cx: &mut App) {
         }
         AppEvent::CheckUpdates => githunk_updater::check(true, cx),
         AppEvent::Action(action) => perform_action(&action, cx),
+        AppEvent::OpenPaths(paths) => {
+            if paths.is_empty() {
+                return;
+            }
+            if let Some(handler) = cx
+                .try_global::<OpenPathsHandler>()
+                .map(|handler| handler.0.clone())
+            {
+                handler(paths, cx);
+            } else {
+                log::warn!("No open-paths handler installed for {} paths", paths.len());
+            }
+        }
     }
 }
 
@@ -135,6 +165,10 @@ mod tests {
         assert_eq!(
             AppEvent::from_tray_menu_id("open-repository"),
             Some(AppEvent::Action(AppAction::OpenRepository)),
+        );
+        assert_eq!(
+            AppEvent::from_tray_menu_id("settings"),
+            Some(AppEvent::Action(AppAction::OpenSettings)),
         );
         assert_eq!(
             AppEvent::from_tray_menu_id("refresh"),
