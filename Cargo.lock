@@ -2342,7 +2342,7 @@ checksum = "1033caf0b349c518623b5396bfb2cf0bddf44f0306d543a250e5743297aafd10"
 
 [[package]]
 name = "githunk"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2373,7 +2373,7 @@ dependencies = [
 
 [[package]]
 name = "githunk-activity"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "futures",
@@ -2390,7 +2390,7 @@ dependencies = [
 
 [[package]]
 name = "githunk-executor"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "futures",
  "githunk-logger",
@@ -2399,11 +2399,11 @@ dependencies = [
 
 [[package]]
 name = "githunk-external-apps"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 
 [[package]]
 name = "githunk-file-tree"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "githunk-git-core",
  "gpui-kit",
@@ -2411,7 +2411,7 @@ dependencies = [
 
 [[package]]
 name = "githunk-git-core"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "githunk-executor",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "githunk-logger"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "log",
@@ -2434,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "githunk-review-ledger"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "chrono",
  "log",
@@ -2446,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "githunk-review-model"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "gix",
  "smallvec",
@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "githunk-terminal"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "alacritty_terminal",
  "futures",
@@ -2464,7 +2464,7 @@ dependencies = [
 
 [[package]]
 name = "githunk-updater"
-version = "0.0.1"
+version = "0.0.1-beta.1"
 dependencies = [
  "anyhow",
  "gpui-kit",
