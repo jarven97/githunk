@@ -97,8 +97,9 @@ pub(crate) use menu::build_stash_context_menu;
 use menu::*;
 use model::*;
 pub(crate) use model::{
-    SidebarGitAction, SidebarHost, SidebarStashAction, SidebarSyncProps, SidebarTarget,
-    resolve_remote_branch_checkout,
+    RemoteBranchDoubleClickPlan, SidebarGitAction, SidebarHost, SidebarStashAction,
+    SidebarSyncProps, SidebarTarget, resolve_remote_branch_checkout,
+    resolve_remote_branch_double_click,
 };
 pub(crate) use render::render_collapsed;
 use render::*;

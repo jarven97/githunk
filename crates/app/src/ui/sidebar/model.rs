@@ -223,6 +223,63 @@ pub(crate) fn resolve_remote_branch_checkout(
     Some((short.to_owned(), !has_local))
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RemoteBranchDoubleClickPlan {
+    /// No local branch exists yet: create a tracking local branch and switch to it.
+    CreateTracking {
+        local_branch: String,
+        remote_branch: String,
+    },
+    /// A local branch already exists and points to the same commit as the remote branch.
+    SwitchExisting {
+        local_branch: String,
+        already_checked_out: bool,
+    },
+    /// A local branch already exists at a different commit than the remote branch
+    /// (GitKraken prompts to Reset Local to Here or Switch to Local).
+    PromptDiverged {
+        local_branch: String,
+        remote_branch: String,
+        local_short_oid: String,
+        remote_short_oid: String,
+        already_checked_out: bool,
+    },
+}
+
+pub(crate) fn resolve_remote_branch_double_click(
+    snapshot: &githunk_git_core::RepoSnapshot,
+    remote_branch: &str,
+) -> Option<RemoteBranchDoubleClickPlan> {
+    let (local_branch, create_tracking) =
+        resolve_remote_branch_checkout(snapshot, remote_branch)?;
+    if create_tracking {
+        return Some(RemoteBranchDoubleClickPlan::CreateTracking {
+            local_branch,
+            remote_branch: remote_branch.to_owned(),
+        });
+    }
+    let already_checked_out = snapshot.branch == local_branch;
+    let local_tip = snapshot.ref_tip(&local_branch);
+    let remote_tip = snapshot.ref_tip(remote_branch);
+    if let (Some(local_oid), Some(remote_oid)) = (local_tip, remote_tip)
+        && local_oid != remote_oid
+    {
+        let local_hex = githunk_git_core::oid_hex(&local_oid);
+        let remote_hex = githunk_git_core::oid_hex(&remote_oid);
+        return Some(RemoteBranchDoubleClickPlan::PromptDiverged {
+            local_branch,
+            remote_branch: remote_branch.to_owned(),
+            local_short_oid: local_hex.chars().take(7).collect(),
+            remote_short_oid: remote_hex.chars().take(7).collect(),
+            already_checked_out,
+        });
+    }
+    Some(RemoteBranchDoubleClickPlan::SwitchExisting {
+        local_branch,
+        already_checked_out,
+    })
+}
+
 impl SidebarGitAction {
     pub(crate) fn command_args(&self) -> Vec<String> {
         match self {

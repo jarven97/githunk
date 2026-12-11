@@ -1033,3 +1033,54 @@ fn checkout_branch_and_commit_recurse_into_submodules() {
     checkout_commit(&cli, &ctx, &main_commit).unwrap();
     assert_eq!(sub_head(), sub_v1);
 }
+
+#[test]
+fn reset_branch_to_remote_resets_both_other_and_current_local_branch() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&repo);
+
+    let bare_path = repo.0.with_file_name(format!(
+        "{}-reset-remote.git",
+        repo.0.file_name().unwrap().to_string_lossy()
+    ));
+    cli.run(
+        &repo.0,
+        &["init", "-q", "--bare", bare_path.to_str().unwrap()],
+    )
+    .unwrap();
+    cli.run(
+        &repo.0,
+        &["remote", "add", "origin", bare_path.to_str().unwrap()],
+    )
+    .unwrap();
+    let initial = head(&repo, &cli);
+    cli.run(&repo.0, &["push", "-q", "-u", "origin", "main"])
+        .unwrap();
+
+    // Advance local main so it diverges from origin/main.
+    let local_ahead = append_commit(&repo, &cli, "local.txt", "local only\n");
+    assert_ne!(initial, local_ahead);
+
+    // Case 1: Reset currently checked-out local branch `main` to `origin/main`.
+    reset_branch_to_remote(&cli, &ctx, "origin/main", "main").unwrap();
+    assert_eq!(head(&repo, &cli), initial);
+    assert!(!repo.0.join("local.txt").exists());
+
+    // Case 2: Switch to a side branch, advance `main` again, then reset `main` from `side`.
+    cli.run(&repo.0, &["switch", "-c", "side"]).unwrap();
+    cli.run(&repo.0, &["branch", "-f", "main", &local_ahead])
+        .unwrap();
+    reset_branch_to_remote(&cli, &ctx, "origin/main", "main").unwrap();
+    assert_eq!(head(&repo, &cli), initial);
+    let current = String::from_utf8_lossy(
+        &cli.output(&repo.0, &["branch", "--show-current"], None)
+            .unwrap()
+            .stdout,
+    )
+    .trim()
+    .to_owned();
+    assert_eq!(current, "main");
+
+    let _ = std::fs::remove_dir_all(&bare_path);
+}

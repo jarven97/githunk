@@ -3,6 +3,7 @@ use super::*;
 pub(crate) type GraphBoolQueryFn = Rc<dyn Fn(&gpui_kit::App) -> bool>;
 pub(crate) type GraphActionFn = Rc<dyn Fn(&mut gpui_kit::App)>;
 pub(crate) type GraphBranchFn = Rc<dyn Fn(String, &mut gpui_kit::App)>;
+pub(crate) type GraphWindowBranchFn = Rc<dyn Fn(String, &mut gpui_kit::Window, &mut gpui_kit::App)>;
 pub(crate) type GraphOidFn = Rc<dyn Fn([u8; 20], &mut gpui_kit::App)>;
 pub(crate) type GraphOffsetYFn = Rc<dyn Fn(f32, &mut gpui_kit::App)>;
 
@@ -11,7 +12,7 @@ pub(crate) struct CommitGraphBodyHost {
     pub(crate) is_resizing: GraphBoolQueryFn,
     pub(crate) on_select_working_tree: GraphActionFn,
     pub(crate) on_checkout_local_branch: GraphBranchFn,
-    pub(crate) on_checkout_remote_branch: GraphBranchFn,
+    pub(crate) on_checkout_remote_branch: GraphWindowBranchFn,
     pub(crate) on_toggle_commit_selection: GraphOidFn,
     pub(crate) on_select_commit: GraphOidFn,
     pub(crate) on_scroll_offset_y: GraphOffsetYFn,
@@ -664,7 +665,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
             .track_scroll(&self.scroll_handle)
             .overflow_hidden()
             .cursor_pointer()
-            .on_click(move |event, _, cx| {
+            .on_click(move |event, window, cx| {
                 if (click_host.is_resizing)(cx) {
                     return;
                 }
@@ -706,7 +707,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                             (click_host.on_checkout_local_branch)(branch, cx);
                         }
                         GraphBranchCheckout::Remote(remote_branch) => {
-                            (click_host.on_checkout_remote_branch)(remote_branch, cx);
+                            (click_host.on_checkout_remote_branch)(remote_branch, window, cx);
                         }
                     }
                     return;

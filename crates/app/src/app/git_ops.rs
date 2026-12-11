@@ -1549,68 +1549,254 @@ impl GitHunk {
     pub(crate) fn checkout_remote_branch_ref(
         &mut self,
         remote_branch: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        self.checkout_remote_branch_for_tab(tab, remote_branch, cx);
+        self.checkout_remote_branch_for_tab(tab, remote_branch, window, cx);
     }
 
     pub(crate) fn checkout_remote_branch_for_tab(
         &mut self,
         tab: Entity<RepoTab>,
         remote_branch: String,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((id, worktree, context, local_branch, create_tracking, generation)) =
-            tab.update(cx, |tab, cx| {
-                if tab.busy.is_some() {
-                    return None;
+        let plan = {
+            let tab_ref = tab.read(cx);
+            if tab_ref.busy.is_some() {
+                return false;
+            }
+            let Some(snapshot) = tab_ref.snapshot.as_ref() else {
+                return false;
+            };
+            ui::sidebar::resolve_remote_branch_double_click(snapshot, &remote_branch)
+        };
+        let Some(plan) = plan else {
+            return false;
+        };
+        match plan {
+            ui::sidebar::RemoteBranchDoubleClickPlan::CreateTracking {
+                local_branch,
+                remote_branch,
+            } => self.execute_remote_branch_checkout(tab, remote_branch, local_branch, true, false, cx),
+            ui::sidebar::RemoteBranchDoubleClickPlan::SwitchExisting {
+                local_branch,
+                already_checked_out,
+            } => {
+                if already_checked_out {
+                    return false;
                 }
-                let snapshot = tab.snapshot.as_ref()?;
-                let (local_branch, create_tracking) =
-                    ui::sidebar::resolve_remote_branch_checkout(snapshot, &remote_branch)?;
-                if !create_tracking && snapshot.branch == local_branch {
-                    return None;
-                }
-                let context = snapshot.context.clone();
-                let worktree = tab.active_worktree.clone();
-                tab.busy = Some(t!("commit.switching_branch").to_string());
-                tab.error = None;
-                tab.notice = None;
-                tab.generation += 1;
-                cx.notify();
-                Some((
-                    tab.id,
-                    worktree,
-                    context,
+                self.execute_remote_branch_checkout(
+                    tab,
+                    remote_branch,
                     local_branch,
-                    create_tracking,
-                    tab.begin_operation(),
-                ))
-            })
-        else {
+                    false,
+                    false,
+                    cx,
+                )
+            }
+            ui::sidebar::RemoteBranchDoubleClickPlan::PromptDiverged {
+                local_branch,
+                remote_branch,
+                local_short_oid,
+                remote_short_oid,
+                already_checked_out,
+            } => {
+                self.open_diverged_remote_checkout_dialog(
+                    tab,
+                    remote_branch,
+                    local_branch,
+                    local_short_oid,
+                    remote_short_oid,
+                    already_checked_out,
+                    window,
+                    cx,
+                );
+                true
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_diverged_remote_checkout_dialog(
+        &mut self,
+        tab: Entity<RepoTab>,
+        remote_branch: String,
+        local_branch: String,
+        local_short_oid: String,
+        remote_short_oid: String,
+        already_checked_out: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+        let app = cx.weak_entity();
+        let title = t!("remote_checkout.diverged_title", local = &local_branch).to_string();
+        let description = t!(
+            "remote_checkout.diverged_description",
+            local = &local_branch,
+            local_oid = &local_short_oid,
+            remote = &remote_branch,
+            remote_oid = &remote_short_oid
+        )
+        .to_string();
+        let reset_label = t!("remote_checkout.reset_local").to_string();
+        let switch_label = t!("remote_checkout.switch_local", local = &local_branch).to_string();
+        let cancel_label = t!("common.cancel").to_string();
+
+        window.defer(cx, move |window, cx| {
+            let reset_app = app.clone();
+            let reset_tab = tab.clone();
+            let reset_remote = remote_branch.clone();
+            let reset_local = local_branch.clone();
+            let switch_app = app.clone();
+            let switch_tab = tab.clone();
+            let switch_remote = remote_branch.clone();
+            let switch_local = local_branch.clone();
+
+            window.open_dialog(cx, move |dialog, _window, cx| {
+                let colors = cx.theme().colors;
+                let reset_app = reset_app.clone();
+                let reset_tab = reset_tab.clone();
+                let reset_remote = reset_remote.clone();
+                let reset_local = reset_local.clone();
+                let switch_app = switch_app.clone();
+                let switch_tab = switch_tab.clone();
+                let switch_remote = switch_remote.clone();
+                let switch_local = switch_local.clone();
+
+                let mut footer = DialogFooter::new().child(DialogClose::new().trigger({
+                    let cancel_label = cancel_label.clone();
+                    move |button| button.label(cancel_label.clone())
+                }));
+                if !already_checked_out {
+                    footer = footer.child(DialogClose::new().trigger({
+                        let switch_label = switch_label.clone();
+                        move |button| {
+                            button
+                                .secondary()
+                                .label(switch_label.clone())
+                                .debug_selector(|| "remote-checkout-switch-local".into())
+                                .on_click({
+                                    let switch_app = switch_app.clone();
+                                    let switch_tab = switch_tab.clone();
+                                    let switch_remote = switch_remote.clone();
+                                    let switch_local = switch_local.clone();
+                                    move |_, _, cx| {
+                                        switch_app
+                                            .update(cx, |app, cx| {
+                                                app.execute_remote_branch_checkout(
+                                                    switch_tab.clone(),
+                                                    switch_remote.clone(),
+                                                    switch_local.clone(),
+                                                    false,
+                                                    false,
+                                                    cx,
+                                                );
+                                            })
+                                            .ok();
+                                    }
+                                })
+                        }
+                    }));
+                }
+                footer = footer.child(
+                    DialogAction::new().child(
+                        Button::new("remote-checkout-reset-local")
+                            .danger()
+                            .label(reset_label.clone())
+                            .debug_selector(|| "remote-checkout-reset-local".into()),
+                    ),
+                );
+
+                dialog
+                    .title(title.clone())
+                    .child(
+                        div()
+                            .debug_selector(|| "remote-checkout-diverged-dialog".into())
+                            .text_sm()
+                            .text_color(colors.muted_foreground)
+                            .child(description.clone()),
+                    )
+                    .footer(footer)
+                    .on_ok(move |_, _, cx| {
+                        reset_app
+                            .update(cx, |app, cx| {
+                                app.execute_remote_branch_checkout(
+                                    reset_tab.clone(),
+                                    reset_remote.clone(),
+                                    reset_local.clone(),
+                                    false,
+                                    true,
+                                    cx,
+                                )
+                            })
+                            .unwrap_or(false)
+                    })
+            });
+        });
+    }
+
+    pub(crate) fn execute_remote_branch_checkout(
+        &mut self,
+        tab: Entity<RepoTab>,
+        remote_branch: String,
+        local_branch: String,
+        create_tracking: bool,
+        reset_to_remote: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((id, worktree, context, generation)) = tab.update(cx, |tab, cx| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            let snapshot = tab.snapshot.as_ref()?;
+            let context = snapshot.context.clone();
+            let worktree = tab.active_worktree.clone();
+            tab.busy = Some(t!("commit.switching_branch").to_string());
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            cx.notify();
+            Some((tab.id, worktree, context, tab.begin_operation()))
+        }) else {
             return false;
         };
         let cli = self.cli.clone();
         githunk_git_core::oplog::repo_action(
             &worktree,
             "git-op",
-            &format!("checkout remote {remote_branch} -> {local_branch}"),
+            &format!(
+                "{} remote {remote_branch} -> {local_branch}",
+                if reset_to_remote { "reset" } else { "checkout" }
+            ),
         );
         let app = cx.entity();
+        let task_local = local_branch.clone();
         cx.spawn(async move |_, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    checkout_remote_branch(
-                        &cli,
-                        &context,
-                        &remote_branch,
-                        &local_branch,
-                        create_tracking,
-                    )
+                    if reset_to_remote {
+                        githunk_git_core::reset_branch_to_remote(
+                            &cli,
+                            &context,
+                            &remote_branch,
+                            &task_local,
+                        )
+                    } else {
+                        checkout_remote_branch(
+                            &cli,
+                            &context,
+                            &remote_branch,
+                            &task_local,
+                            create_tracking,
+                        )
+                    }
                 })
                 .await;
             app.update(cx, |app, cx| {
@@ -1626,7 +1812,12 @@ impl GitHunk {
                     }
                     match result {
                         Ok(()) => {
-                            tab.notice = Some(t!("commit.branch_switched").to_string());
+                            tab.notice = Some(if reset_to_remote {
+                                t!("remote_checkout.reset_complete", local = &local_branch)
+                                    .to_string()
+                            } else {
+                                t!("commit.branch_switched").to_string()
+                            });
                             cx.notify();
                             true
                         }
@@ -1667,7 +1858,7 @@ impl GitHunk {
         if tab.busy.is_some() {
             return false;
         }
-        use ui::sidebar::SidebarGitAction;
+        use ui::sidebar::{RemoteBranchDoubleClickPlan, SidebarGitAction};
         let current = tab
             .snapshot
             .as_ref()
@@ -1676,10 +1867,13 @@ impl GitHunk {
             SidebarGitAction::CheckoutBranch(branch) => current != Some(branch.as_str()),
             SidebarGitAction::CheckoutRemoteBranch(remote_branch) => {
                 tab.snapshot.as_ref().is_some_and(|snapshot| {
-                    ui::sidebar::resolve_remote_branch_checkout(snapshot, remote_branch)
-                        .is_some_and(|(local, create_tracking)| {
-                            create_tracking || snapshot.branch != local
+                    !matches!(
+                        ui::sidebar::resolve_remote_branch_double_click(snapshot, remote_branch),
+                        None | Some(RemoteBranchDoubleClickPlan::SwitchExisting {
+                            already_checked_out: true,
+                            ..
                         })
+                    )
                 })
             }
             SidebarGitAction::RemoveWorktree(path) => tab.active_worktree != *path,
@@ -1740,7 +1934,7 @@ impl GitHunk {
         tab: Entity<RepoTab>,
         action: ui::sidebar::SidebarGitAction,
         worktree: PathBuf,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.sidebar_action_is_current(&tab, &worktree, cx)
@@ -1749,7 +1943,7 @@ impl GitHunk {
             return false;
         }
         if let ui::sidebar::SidebarGitAction::CheckoutRemoteBranch(remote_branch) = action {
-            return self.checkout_remote_branch_for_tab(tab, remote_branch, cx);
+            return self.checkout_remote_branch_for_tab(tab, remote_branch, window, cx);
         }
         let args = action.command_args();
         self.run_toolbar_git_operation(

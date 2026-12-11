@@ -51,6 +51,6 @@ pub use operations::{
     checkout_remote_branch, cherry_pick_commit, commit, create_branch, create_tag, delete_branch,
     delete_remote_branch, delete_worktree_file, discard_all_changes, discard_file_changes,
     edit_remote, fetch_remote, head_commit_message, ignore_pattern, ignore_patterns_for_path,
-    list_repository_files, pull, push, remove_remote, rename_branch, reset_commit, revert_commit,
-    set_upstream, stage_file, stash_file, unstage_file,
+    list_repository_files, pull, push, remove_remote, rename_branch, reset_branch_to_remote,
+    reset_commit, revert_commit, set_upstream, stage_file, stash_file, unstage_file,
 };

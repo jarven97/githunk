@@ -2242,3 +2242,91 @@ fn remote_and_graph_double_click_checkout_and_status_dismiss() {
         run_remote_and_graph_double_click_checkout_and_status_dismiss,
     );
 }
+
+fn run_double_clicking_diverged_remote_branch_prompts_and_resets_local(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    rust_i18n::set_locale("en");
+    let mut repo = test_repo_with_remote();
+    let cli = GitCli::default();
+    let remote_oid = repo.history.head.expect("HEAD exists");
+    // Advance local `main` ahead of `origin/main` so local and remote diverge.
+    fs::write(repo.path.join("notes.txt"), "one\ntwo\nthree\nlocal-only\n").unwrap();
+    cli.run(&repo.path, &["add", "notes.txt"]).unwrap();
+    cli.output(
+        &repo.path,
+        &[
+            "-c",
+            "user.name=GitHunk Tests",
+            "-c",
+            "user.email=githunk@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Local ahead commit",
+        ],
+        None,
+    )
+    .unwrap();
+    reload_test_repo(&mut repo);
+    assert_ne!(repo.history.head, Some(remote_oid));
+
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+    let tab_id = with_app(cx, |cx| tab.read(cx).id);
+
+    cx.update(|window, cx| window.click("activity-bar-remote", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    // Double-clicking origin/main while local main is at a different commit opens GitKraken's
+    // "Local branch already exists" dialog with "Reset Local to Here".
+    let remote_entry = sidebar_entry(tab_id, "Remote", "origin/main");
+    double_click_element(cx, remote_entry);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.debug_bounds("remote-checkout-diverged-dialog").is_some(),
+        "diverged remote branch double-click should prompt like GitKraken"
+    );
+    assert!(
+        cx.debug_bounds("remote-checkout-switch-local").is_none(),
+        "already on local main, so Switch to Local button is omitted"
+    );
+
+    // Clicking "Reset Local to Here" resets local `main` to `origin/main`.
+    click_label(cx, crate::t!("remote_checkout.reset_local").as_ref());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(tab.error.is_none(), "reset failed: {:?}", tab.error);
+        let snapshot = tab.snapshot.as_ref().expect("snapshot reloaded");
+        assert_eq!(snapshot.branch, "main");
+        assert_eq!(snapshot.head, Some(remote_oid));
+    });
+}
+
+#[test]
+fn double_clicking_diverged_remote_branch_prompts_and_resets_local_like_gitkraken() {
+    with_test_context(
+        "double_clicking_diverged_remote_branch_prompts_and_resets_local_like_gitkraken",
+        run_double_clicking_diverged_remote_branch_prompts_and_resets_local,
+    );
+}

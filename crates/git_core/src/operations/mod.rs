@@ -210,6 +210,38 @@ pub fn checkout_remote_branch(
     )
 }
 
+/// Resets `local_branch` to `refs/remotes/{remote_branch}`, sets its upstream
+/// tracking branch, checks it out, and updates initialized submodules.
+pub fn reset_branch_to_remote(
+    cli: &GitCli,
+    context: &RepoContext,
+    remote_branch: &str,
+    local_branch: &str,
+) -> Result<(), CliError> {
+    if remote_branch.trim().is_empty()
+        || remote_branch.starts_with('-')
+        || remote_branch.chars().any(char::is_whitespace)
+    {
+        return Err(invalid_remote_input("invalid remote branch reference"));
+    }
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", local_branch],
+    )?;
+    let remote_ref = format!("refs/remotes/{remote_branch}");
+    cli.run(
+        &context.work_dir,
+        &[
+            "switch",
+            "--recurse-submodules",
+            "-C",
+            local_branch,
+            "--track",
+            &remote_ref,
+        ],
+    )
+}
+
 /// Fast-forward only: a branch the user did not ask to merge must never grow a
 /// merge commit behind their back.
 pub fn pull(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
