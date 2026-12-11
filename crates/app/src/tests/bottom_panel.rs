@@ -218,6 +218,7 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
     let marker = "bottom-panel-app-log-marker";
     let started = Instant::now();
     app_log::timed("repo", "load-snapshot", format!("{marker} ok"), started);
+    app_log::warn("git", "fetch", format!("{marker} warn"));
     app_log::error("git", "fetch", format!("{marker} failed"));
 
     app.update(cx, |app, cx| app.open_repository(repo_a.path.clone(), cx));
@@ -272,15 +273,17 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
             BottomPanelTab::AppLog
         );
     });
-    let alerts_btn = cx
-        .debug_bounds("app-log-filter-errors")
-        .expect("app log alerts filter");
-    cx.simulate_click(alerts_btn.center(), gpui_kit::Modifiers::default());
+    let warnings_btn = cx
+        .debug_bounds("app-log-filter-warnings")
+        .expect("app log warnings filter");
+    cx.simulate_click(warnings_btn.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
     with_app(cx, |cx| {
-        assert!(app.read(cx).bottom_panel.app_log_errors_only)
+        assert_eq!(
+            app.read(cx).bottom_panel.app_log_filter,
+            crate::ui::AppLogFilter::Warnings
+        );
     });
-
     let copy_btn = cx
         .debug_bounds("app-log-copy-all")
         .expect("app log copy all");
@@ -292,9 +295,36 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
             .and_then(|item| item.text())
             .unwrap_or_default();
         assert!(
+            copied.contains(&format!("{marker} warn")),
+            "expected warn marker in copied app log: {copied:?}"
+        );
+        assert!(!copied.contains(&format!("{marker} failed")));
+        assert!(!copied.contains(&format!("{marker} ok")));
+    });
+
+    let errors_btn = cx
+        .debug_bounds("app-log-filter-errors")
+        .expect("app log errors filter");
+    cx.simulate_click(errors_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx).bottom_panel.app_log_filter,
+            crate::ui::AppLogFilter::Errors
+        );
+    });
+    cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert!(
             copied.contains(&format!("{marker} failed")),
             "expected error marker in copied app log: {copied:?}"
         );
+        assert!(!copied.contains(&format!("{marker} warn")));
         assert!(!copied.contains(&format!("{marker} ok")));
     });
 
@@ -339,9 +369,28 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
             .bottom_panel
             .terminal_sessions
             .get(&(tab_b_id, repo_b_dir.clone()))
-            .cloned()
+            .and_then(|group| group.active_view())
             .expect("terminal session for repo_b")
     });
+
+    // Adding a second terminal in the same repository creates a distinct terminal instance.
+    let new_term_btn = cx
+        .debug_bounds("terminal-panel-new")
+        .expect("new terminal button");
+    cx.simulate_click(new_term_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    let term_b_second = with_app(cx, |cx| {
+        let group = app
+            .read(cx)
+            .bottom_panel
+            .terminal_sessions
+            .get(&(tab_b_id, repo_b_dir.clone()))
+            .expect("terminal group for repo_b");
+        assert_eq!(group.instances.len(), 2);
+        assert_eq!(group.active_index, 1);
+        group.active_view().expect("second terminal view")
+    });
+    assert_ne!(term_b.entity_id(), term_b_second.entity_id());
 
     app.update(cx, |app, cx| app.activate_app_tab(tab_a_index, cx));
     draw_frames(cx);
@@ -350,7 +399,7 @@ fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
             .bottom_panel
             .terminal_sessions
             .get(&(tab_a_id, repo_a_dir.clone()))
-            .cloned()
+            .and_then(|group| group.active_view())
             .expect("terminal session for repo_a")
     });
     assert_ne!(term_a.entity_id(), term_b.entity_id());

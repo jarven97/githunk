@@ -198,13 +198,9 @@ pub(super) fn copy_sidebar_path(target: &SidebarMenuTarget, path: &Path, cx: &mu
     if !target.is_active(cx) {
         return;
     }
-    target.tab.update(cx, |tab, cx| {
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-            path.display().to_string(),
-        ));
-        tab.notice = Some(crate::t!("sidebar_menu.path_copied").to_string());
-        cx.notify();
-    });
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+        path.display().to_string(),
+    ));
 }
 
 /// The tip commit a branch row stands for, so the row can reuse the commit
@@ -530,14 +526,7 @@ pub(super) fn build_sidebar_context_menu(
                         }
                         let link = githunk_git_core::remote_web_url(&copy_url)
                             .unwrap_or_else(|| copy_url.clone());
-                        copy_target.tab.update(cx, |tab, cx| {
-                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                link.clone(),
-                            ));
-                            tab.notice =
-                                Some(crate::t!("sidebar_menu.remote_link_copied").to_string());
-                            cx.notify();
-                        });
+                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(link));
                     }),
                 );
         }

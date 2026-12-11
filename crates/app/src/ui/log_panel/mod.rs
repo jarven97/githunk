@@ -1,4 +1,5 @@
 mod app_log_view;
+mod log_viewer;
 mod repo_log;
 
 use std::path::PathBuf;
@@ -7,11 +8,12 @@ use std::rc::Rc;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClipboardItem, Entity, Focusable as _, ScrollHandle, Window, div};
+use gpui_kit::{
+    AnyElement, App, ClipboardItem, ElementId, Entity, Focusable as _, ScrollHandle, Window, div,
+};
 
 use githunk_git_core::oplog::{
     OpLogEntry, OpLogKind, cancel_command, clear_for_directories, entries_for_directories,
@@ -23,23 +25,40 @@ use crate::app_log::{self, AppLogEntry, AppLogLevel};
 use crate::state::RepoTab;
 use crate::ui::TerminalView;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum AppLogFilter {
+    #[default]
+    All,
+    Warnings,
+    Errors,
+}
+
+pub(crate) struct TerminalTabItem {
+    pub(crate) id: u64,
+    pub(crate) title: String,
+}
+
 pub(crate) type SelectBottomTabCallback = Rc<dyn Fn(BottomPanelTab, &mut Window, &mut App)>;
 pub(crate) type LogWindowCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type ToggleLogFilterCallback = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type SelectAppLogFilterCallback = Rc<dyn Fn(AppLogFilter, &mut App)>;
 pub(crate) type ToggleExpandEntryCallback = Rc<dyn Fn(u64, &mut App)>;
 pub(crate) type ClearRepoLogCallback = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
 pub(crate) type ClearAppLogCallback = Rc<dyn Fn(&mut App)>;
+pub(crate) type TerminalIndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 pub(crate) struct LogPanelProps<'a> {
     pub(crate) active_tab: BottomPanelTab,
     pub(crate) repo_tab: Option<Entity<RepoTab>>,
     pub(crate) terminal: Option<Entity<TerminalView>>,
+    pub(crate) terminal_tabs: Vec<TerminalTabItem>,
+    pub(crate) active_terminal_index: usize,
     pub(crate) repo_log_directories: Vec<PathBuf>,
     pub(crate) repo_log_errors_only: bool,
     pub(crate) repo_log_expanded_entry: Option<u64>,
     pub(crate) repo_log_scroll: ScrollHandle,
     pub(crate) repo_log_last_revision: &'a mut u64,
-    pub(crate) app_log_errors_only: bool,
+    pub(crate) app_log_filter: AppLogFilter,
     pub(crate) app_log_scroll: ScrollHandle,
     pub(crate) app_log_last_revision: &'a mut u64,
 }
@@ -47,10 +66,13 @@ pub(crate) struct LogPanelProps<'a> {
 pub(crate) struct LogPanelCallbacks {
     pub(crate) on_select_tab: SelectBottomTabCallback,
     pub(crate) on_close: LogWindowCallback,
+    pub(crate) on_new_terminal: LogWindowCallback,
+    pub(crate) on_select_terminal: TerminalIndexCallback,
+    pub(crate) on_close_terminal: TerminalIndexCallback,
     pub(crate) on_set_repo_log_errors_only: ToggleLogFilterCallback,
     pub(crate) on_toggle_repo_log_entry: ToggleExpandEntryCallback,
     pub(crate) on_clear_repo_log: ClearRepoLogCallback,
-    pub(crate) on_set_app_log_errors_only: ToggleLogFilterCallback,
+    pub(crate) on_set_app_log_filter: SelectAppLogFilterCallback,
     pub(crate) on_clear_app_log: ClearAppLogCallback,
 }
 
@@ -62,22 +84,11 @@ fn directory_label(entry: &OpLogEntry) -> Option<String> {
         .map(|name| name.to_string_lossy().into_owned())
 }
 
-fn copy_text_with_notice(
-    tab: Option<&Entity<RepoTab>>,
-    text: String,
-    notice: String,
-    cx: &mut App,
-) {
+fn copy_text(text: String, cx: &mut App) {
     if text.is_empty() {
         return;
     }
     cx.write_to_clipboard(ClipboardItem::new_string(text));
-    if let Some(tab) = tab {
-        tab.update(cx, |tab, cx| {
-            tab.notice = Some(notice);
-            cx.notify();
-        });
-    }
 }
 
 fn bottom_tab_item(selector: &'static str, icon: AssetIconName, label: String) -> Tab {
@@ -92,15 +103,135 @@ fn bottom_tab_item(selector: &'static str, icon: AssetIconName, label: String) -
     )
 }
 
-fn empty_state_view(colors: ThemeColor, message: String) -> AnyElement {
+fn render_terminal_tab(
+    terminal: Option<Entity<TerminalView>>,
+    terminal_tabs: Vec<TerminalTabItem>,
+    active_index: usize,
+    on_new_terminal: LogWindowCallback,
+    on_select_terminal: TerminalIndexCallback,
+    on_close_terminal: TerminalIndexCallback,
+    colors: ThemeColor,
+) -> AnyElement {
+    let Some(terminal) = terminal else {
+        return div().size_full().into_any_element();
+    };
+    let restart_term = terminal.clone();
+    let clear_term = terminal.clone();
+    let can_close = terminal_tabs.len() > 1;
+
+    let session_tabs = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .overflow_hidden()
+        .children(terminal_tabs.into_iter().enumerate().map(|(ix, item)| {
+            let selected = ix == active_index;
+            let on_select = on_select_terminal.clone();
+            let on_close = on_close_terminal.clone();
+            let id = item.id;
+            div()
+                .id(("terminal-session-tab", id))
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .px_1p5()
+                .py_0p5()
+                .rounded_sm()
+                .cursor_pointer()
+                .when(selected, |d| {
+                    d.bg(colors.accent).text_color(colors.accent_foreground)
+                })
+                .when(!selected, |d| {
+                    d.text_color(colors.muted_foreground)
+                        .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
+                })
+                .on_click(move |_, window, cx| on_select(ix, window, cx))
+                .child(Icon::new(AssetIconName::Terminal).size_3())
+                .child(div().text_xs().child(item.title))
+                .when(can_close, |d| {
+                    d.child(
+                        Button::new(ElementId::Name(format!("terminal-session-close-{id}").into()))
+                            .icon(Icon::new(AssetIconName::X).size_3())
+                            .small()
+                            .ghost()
+                            .p_0()
+                            .tooltip(crate::t!("terminal.close").to_string())
+                            .on_click(move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_close(ix, window, cx);
+                            }),
+                    )
+                })
+        }))
+        .child(
+            div().debug_selector(|| "terminal-panel-new".into()).child(
+                Button::new("terminal-panel-new")
+                    .icon(Icon::new(AssetIconName::Plus).size_3p5())
+                    .small()
+                    .ghost()
+                    .tooltip(crate::t!("terminal.new").to_string())
+                    .on_click(move |_, window, cx| on_new_terminal(window, cx)),
+            ),
+        );
+
+    let toolbar = div()
+        .id("terminal-subtoolbar")
+        .h_8()
+        .flex_shrink_0()
+        .px_3()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .border_b_1()
+        .border_color(colors.border.opacity(0.6))
+        .bg(colors.sidebar.opacity(0.45))
+        .child(session_tabs)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div()
+                        .debug_selector(|| "terminal-panel-restart".into())
+                        .child(
+                            Button::new("terminal-panel-restart")
+                                .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                .label(crate::t!("terminal.restart").to_string())
+                                .small()
+                                .ghost()
+                                .on_click(move |_, window, cx| {
+                                    restart_term.update(cx, |view, cx| view.restart(cx));
+                                    window.focus(&restart_term.read(cx).focus_handle(cx), cx);
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "terminal-panel-clear".into())
+                        .child(
+                            Button::new("terminal-panel-clear")
+                                .icon(Icon::new(AssetIconName::Ban).size_3p5())
+                                .label(crate::t!("terminal.clear").to_string())
+                                .small()
+                                .ghost()
+                                .on_click(move |_, window, cx| {
+                                    clear_term.update(cx, |view, cx| view.clear(cx));
+                                    window.focus(&clear_term.read(cx).focus_handle(cx), cx);
+                                }),
+                        ),
+                ),
+        );
+
     div()
         .size_full()
         .flex()
-        .items_center()
-        .justify_center()
-        .px_4()
-        .text_color(colors.muted_foreground)
-        .child(message)
+        .flex_col()
+        .min_h_0()
+        .child(toolbar)
+        .child(div().flex_1().min_h_0().relative().child(terminal))
         .into_any_element()
 }
 
@@ -148,67 +279,37 @@ pub(crate) fn render(
             ),
         ]);
 
-    let (action_controls, body): (Vec<AnyElement>, AnyElement) = match active_tab {
-        BottomPanelTab::Terminal => {
-            if let Some(terminal) = props.terminal {
-                let restart_term = terminal.clone();
-                let clear_term = terminal.clone();
-                let actions = vec![
-                    div()
-                        .debug_selector(|| "terminal-panel-restart".into())
-                        .child(
-                            Button::new("terminal-panel-restart")
-                                .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
-                                .label(crate::t!("terminal.restart").to_string())
-                                .ghost()
-                                .on_click(move |_, window, cx| {
-                                    restart_term.update(cx, |view, cx| view.restart(cx));
-                                    window.focus(&restart_term.read(cx).focus_handle(cx), cx);
-                                }),
-                        )
-                        .into_any_element(),
-                    div()
-                        .debug_selector(|| "terminal-panel-clear".into())
-                        .child(
-                            Button::new("terminal-panel-clear")
-                                .icon(Icon::new(AssetIconName::Ban).size_3p5())
-                                .label(crate::t!("terminal.clear").to_string())
-                                .ghost()
-                                .on_click(move |_, window, cx| {
-                                    clear_term.update(cx, |view, cx| view.clear(cx));
-                                    window.focus(&clear_term.read(cx).focus_handle(cx), cx);
-                                }),
-                        )
-                        .into_any_element(),
-                ];
-                (actions, terminal.into_any_element())
-            } else {
-                (Vec::new(), div().into_any_element())
-            }
-        }
-            BottomPanelTab::RepoLog => render_repo_log_sections(
-                repo_tab.as_ref(),
-                props.repo_log_directories,
-                props.repo_log_errors_only,
-                props.repo_log_expanded_entry,
-                &props.repo_log_scroll,
-                props.repo_log_last_revision,
-                colors,
-                callbacks.on_set_repo_log_errors_only,
-                callbacks.on_toggle_repo_log_entry,
-                callbacks.on_clear_repo_log,
-                cx,
-            ),
-            BottomPanelTab::AppLog => render_app_log_sections(
-                repo_tab.as_ref(),
-                props.app_log_errors_only,
-                &props.app_log_scroll,
-                props.app_log_last_revision,
-                colors,
-                callbacks.on_set_app_log_errors_only,
-                callbacks.on_clear_app_log,
-            ),
-        };
+    let body: AnyElement = match active_tab {
+        BottomPanelTab::Terminal => render_terminal_tab(
+            props.terminal,
+            props.terminal_tabs,
+            props.active_terminal_index,
+            callbacks.on_new_terminal,
+            callbacks.on_select_terminal,
+            callbacks.on_close_terminal,
+            colors,
+        ),
+        BottomPanelTab::RepoLog => render_repo_log_view(
+            repo_tab.as_ref(),
+            props.repo_log_directories,
+            props.repo_log_errors_only,
+            props.repo_log_expanded_entry,
+            &props.repo_log_scroll,
+            props.repo_log_last_revision,
+            colors,
+            callbacks.on_set_repo_log_errors_only,
+            callbacks.on_toggle_repo_log_entry,
+            callbacks.on_clear_repo_log,
+        ),
+        BottomPanelTab::AppLog => render_app_log_view(
+            props.app_log_filter,
+            &props.app_log_scroll,
+            props.app_log_last_revision,
+            colors,
+            callbacks.on_set_app_log_filter,
+            callbacks.on_clear_app_log,
+        ),
+    };
 
     let header = div()
         .id("log-panel-header")
@@ -224,31 +325,17 @@ pub(crate) fn render(
         .border_b_1()
         .border_color(colors.border)
         .bg(colors.sidebar)
+        .child(tab_bar)
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .min_w_0()
-                .child(tab_bar),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .children(action_controls)
-                .child(
-                    div().debug_selector(|| "log-panel-close".into()).child(
-                        Button::new("log-panel-close")
-                            .icon(Icon::new(AssetIconName::X).size_3p5())
-                            .tooltip(crate::t!("log_panel.close").to_string())
-                            .ghost()
-                            .on_click(move |_, window, cx| {
-                                on_close(window, cx);
-                            }),
-                    ),
-                ),
+            div().debug_selector(|| "log-panel-close".into()).child(
+                Button::new("log-panel-close")
+                    .icon(Icon::new(AssetIconName::X).size_3p5())
+                    .tooltip(crate::t!("log_panel.close").to_string())
+                    .ghost()
+                    .on_click(move |_, window, cx| {
+                        on_close(window, cx);
+                    }),
+            ),
         );
 
     let panel_body = div()

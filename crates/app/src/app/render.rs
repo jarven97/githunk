@@ -819,20 +819,8 @@ impl GitHunk {
                                     .ok();
                             }
                         }),
-                        on_copy_patch: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |patch, _, cx| {
-                                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(patch));
-                                app.update(cx, |app, cx| {
-                                    if let Some(tab) = app.active_tab() {
-                                        tab.update(cx, |tab, cx| {
-                                            tab.notice = Some(t!("diff.copied_patch").to_string());
-                                            cx.notify();
-                                        });
-                                    }
-                                })
-                                .ok();
-                            }
+                        on_copy_patch: std::rc::Rc::new(move |patch, _, cx| {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(patch));
                         }),
                         on_enter_submodule: std::rc::Rc::new({
                             let app = app_weak.clone();
@@ -1428,7 +1416,7 @@ impl GitHunk {
                                     .iter()
                                     .filter(|change| change.is_staged())
                                     .count();
-                                let busy = tab_ref.busy.clone();
+                                let busy = tab_ref.busy.is_some();
                                 let commit_summary_input =
                                     self.search_inputs.commit_summary_input.clone();
                                 let commit_input = self.search_inputs.commit_input.clone();
@@ -1443,7 +1431,7 @@ impl GitHunk {
                                         can_amend,
                                         push_after_commit,
                                         staged,
-                                        busy: busy.as_deref(),
+                                        busy,
                                     },
                                     cx.listener(move |app, checked: &bool, _, cx| {
                                         app.update_tab(
@@ -1492,8 +1480,13 @@ impl GitHunk {
     ) -> AnyElement {
         let active_tab = self.bottom_panel.bottom_panel_tab;
         let repo_tab = self.active_tab();
-        let terminal =
-            (active_tab == BottomPanelTab::Terminal).then(|| self.active_terminal_view(cx));
+        let (terminal_tabs, active_terminal_index, terminal) =
+            if active_tab == BottomPanelTab::Terminal {
+                let (tabs, active_index, view) = self.active_terminal_tabs(cx);
+                (tabs, active_index, Some(view))
+            } else {
+                (Vec::new(), 0, None)
+            };
         let repo_log_directories = if active_tab == BottomPanelTab::RepoLog {
             self.active_tab_log_directories(cx)
         } else {
@@ -1507,12 +1500,14 @@ impl GitHunk {
                 active_tab,
                 repo_tab,
                 terminal,
+                terminal_tabs,
+                active_terminal_index,
                 repo_log_directories,
                 repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
                 repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
                 repo_log_scroll,
                 repo_log_last_revision: &mut self.bottom_panel.log_panel_last_revision,
-                app_log_errors_only: self.bottom_panel.app_log_errors_only,
+                app_log_filter: self.bottom_panel.app_log_filter,
                 app_log_scroll,
                 app_log_last_revision: &mut self.bottom_panel.app_log_last_revision,
             },
@@ -1529,6 +1524,31 @@ impl GitHunk {
                     move |window, cx| {
                         app.update(cx, |app, cx| app.set_log_panel_open(false, window, cx))
                             .ok();
+                    }
+                }),
+                on_new_terminal: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| app.add_terminal_session(window, cx))
+                            .ok();
+                    }
+                }),
+                on_select_terminal: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |index, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.select_terminal_session(index, window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_close_terminal: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |index, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.close_terminal_session(index, window, cx)
+                        })
+                        .ok();
                     }
                 }),
                 on_set_repo_log_errors_only: std::rc::Rc::new({
@@ -1565,11 +1585,11 @@ impl GitHunk {
                         .ok();
                     }
                 }),
-                on_set_app_log_errors_only: std::rc::Rc::new({
+                on_set_app_log_filter: std::rc::Rc::new({
                     let app = app_weak.clone();
-                    move |errors_only, cx| {
+                    move |filter, cx| {
                         app.update(cx, |app, cx| {
-                            app.bottom_panel.app_log_errors_only = errors_only;
+                            app.bottom_panel.app_log_filter = filter;
                             cx.notify();
                         })
                         .ok();

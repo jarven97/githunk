@@ -49,7 +49,9 @@ pub(crate) use githunk_terminal::{TerminalLabels, TerminalView};
 pub(crate) use image_viewer::{
     ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,
 };
-pub(crate) use log_panel::{LogPanelCallbacks, LogPanelProps, render as render_log_panel};
+pub(crate) use log_panel::{
+    AppLogFilter, LogPanelCallbacks, LogPanelProps, TerminalTabItem, render as render_log_panel,
+};
 pub(crate) use settings::{
     AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks,
     SettingsProps, render as render_settings,

@@ -18,7 +18,7 @@ pub(crate) struct CommitBoxProps<'a> {
     pub(crate) can_amend: bool,
     pub(crate) push_after_commit: bool,
     pub(crate) staged: usize,
-    pub(crate) busy: Option<&'a str>,
+    pub(crate) busy: bool,
 }
 
 pub(crate) fn split_commit_message(message: &str) -> (String, String) {
@@ -57,7 +57,6 @@ pub(crate) fn render(
     let id = props.tab_id;
     let action = crate::t!(commit_action_key(props.amend)).to_string();
     let colors = cx.theme().colors;
-    let busy_message = props.busy.map(busy_message);
     let summary_len = props.commit_summary_input.read(cx).value().chars().count();
     let remaining = SUMMARY_SOFT_LIMIT as isize - summary_len as isize;
     let counter_color = if remaining < 0 {
@@ -144,32 +143,24 @@ pub(crate) fn render(
                     Checkbox::new(("no-verify", id))
                         .label(crate::t!("commit.no_verify").to_string())
                         .checked(props.no_verify)
-                        .disabled(props.busy.is_some())
+                        .disabled(props.busy)
                         .on_change(on_no_verify_change),
                 )
                 .child(
                     Checkbox::new(("amend", id))
                         .label(crate::t!("commit.amend").to_string())
                         .checked(props.amend)
-                        .disabled(props.busy.is_some() || !props.can_amend)
+                        .disabled(props.busy || !props.can_amend)
                         .on_change(on_amend_change),
                 )
                 .child(
                     Checkbox::new(("push-after-commit", id))
                         .label(crate::t!("commit.push_after_commit").to_string())
                         .checked(props.push_after_commit)
-                        .disabled(props.busy.is_some())
+                        .disabled(props.busy)
                         .on_change(on_push_after_commit_change),
                 ),
         )
-        .when_some(busy_message, |panel, message| {
-            panel.child(
-                div()
-                    .flex_shrink_0()
-                    .text_color(colors.warning)
-                    .child(message),
-            )
-        })
         .child(
             Button::new(("commit", id))
                 .label(action)
@@ -189,30 +180,6 @@ fn commit_action_key(amend: bool) -> &'static str {
     }
 }
 
-fn busy_message(message: &str) -> String {
-    busy_message_key(message)
-        .map(|key| crate::t!(key).to_string())
-        .unwrap_or_else(|| message.to_string())
-}
-
-fn busy_message_key(message: &str) -> Option<&'static str> {
-    match message {
-        "Staging…" | "正在暂存…" => Some("commit.staging"),
-        "Unstaging…" | "正在取消暂存…" => Some("commit.unstaging"),
-        "Committing…" | "正在提交…" => Some("commit.committing"),
-        "Amending…" | "正在修改提交…" => Some("commit.amending"),
-        "Loading HEAD commit message…" | "正在载入 HEAD 提交信息…" => {
-            Some("commit.loading_head_message")
-        }
-        "Switching branch…" | "正在切换分支…" => Some("commit.switching_branch"),
-        "Popping stash…" | "正在恢复 stash…" => Some("commit.popping_stash"),
-        "Stashing changes…" | "正在 stash 改动…" => Some("commit.stashing_changes"),
-        "Pulling…" | "正在拉取…" => Some("commit.pulling"),
-        "Pushing…" | "正在推送…" => Some("commit.pushing"),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,38 +188,6 @@ mod tests {
     fn commit_action_reflects_amend_mode() {
         assert_eq!(commit_action_key(false), "commit.action");
         assert_eq!(commit_action_key(true), "commit.amend_action");
-    }
-
-    #[test]
-    fn busy_messages_translate_regardless_of_the_language_used_at_start() {
-        for (english, chinese, key) in [
-            ("Staging…", "正在暂存…", "commit.staging"),
-            ("Unstaging…", "正在取消暂存…", "commit.unstaging"),
-            ("Committing…", "正在提交…", "commit.committing"),
-            ("Amending…", "正在修改提交…", "commit.amending"),
-            (
-                "Loading HEAD commit message…",
-                "正在载入 HEAD 提交信息…",
-                "commit.loading_head_message",
-            ),
-            (
-                "Switching branch…",
-                "正在切换分支…",
-                "commit.switching_branch",
-            ),
-            ("Popping stash…", "正在恢复 stash…", "commit.popping_stash"),
-            (
-                "Stashing changes…",
-                "正在 stash 改动…",
-                "commit.stashing_changes",
-            ),
-            ("Pulling…", "正在拉取…", "commit.pulling"),
-            ("Pushing…", "正在推送…", "commit.pushing"),
-        ] {
-            assert_eq!(busy_message_key(english), Some(key));
-            assert_eq!(busy_message_key(chinese), Some(key));
-        }
-        assert_eq!(busy_message_key("Working…"), None);
     }
 
     #[test]

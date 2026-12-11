@@ -546,6 +546,9 @@ log_panel.tab_repo: Repo Log
 log_panel.tab_app: App Log
 log_panel.filter_all: All
 log_panel.filter_errors: Errors
+log_panel.filter_warnings: Warnings
+log_panel.app_empty_warnings: No warnings recorded.
+log_panel.app_empty_errors: No errors recorded.
 log_panel.app_filter_alerts: Warnings & Errors
 log_panel.copy_all: Copy All
 log_panel.copied: Log copied to clipboard
@@ -561,6 +564,8 @@ log_panel.status_action: action
 log_panel.status_ok: ok
 log_panel.status_exit: "exit %{code}"
 log_panel.status_failed: failed
+terminal.new: New terminal
+terminal.close: Close terminal
 terminal.restart: Restart
 terminal.clear: Clear
 terminal.exited: "Shell exited with status %{code}"
