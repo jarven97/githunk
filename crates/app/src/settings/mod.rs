@@ -199,6 +199,48 @@ impl LanguagePreference {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub(crate) enum FontSizePreference {
+    #[serde(rename = "compact")]
+    Compact,
+    #[default]
+    #[serde(rename = "default")]
+    Default,
+    #[serde(rename = "medium")]
+    Medium,
+    #[serde(rename = "large")]
+    Large,
+}
+
+impl FontSizePreference {
+    pub(crate) fn from_str(value: &str) -> Self {
+        match value {
+            "compact" => Self::Compact,
+            "medium" => Self::Medium,
+            "large" => Self::Large,
+            _ => Self::Default,
+        }
+    }
+
+    pub(crate) const fn font_size_px(self) -> f32 {
+        match self {
+            Self::Compact => 13.0,
+            Self::Default => 14.0,
+            Self::Medium => 15.0,
+            Self::Large => 16.0,
+        }
+    }
+
+    pub(crate) const fn mono_font_size_px(self) -> f32 {
+        match self {
+            Self::Compact => 11.5,
+            Self::Default => 12.5,
+            Self::Medium => 13.0,
+            Self::Large => 14.0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct BranchGroupingRule {
     pub(crate) id: String,
@@ -440,6 +482,8 @@ pub(crate) struct AppSettings {
     pub(crate) theme: ThemePreference,
     #[serde(default, deserialize_with = "deserialize_language")]
     pub(crate) language: LanguagePreference,
+    #[serde(default, deserialize_with = "deserialize_font_size")]
+    pub(crate) font_size: FontSizePreference,
     #[serde(
         rename = "branch_grouping_rules",
         serialize_with = "serialize_branch_grouping_rules"
@@ -465,6 +509,8 @@ struct AppSettingsWire {
     theme: ThemePreference,
     #[serde(default, deserialize_with = "deserialize_language")]
     language: LanguagePreference,
+    #[serde(default, deserialize_with = "deserialize_font_size")]
+    font_size: FontSizePreference,
     branch_grouping_rules: Option<Vec<BranchGroupingRule>>,
     branch_grouping_separator: Option<String>,
     #[serde(default)]
@@ -493,6 +539,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             version: wire.version,
             theme: wire.theme,
             language: wire.language,
+            font_size: wire.font_size,
             branch_grouping_separator,
             custom_commands: wire.custom_commands,
             diff_mode: diff_mode_from_wire(wire.diff_mode.as_deref()),
@@ -508,6 +555,7 @@ impl Default for AppSettings {
             version: SETTINGS_VERSION,
             theme: ThemePreference::System,
             language: LanguagePreference::Auto,
+            font_size: FontSizePreference::Default,
             branch_grouping_separator: BranchGroupingRules::default(),
             custom_commands: Vec::new(),
             diff_mode: DiffMode::Unified,
@@ -610,6 +658,20 @@ where
         .unwrap_or_else(|| {
             log::warn!("Unknown language preference {value}; using auto");
             LanguagePreference::Auto
+        }))
+}
+
+fn deserialize_font_size<'de, D>(deserializer: D) -> Result<FontSizePreference, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .map(FontSizePreference::from_str)
+        .unwrap_or_else(|| {
+            log::warn!("Unknown font size preference {value}; using default");
+            FontSizePreference::Default
         }))
 }
 

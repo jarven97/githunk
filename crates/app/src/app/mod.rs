@@ -51,7 +51,7 @@ use githunk_git_core::{
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};
 use crate::recent_repositories::RecentRepositories;
-use crate::settings::{AppSettings, LanguagePreference, ThemePreference};
+use crate::settings::{AppSettings, FontSizePreference, LanguagePreference, ThemePreference};
 use crate::state::repo_tab::{
     ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup,
 };
@@ -583,8 +583,24 @@ pub(crate) struct CurrentThemePreference(ThemePreference);
 
 impl Global for CurrentThemePreference {}
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CurrentFontSizePreference(FontSizePreference);
+
+impl Global for CurrentFontSizePreference {}
+
+pub(crate) fn apply_font_size(preference: FontSizePreference, cx: &mut App) {
+    cx.set_global(CurrentFontSizePreference(preference));
+    gpui_kit::component::Theme::update(cx, |theme| {
+        theme.font_size = px(preference.font_size_px());
+        theme.mono_font_size = px(preference.mono_font_size_px());
+    });
+}
+
 pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
     cx.set_global(CurrentThemePreference(preference));
+    let saved_font_size = cx
+        .try_global::<CurrentFontSizePreference>()
+        .map(|pref| pref.0);
     if let Some(spec) = crate::themes::builtin_theme_spec(preference) {
         let appearance = if spec.is_dark {
             WindowAppearance::Dark
@@ -600,6 +616,10 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
             } else {
                 gpui_kit::component::highlighter::HighlightTheme::default_light()
             };
+            if let Some(font_size) = saved_font_size {
+                theme.font_size = px(font_size.font_size_px());
+                theme.mono_font_size = px(font_size.mono_font_size_px());
+            }
             theme.focus_ring = false;
         });
         let _ = window;
@@ -637,6 +657,10 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         _ => unreachable!(),
     }
     gpui_kit::component::Theme::update(cx, |theme| {
+        if let Some(font_size) = saved_font_size {
+            theme.font_size = px(font_size.font_size_px());
+            theme.mono_font_size = px(font_size.mono_font_size_px());
+        }
         theme.focus_ring = false;
     });
 }

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::settings::{LanguagePreference, ThemePreference};
+use crate::settings::{FontSizePreference, LanguagePreference, ThemePreference};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -23,18 +23,21 @@ pub(crate) struct BranchGroupingRuleRowProps<'a> {
 
 pub(crate) struct SettingsProps<'a> {
     pub(crate) current_theme: ThemePreference,
+    pub(crate) current_font_size: FontSizePreference,
     pub(crate) current_language: LanguagePreference,
     pub(crate) branch_grouping_rules: Vec<BranchGroupingRuleRowProps<'a>>,
     pub(crate) custom_commands: Vec<CustomCommandRowProps<'a>>,
 }
 
 pub(crate) type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut App)>;
+pub(crate) type SetFontSizeCallback = Rc<dyn Fn(FontSizePreference, &mut App)>;
 pub(crate) type SetLanguageCallback = Rc<dyn Fn(LanguagePreference, &mut Window, &mut App)>;
 pub(crate) type WindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type RemoveItemCallback = Rc<dyn Fn(String, &mut App)>;
 
 pub(crate) struct SettingsCallbacks {
     pub(crate) on_set_theme: SetThemeCallback,
+    pub(crate) on_set_font_size: SetFontSizeCallback,
     pub(crate) on_set_language: SetLanguageCallback,
     pub(crate) on_add_branch_rule: WindowActionCallback,
     pub(crate) on_remove_branch_rule: RemoveItemCallback,
@@ -148,6 +151,7 @@ pub(crate) fn render(
 ) -> impl IntoElement {
     let colors = cx.theme().colors;
     let current_theme = props.current_theme;
+    let current_font_size = props.current_font_size;
     let current_language = props.current_language;
     let sidebar_width = rems(12.).to_pixels(window.rem_size());
     let content_width = rems(44.).to_pixels(window.rem_size());
@@ -163,6 +167,18 @@ pub(crate) fn render(
                 .selected(selected)
                 .toggled(selected)
                 .on_click(move |_, _, cx| on_set_theme(preference, cx))
+        };
+    let font_size_button =
+        |id: &'static str, label: String, preference: FontSizePreference, selected: bool| {
+            let on_set_font_size = callbacks.on_set_font_size.clone();
+            Button::new(id)
+                .label(label)
+                .small()
+                .when(selected, |button| button.secondary())
+                .when(!selected, |button| button.ghost())
+                .selected(selected)
+                .toggled(selected)
+                .on_click(move |_, _, cx| on_set_font_size(preference, cx))
         };
     let language_button =
         |id: &'static str, label: String, preference: LanguagePreference, selected: bool| {
@@ -333,6 +349,56 @@ pub(crate) fn render(
                                             },
                                         )),
                                 ),
+                        )
+                        .child(
+                            v_flex()
+                                .id("settings-font-size")
+                                .gap_3()
+                                .child(
+                                    v_flex()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .child(crate::t!("settings.font_size").to_string()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(colors.muted_foreground)
+                                                .child(
+                                                    crate::t!("settings.font_size.description")
+                                                        .to_string(),
+                                                ),
+                                        ),
+                                )
+                                .child(h_flex().id("settings-font-size-options").gap_2().children([
+                                    font_size_button(
+                                        "settings-font-size-compact",
+                                        crate::t!("settings.font_size.compact").to_string(),
+                                        FontSizePreference::Compact,
+                                        current_font_size == FontSizePreference::Compact,
+                                    ),
+                                    font_size_button(
+                                        "settings-font-size-default",
+                                        crate::t!("settings.font_size.default").to_string(),
+                                        FontSizePreference::Default,
+                                        current_font_size == FontSizePreference::Default,
+                                    ),
+                                    font_size_button(
+                                        "settings-font-size-medium",
+                                        crate::t!("settings.font_size.medium").to_string(),
+                                        FontSizePreference::Medium,
+                                        current_font_size == FontSizePreference::Medium,
+                                    ),
+                                    font_size_button(
+                                        "settings-font-size-large",
+                                        crate::t!("settings.font_size.large").to_string(),
+                                        FontSizePreference::Large,
+                                        current_font_size == FontSizePreference::Large,
+                                    ),
+                                ])),
                         )
                         .child(
                             v_flex()
