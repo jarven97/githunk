@@ -1,0 +1,503 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use githunk_git_core::{DiffImageFormat, ImageDiff, ImageDiffSide};
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{Icon, Sizable, ThemeColor};
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, App, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, ScrollDelta, ScrollEvent, Window, div, img, px,
+};
+
+pub(crate) const MIN_IMAGE_ZOOM: f32 = 0.1;
+pub(crate) const MAX_IMAGE_ZOOM: f32 = 8.0;
+const BASE_CANVAS_IMAGE_PX: f32 = 480.0;
+
+#[derive(Clone, Debug)]
+pub(crate) struct ImageViewState {
+    pub(crate) zoom: f32,
+    pub(crate) pan_x: f32,
+    pub(crate) pan_y: f32,
+    pub(crate) drag_origin: Option<(f32, f32, f32, f32)>,
+    pub(crate) key: u64,
+}
+
+impl Default for ImageViewState {
+    fn default() -> Self {
+        Self {
+            zoom: 1.0,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            drag_origin: None,
+            key: 0,
+        }
+    }
+}
+
+impl ImageViewState {
+    pub(crate) fn sync_key(&mut self, key: u64) {
+        if self.key != key {
+            self.key = key;
+            self.reset();
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        self.zoom = 1.0;
+        self.pan_x = 0.0;
+        self.pan_y = 0.0;
+        self.drag_origin = None;
+    }
+
+    pub(crate) fn zoom_in(&mut self) {
+        self.zoom = (self.zoom * 1.25).clamp(MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM);
+    }
+
+    pub(crate) fn zoom_out(&mut self) {
+        self.zoom = (self.zoom / 1.25).clamp(MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM);
+    }
+
+    pub(crate) fn zoom_by_wheel(&mut self, delta_y: f32) {
+        if delta_y.abs() < f32::EPSILON {
+            return;
+        }
+        let factor = if delta_y > 0.0 { 1.12 } else { 1.0 / 1.12 };
+        self.zoom = (self.zoom * factor).clamp(MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM);
+    }
+
+    pub(crate) fn start_drag(&mut self, x: f32, y: f32) {
+        self.drag_origin = Some((x, y, self.pan_x, self.pan_y));
+    }
+
+    pub(crate) fn update_drag(&mut self, x: f32, y: f32) -> bool {
+        let Some((start_x, start_y, start_pan_x, start_pan_y)) = self.drag_origin else {
+            return false;
+        };
+        let next_x = start_pan_x + (x - start_x);
+        let next_y = start_pan_y + (y - start_y);
+        if (next_x - self.pan_x).abs() < 0.25 && (next_y - self.pan_y).abs() < 0.25 {
+            return false;
+        }
+        self.pan_x = next_x;
+        self.pan_y = next_y;
+        true
+    }
+
+    pub(crate) fn end_drag(&mut self) -> bool {
+        self.drag_origin.take().is_some()
+    }
+
+    pub(crate) fn is_dragging(&self) -> bool {
+        self.drag_origin.is_some()
+    }
+
+    pub(crate) fn zoom_percent(&self) -> u32 {
+        (self.zoom * 100.0).round() as u32
+    }
+}
+
+pub(crate) struct ImageViewCallbacks {
+    pub(crate) on_zoom_in: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub(crate) on_zoom_out: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub(crate) on_reset: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub(crate) on_wheel_zoom: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    pub(crate) on_drag_start: Rc<dyn Fn(f32, f32, &mut Window, &mut App)>,
+    pub(crate) on_drag_move: Rc<dyn Fn(f32, f32, &mut Window, &mut App)>,
+    pub(crate) on_drag_end: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+struct CachedGpuiImage {
+    bytes_ptr: usize,
+    bytes_len: usize,
+    format: DiffImageFormat,
+    image: Arc<Image>,
+}
+
+thread_local! {
+    static IMAGE_CACHE: RefCell<Vec<CachedGpuiImage>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn to_gpui_image(side: &ImageDiffSide) -> Arc<Image> {
+    let bytes_ptr = Arc::as_ptr(&side.bytes) as usize;
+    let bytes_len = side.bytes.len();
+    let format = side.format;
+
+    IMAGE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache
+            .iter()
+            .find(|e| e.bytes_ptr == bytes_ptr && e.bytes_len == bytes_len && e.format == format)
+        {
+            return Arc::clone(&entry.image);
+        }
+        let gpui_format = match format {
+            DiffImageFormat::Png => ImageFormat::Png,
+            DiffImageFormat::Jpeg => ImageFormat::Jpeg,
+            DiffImageFormat::Webp => ImageFormat::Webp,
+            DiffImageFormat::Gif => ImageFormat::Gif,
+            DiffImageFormat::Svg => ImageFormat::Svg,
+            DiffImageFormat::Bmp => ImageFormat::Bmp,
+            DiffImageFormat::Tiff => ImageFormat::Tiff,
+            DiffImageFormat::Ico => ImageFormat::Ico,
+        };
+        let image = Arc::new(Image::from_bytes(gpui_format, side.bytes.as_ref().clone()));
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push(CachedGpuiImage {
+            bytes_ptr,
+            bytes_len,
+            format,
+            image: Arc::clone(&image),
+        });
+        image
+    })
+}
+
+pub(crate) fn image_view_key_for_diff(image: &ImageDiff) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    if let Some(before) = &image.before {
+        (Arc::as_ptr(&before.bytes) as usize).hash(&mut hasher);
+        before.bytes.len().hash(&mut hasher);
+    }
+    0u8.hash(&mut hasher);
+    if let Some(after) = &image.after {
+        (Arc::as_ptr(&after.bytes) as usize).hash(&mut hasher);
+        after.bytes.len().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+pub(crate) fn image_view_key_for_side(side: &ImageDiffSide) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (Arc::as_ptr(&side.bytes) as usize).hash(&mut hasher);
+    side.bytes.len().hash(&mut hasher);
+    hasher.finish()
+}
+
+fn render_image_canvas(
+    selector: &'static str,
+    side: Option<&ImageDiffSide>,
+    empty_label: Option<String>,
+    state: &ImageViewState,
+    callbacks: &ImageViewCallbacks,
+    colors: ThemeColor,
+) -> AnyElement {
+    let on_drag_start = callbacks.on_drag_start.clone();
+    let on_reset_double = callbacks.on_reset.clone();
+    let on_drag_move = callbacks.on_drag_move.clone();
+    let on_drag_end = callbacks.on_drag_end.clone();
+    let on_drag_end_out = callbacks.on_drag_end.clone();
+    let on_wheel_zoom = callbacks.on_wheel_zoom.clone();
+
+    let is_dragging = state.is_dragging();
+    let is_default_view =
+        (state.zoom - 1.0).abs() < 0.001 && state.pan_x.abs() < 0.5 && state.pan_y.abs() < 0.5;
+    let scaled_px = px((BASE_CANVAS_IMAGE_PX * state.zoom).max(48.0));
+
+    let inner: AnyElement = match side {
+        Some(side) => {
+            let gpui_img = to_gpui_image(side);
+            let image_el = if is_default_view {
+                img(gpui_img)
+                    .max_w_full()
+                    .max_h_full()
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element()
+            } else {
+                img(gpui_img)
+                    .w(scaled_px)
+                    .h(scaled_px)
+                    .flex_shrink_0()
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element()
+            };
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .child(
+                    div()
+                        .relative()
+                        .left(px(state.pan_x))
+                        .top(px(state.pan_y))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(is_default_view, |d| d.size_full())
+                        .child(image_el),
+                )
+                .into_any_element()
+        }
+        None => div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(colors.muted_foreground)
+            .child(empty_label.unwrap_or_default())
+            .into_any_element(),
+    };
+
+    div()
+        .debug_selector(move || selector.into())
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .h_full()
+        .overflow_hidden()
+        .bg(colors.background)
+        .when(side.is_some(), |el| {
+            el.when(is_dragging, |el| el.cursor_grabbing())
+                .when(!is_dragging, |el| el.cursor_grab())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    move |event: &MouseDownEvent, window, cx| {
+                        if event.click_count >= 2 {
+                            on_reset_double(window, cx);
+                        } else {
+                            on_drag_start(
+                                f32::from(event.position.x),
+                                f32::from(event.position.y),
+                                window,
+                                cx,
+                            );
+                        }
+                    },
+                )
+                .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        on_drag_move(
+                            f32::from(event.position.x),
+                            f32::from(event.position.y),
+                            window,
+                            cx,
+                        );
+                    }
+                })
+                .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
+                    on_drag_end(window, cx);
+                })
+                .on_mouse_up_out(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
+                    on_drag_end_out(window, cx);
+                })
+                .on_scroll(move |event: &ScrollEvent, window, cx| {
+                    let delta_y = match event.delta {
+                        ScrollDelta::Lines(delta) => delta.y,
+                        ScrollDelta::Pixels(delta) => f32::from(delta.y) / 24.0,
+                    };
+                    on_wheel_zoom(delta_y, window, cx);
+                })
+        })
+        .child(inner)
+        .when_some(side, |el, side| {
+            el.child(
+                div()
+                    .absolute()
+                    .top_2()
+                    .right_2()
+                    .px_1p5()
+                    .py_0p5()
+                    .rounded_sm()
+                    .bg(colors.sidebar.opacity(0.85))
+                    .border_1()
+                    .border_color(colors.border.opacity(0.75))
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(format_bytes(side.size_bytes)),
+            )
+        })
+        .into_any_element()
+}
+
+fn render_zoom_controls(
+    state: &ImageViewState,
+    callbacks: &ImageViewCallbacks,
+    colors: ThemeColor,
+) -> AnyElement {
+    let on_zoom_out = callbacks.on_zoom_out.clone();
+    let on_reset_pct = callbacks.on_reset.clone();
+    let on_zoom_in = callbacks.on_zoom_in.clone();
+    let on_reset_fit = callbacks.on_reset.clone();
+    let zoom_label = format!("{}%", state.zoom_percent());
+
+    div()
+        .debug_selector(|| "image-zoom-controls".into())
+        .absolute()
+        .bottom_3()
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(colors.sidebar.opacity(0.92))
+                .border_1()
+                .border_color(colors.border)
+                .shadow_md()
+                .child(
+                    Button::new("image-zoom-out")
+                        .icon(Icon::new(AssetIconName::Minus).size_3p5())
+                        .small()
+                        .ghost()
+                        .tooltip(crate::t!("image.zoom_out").to_string())
+                        .debug_selector(|| "image-zoom-out".into())
+                        .on_click(move |_, window, cx| on_zoom_out(window, cx)),
+                )
+                .child(
+                    Button::new("image-zoom-percent")
+                        .label(zoom_label)
+                        .small()
+                        .ghost()
+                        .tooltip(crate::t!("image.reset_zoom").to_string())
+                        .debug_selector(|| "image-zoom-percent".into())
+                        .on_click(move |_, window, cx| on_reset_pct(window, cx)),
+                )
+                .child(
+                    Button::new("image-zoom-in")
+                        .icon(Icon::new(AssetIconName::Plus).size_3p5())
+                        .small()
+                        .ghost()
+                        .tooltip(crate::t!("image.zoom_in").to_string())
+                        .debug_selector(|| "image-zoom-in".into())
+                        .on_click(move |_, window, cx| on_zoom_in(window, cx)),
+                )
+                .child(div().h_3p5().w_px().bg(colors.border))
+                .child(
+                    Button::new("image-zoom-reset")
+                        .label(crate::t!("image.fit").to_string())
+                        .small()
+                        .ghost()
+                        .tooltip(crate::t!("image.reset_zoom").to_string())
+                        .debug_selector(|| "image-zoom-reset".into())
+                        .on_click(move |_, window, cx| on_reset_fit(window, cx)),
+                ),
+        )
+        .into_any_element()
+}
+
+pub(crate) fn render_image_diff_view(
+    image: &ImageDiff,
+    state: &ImageViewState,
+    callbacks: ImageViewCallbacks,
+    colors: ThemeColor,
+) -> AnyElement {
+    let has_any = image.before.is_some() || image.after.is_some();
+    div()
+        .debug_selector(|| "diff-image-view".into())
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .flex_row()
+        .bg(colors.background)
+        .child(render_image_canvas(
+            "diff-image-before",
+            image.before.as_ref(),
+            Some(crate::t!("diff.not_present").to_string()),
+            state,
+            &callbacks,
+            colors,
+        ))
+        .child(div().w_px().flex_shrink_0().bg(colors.border))
+        .child(render_image_canvas(
+            "diff-image-after",
+            image.after.as_ref(),
+            Some(crate::t!("diff.image_deleted").to_string()),
+            state,
+            &callbacks,
+            colors,
+        ))
+        .when(has_any, |el| {
+            el.child(render_zoom_controls(state, &callbacks, colors))
+        })
+        .into_any_element()
+}
+
+pub(crate) fn render_single_image_view(
+    side: &ImageDiffSide,
+    state: &ImageViewState,
+    callbacks: ImageViewCallbacks,
+    colors: ThemeColor,
+) -> AnyElement {
+    div()
+        .debug_selector(|| "file-preview-image".into())
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .bg(colors.background)
+        .child(render_image_canvas(
+            "file-preview-image-canvas",
+            Some(side),
+            None,
+            state,
+            &callbacks,
+            colors,
+        ))
+        .child(render_zoom_controls(state, &callbacks, colors))
+        .into_any_element()
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_view_state_clamps_zoom_tracks_pan_and_resets_on_key_change() {
+        let mut state = ImageViewState::default();
+        assert_eq!(state.zoom_percent(), 100);
+
+        state.zoom_in();
+        assert_eq!(state.zoom_percent(), 125);
+        for _ in 0..30 {
+            state.zoom_in();
+        }
+        assert_eq!(state.zoom, MAX_IMAGE_ZOOM);
+
+        for _ in 0..40 {
+            state.zoom_out();
+        }
+        assert_eq!(state.zoom, MIN_IMAGE_ZOOM);
+
+        state.start_drag(100.0, 200.0);
+        assert!(state.is_dragging());
+        assert!(state.update_drag(145.0, 170.0));
+        assert_eq!((state.pan_x, state.pan_y), (45.0, -30.0));
+        assert!(state.end_drag());
+        assert!(!state.is_dragging());
+
+        state.sync_key(42);
+        assert_eq!(state.zoom, 1.0);
+        assert_eq!((state.pan_x, state.pan_y), (0.0, 0.0));
+    }
+}

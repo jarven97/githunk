@@ -1,22 +1,20 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
 use githunk_file_tree::file_icon_for_path;
-use githunk_git_core::{DiffImageFormat, ImageDiffSide, RepoFilePreview, RepoFilePreviewContent};
+use githunk_git_core::{RepoFilePreview, RepoFilePreviewContent};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
     Diff, DiffDecoration, DiffLinePosition, DiffSpanHighlight, DiffState, DiffTextPosition,
 };
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, Image, ImageFormat, ObjectFit, Window, div, img, px,
-};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div};
+
+use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_single_image_view};
 
 pub(crate) struct FilePreviewProps<'a> {
     pub(crate) path: Option<&'a Path>,
@@ -28,6 +26,7 @@ pub(crate) struct FilePreviewProps<'a> {
     pub(crate) span_highlights: Vec<DiffSpanHighlight>,
     pub(crate) decorations: Vec<DiffDecoration>,
     pub(crate) search_overlays: Vec<AnyElement>,
+    pub(crate) image_view: &'a ImageViewState,
 }
 
 pub(crate) type PreviewClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -43,6 +42,7 @@ pub(crate) struct FilePreviewCallbacks {
     pub(crate) on_copy_path: PreviewPathCallback,
     pub(crate) on_open_default: PreviewPathCallback,
     pub(crate) on_close: PreviewClickCallback,
+    pub(crate) image_view: ImageViewCallbacks,
 }
 
 pub(crate) fn render_file_preview(
@@ -144,7 +144,9 @@ pub(crate) fn render_file_preview(
                         .into_any_element()
                 }
             }
-            RepoFilePreviewContent::Image(side) => render_image_preview(side, colors),
+            RepoFilePreviewContent::Image(side) => {
+                render_single_image_view(side, props.image_view, callbacks.image_view, colors)
+            }
             RepoFilePreviewContent::Binary { size_bytes } => render_notice_card(
                 crate::t!("preview.binary_title").to_string(),
                 crate::t!("preview.binary_description", size = format_bytes(*size_bytes))
@@ -333,38 +335,6 @@ pub(crate) fn render_file_preview(
                 ),
         )
         .child(body)
-}
-
-fn render_image_preview(side: &ImageDiffSide, colors: ThemeColor) -> AnyElement {
-    let format = match side.format {
-        DiffImageFormat::Png => ImageFormat::Png,
-        DiffImageFormat::Jpeg => ImageFormat::Jpeg,
-        DiffImageFormat::Webp => ImageFormat::Webp,
-        DiffImageFormat::Gif => ImageFormat::Gif,
-        DiffImageFormat::Svg => ImageFormat::Svg,
-        DiffImageFormat::Bmp => ImageFormat::Bmp,
-        DiffImageFormat::Tiff => ImageFormat::Tiff,
-        DiffImageFormat::Ico => ImageFormat::Ico,
-    };
-    let gpui_img = Arc::new(Image::from_bytes(format, side.bytes.as_ref().clone()));
-
-    div()
-        .debug_selector(|| "file-preview-image".into())
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scrollbar()
-        .p_6()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(colors.background)
-        .child(
-            img(gpui_img)
-                .max_w_full()
-                .max_h(px(560.0))
-                .object_fit(ObjectFit::Contain),
-        )
-        .into_any_element()
 }
 
 fn render_notice_card(

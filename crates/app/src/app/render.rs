@@ -201,6 +201,80 @@ impl GitHunk {
             commit_menu_host,
         }
     }
+    fn image_view_callbacks(app: WeakEntity<Self>) -> ui::ImageViewCallbacks {
+        ui::ImageViewCallbacks {
+            on_zoom_in: std::rc::Rc::new({
+                let app = app.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.image_view.zoom_in();
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_zoom_out: std::rc::Rc::new({
+                let app = app.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.image_view.zoom_out();
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_reset: std::rc::Rc::new({
+                let app = app.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.image_view.reset();
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_wheel_zoom: std::rc::Rc::new({
+                let app = app.clone();
+                move |delta_y, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.image_view.zoom_by_wheel(delta_y);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_drag_start: std::rc::Rc::new({
+                let app = app.clone();
+                move |x, y, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.image_view.start_drag(x, y);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_drag_move: std::rc::Rc::new({
+                let app = app.clone();
+                move |x, y, _, cx| {
+                    app.update(cx, |app, cx| {
+                        if app.file_tree_diff.image_view.update_drag(x, y) {
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+                }
+            }),
+            on_drag_end: std::rc::Rc::new(move |_, cx| {
+                app.update(cx, |app, cx| {
+                    if app.file_tree_diff.image_view.end_drag() {
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }),
+        }
+    }
+
     fn prepare_code_search(
         &mut self,
         diff_state: &Entity<DiffState>,
@@ -630,8 +704,14 @@ impl GitHunk {
                         d.patch.as_str()
                     }
                 });
+                if let Some(img_diff) = active_diff.as_ref().and_then(|d| d.image.as_ref()) {
+                    self.file_tree_diff
+                        .image_view
+                        .sync_key(ui::image_view_key_for_diff(img_diff));
+                }
                 let (span_highlights, decorations, search_overlays, search_open) =
                     self.prepare_code_search(&diff_state, active_patch, colors, cx);
+                let image_view = self.file_tree_diff.image_view.clone();
                 let app_weak = cx.weak_entity();
                 ui::render_diff(
                     ui::DiffViewerProps {
@@ -663,6 +743,7 @@ impl GitHunk {
                         span_highlights,
                         decorations,
                         search_overlays,
+                        image_view,
                     },
                     ui::DiffViewerCallbacks {
                         on_set_mode: std::rc::Rc::new({
@@ -748,9 +829,13 @@ impl GitHunk {
                                 app.update(cx, |app, cx| app.stage_selected(cx)).ok();
                             }
                         }),
-                        on_close: std::rc::Rc::new(move |_, _, cx| {
-                            app_weak.update(cx, |app, cx| app.show_graph(cx)).ok();
+                        on_close: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |_, _, cx| {
+                                app.update(cx, |app, cx| app.show_graph(cx)).ok();
+                            }
                         }),
+                        image_view: Self::image_view_callbacks(app_weak),
                     },
                     cx,
                 )
@@ -778,12 +863,20 @@ impl GitHunk {
                             if !(is_markdown && markdown_rendered)
                     )
                 });
+                if let Some(githunk_git_core::RepoFilePreviewContent::Image(side)) =
+                    preview.as_ref().map(|p| &p.content)
+                {
+                    self.file_tree_diff
+                        .image_view
+                        .sync_key(ui::image_view_key_for_side(side));
+                }
                 let (span_highlights, decorations, search_overlays, search_open) =
                     if showing_text_source {
                         self.prepare_code_search(&diff_state, None, colors, cx)
                     } else {
                         (Vec::new(), Vec::new(), Vec::new(), false)
                     };
+                let image_view = self.file_tree_diff.image_view.clone();
                 let app_weak = cx.weak_entity();
                 ui::render_file_preview(
                     ui::FilePreviewProps {
@@ -796,6 +889,7 @@ impl GitHunk {
                         span_highlights,
                         decorations,
                         search_overlays,
+                        image_view: &image_view,
                     },
                     ui::FilePreviewCallbacks {
                         on_toggle_markdown_rendered: std::rc::Rc::new({
@@ -842,9 +936,13 @@ impl GitHunk {
                                 .ok();
                             }
                         }),
-                        on_close: std::rc::Rc::new(move |_, _, cx| {
-                            app_weak.update(cx, |app, cx| app.show_graph(cx)).ok();
+                        on_close: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |_, _, cx| {
+                                app.update(cx, |app, cx| app.show_graph(cx)).ok();
+                            }
                         }),
+                        image_view: Self::image_view_callbacks(app_weak),
                     },
                     cx,
                 )

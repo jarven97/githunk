@@ -169,6 +169,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) diff_char_inline: bool,
     pub(crate) empty_diff_state: Entity<DiffState>,
     pub(crate) file_preview_diff_state: Entity<DiffState>,
+    pub(crate) image_view: ui::ImageViewState,
     pub(crate) comparison_diff_states:
         LruCache<(u64, PathBuf, PathBuf, Comparison), Entity<DiffState>>,
     pub(crate) comparison_diffs: LruCache<(u64, PathBuf, PathBuf, Comparison), Arc<FileDiff>>,
@@ -308,6 +309,7 @@ impl FileTreeDiffState {
             diff_char_inline: false,
             empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode)),
             file_preview_diff_state,
+            image_view: ui::ImageViewState::default(),
             comparison_diff_states: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
             comparison_diffs: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
             comparison_file_requests: HashSet::new(),
