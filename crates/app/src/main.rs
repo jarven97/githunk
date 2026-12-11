@@ -54,16 +54,29 @@ impl Global for MainWindowState {}
 fn register_system_fonts(cx: &mut App) {
     use std::borrow::Cow;
 
-    let fonts = [
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/System/Library/Fonts/Menlo.ttc",
+    let text_system = cx.text_system();
+    let available = text_system.all_font_names();
+    let missing: Vec<&'static str> = [
+        ("Helvetica", "/System/Library/Fonts/Helvetica.ttc"),
+        ("Menlo", "/System/Library/Fonts/Menlo.ttc"),
     ]
     .into_iter()
-    .filter_map(|path| std::fs::read(path).ok().map(Cow::Owned))
-    .collect::<Vec<_>>();
-    cx.text_system()
-        .add_fonts(fonts)
-        .expect("failed to register macOS system fonts");
+    .filter_map(|(family, path)| {
+        (!available.iter().any(|name| name == family)).then_some(path)
+    })
+    .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let fonts = missing
+        .into_iter()
+        .filter_map(|path| std::fs::read(path).ok().map(Cow::Owned))
+        .collect::<Vec<_>>();
+    if !fonts.is_empty() {
+        text_system
+            .add_fonts(fonts)
+            .expect("failed to register macOS system fonts");
+    }
 }
 
 fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Size<Pixels> {
