@@ -2039,27 +2039,59 @@ impl Render for GitHunk {
                     .flex_shrink_0()
                     .child(
                         pill_group()
-                            .child(
-                                Button::new("pull")
+                            .child({
+                                let default_pull = self.settings_form.settings.pull_action;
+                                DropdownButton::new("toolbar-pull")
                                     .ghost()
-                                    .px_2()
-                                    .rounded_sm()
-                                    .icon(Icon::new(AssetIconName::ArrowDownToLine).size_3p5())
-                                    .label(t!("toolbar.pull").to_string())
-                                    .tooltip(t!("toolbar.pull_tooltip").to_string())
-                                    .disabled(busy || !has_active_tab)
-                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                        if let Some(tab) = app.active_tab() {
-                                            app.run_toolbar_git_operation(
-                                                tab,
-                                                t!("commit.pulling").to_string(),
-                                                vec!["pull".into(), "--ff-only".into(), "--progress".into()],
-                                                Some(t!("commit.pull_complete").to_string()),
-                                                cx,
-                                            );
+                                    .button(
+                                        Button::new("pull")
+                                            .ghost()
+                                            .px_2()
+                                            .rounded_sm()
+                                            .icon(
+                                                Icon::new(AssetIconName::ArrowDownToLine)
+                                                    .size_3p5(),
+                                            )
+                                            .label(default_pull.toolbar_label())
+                                            .tooltip(default_pull.menu_label())
+                                            .on_click(cx.listener(
+                                                move |app, _: &ClickEvent, _, cx| {
+                                                    app.run_pull_action(default_pull, cx);
+                                                },
+                                            )),
+                                    )
+                                    .menu_accessibility_label(
+                                        t!("toolbar.pull_options").to_string(),
+                                    )
+                                    .dropdown_menu({
+                                        let app = cx.weak_entity();
+                                        move |menu, _, menu_cx| {
+                                            let current = app
+                                                .update(menu_cx, |app, _| {
+                                                    app.settings_form.settings.pull_action
+                                                })
+                                                .unwrap_or_default();
+                                            let mut menu = menu;
+                                            for action in settings::PullAction::ALL {
+                                                let app = app.clone();
+                                                menu = menu.item(
+                                                    PopupMenuItem::new(action.menu_label())
+                                                        .checked(action == current)
+                                                        .on_click(move |_, _, cx| {
+                                                            app.update(cx, |app, cx| {
+                                                                app.select_and_run_pull_action(
+                                                                    action, cx,
+                                                                )
+                                                            })
+                                                            .ok();
+                                                        }),
+                                                );
+                                            }
+                                            menu
                                         }
-                                    })),
-                            )
+                                    })
+                                    .disabled(busy || !has_active_tab)
+                            })
                             .child(pill_divider())
                             .child(
                                 Button::new("push")

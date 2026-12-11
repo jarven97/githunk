@@ -86,6 +86,7 @@ commit.committing: 正在提交…
 commit.switching_branch: 正在切换分支…
 commit.popping_stash: 正在恢复 stash…
 commit.stashing_changes: 正在 stash 改动…
+commit.fetching: 正在获取…
 commit.pulling: 正在拉取…
 commit.pushing: 正在推送…
 diff.no_file_selected: 未选择文件
@@ -353,8 +354,14 @@ navigation.switch_worktree: 切换工作树
 navigation.switch_branch: 切换分支
 navigation.search_branch: 搜索分支
 titlebar.close_tab: "关闭%{name}"
+toolbar.fetch: 获取
 toolbar.pull: 拉取
 toolbar.pull_tooltip: 从远程拉取改动
+toolbar.pull_options: 拉取选项
+toolbar.pull_fetch_all: 获取全部（Fetch All）
+toolbar.pull_ff: 拉取（尽可能快进）
+toolbar.pull_ff_only: 拉取（仅快进）
+toolbar.pull_rebase: 拉取（变基 Rebase）
 toolbar.push: 推送
 toolbar.push_tooltip: 将提交推送到远程
 toolbar.branch: 分支
@@ -372,6 +379,7 @@ commit.stash_popped: Stash 已恢复
 commit.no_changes_to_stash: 没有可暂存的改动
 commit.changes_stashed: 改动已 stash
 commit.branch_switched: 分支已切换
+commit.fetch_complete: 获取完成
 commit.pull_complete: 拉取完成
 commit.push_complete: 推送完成
 commit.cannot_parse_diff: "无法解析差异：%{error}"
@@ -391,7 +399,7 @@ commit_menu.branch_deleted: "已删除分支 %{name}"
 commit_menu.cherry_pick: Cherry pick 此提交
 commit_menu.reset: 重置到此提交
 commit_menu.reset_named: "把 %{name} 重置到这个提交"
-commit_menu.pull: 拉取（仅快进）
+commit_menu.pull: 拉取（尽可能快进）
 commit_menu.push: 推送
 commit_menu.set_upstream: 设置上游分支
 commit_menu.checkout_named: "检出 %{name}"

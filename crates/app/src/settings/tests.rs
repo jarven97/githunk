@@ -129,6 +129,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     ),
                     custom_commands: Vec::new(),
                     diff_mode: DiffMode::Split,
+                    pull_action: PullAction::default(),
                     dock: DockSettings::default(),
                     commit_graph_column_widths: None,
                 };
@@ -213,6 +214,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         branch_grouping_separator: BranchGroupingRules::migrated("::"),
         custom_commands: Vec::new(),
         diff_mode: DiffMode::Unified,
+        pull_action: PullAction::default(),
         dock: DockSettings::default(),
         commit_graph_column_widths: None,
     };
@@ -374,6 +376,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
             },
         ],
         diff_mode: DiffMode::Split,
+        pull_action: PullAction::default(),
         dock: DockSettings::default(),
         commit_graph_column_widths: None,
     };
@@ -439,4 +442,26 @@ fn commit_graph_column_widths_round_trip_and_sanitize_invalid_values() {
     fs::write(&path, br#"{"commit_graph_column_widths":[176,0,0,80,100,52]}"#)
         .expect("write invalid column widths");
     assert_eq!(AppSettings::load(&path).commit_graph_column_widths, None);
+}
+
+#[test]
+fn pull_action_round_trips_and_unknown_values_fall_back() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    assert_eq!(AppSettings::default().pull_action, PullAction::FastForwardIfPossible);
+    for action in PullAction::ALL {
+        let settings = AppSettings {
+            pull_action: action,
+            ..AppSettings::default()
+        };
+        save(&path, &settings).expect("save pull action");
+        assert_eq!(AppSettings::load(&path).pull_action, action);
+    }
+
+    fs::write(&path, br#"{"pull_action":"unknown_mode"}"#).expect("write unknown pull action");
+    assert_eq!(
+        AppSettings::load(&path).pull_action,
+        PullAction::FastForwardIfPossible
+    );
 }

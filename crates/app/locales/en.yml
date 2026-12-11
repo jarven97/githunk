@@ -86,6 +86,7 @@ commit.committing: Committing…
 commit.switching_branch: Switching branch…
 commit.popping_stash: Popping stash…
 commit.stashing_changes: Stashing changes…
+commit.fetching: Fetching…
 commit.pulling: Pulling…
 commit.pushing: Pushing…
 diff.no_file_selected: No file selected
@@ -353,8 +354,14 @@ navigation.switch_worktree: Switch worktree
 navigation.switch_branch: Switch branch
 navigation.search_branch: Search branches
 titlebar.close_tab: "Close %{name}"
+toolbar.fetch: Fetch
 toolbar.pull: Pull
 toolbar.pull_tooltip: Pull changes from the remote
+toolbar.pull_options: Pull options
+toolbar.pull_fetch_all: Fetch All
+toolbar.pull_ff: Pull (fast-forward if possible)
+toolbar.pull_ff_only: Pull (fast-forward only)
+toolbar.pull_rebase: Pull (rebase)
 toolbar.push: Push
 toolbar.push_tooltip: Push commits to the remote
 toolbar.branch: Branch
@@ -372,6 +379,7 @@ commit.stash_popped: Stash popped
 commit.no_changes_to_stash: No changes to stash
 commit.changes_stashed: Changes stashed
 commit.branch_switched: Branch switched
+commit.fetch_complete: Fetch complete
 commit.pull_complete: Pull complete
 commit.push_complete: Push complete
 commit.cannot_parse_diff: "Cannot parse diff: %{error}"

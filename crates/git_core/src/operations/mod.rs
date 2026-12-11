@@ -242,10 +242,11 @@ pub fn reset_branch_to_remote(
     )
 }
 
-/// Fast-forward only: a branch the user did not ask to merge must never grow a
-/// merge commit behind their back.
+/// Fast-forward if possible, matching GitKraken's default Pull behavior
+/// (`git pull --ff`): fast-forwards when linear and creates a merge commit only
+/// when the branch has diverged.
 pub fn pull(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["pull", "--ff-only", "--progress"])
+    cli.run(&context.work_dir, &["pull", "--ff", "--progress"])
 }
 
 pub fn push(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
