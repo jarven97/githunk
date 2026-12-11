@@ -246,9 +246,10 @@ mod tests {
         assert!(md.contains("- 作者：Alice"));
         assert!(md.contains("- 覆盖范围：3/3 文件 · 4 commits（+120 / -18）"));
         assert!(md.contains("#### `crates/pay/src/checkout.rs`"));
-        assert!(md.contains("**[阻断][Bug] L42–L48**（@Alice）"));
+        assert!(md.contains("**[阻断][Bug] L42–L48**"));
         assert!(md.contains("```rust"));
         assert!(md.contains("**[备注][General] L91**"));
+        assert!(!md.contains("（@Alice）"));
 
         let filename = suggested_review_markdown_filename(&record);
         assert!(filename.starts_with("review-githunk-feat-pay-b8f12c9-"));
@@ -256,14 +257,15 @@ mod tests {
     }
 
     #[test]
-    fn formats_diff_excerpt_with_diff_fence_and_defaults_missing_viewed_files() {
+    fn formats_excerpt_with_file_language_and_defaults_missing_viewed_files() {
         let mut record = sample_record("r2", "githunk", 1_700_000_000);
         record.comments[0].code_excerpt = Some(
-            "  let order = load();\n- client.charge(order.id).await?;\n+ client.charge_idempotent(order.id, key).await?;"
+            "let order = load();\nclient.charge_idempotent(order.id, key).await?;"
                 .to_owned(),
         );
         let md = format_review_markdown(&record);
-        assert!(md.contains("```diff"));
+        assert!(md.contains("```rust"));
+        assert!(!md.contains("```diff"));
 
         let mut raw_value = serde_json::to_value(&record).unwrap();
         raw_value.as_object_mut().unwrap().remove("viewed_files");

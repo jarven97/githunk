@@ -756,11 +756,7 @@ impl GitHunk {
         let record = self.build_record(&context, &draft, cx);
         let markdown = format_review_markdown(&record);
         let filename = suggested_review_markdown_filename(&record);
-        let initial_dir = std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_dir())
-            .unwrap_or_else(std::env::temp_dir);
+        let initial_dir = default_export_directory();
         let receiver = cx.prompt_for_new_path(&initial_dir, Some(&filename));
         let bytes = markdown.into_bytes();
         cx.spawn(async move |_, cx| {
@@ -1327,25 +1323,9 @@ pub(crate) fn extract_code_excerpt_from_rows(
     }
 
     let slice = &code_lines[window_start..window_end];
-    let has_diff_markers = slice
-        .iter()
-        .any(|(_, _, kind, _)| matches!(kind, LineKind::Added | LineKind::Removed));
-
     let lines: Vec<String> = slice
         .iter()
-        .map(|(_, _, kind, content)| {
-            let trimmed = content.trim_end_matches(['\r', '\n']);
-            if has_diff_markers {
-                let prefix = match kind {
-                    LineKind::Added => '+',
-                    LineKind::Removed => '-',
-                    LineKind::Context => ' ',
-                };
-                format!("{prefix}{trimmed}")
-            } else {
-                trimmed.to_owned()
-            }
-        })
+        .map(|(_, _, _, content)| content.trim_end_matches(['\r', '\n']).to_owned())
         .collect();
 
     if lines.is_empty() {
@@ -1353,6 +1333,20 @@ pub(crate) fn extract_code_excerpt_from_rows(
     } else {
         Some(lines.join("\n"))
     }
+}
+
+pub(crate) fn default_export_directory() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir());
+    if let Some(ref home_dir) = home {
+        let downloads = home_dir.join("Downloads");
+        if downloads.is_dir() {
+            return downloads;
+        }
+    }
+    home.unwrap_or_else(std::env::temp_dir)
 }
 
 fn resolve_default_base(
@@ -1492,9 +1486,11 @@ mod tests {
         ];
         let excerpt =
             extract_code_excerpt_from_rows(&rows, Some("modified"), Some(11), Some(11)).unwrap();
-        assert!(excerpt.contains(" fn pay() {"));
-        assert!(excerpt.contains("-    charge();"));
-        assert!(excerpt.contains("+    charge_idempotent(key);"));
+        assert!(excerpt.contains("fn pay() {"));
+        assert!(excerpt.contains("    charge();"));
+        assert!(excerpt.contains("    charge_idempotent(key);"));
+        assert!(!excerpt.starts_with('+'));
+        assert!(!excerpt.starts_with('-'));
     }
 
     #[test]

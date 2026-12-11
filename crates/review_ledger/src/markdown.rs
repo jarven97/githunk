@@ -102,23 +102,13 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
             let line_label = format_line_range(comment.start_line, comment.end_line);
             let sev = severity_label(comment.severity);
             let cat = category_label(comment.category);
-            let author_suffix = comment
-                .target_author
-                .as_ref()
-                .filter(|author| !author.name.trim().is_empty())
-                .map(|author| format!("（@{}）", author.name.trim()))
-                .unwrap_or_default();
             let resolved_suffix = if comment.resolved { " [已解决]" } else { "" };
             if line_label.is_empty() {
-                let _ = writeln!(
-                    out,
-                    "{}. **[{sev}][{cat}]**{author_suffix}{resolved_suffix}",
-                    ix + 1
-                );
+                let _ = writeln!(out, "{}. **[{sev}][{cat}]**{resolved_suffix}", ix + 1);
             } else {
                 let _ = writeln!(
                     out,
-                    "{}. **[{sev}][{cat}] {line_label}**{author_suffix}{resolved_suffix}",
+                    "{}. **[{sev}][{cat}] {line_label}**{resolved_suffix}",
                     ix + 1
                 );
             }
@@ -128,11 +118,7 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
             if let Some(excerpt) = comment.code_excerpt.as_deref()
                 && !excerpt.trim().is_empty()
             {
-                let lang = if looks_like_diff_excerpt(excerpt) {
-                    "diff"
-                } else {
-                    fence_language(path)
-                };
+                let lang = fence_language(path);
                 let _ = writeln!(out, "   ```{lang}");
                 for line in excerpt.lines() {
                     let _ = writeln!(out, "   {line}");
@@ -212,21 +198,6 @@ fn format_date_compact(ts: i64) -> Option<String> {
     Utc.timestamp_opt(ts, 0)
         .single()
         .map(|dt| dt.format("%Y-%m-%d").to_string())
-}
-
-fn looks_like_diff_excerpt(excerpt: &str) -> bool {
-    let mut has_change_marker = false;
-    for line in excerpt.lines() {
-        if line.is_empty() {
-            continue;
-        }
-        if line.starts_with('+') || line.starts_with('-') {
-            has_change_marker = true;
-        } else if !line.starts_with(' ') && !line.starts_with("@@") {
-            return false;
-        }
-    }
-    has_change_marker
 }
 
 fn short_oid(oid: &str) -> &str {
