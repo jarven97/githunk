@@ -7,13 +7,13 @@ pub(super) struct WorkspaceSidebarPanel {
 }
 
 impl WorkspaceSidebarPanel {
-    pub(super) fn new(
-        app: &Entity<GitHunk>,
+    pub(super) fn new<H: 'static>(
+        host: &Entity<H>,
         sidebar_view: Entity<ui::sidebar::SidebarView>,
         cx: &mut Context<Self>,
     ) -> Self {
         let subscriptions = vec![
-            cx.observe(app, |_, _, cx| cx.notify()),
+            cx.observe(host, |_, _, cx| cx.notify()),
             cx.observe(&sidebar_view, |_, _, cx| cx.notify()),
         ];
         Self {
@@ -76,16 +76,20 @@ impl Render for WorkspaceSidebarPanel {
 }
 
 pub(super) struct WorkspaceCenterPanel {
-    pub(super) app: WeakEntity<GitHunk>,
+    pub(super) render_content: DockPanelRenderFn,
     pub(super) focus_handle: FocusHandle,
     pub(super) _subscriptions: Vec<Subscription>,
 }
 
 impl WorkspaceCenterPanel {
-    pub(super) fn new(app: &Entity<GitHunk>, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![cx.observe(app, |_, _, cx| cx.notify())];
+    pub(super) fn new<H: 'static>(
+        host: &Entity<H>,
+        render_content: DockPanelRenderFn,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscriptions = vec![cx.observe(host, |_, _, cx| cx.notify())];
         Self {
-            app: app.downgrade(),
+            render_content,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -134,10 +138,7 @@ impl Panel for WorkspaceCenterPanel {
 
 impl Render for WorkspaceCenterPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self
-            .app
-            .update(cx, |app, cx| app.render_workspace_center(window, cx))
-            .unwrap_or_else(|_| div().into_any_element());
+        let content = (self.render_content)(window, cx);
         div()
             .size_full()
             .min_w_0()
@@ -148,16 +149,20 @@ impl Render for WorkspaceCenterPanel {
 }
 
 pub(super) struct WorkspaceInspectorPanel {
-    pub(super) app: WeakEntity<GitHunk>,
+    pub(super) render_content: DockPanelRenderFn,
     pub(super) focus_handle: FocusHandle,
     pub(super) _subscriptions: Vec<Subscription>,
 }
 
 impl WorkspaceInspectorPanel {
-    pub(super) fn new(app: &Entity<GitHunk>, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![cx.observe(app, |_, _, cx| cx.notify())];
+    pub(super) fn new<H: 'static>(
+        host: &Entity<H>,
+        render_content: DockPanelRenderFn,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscriptions = vec![cx.observe(host, |_, _, cx| cx.notify())];
         Self {
-            app: app.downgrade(),
+            render_content,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -206,10 +211,7 @@ impl Panel for WorkspaceInspectorPanel {
 
 impl Render for WorkspaceInspectorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = self
-            .app
-            .update(cx, |app, cx| app.render_workspace_inspector(window, cx))
-            .unwrap_or_else(|_| div().into_any_element());
+        let content = (self.render_content)(window, cx);
         div()
             .size_full()
             .min_w_0()
@@ -220,16 +222,20 @@ impl Render for WorkspaceInspectorPanel {
 }
 
 pub(super) struct WorkspaceLogPanel {
-    pub(super) app: WeakEntity<GitHunk>,
+    pub(super) render_content: DockPanelRenderFn,
     pub(super) focus_handle: FocusHandle,
     pub(super) _subscriptions: Vec<Subscription>,
 }
 
 impl WorkspaceLogPanel {
-    pub(super) fn new(app: &Entity<GitHunk>, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![cx.observe(app, |_, _, cx| cx.notify())];
+    pub(super) fn new<H: 'static>(
+        host: &Entity<H>,
+        render_content: DockPanelRenderFn,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let subscriptions = vec![cx.observe(host, |_, _, cx| cx.notify())];
         Self {
-            app: app.downgrade(),
+            render_content,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
         }
@@ -278,14 +284,13 @@ impl Panel for WorkspaceLogPanel {
 
 impl Render for WorkspaceLogPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.app
-            .update(cx, |app, cx| app.render_workspace_log_panel(window, cx))
-            .unwrap_or_else(|_| div().into_any_element())
+        (self.render_content)(window, cx)
     }
 }
 
 pub(super) struct SidebarResizeTracker {
-    pub(super) app: WeakEntity<GitHunk>,
+    pub(super) on_notify: DockNotifyCallback,
+    pub(super) on_commit_sidebar_width: DockSidebarWidthCallback,
     pub(super) area: WeakEntity<DockArea>,
     pub(super) drag: Rc<RefCell<SidebarDragState>>,
 }
@@ -334,7 +339,7 @@ impl Element for SidebarResizeTracker {
         _: &mut App,
     ) {
         let drag = self.drag.clone();
-        let app = self.app.clone();
+        let on_notify = self.on_notify.clone();
         let area = self.area.clone();
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if !phase.bubble() || !drag.borrow().active {
@@ -365,11 +370,11 @@ impl Element for SidebarResizeTracker {
                     area.set_dock_size(DockPlacement::Left, dock_width, window, cx);
                 }
             });
-            _ = app.update(cx, |_, cx| cx.notify());
+            on_notify(cx);
         });
 
         let drag = self.drag.clone();
-        let app = self.app.clone();
+        let on_commit_sidebar_width = self.on_commit_sidebar_width.clone();
         window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
             if !phase.bubble() || !drag.borrow().active {
                 return;
@@ -379,9 +384,7 @@ impl Element for SidebarResizeTracker {
                 state.active = false;
                 state.live_width.take()
             };
-            _ = app.update(cx, |app, cx| {
-                app.commit_sidebar_live_width(live, window, cx);
-            });
+            on_commit_sidebar_width(live, window, cx);
         });
     }
 }
