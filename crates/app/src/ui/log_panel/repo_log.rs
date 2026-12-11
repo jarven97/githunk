@@ -422,9 +422,14 @@ pub(super) fn render_repo_log_sections(
                                         .when(!detail_stdout.is_empty(), |box_div| {
                                             box_div.child(
                                                 div()
+                                                    .id(("log-entry-stdout", entry_id))
+                                                    .max_h_64()
+                                                    .overflow_y_scroll()
                                                     .p_1p5()
                                                     .rounded_xs()
                                                     .bg(colors.background)
+                                                    .border_1()
+                                                    .border_color(colors.border.opacity(0.6))
                                                     .text_xs()
                                                     .font_family(
                                                         "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
@@ -436,6 +441,9 @@ pub(super) fn render_repo_log_sections(
                                         .when(!detail_stderr.is_empty(), |box_div| {
                                             box_div.child(
                                                 div()
+                                                    .id(("log-entry-stderr", entry_id))
+                                                    .max_h_64()
+                                                    .overflow_y_scroll()
                                                     .p_1p5()
                                                     .rounded_xs()
                                                     .bg(if is_failed {

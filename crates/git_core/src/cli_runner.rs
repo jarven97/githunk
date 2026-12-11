@@ -432,7 +432,7 @@ impl GitCli {
     ) -> Result<Output, CliError> {
         let started = std::time::Instant::now();
         let rendered_args = display_args(args);
-        let capture_stdout = should_capture_stdout(args);
+        let stream_live_output = should_stream_live_output(args);
         let may_require_auth = command_may_require_auth(args);
         let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
         let mut command = self.command(dir, args);
@@ -461,7 +461,7 @@ impl GitCli {
         let own_process_group = {
             #[cfg(unix)]
             {
-                if (capture_stdout || may_require_auth) && !has_controlling_terminal() {
+                if (stream_live_output || may_require_auth) && !has_controlling_terminal() {
                     use std::os::unix::process::CommandExt;
                     command.process_group(0);
                     true
@@ -487,7 +487,7 @@ impl GitCli {
                     let _ = io::copy(&mut &bytes[..], &mut pipe);
                 })
             });
-            let output = if capture_stdout || may_require_auth {
+            let output = if stream_live_output || may_require_auth {
                 let liveness = LivenessClock::new();
                 let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
                 let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
@@ -500,7 +500,7 @@ impl GitCli {
                             break;
                         }
                         stdout_liveness.touch();
-                        if capture_stdout {
+                        if stream_live_output {
                             crate::oplog::append_command_output(log_id, false, &chunk[..n]);
                         }
                         buf.extend_from_slice(&chunk[..n]);
@@ -516,7 +516,7 @@ impl GitCli {
                             break;
                         }
                         stderr_liveness.touch();
-                        if capture_stdout {
+                        if stream_live_output {
                             crate::oplog::append_command_output(log_id, true, &chunk[..n]);
                         }
                         buf.extend_from_slice(&chunk[..n]);
@@ -588,7 +588,7 @@ impl GitCli {
                 Some(output.status),
                 &output.stdout,
                 &output.stderr,
-                capture_stdout,
+                true,
             ),
             Err(error) => crate::oplog::finish_command(
                 log_id,
@@ -619,7 +619,6 @@ impl GitCli {
     ) -> Result<(), CliError> {
         let started = std::time::Instant::now();
         let rendered_args = display_args(args);
-        let capture_stdout = should_capture_stdout(args);
         let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
         let mut command = self.command(dir, args);
         command
@@ -678,7 +677,7 @@ impl GitCli {
             Some(output.status),
             &output.stdout,
             &output.stderr,
-            capture_stdout,
+            true,
         );
         if !output.status.success() {
             return Err(CliError::Failed {
@@ -702,15 +701,35 @@ impl GitCli {
         mut consume: impl FnMut(&[u8]),
     ) -> Result<(), CliError> {
         let started = std::time::Instant::now();
+        let rendered_args = display_args(args);
+        let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
         let mut command = self.command(dir, args);
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = spawn_command(command).map_err(|source| CliError::Spawn {
-            program: "git".into(),
-            source,
-        })?;
+        let mut child = match spawn_command(command) {
+            Ok(child) => child,
+            Err(source) => {
+                let err = CliError::Spawn {
+                    program: "git".into(),
+                    source,
+                };
+                crate::oplog::finish_command(
+                    log_id,
+                    dir,
+                    "git",
+                    &rendered_args,
+                    started,
+                    None,
+                    &[],
+                    err.to_string().as_bytes(),
+                    false,
+                );
+                return Err(err);
+            }
+        };
+        let mut captured_stdout = Vec::new();
         {
             let mut stdout = child.stdout.take().expect("stdout is piped");
             let mut buffer = vec![0u8; STREAM_BUFFER_BYTES];
@@ -724,6 +743,7 @@ impl GitCli {
                 if read == 0 {
                     break;
                 }
+                captured_stdout.extend_from_slice(&buffer[..read]);
                 consume(&buffer[..read]);
             }
         }
@@ -733,14 +753,16 @@ impl GitCli {
                 program: "git".into(),
                 source,
             })?;
-        crate::oplog::command(
+        crate::oplog::finish_command(
+            log_id,
             dir,
             "git",
-            display_args(args).as_str(),
+            &rendered_args,
             started,
             Some(output.status),
+            &captured_stdout,
             &output.stderr,
-            0,
+            true,
         );
         if !output.status.success() {
             return Err(CliError::Failed {
@@ -930,7 +952,7 @@ fn command_may_require_auth(args: &[impl AsRef<OsStr>]) -> bool {
     )
 }
 
-fn should_capture_stdout(args: &[impl AsRef<OsStr>]) -> bool {
+fn should_stream_live_output(args: &[impl AsRef<OsStr>]) -> bool {
     let Some(subcommand) = git_subcommand(args) else {
         return false;
     };
