@@ -414,7 +414,18 @@ pub(super) fn render_expanded_header<V: Render>(
         .tooltip(add_label)
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
-            crate::ui::remote_dialog::open_add_remote_dialog(&add_app, &add_tab, window, cx);
+            let app = add_app.clone();
+            let tab = add_tab.clone();
+            crate::ui::remote_dialog::open_add_remote_dialog(
+                &add_tab,
+                Rc::new(move |name, fetch_url, push_url, cx| {
+                    let _ = app.update(cx, |app, cx| {
+                        app.add_remote(tab.clone(), name, fetch_url, push_url, cx);
+                    });
+                }),
+                window,
+                cx,
+            );
         });
     let pointer_owner = owner.downgrade();
     let pointer_entry = entry_id.clone();

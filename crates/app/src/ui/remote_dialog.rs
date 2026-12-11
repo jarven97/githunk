@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use git_core::RemoteInfo;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -7,9 +9,13 @@ use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{ActiveTheme, Icon};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Focusable, WeakEntity, Window, div, rems};
+use gpui_kit::{App, Entity, Focusable, Window, div, rems};
 
-use crate::{GitHunk, state::RepoTab};
+use crate::state::RepoTab;
+
+pub(crate) type AddRemoteCallback = Rc<dyn Fn(String, String, Option<String>, &mut App)>;
+pub(crate) type EditRemoteCallback = Rc<dyn Fn(String, String, String, Option<String>, &mut App)>;
+pub(crate) type RemoveRemoteCallback = Rc<dyn Fn(String, &mut App)>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RemoteDialogMode {
@@ -17,9 +23,14 @@ pub(crate) enum RemoteDialogMode {
     Edit { current_name: String },
 }
 
+enum RemoteSubmitCallback {
+    Add(AddRemoteCallback),
+    Edit(EditRemoteCallback),
+}
+
 pub(crate) fn open_add_remote_dialog(
-    app: &WeakEntity<GitHunk>,
     tab: &Entity<RepoTab>,
+    on_add: AddRemoteCallback,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -35,22 +46,21 @@ pub(crate) fn open_add_remote_dialog(
         "origin".to_owned()
     };
     open_remote_dialog(
-        app,
-        tab,
         RemoteDialogMode::Add,
         default_name,
         String::new(),
         None,
         existing,
+        RemoteSubmitCallback::Add(on_add),
         window,
         cx,
     );
 }
 
 pub(crate) fn open_edit_remote_dialog(
-    app: &WeakEntity<GitHunk>,
     tab: &Entity<RepoTab>,
     remote: &RemoteInfo,
+    on_edit: EditRemoteCallback,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -61,8 +71,6 @@ pub(crate) fn open_edit_remote_dialog(
         .map(|snapshot| snapshot.remotes.clone())
         .unwrap_or_default();
     open_remote_dialog(
-        app,
-        tab,
         RemoteDialogMode::Edit {
             current_name: remote.name.clone(),
         },
@@ -70,6 +78,7 @@ pub(crate) fn open_edit_remote_dialog(
         remote.fetch_url.clone(),
         remote.push_url.clone(),
         existing,
+        RemoteSubmitCallback::Edit(on_edit),
         window,
         cx,
     );
@@ -77,13 +86,12 @@ pub(crate) fn open_edit_remote_dialog(
 
 #[allow(clippy::too_many_arguments)]
 fn open_remote_dialog(
-    app: &WeakEntity<GitHunk>,
-    tab: &Entity<RepoTab>,
     mode: RemoteDialogMode,
     initial_name: String,
     initial_fetch_url: String,
     initial_push_url: Option<String>,
     existing_remotes: Vec<RemoteInfo>,
+    on_submit: RemoteSubmitCallback,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -128,8 +136,7 @@ fn open_remote_dialog(
     }
 
     let validation_error: Entity<Option<String>> = cx.new(|_| None);
-    let submit_app = app.clone();
-    let submit_tab = tab.clone();
+    let on_submit = Rc::new(on_submit);
     let submit_mode = mode;
     let submit_name = name_input.clone();
     let submit_fetch = fetch_url_input.clone();
@@ -161,24 +168,15 @@ fn open_remote_dialog(
             *slot = None;
             cx.notify();
         });
-        let Some(app) = submit_app.upgrade() else {
-            return false;
-        };
-        app.update(cx, |app, cx| match &submit_mode {
-            RemoteDialogMode::Add => {
-                app.add_remote(submit_tab.clone(), name, fetch_url, push_url, cx);
+        match (&submit_mode, on_submit.as_ref()) {
+            (RemoteDialogMode::Add, RemoteSubmitCallback::Add(callback)) => {
+                callback(name, fetch_url, push_url, cx);
             }
-            RemoteDialogMode::Edit { current_name } => {
-                app.edit_remote(
-                    submit_tab.clone(),
-                    current_name.clone(),
-                    name,
-                    fetch_url,
-                    push_url,
-                    cx,
-                );
+            (RemoteDialogMode::Edit { current_name }, RemoteSubmitCallback::Edit(callback)) => {
+                callback(current_name.clone(), name, fetch_url, push_url, cx);
             }
-        });
+            _ => unreachable!("remote dialog mode and submit callback always match"),
+        }
         true
     };
 
@@ -332,19 +330,15 @@ pub(crate) fn validate_remote_form(
 }
 
 pub(crate) fn confirm_remove_remote(
-    app: &WeakEntity<GitHunk>,
-    tab: &Entity<RepoTab>,
     name: String,
+    on_remove: RemoveRemoteCallback,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let app = app.clone();
-    let tab = tab.clone();
     window.defer(cx, move |window, cx| {
         let danger = cx.theme().colors.danger;
         window.open_alert_dialog(cx, move |alert, _, _| {
-            let app = app.clone();
-            let tab = tab.clone();
+            let on_remove = on_remove.clone();
             let remove_name = name.clone();
             alert
                 .title(crate::t!("sidebar_menu.remove_remote_title", name = &name).to_string())
@@ -357,12 +351,7 @@ pub(crate) fn confirm_remove_remote(
                 .cancel_text(crate::t!("common.cancel").to_string())
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
-                    let Some(app) = app.upgrade() else {
-                        return false;
-                    };
-                    app.update(cx, |app, cx| {
-                        app.remove_remote(tab.clone(), remove_name.clone(), cx);
-                    });
+                    on_remove(remove_name.clone(), cx);
                     true
                 })
         });
