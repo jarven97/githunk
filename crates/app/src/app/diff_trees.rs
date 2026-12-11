@@ -1668,6 +1668,42 @@ pub(crate) fn load_worktree_changes_diff(
     changes: &[FileChange],
     staged: bool,
 ) -> Result<(FileDiff, Vec<DiffFile>), String> {
+    if changes.len() == 1
+        && (changes[0].unstaged == Some(githunk_git_core::ChangeKind::Conflict)
+            || changes[0].staged == Some(githunk_git_core::ChangeKind::Conflict))
+    {
+        let change = &changes[0];
+        let preview = githunk_git_core::load_repo_file_content(context, &change.path)
+            .map_err(|error| error.to_string())?;
+        if let githunk_git_core::RepoFilePreviewContent::Text { text, .. } = preview.content {
+            let path_str = change.path.display().to_string();
+            let diff_file = match DiffFile::parse_conflicts(path_str.clone(), &text) {
+                Ok(parsed) if !parsed.conflicts().is_empty() => {
+                    apply_extra_language_override(parsed)
+                }
+                _ => apply_extra_language_override(DiffFile::unchanged(path_str, &text)),
+            };
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hasher::write(&mut hasher, change.path.as_os_str().as_encoded_bytes());
+            std::hash::Hasher::write(&mut hasher, text.as_bytes());
+            return Ok((
+                FileDiff {
+                    path: target.path().to_path_buf(),
+                    rows: Arc::new(Vec::new()),
+                    patch: String::new(),
+                    full_patch: String::new(),
+                    added: 0,
+                    removed: 0,
+                    fingerprint: std::hash::Hasher::finish(&hasher),
+                    submodule: None,
+                    image: None,
+                    markdown_preview: None,
+                    markdown_before: None,
+                },
+                vec![diff_file],
+            ));
+        }
+    }
     let mut diffs = Vec::with_capacity(changes.len());
     for change in changes {
         let diff = if staged {

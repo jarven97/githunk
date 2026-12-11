@@ -68,4 +68,5 @@ pub use operations::{
     remove_remote, remove_worktree, rename_branch, reset_branch_to_remote, reset_commit,
     revert_commit, set_upstream, stage_all_changes, stage_file, stash_apply, stash_drop,
     stash_file, stash_pop, stash_push, unstage_all_changes, unstage_file, update_submodule,
+    write_resolved_file,
 };

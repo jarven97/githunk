@@ -395,6 +395,37 @@ pub fn continue_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliErro
     cli.run(&context.work_dir, &["commit", "--no-edit"])
 }
 
+/// Safely writes resolved conflict content back to a worktree file (refusing
+/// path traversal or symlink escapes) and stages it in the Git index.
+pub fn write_resolved_file(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+    content: &str,
+) -> Result<(), CliError> {
+    let target =
+        crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
+            program: format!("resolve {}", path.display()),
+            source: err,
+        })?;
+    if let Ok(meta) = std::fs::symlink_metadata(&target)
+        && meta.file_type().is_symlink()
+    {
+        return Err(CliError::Output {
+            program: format!("resolve {}", path.display()),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing to write resolved conflict through symlink",
+            ),
+        });
+    }
+    std::fs::write(&target, content).map_err(|err| CliError::Output {
+        program: format!("resolve {}", path.display()),
+        source: err,
+    })?;
+    stage_file(cli, context, path)
+}
+
 pub fn set_upstream(
     cli: &GitCli,
     context: &RepoContext,

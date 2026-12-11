@@ -833,3 +833,21 @@ command_palette.action.close_terminal: Close Current Terminal
 command_palette.action.open_settings_general: Open General Settings
 command_palette.action.open_settings_activity: Open Activity Settings
 command_palette.action.theme: "Theme: %{name}"
+conflict.progress: "%{resolved} / %{total} conflicts resolved"
+conflict.all_resolved: "All %{count} conflicts resolved — ready to save"
+conflict.no_markers: "No conflict markers remaining — ready to stage"
+conflict.accept_all_current: Accept All Current
+conflict.accept_all_incoming: Accept All Incoming
+conflict.accept_all_both: Accept All Both
+conflict.reset: Reset
+conflict.save_and_stage: Save & Stage
+conflict.saving_resolved: Saving resolved file…
+conflict.file_resolved: "Resolved and staged %{path}"
+conflict.merge_banner_conflicts: "Merge in progress · %{count} conflicted"
+conflict.merge_banner_ready: "Merge ready — all conflicts resolved"
+conflict.abort_merge: Abort Merge
+conflict.complete_merge: Complete Merge
+conflict.aborting_merge: Aborting merge…
+conflict.merge_aborted: Merge aborted
+conflict.completing_merge: Completing merge…
+conflict.merge_completed: Merge completed

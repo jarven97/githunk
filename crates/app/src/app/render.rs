@@ -795,6 +795,10 @@ impl GitHunk {
                         is_worktree,
                         has_change: change.is_some(),
                         change_is_staged: change.as_ref().is_some_and(|c| c.is_staged()),
+                        change_is_conflict: change.as_ref().is_some_and(|c| {
+                            c.unstaged == Some(githunk_git_core::ChangeKind::Conflict)
+                                || c.staged == Some(githunk_git_core::ChangeKind::Conflict)
+                        }),
                         added,
                         removed,
                         diff_state,
@@ -891,6 +895,15 @@ impl GitHunk {
                             let app = app_weak.clone();
                             move |_, _, cx| {
                                 app.update(cx, |app, cx| app.stage_selected(cx)).ok();
+                            }
+                        }),
+                        on_save_resolved: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |path, content, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.save_and_stage_resolved_conflict(path, content, cx);
+                                })
+                                .ok();
                             }
                         }),
                         on_close: std::rc::Rc::new({
@@ -1412,6 +1425,92 @@ impl GitHunk {
         .into_any_element()
     }
 
+    fn render_merge_status_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tab = self.active_tab()?;
+        let tab_ref = tab.read(cx);
+        let merge_in_progress = tab_ref.merge_head().is_some();
+        let conflict_count = tab_ref
+            .changes()
+            .iter()
+            .filter(|c| {
+                c.unstaged == Some(githunk_git_core::ChangeKind::Conflict)
+                    || c.staged == Some(githunk_git_core::ChangeKind::Conflict)
+            })
+            .count();
+        if !merge_in_progress && conflict_count == 0 {
+            return None;
+        }
+        let busy = tab_ref.busy.is_some();
+        let colors = cx.theme().colors;
+        let accent = if conflict_count > 0 {
+            colors.warning
+        } else {
+            colors.success
+        };
+        let title = if conflict_count > 0 {
+            t!("conflict.merge_banner_conflicts", count = conflict_count).to_string()
+        } else {
+            t!("conflict.merge_banner_ready").to_string()
+        };
+        Some(
+            div()
+                .debug_selector(|| "inspector-merge-banner".into())
+                .flex_shrink_0()
+                .px_3()
+                .py_2()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .bg(accent.opacity(0.08))
+                .border_b_1()
+                .border_color(colors.border)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(accent)
+                        .child(
+                            Icon::new(AssetIconName::GitMerge)
+                                .size_3p5()
+                                .text_color(accent),
+                        )
+                        .child(title),
+                )
+                .when(merge_in_progress, |banner| {
+                    banner.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Button::new("merge-banner-abort")
+                                    .label(t!("conflict.abort_merge").to_string())
+                                    .danger()
+                                    .compact()
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                        app.abort_merge(cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("merge-banner-complete")
+                                    .label(t!("conflict.complete_merge").to_string())
+                                    .primary()
+                                    .compact()
+                                    .disabled(busy || conflict_count > 0)
+                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                        app.continue_merge(cx);
+                                    })),
+                            ),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
     pub(crate) fn render_workspace_inspector(
         &mut self,
         window: &mut Window,
@@ -1494,18 +1593,26 @@ impl GitHunk {
                 } else {
                     div().into_any_element()
                 };
+                let merge_banner = self.render_merge_status_banner(cx);
+                let file_tree_area = div()
+                    .size_full()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .children(merge_banner)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(self.render_active_file_tree(cx)),
+                    );
                 if commit_box_collapsed {
                     return div()
                         .size_full()
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .child(self.render_active_file_tree(cx)),
-                        )
+                        .child(div().flex_1().min_h_0().child(file_tree_area))
                         .child(commit_box_el)
                         .into_any_element();
                 }
@@ -1530,7 +1637,7 @@ impl GitHunk {
                             }
                         },
                     ))
-                    .child(resizable_panel().child(self.render_active_file_tree(cx)))
+                    .child(resizable_panel().child(file_tree_area))
                     .child(
                         resizable_panel()
                             .size(commit_box_height)
