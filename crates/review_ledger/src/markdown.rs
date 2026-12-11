@@ -1,0 +1,162 @@
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+use crate::model::{
+    ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict,
+};
+
+pub fn format_review_markdown(record: &ReviewRecord) -> String {
+    let mut out = String::new();
+    let target_label = match &record.target {
+        ReviewTarget::Commit { oid } => format!("`{}`", short_oid(oid)),
+        ReviewTarget::CommitRange {
+            base_oid,
+            target_oid,
+            branch_name,
+        } => match branch_name {
+            Some(branch) => format!(
+                "`{branch}`: `{}..{}`",
+                short_oid(base_oid),
+                short_oid(target_oid)
+            ),
+            None => format!("`{}..{}`", short_oid(base_oid), short_oid(target_oid)),
+        },
+        ReviewTarget::PullRequest { number, title, .. } => format!("PR #{number}: {title}"),
+    };
+
+    let _ = writeln!(
+        out,
+        "### Code Review 意见 — `{}` ({target_label})",
+        record.repo_name
+    );
+
+    let counts = record.issue_counts();
+    let verdict_label = match record.verdict {
+        ReviewVerdict::Approved => "通过",
+        ReviewVerdict::Commented => "有意见通过",
+        ReviewVerdict::ChangesRequested => "需修改",
+    };
+    let _ = writeln!(
+        out,
+        "- 结论：**{verdict_label}**（阻断 {} · 一般 {} · 建议 {} · 备注 {}）",
+        counts.blockers, counts.majors, counts.suggestions, counts.notes
+    );
+    if !record.summary.trim().is_empty() {
+        let _ = writeln!(out, "- 总结：{}", record.summary.trim());
+    }
+
+    if record.comments.is_empty() {
+        return out;
+    }
+
+    let mut file_order: Vec<&str> = Vec::new();
+    let mut by_file: HashMap<&str, Vec<&ReviewComment>> = HashMap::new();
+    for comment in &record.comments {
+        let path = comment.path.as_str();
+        if !by_file.contains_key(path) {
+            file_order.push(path);
+        }
+        by_file.entry(path).or_default().push(comment);
+    }
+
+    for path in file_order {
+        let Some(mut comments) = by_file.remove(path) else {
+            continue;
+        };
+        comments.sort_by_key(|comment| (comment.start_line.unwrap_or(0), comment.created_at));
+        let _ = writeln!(out);
+        let _ = writeln!(out, "#### `{path}`");
+        for (ix, comment) in comments.iter().enumerate() {
+            let line_label = format_line_range(comment.start_line, comment.end_line);
+            let sev = severity_label(comment.severity);
+            let cat = category_label(comment.category);
+            let author_suffix = comment
+                .target_author
+                .as_ref()
+                .filter(|author| !author.name.trim().is_empty())
+                .map(|author| format!("（@{}）", author.name.trim()))
+                .unwrap_or_default();
+            let resolved_suffix = if comment.resolved { " [已解决]" } else { "" };
+            if line_label.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "{}. **[{sev}][{cat}]**{author_suffix}{resolved_suffix}",
+                    ix + 1
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{}. **[{sev}][{cat}] {line_label}**{author_suffix}{resolved_suffix}",
+                    ix + 1
+                );
+            }
+            for line in comment.body.trim().lines() {
+                let _ = writeln!(out, "   > {line}");
+            }
+            if let Some(excerpt) = comment.code_excerpt.as_deref()
+                && !excerpt.trim().is_empty()
+            {
+                let lang = fence_language(path);
+                let _ = writeln!(out, "   ```{lang}");
+                for line in excerpt.lines() {
+                    let _ = writeln!(out, "   {line}");
+                }
+                let _ = writeln!(out, "   ```");
+            }
+        }
+    }
+
+    out
+}
+
+fn short_oid(oid: &str) -> &str {
+    let end = oid.len().min(7);
+    &oid[..end]
+}
+
+fn format_line_range(start: Option<u32>, end: Option<u32>) -> String {
+    match (start, end) {
+        (Some(s), Some(e)) if e > s => format!("L{s}–L{e}"),
+        (Some(s), _) => format!("L{s}"),
+        (None, Some(e)) => format!("L{e}"),
+        (None, None) => String::new(),
+    }
+}
+
+fn severity_label(severity: ReviewSeverity) -> &'static str {
+    match severity {
+        ReviewSeverity::Blocker => "阻断",
+        ReviewSeverity::Major => "一般",
+        ReviewSeverity::Suggestion => "建议",
+        ReviewSeverity::Note => "备注",
+    }
+}
+
+fn category_label(category: ReviewCategory) -> &'static str {
+    match category {
+        ReviewCategory::Bug => "Bug",
+        ReviewCategory::Security => "Security",
+        ReviewCategory::Performance => "Performance",
+        ReviewCategory::Design => "Design",
+        ReviewCategory::Style => "Style",
+        ReviewCategory::Test => "Test",
+        ReviewCategory::General => "General",
+    }
+}
+
+fn fence_language(path: &str) -> &'static str {
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "rs" => "rust",
+        "ts" | "tsx" => "ts",
+        "js" | "jsx" => "js",
+        "py" => "python",
+        "go" => "go",
+        "json" => "json",
+        "yml" | "yaml" => "yaml",
+        "toml" => "toml",
+        "md" => "markdown",
+        "sh" | "bash" | "zsh" => "bash",
+        _ => "",
+    }
+}
