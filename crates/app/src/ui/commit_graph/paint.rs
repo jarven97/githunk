@@ -290,27 +290,10 @@ pub(super) fn paint_history(
         search_query,
     );
 
-    // Paint idle vertical column dividers behind the HEAD branch connector
-    // line and commit graph so horizontal connectors are never sliced by a
-    // column border.
-    for divider_x in [
-        bounds.origin.x + ref_width,
-        details_left - px(COLUMN_GAP),
-        date_left - px(COLUMN_GAP),
-        author_left - px(COLUMN_GAP),
-        oid_left - px(COLUMN_GAP),
-    ] {
-        window.paint_quad(fill(
-            Bounds::new(
-                point(divider_x, bounds.origin.y),
-                size(px(1.0), bounds.size.height),
-            ),
-            colors.border,
-        ));
-    }
-
-    // Paint the HEAD branch connector line above the Ref|Graph divider but
-    // below the commit graph lanes and nodes so it never covers commit dots.
+    // Collect HEAD branch connector lines first so we can leave a clean gap in
+    // the Ref|Graph vertical divider where the connector crosses it.
+    let mut head_connectors: Vec<(gpui_kit::Pixels, gpui_kit::Pixels, gpui_kit::Pixels, gpui_kit::Hsla)> =
+        Vec::new();
     for (offset, row) in layout.rows[first_row..last_row].iter().enumerate() {
         let index = first_row + offset;
         let visuals = visuals(index);
@@ -350,16 +333,66 @@ pub(super) fn paint_history(
             if conn_right > conn_left {
                 let (_, center_y, _) =
                     graph_row_geometry(row_bounds, graph_metrics, scale_factor);
-                paint_horizontal_line(
-                    window,
-                    conn_left,
-                    conn_right,
-                    center_y,
-                    row_lane_color.opacity(0.65),
-                    px(1.5),
-                );
+                let opaque_color = visuals.background.blend(row_lane_color.opacity(0.75));
+                head_connectors.push((conn_left, conn_right, center_y, opaque_color));
             }
         }
+    }
+
+    // Paint idle vertical column dividers behind the HEAD branch connector
+    // line and commit graph, breaking the Ref|Graph divider around any
+    // crossing HEAD connector so the horizontal line is never sliced.
+    let ref_divider_x = bounds.origin.x + ref_width;
+    let divider_gap = px(4.0);
+    for divider_x in [
+        ref_divider_x,
+        details_left - px(COLUMN_GAP),
+        date_left - px(COLUMN_GAP),
+        author_left - px(COLUMN_GAP),
+        oid_left - px(COLUMN_GAP),
+    ] {
+        if divider_x == ref_divider_x && !head_connectors.is_empty() {
+            let mut cursor_y = bounds.origin.y;
+            let bottom_y = bounds.origin.y + bounds.size.height;
+            for &(conn_left, conn_right, center_y, _) in &head_connectors {
+                if conn_left <= ref_divider_x + px(1.0) && conn_right >= ref_divider_x {
+                    let gap_top = (center_y - divider_gap).max(cursor_y).min(bottom_y);
+                    if gap_top > cursor_y {
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(divider_x, cursor_y),
+                                size(px(1.0), gap_top - cursor_y),
+                            ),
+                            colors.border,
+                        ));
+                    }
+                    cursor_y = (center_y + divider_gap).max(cursor_y).min(bottom_y);
+                }
+            }
+            if bottom_y > cursor_y {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(divider_x, cursor_y),
+                        size(px(1.0), bottom_y - cursor_y),
+                    ),
+                    colors.border,
+                ));
+            }
+        } else {
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(divider_x, bounds.origin.y),
+                    size(px(1.0), bounds.size.height),
+                ),
+                colors.border,
+            ));
+        }
+    }
+
+    // Paint the HEAD branch connector line above the Ref|Graph divider but
+    // below the commit graph lanes and nodes so it never covers commit dots.
+    for &(conn_left, conn_right, center_y, color) in &head_connectors {
+        paint_horizontal_line(window, conn_left, conn_right, center_y, color, px(1.5));
     }
 
     // Paint the entire commit graph (merged vertical lane runs, viewport-clipped
