@@ -645,7 +645,14 @@ impl GitHunk {
             .collect();
         items.sort();
         items.truncate(MAX_PERSISTED_EXPANDED_ITEMS);
-        if self.settings_form.settings.dock.file_tree_expanded_items.as_ref() != Some(&items) {
+        if self
+            .settings_form
+            .settings
+            .dock
+            .file_tree_expanded_items
+            .as_ref()
+            != Some(&items)
+        {
             self.settings_form.settings.dock.file_tree_expanded_items = Some(items);
             self.save_settings();
         }

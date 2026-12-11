@@ -185,17 +185,19 @@ fn render_terminal_tab(
                 .child(div().text_xs().min_w_0().truncate().child(item.title))
                 .when(can_close, |d| {
                     d.child(
-                        Button::new(ElementId::Name(format!("terminal-session-close-{id}").into()))
-                            .icon(Icon::new(AssetIconName::X).size_3())
-                            .small()
-                            .ghost()
-                            .p_0()
-                            .flex_shrink_0()
-                            .tooltip(crate::t!("terminal.close").to_string())
-                            .on_click(move |_, window, cx| {
-                                cx.stop_propagation();
-                                on_close(ix, window, cx);
-                            }),
+                        Button::new(ElementId::Name(
+                            format!("terminal-session-close-{id}").into(),
+                        ))
+                        .icon(Icon::new(AssetIconName::X).size_3())
+                        .small()
+                        .ghost()
+                        .p_0()
+                        .flex_shrink_0()
+                        .tooltip(crate::t!("terminal.close").to_string())
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            on_close(ix, window, cx);
+                        }),
                     )
                 })
         }));
