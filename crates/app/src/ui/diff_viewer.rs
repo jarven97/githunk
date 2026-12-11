@@ -1172,6 +1172,7 @@ mod tests {
                             on_zoom_out: super::Rc::new(|_, _| {}),
                             on_reset: super::Rc::new(|_, _| {}),
                             on_wheel_zoom: super::Rc::new(|_, _, _| {}),
+                            on_pinch_zoom: super::Rc::new(|_, _, _| {}),
                             on_drag_start: super::Rc::new(|_, _, _, _| {}),
                             on_drag_move: super::Rc::new(|_, _, _, _| {}),
                             on_drag_end: super::Rc::new(|_, _| {}),

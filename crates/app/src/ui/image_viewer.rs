@@ -9,7 +9,7 @@ use gpui_kit::component::{Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, ScrollDelta, ScrollEvent, Window, div, img, px,
+    MouseUpEvent, ObjectFit, PinchEvent, ScrollDelta, ScrollEvent, Window, div, img, px,
 };
 
 pub(crate) const MIN_IMAGE_ZOOM: f32 = 0.1;
@@ -68,6 +68,14 @@ impl ImageViewState {
         self.zoom = (self.zoom * factor).clamp(MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM);
     }
 
+    pub(crate) fn zoom_by_pinch(&mut self, delta: f32) {
+        if delta.abs() < f32::EPSILON {
+            return;
+        }
+        let factor = (1.0 + delta).clamp(0.5, 2.0);
+        self.zoom = (self.zoom * factor).clamp(MIN_IMAGE_ZOOM, MAX_IMAGE_ZOOM);
+    }
+
     pub(crate) fn start_drag(&mut self, x: f32, y: f32) {
         self.drag_origin = Some((x, y, self.pan_x, self.pan_y));
     }
@@ -104,6 +112,7 @@ pub(crate) struct ImageViewCallbacks {
     pub(crate) on_zoom_out: Rc<dyn Fn(&mut Window, &mut App)>,
     pub(crate) on_reset: Rc<dyn Fn(&mut Window, &mut App)>,
     pub(crate) on_wheel_zoom: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    pub(crate) on_pinch_zoom: Rc<dyn Fn(f32, &mut Window, &mut App)>,
     pub(crate) on_drag_start: Rc<dyn Fn(f32, f32, &mut Window, &mut App)>,
     pub(crate) on_drag_move: Rc<dyn Fn(f32, f32, &mut Window, &mut App)>,
     pub(crate) on_drag_end: Rc<dyn Fn(&mut Window, &mut App)>,
@@ -180,6 +189,73 @@ pub(crate) fn image_view_key_for_side(side: &ImageDiffSide) -> u64 {
     hasher.finish()
 }
 
+fn render_zoom_controls(
+    id_prefix: &'static str,
+    state: &ImageViewState,
+    callbacks: &ImageViewCallbacks,
+    colors: ThemeColor,
+) -> AnyElement {
+    let on_zoom_out = callbacks.on_zoom_out.clone();
+    let on_zoom_in = callbacks.on_zoom_in.clone();
+    let on_reset = callbacks.on_reset.clone();
+    let zoom_label = format!("{}%", state.zoom_percent());
+
+    div()
+        .debug_selector(move || format!("{id_prefix}-zoom-controls"))
+        .absolute()
+        .bottom_2()
+        .right_2()
+        .flex()
+        .items_center()
+        .gap_0p5()
+        .px_1()
+        .py_0p5()
+        .rounded_md()
+        .bg(colors.sidebar.opacity(0.90))
+        .border_1()
+        .border_color(colors.border)
+        .shadow_sm()
+        // Prevent rapid clicks on zoom buttons from bubbling up to the canvas
+        // double-click reset handler.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            Button::new(format!("{id_prefix}-zoom-out"))
+                .icon(Icon::new(AssetIconName::Minus).size_3())
+                .xsmall()
+                .ghost()
+                .tooltip(crate::t!("image.zoom_out").to_string())
+                .debug_selector(move || format!("{id_prefix}-zoom-out"))
+                .on_click(move |_, window, cx| on_zoom_out(window, cx)),
+        )
+        .child(
+            div()
+                .px_1()
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(zoom_label),
+        )
+        .child(
+            Button::new(format!("{id_prefix}-zoom-in"))
+                .icon(Icon::new(AssetIconName::Plus).size_3())
+                .xsmall()
+                .ghost()
+                .tooltip(crate::t!("image.zoom_in").to_string())
+                .debug_selector(move || format!("{id_prefix}-zoom-in"))
+                .on_click(move |_, window, cx| on_zoom_in(window, cx)),
+        )
+        .child(
+            Button::new(format!("{id_prefix}-zoom-reset"))
+                .icon(Icon::new(AssetIconName::RotateCcw).size_3())
+                .xsmall()
+                .ghost()
+                .tooltip(crate::t!("image.reset_zoom").to_string())
+                .debug_selector(move || format!("{id_prefix}-zoom-reset"))
+                .on_click(move |_, window, cx| on_reset(window, cx)),
+        )
+        .into_any_element()
+}
+
 fn render_image_canvas(
     selector: &'static str,
     side: Option<&ImageDiffSide>,
@@ -194,6 +270,7 @@ fn render_image_canvas(
     let on_drag_end = callbacks.on_drag_end.clone();
     let on_drag_end_out = callbacks.on_drag_end.clone();
     let on_wheel_zoom = callbacks.on_wheel_zoom.clone();
+    let on_pinch_zoom = callbacks.on_pinch_zoom.clone();
 
     let is_dragging = state.is_dragging();
     let is_default_view =
@@ -297,6 +374,10 @@ fn render_image_canvas(
                     };
                     on_wheel_zoom(delta_y, window, cx);
                 })
+                .on_pinch(move |event: &PinchEvent, window, cx| {
+                    on_pinch_zoom(event.delta, window, cx);
+                    cx.stop_propagation();
+                })
         })
         .child(inner)
         .when_some(side, |el, side| {
@@ -315,79 +396,8 @@ fn render_image_canvas(
                     .text_color(colors.muted_foreground)
                     .child(format_bytes(side.size_bytes)),
             )
+            .child(render_zoom_controls(selector, state, callbacks, colors))
         })
-        .into_any_element()
-}
-
-fn render_zoom_controls(
-    state: &ImageViewState,
-    callbacks: &ImageViewCallbacks,
-    colors: ThemeColor,
-) -> AnyElement {
-    let on_zoom_out = callbacks.on_zoom_out.clone();
-    let on_reset_pct = callbacks.on_reset.clone();
-    let on_zoom_in = callbacks.on_zoom_in.clone();
-    let on_reset_fit = callbacks.on_reset.clone();
-    let zoom_label = format!("{}%", state.zoom_percent());
-
-    div()
-        .debug_selector(|| "image-zoom-controls".into())
-        .absolute()
-        .bottom_3()
-        .left_0()
-        .right_0()
-        .flex()
-        .justify_center()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(colors.sidebar.opacity(0.92))
-                .border_1()
-                .border_color(colors.border)
-                .shadow_md()
-                .child(
-                    Button::new("image-zoom-out")
-                        .icon(Icon::new(AssetIconName::Minus).size_3p5())
-                        .small()
-                        .ghost()
-                        .tooltip(crate::t!("image.zoom_out").to_string())
-                        .debug_selector(|| "image-zoom-out".into())
-                        .on_click(move |_, window, cx| on_zoom_out(window, cx)),
-                )
-                .child(
-                    Button::new("image-zoom-percent")
-                        .label(zoom_label)
-                        .small()
-                        .ghost()
-                        .tooltip(crate::t!("image.reset_zoom").to_string())
-                        .debug_selector(|| "image-zoom-percent".into())
-                        .on_click(move |_, window, cx| on_reset_pct(window, cx)),
-                )
-                .child(
-                    Button::new("image-zoom-in")
-                        .icon(Icon::new(AssetIconName::Plus).size_3p5())
-                        .small()
-                        .ghost()
-                        .tooltip(crate::t!("image.zoom_in").to_string())
-                        .debug_selector(|| "image-zoom-in".into())
-                        .on_click(move |_, window, cx| on_zoom_in(window, cx)),
-                )
-                .child(div().h_3p5().w_px().bg(colors.border))
-                .child(
-                    Button::new("image-zoom-reset")
-                        .label(crate::t!("image.fit").to_string())
-                        .small()
-                        .ghost()
-                        .tooltip(crate::t!("image.reset_zoom").to_string())
-                        .debug_selector(|| "image-zoom-reset".into())
-                        .on_click(move |_, window, cx| on_reset_fit(window, cx)),
-                ),
-        )
         .into_any_element()
 }
 
@@ -397,7 +407,6 @@ pub(crate) fn render_image_diff_view(
     callbacks: ImageViewCallbacks,
     colors: ThemeColor,
 ) -> AnyElement {
-    let has_any = image.before.is_some() || image.after.is_some();
     div()
         .debug_selector(|| "diff-image-view".into())
         .relative()
@@ -425,9 +434,6 @@ pub(crate) fn render_image_diff_view(
             &callbacks,
             colors,
         ))
-        .when(has_any, |el| {
-            el.child(render_zoom_controls(state, &callbacks, colors))
-        })
         .into_any_element()
 }
 
@@ -454,7 +460,6 @@ pub(crate) fn render_single_image_view(
             &callbacks,
             colors,
         ))
-        .child(render_zoom_controls(state, &callbacks, colors))
         .into_any_element()
 }
 
@@ -473,12 +478,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn image_view_state_clamps_zoom_tracks_pan_and_resets_on_key_change() {
+    fn image_view_state_clamps_zoom_supports_pinch_tracks_pan_and_resets_on_key_change() {
         let mut state = ImageViewState::default();
         assert_eq!(state.zoom_percent(), 100);
 
         state.zoom_in();
         assert_eq!(state.zoom_percent(), 125);
+        state.zoom_by_pinch(0.2);
+        assert_eq!(state.zoom_percent(), 150);
         for _ in 0..30 {
             state.zoom_in();
         }
