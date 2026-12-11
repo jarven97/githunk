@@ -3370,9 +3370,9 @@ impl Render for GitHunk {
                                 button.icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
                             })
                             .when(pushing, |button| {
-                                button.loading(true).loading_icon(
-                                    Icon::new(AssetIconName::RefreshCw).size_3p5(),
-                                )
+                                button
+                                    .loading(true)
+                                    .loading_icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
                             })
                             .label(t!("toolbar.push").to_string())
                             .tooltip(push_tooltip)

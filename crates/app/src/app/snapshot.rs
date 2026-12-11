@@ -460,7 +460,15 @@ impl GitHunk {
                     {
                         app.load_repo_files(current.clone(), cx);
                     }
-                    app.refresh_tab_with_options(current, cx, true, keep_messages, true, None, true);
+                    app.refresh_tab_with_options(
+                        current,
+                        cx,
+                        true,
+                        keep_messages,
+                        true,
+                        None,
+                        true,
+                    );
                 }
                 cx.notify();
             });
