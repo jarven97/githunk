@@ -1,0 +1,361 @@
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SidebarKey {
+    pub(super) tab_id: u64,
+    pub(super) worktree: PathBuf,
+    pub(super) revision: u64,
+    pub(super) collapsed_groups: [bool; 6],
+    pub(super) sidebar_collapsed: bool,
+    pub(super) rem_size: Pixels,
+    pub(super) theme: ThemeMode,
+    pub(super) locale: String,
+    pub(super) grouping_separator: String,
+    pub(super) collapsed_folders: HashSet<SidebarFolderId>,
+    pub(super) search_query: String,
+    pub(super) history_visibility: HistoryVisibility,
+}
+
+impl SidebarKey {
+    pub(super) fn new(tab: &RepoTab, separator: &str, cx: &App) -> Self {
+        Self {
+            tab_id: tab.id,
+            worktree: tab.active_worktree.clone(),
+            revision: tab.sidebar_revision(),
+            collapsed_groups: GROUPS.map(|group| tab.is_sidebar_group_collapsed(group)),
+            sidebar_collapsed: tab.is_sidebar_collapsed(),
+            rem_size: cx.theme().font_size,
+            theme: cx.theme().mode,
+            locale: crate::i18n::current(),
+            grouping_separator: separator.to_owned(),
+            collapsed_folders: tab.collapsed_sidebar_folders().clone(),
+            search_query: tab.sidebar_search_query().to_owned(),
+            history_visibility: tab.history_visibility().clone(),
+        }
+    }
+
+    pub(super) fn matches(&self, tab: &RepoTab, separator: &str, cx: &App) -> bool {
+        self.tab_id == tab.id
+            && self.worktree == tab.active_worktree
+            && self.revision == tab.sidebar_revision()
+            && self.collapsed_groups == GROUPS.map(|group| tab.is_sidebar_group_collapsed(group))
+            && self.sidebar_collapsed == tab.is_sidebar_collapsed()
+            && self.rem_size == cx.theme().font_size
+            && self.theme == cx.theme().mode
+            && self.grouping_separator == separator
+            && self.collapsed_folders == *tab.collapsed_sidebar_folders()
+            && self.search_query == tab.sidebar_search_query()
+            && self.history_visibility == *tab.history_visibility()
+            && self.locale == crate::i18n::current()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SidebarScope {
+    Inline,
+    Rail,
+}
+
+impl SidebarScope {
+    pub(super) fn id(self, id: ElementId) -> ElementId {
+        match self {
+            Self::Inline => id,
+            Self::Rail => namespaced_id(&id, "sidebar-rail"),
+        }
+    }
+}
+
+pub(super) struct SidebarRenderData<'a> {
+    pub(super) key: &'a SidebarKey,
+    pub(super) groups: &'a [GroupCache; 6],
+    pub(super) search_input: Option<&'a Entity<InputState>>,
+    pub(super) selected_id: &'a Option<ElementId>,
+    pub(super) context_menu_entry: &'a Option<ElementId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WorktreeEntryMeta {
+    pub(super) is_main: bool,
+    pub(super) uncommitted_changes: usize,
+    pub(super) ahead: usize,
+    pub(super) behind: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct SidebarEntry {
+    pub(super) id: ElementId,
+    pub(super) group: SidebarGroup,
+    pub(super) label: SharedString,
+    pub(super) search_text: SharedString,
+    pub(super) accessibility_label: SharedString,
+    pub(super) tooltip: Option<SharedString>,
+    pub(super) suffix: Option<SharedString>,
+    pub(super) worktree_meta: Option<WorktreeEntryMeta>,
+    pub(super) active: bool,
+    pub(super) depth: usize,
+    pub(super) folder: Option<SidebarFolderId>,
+    pub(super) remote_host: Option<String>,
+    pub(super) action: EntryAction,
+    pub(super) target: Option<SidebarTarget>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum EntryAction {
+    Select,
+    Inert,
+    ToggleFolder(SidebarFolderId),
+    OpenSubmodule {
+        work_dir: PathBuf,
+        relative: PathBuf,
+        initialized: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum SidebarTarget {
+    RemoteGroup,
+    Remote(String),
+    Branch(String),
+    Tag(String),
+    Stash(String),
+    Worktree(PathBuf),
+    Submodule {
+        work_dir: PathBuf,
+        relative: PathBuf,
+        initialized: bool,
+    },
+}
+
+impl SidebarEntry {
+    /// Branches and tags checkout on double click instead of being selected.
+    pub(super) fn checkout_action(&self) -> Option<SidebarGitAction> {
+        match self.target.as_ref()? {
+            SidebarTarget::Branch(name) => Some(if self.group == SidebarGroup::Remote {
+                SidebarGitAction::CheckoutRemoteBranch(name.clone())
+            } else {
+                SidebarGitAction::CheckoutBranch(name.clone())
+            }),
+            SidebarTarget::Tag(name) => Some(SidebarGitAction::CheckoutTag(name.clone())),
+            SidebarTarget::RemoteGroup
+            | SidebarTarget::Remote(_)
+            | SidebarTarget::Stash(_)
+            | SidebarTarget::Worktree(_)
+            | SidebarTarget::Submodule { .. } => None,
+        }
+    }
+
+    /// Worktree rows switch on double click, like branches checkout on double click.
+    pub(super) fn switch_worktree_action(&self) -> Option<PathBuf> {
+        match self.target.as_ref()? {
+            SidebarTarget::Worktree(path) => Some(path.clone()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SidebarStashAction {
+    Apply,
+    Pop,
+    Drop,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum SidebarGitAction {
+    CheckoutBranch(String),
+    CheckoutRemoteBranch(String),
+    CheckoutTag(String),
+    DeleteTag(String),
+    Stash {
+        reference: String,
+        action: SidebarStashAction,
+    },
+    RemoveWorktree(PathBuf),
+    UpdateSubmodule(PathBuf),
+}
+
+/// Resolves double-clicking or checking out a remote branch like `origin/feat`
+/// to `(local_branch_name, create_tracking)`.
+pub(crate) fn resolve_remote_branch_checkout(
+    snapshot: &git_core::RepoSnapshot,
+    remote_branch: &str,
+) -> Option<(String, bool)> {
+    if let Some((local, _)) = snapshot
+        .branch_upstreams
+        .iter()
+        .find(|(_, upstream)| upstream == remote_branch)
+    {
+        return Some((local.clone(), false));
+    }
+    let mut remote_names: Vec<&str> = snapshot
+        .remotes
+        .iter()
+        .map(|remote| remote.name.as_str())
+        .collect();
+    remote_names.sort_by(|left, right| right.len().cmp(&left.len()).then_with(|| left.cmp(right)));
+    let short = remote_names
+        .into_iter()
+        .find_map(|remote| {
+            remote_branch
+                .strip_prefix(remote)
+                .and_then(|rest| rest.strip_prefix('/'))
+        })
+        .or_else(|| remote_branch.split_once('/').map(|(_, rest)| rest))?;
+    if short.is_empty() {
+        return None;
+    }
+    let has_local = snapshot.branches.iter().any(|branch| branch == short);
+    Some((short.to_owned(), !has_local))
+}
+
+impl SidebarGitAction {
+    pub(crate) fn command_args(&self) -> Vec<String> {
+        match self {
+            Self::CheckoutBranch(name) => vec!["switch".into(), "--".into(), name.clone()],
+            Self::CheckoutRemoteBranch(name) => {
+                let short = name
+                    .split_once('/')
+                    .map(|(_, rest)| rest)
+                    .filter(|rest| !rest.is_empty())
+                    .unwrap_or(name.as_str());
+                vec![
+                    "switch".into(),
+                    "-c".into(),
+                    short.to_owned(),
+                    "--track".into(),
+                    format!("refs/remotes/{name}"),
+                ]
+            }
+            Self::CheckoutTag(name) => vec![
+                "switch".into(),
+                "--detach".into(),
+                "--".into(),
+                name.clone(),
+            ],
+            Self::DeleteTag(name) => vec!["tag".into(), "-d".into(), "--".into(), name.clone()],
+            Self::Stash { reference, action } => match action {
+                SidebarStashAction::Apply => vec![
+                    "stash".into(),
+                    "apply".into(),
+                    "--".into(),
+                    reference.clone(),
+                ],
+                SidebarStashAction::Pop => {
+                    vec!["stash".into(), "pop".into(), "--".into(), reference.clone()]
+                }
+                SidebarStashAction::Drop => vec![
+                    "stash".into(),
+                    "drop".into(),
+                    "--".into(),
+                    reference.clone(),
+                ],
+            },
+            Self::RemoveWorktree(path) => vec![
+                "worktree".into(),
+                "remove".into(),
+                "--".into(),
+                path.display().to_string(),
+            ],
+            Self::UpdateSubmodule(path) => vec![
+                "submodule".into(),
+                "update".into(),
+                "--init".into(),
+                "--".into(),
+                path.display().to_string(),
+            ],
+        }
+    }
+
+    pub(crate) fn busy_message(&self) -> String {
+        match self {
+            Self::CheckoutBranch(_) | Self::CheckoutRemoteBranch(_) | Self::CheckoutTag(_) => {
+                crate::t!("commit.switching_branch").to_string()
+            }
+            Self::DeleteTag(_) => crate::t!("sidebar_menu.deleting_tag").to_string(),
+            Self::Stash {
+                action: SidebarStashAction::Apply,
+                ..
+            } => crate::t!("sidebar_menu.applying_stash").to_string(),
+            Self::Stash {
+                action: SidebarStashAction::Pop,
+                ..
+            } => crate::t!("sidebar_menu.popping_stash").to_string(),
+            Self::Stash {
+                action: SidebarStashAction::Drop,
+                ..
+            } => crate::t!("sidebar_menu.dropping_stash").to_string(),
+            Self::RemoveWorktree(_) => crate::t!("sidebar_menu.removing_worktree").to_string(),
+            Self::UpdateSubmodule(_) => crate::t!("sidebar_menu.updating_submodule").to_string(),
+        }
+    }
+
+    pub(crate) fn success_message(&self) -> String {
+        match self {
+            Self::CheckoutBranch(_) | Self::CheckoutRemoteBranch(_) | Self::CheckoutTag(_) => {
+                crate::t!("commit.branch_switched").to_string()
+            }
+            Self::DeleteTag(name) => crate::t!("sidebar_menu.tag_deleted", name = name).to_string(),
+            Self::Stash {
+                action: SidebarStashAction::Apply,
+                ..
+            } => crate::t!("sidebar_menu.stash_applied").to_string(),
+            Self::Stash {
+                action: SidebarStashAction::Pop,
+                ..
+            } => crate::t!("commit.stash_popped").to_string(),
+            Self::Stash {
+                action: SidebarStashAction::Drop,
+                ..
+            } => crate::t!("sidebar_menu.stash_dropped").to_string(),
+            Self::RemoveWorktree(_) => crate::t!("sidebar_menu.worktree_removed").to_string(),
+            Self::UpdateSubmodule(_) => crate::t!("sidebar_menu.submodule_updated").to_string(),
+        }
+    }
+
+    pub(crate) fn is_dangerous(&self) -> bool {
+        matches!(
+            self,
+            Self::DeleteTag(_)
+                | Self::Stash {
+                    action: SidebarStashAction::Drop,
+                    ..
+                }
+                | Self::RemoveWorktree(_)
+        )
+    }
+
+    pub(crate) fn confirmation(&self) -> (String, String, String) {
+        match self {
+            Self::DeleteTag(name) => (
+                crate::t!("sidebar_menu.delete_tag_title").to_string(),
+                crate::t!("sidebar_menu.delete_tag_description", name = name).to_string(),
+                crate::t!("sidebar_menu.delete_tag").to_string(),
+            ),
+            Self::Stash { reference, .. } => (
+                crate::t!("sidebar_menu.drop_stash_title").to_string(),
+                crate::t!("sidebar_menu.drop_stash_description", reference = reference).to_string(),
+                crate::t!("sidebar_menu.drop_stash").to_string(),
+            ),
+            Self::RemoveWorktree(path) => (
+                crate::t!("sidebar_menu.remove_worktree_title").to_string(),
+                crate::t!(
+                    "sidebar_menu.remove_worktree_description",
+                    path = path.display().to_string()
+                )
+                .to_string(),
+                crate::t!("sidebar_menu.remove_worktree").to_string(),
+            ),
+            _ => unreachable!("only destructive sidebar actions have confirmations"),
+        }
+    }
+}
+
+pub(super) type SelectSidebarEntry = Rc<dyn Fn(ElementId, &mut App)>;
+
+#[derive(Clone)]
+pub(super) struct SidebarActions {
+    pub(super) tab: Entity<RepoTab>,
+    pub(super) app: WeakEntity<GitHunk>,
+    pub(super) on_select: SelectSidebarEntry,
+    pub(super) compact: bool,
+}
