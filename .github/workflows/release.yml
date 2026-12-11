@@ -1,9 +1,12 @@
 name: Release
 
 # Tags must match [workspace.package]. workflow_dispatch rebuilds an existing tag.
-# Pipeline order: prepare + quality run immediately; 4-target build matrix starts as soon as
-# prepare passes (in parallel with quality); release publishes latest.json, SHA256SUMS.txt,
-# and the GitHub Release only after prepare, quality, and all 4 builds succeed.
+# Two independent platform lanes:
+#   - macOS:   quality-macos   -> build-macos   (aarch64, x86_64)
+#   - Windows: quality-windows -> build-windows (x86_64, aarch64)
+# Each platform starts packaging as soon as its own tests & clippy pass (without waiting
+# for the other OS), and `release` publishes latest.json, SHA256SUMS.txt, and the GitHub
+# Release once both lanes complete.
 # The toolchain always comes from rust-toolchain.toml; it is never floated.
 on:
   push:
@@ -57,13 +60,9 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  quality:
-    name: Tests, clippy and release scripts (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  quality-macos:
+    name: Tests, clippy and release scripts (macOS)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -85,7 +84,6 @@ jobs:
       - name: Clippy
         run: cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
       - name: Validate release scripts
-        if: runner.os == 'macOS'
         shell: bash
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
@@ -95,19 +93,93 @@ jobs:
           python3 -m py_compile scripts/*.py
           python3 scripts/test-release-packaging.py
 
-  build:
+  build-macos:
     name: Build ${{ matrix.key }}
-    needs: [prepare]
+    needs: [prepare, quality-macos]
     strategy:
       fail-fast: false
       matrix:
         include:
           - key: macos-aarch64
-            os: macos-latest
             target: aarch64-apple-darwin
           - key: macos-x86_64
-            os: macos-latest
             target: x86_64-apple-darwin
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      NAME: GitHunk-${{ needs.prepare.outputs.version }}-${{ matrix.key }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Install pinned Rust toolchain and target
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          echo "rust-toolchain.toml channel=$channel"
+          rustup toolchain install "$channel" --profile minimal
+          rustup target add "${{ matrix.target }}" --toolchain "$channel"
+          rustc --version
+          rustup target list --installed --toolchain "$channel"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: githunk
+          key: ${{ matrix.target }}
+          cache-on-failure: true
+      - name: Bundle and package macOS
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          scripts/bundle-macos.sh --target "${{ matrix.target }}" --out dist
+          scripts/package-macos.sh --app dist/GitHunk.app --out out --name "$NAME"
+          test -s "out/$NAME.zip"
+          test -s "out/$NAME.dmg"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.key }}
+          path: |
+            out/*.zip
+            out/*.dmg
+          if-no-files-found: error
+
+  quality-windows:
+    name: Tests and clippy (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          channel="$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')"
+          echo "rust-toolchain.toml channel=$channel"
+          rustup toolchain install "$channel" --profile minimal
+          rustup component add clippy --toolchain "$channel"
+          rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: githunk
+          cache-on-failure: true
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Clippy
+        run: cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
+
+  build-windows:
+    name: Build ${{ matrix.key }}
+    needs: [prepare, quality-windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
           - key: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -138,28 +210,11 @@ jobs:
           shared-key: githunk
           key: ${{ matrix.target }}
           cache-on-failure: true
-      - name: Bundle and package macOS
-        if: runner.os == 'macOS'
-        env:
-          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
-          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-        run: |
-          scripts/bundle-macos.sh --target "${{ matrix.target }}" --out dist
-          scripts/package-macos.sh --app dist/GitHunk.app --out out --name "$NAME"
-          test -s "out/$NAME.zip"
-          test -s "out/$NAME.dmg"
       - name: Build Windows release binary
-        if: runner.os == 'Windows'
         run: cargo build --release --locked --target "${{ matrix.target }}" -p githunk
       - name: Install NSIS
-        if: runner.os == 'Windows'
         run: choco install nsis -y --no-progress
       - name: Package Windows
-        if: runner.os == 'Windows'
         run: |
           scripts/bundle-windows.sh \
             --bin "target/${{ matrix.target }}/release/githunk.exe" \
@@ -170,14 +225,12 @@ jobs:
         with:
           name: ${{ matrix.key }}
           path: |
-            out/*.zip
-            out/*.dmg
             out/*.exe
           if-no-files-found: error
 
   release:
     name: Publish release
-    needs: [prepare, quality, build]
+    needs: [prepare, build-macos, build-windows]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
