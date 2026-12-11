@@ -1216,7 +1216,6 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        diff_trees::register_extra_languages();
         cx.bind_keys([
             KeyBinding::new("cmd-o", OpenRepository, Some("GitHunk")),
             KeyBinding::new("cmd-r", Refresh, Some("GitHunk")),
