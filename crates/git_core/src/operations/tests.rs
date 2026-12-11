@@ -676,6 +676,26 @@ fn deletes_a_branch_on_the_remote() {
 }
 
 #[test]
+fn deletes_a_tag_on_the_remote() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = RepoContext::open(&repo.0).unwrap();
+    let remote = add_bare_remote(&repo, "delete-tag");
+    let target = head(&repo, &cli);
+    create_tag(&cli, &context, "v1.2.3", &target, None).unwrap();
+    cli.run(&repo.0, &["push", "origin", "refs/tags/v1.2.3"])
+        .unwrap();
+
+    delete_remote_tag(&cli, &context, "origin", "v1.2.3").unwrap();
+
+    let tags = cli
+        .output(&remote, &["for-each-ref", "refs/tags"], None)
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&tags.stdout).contains("v1.2.3"));
+    let _ = std::fs::remove_dir_all(&remote);
+}
+
+#[test]
 fn adds_a_worktree_on_a_new_branch_and_one_detached() {
     let repo = TestRepo::new(true);
     let cli = GitCli::default();

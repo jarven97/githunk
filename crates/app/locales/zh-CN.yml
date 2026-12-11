@@ -535,6 +535,19 @@ commit_menu.reset_hard: Hard — 丢弃全部改动
 commit_menu.revert: 还原提交
 commit_menu.create_tag: 在此创建标签
 commit_menu.create_annotated_tag: 在此创建附注标签
+commit_menu.delete_tag: 删除标签
+commit_menu.delete_tag_named: "删除标签 %{name}"
+commit_menu.delete_remote_tag: 删除远程标签
+commit_menu.delete_remote_tag_named: "删除远程标签 %{name}（%{remote}）"
+commit_menu.delete_remote_tag_title: "删除远程标签 %{name}？"
+commit_menu.delete_remote_tag_description: "将在远程仓库 %{remote} 上删除标签 %{name}，其他协作者会立刻受到影响。"
+commit_menu.delete_tag_everywhere: 删除本地与远程标签
+commit_menu.delete_tag_everywhere_named: "删除标签 %{name}（本地 + %{remote}）"
+commit_menu.delete_tag_everywhere_title: "删除本地与远程标签 %{name}？"
+commit_menu.delete_tag_everywhere_description: "将同时删除本地标签 %{name} 以及远程仓库 %{remote} 上的标签 %{name}。"
+commit_menu.deleting_remote_tag: 正在删除远程标签…
+commit_menu.remote_tag_deleted: "已删除 %{remote} 上的远程标签 %{name}"
+commit_menu.tag_deleted_everywhere: "已删除本地与远程标签 %{name}"
 commit_menu.branch_name_label: 分支名称
 commit_menu.branch_name_placeholder: feature/my-branch
 commit_menu.tag_name_label: 标签名称

@@ -237,6 +237,22 @@ pub fn delete_tag(cli: &GitCli, context: &RepoContext, tag: &str) -> Result<(), 
     cli.run(&context.work_dir, &["tag", "-d", "--", tag])
 }
 
+/// Deletes a tag on the specified remote (`git push --delete -- <remote> refs/tags/<tag>`).
+pub fn delete_remote_tag(
+    cli: &GitCli,
+    context: &RepoContext,
+    remote: &str,
+    tag: &str,
+) -> Result<(), CliError> {
+    validate_remote_name(cli, context, remote)?;
+    let reference = format!("refs/tags/{tag}");
+    cli.run(&context.work_dir, &["check-ref-format", reference.as_str()])?;
+    cli.run(
+        &context.work_dir,
+        &["push", "--delete", "--", remote, reference.as_str()],
+    )
+}
+
 pub fn cherry_pick_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
     cli.run(&context.work_dir, &["cherry-pick", "--", oid])
 }

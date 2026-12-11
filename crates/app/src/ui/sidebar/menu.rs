@@ -544,6 +544,14 @@ pub(super) fn build_sidebar_context_menu(
         SidebarTarget::Tag(name) => {
             let checkout = SidebarGitAction::CheckoutTag(name.clone());
             let delete = SidebarGitAction::DeleteTag(name.clone());
+            let remotes: Vec<String> = target
+                .tab
+                .read(cx)
+                .snapshot
+                .as_ref()
+                .map(|s| s.remotes.iter().map(|r| r.name.clone()).collect())
+                .unwrap_or_default();
+            let scope = crate::ui::commit_menu::CommitMenuScope::new(target.tab.read(cx));
             menu = menu
                 .item(sidebar_menu_action(
                     crate::t!("sidebar_menu.checkout_tag", name = name).to_string(),
@@ -555,11 +563,161 @@ pub(super) fn build_sidebar_context_menu(
                 .separator()
                 .item(sidebar_menu_action(
                     crate::t!("sidebar_menu.delete_tag", name = name).to_string(),
-                    AssetIconName::TriangleAlert,
+                    AssetIconName::Trash,
                     target,
                     delete.clone(),
                     busy_or_stale || !target.can_run(&delete, cx),
                 ));
+            if !remotes.is_empty() {
+                if remotes.len() == 1 {
+                    let remote = remotes[0].clone();
+                    let tab_r = target.tab.clone();
+                    let host_r = target.host.commit_menu_host.clone();
+                    let scope_r = scope.clone();
+                    let tag_r = name.clone();
+                    let remote_r = remote.clone();
+                    let tab_b = target.tab.clone();
+                    let host_b = target.host.commit_menu_host.clone();
+                    let scope_b = scope;
+                    let tag_b = name.clone();
+                    let remote_b = remote.clone();
+                    menu = menu
+                        .item(
+                            PopupMenuItem::new(
+                                crate::t!(
+                                    "commit_menu.delete_remote_tag_named",
+                                    name = name,
+                                    remote = &remote
+                                )
+                                .to_string(),
+                            )
+                            .icon(Icon::new(AssetIconName::CloudOff))
+                            .disabled(busy_or_stale)
+                            .on_click(move |_, window, cx| {
+                                crate::ui::commit_menu::confirm_delete_remote_tag(
+                                    tab_r.clone(),
+                                    host_r.clone(),
+                                    scope_r.clone(),
+                                    remote_r.clone(),
+                                    tag_r.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .item(
+                            PopupMenuItem::new(
+                                crate::t!(
+                                    "commit_menu.delete_tag_everywhere_named",
+                                    name = name,
+                                    remote = &remote
+                                )
+                                .to_string(),
+                            )
+                            .icon(Icon::new(AssetIconName::TriangleAlert))
+                            .disabled(busy_or_stale)
+                            .on_click(move |_, window, cx| {
+                                crate::ui::commit_menu::confirm_delete_tag_everywhere(
+                                    tab_b.clone(),
+                                    host_b.clone(),
+                                    scope_b.clone(),
+                                    remote_b.clone(),
+                                    tag_b.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        );
+                } else {
+                    let remotes_r = remotes.clone();
+                    let tab_r = target.tab.clone();
+                    let host_r = target.host.commit_menu_host.clone();
+                    let scope_r = scope.clone();
+                    let tag_r = name.clone();
+                    menu = menu.submenu_with_icon(
+                        Some(Icon::new(AssetIconName::CloudOff)),
+                        crate::t!("commit_menu.delete_remote_tag").to_string(),
+                        window,
+                        cx,
+                        move |submenu, _, _| {
+                            let mut submenu = submenu.min_w(px(240.0));
+                            for remote in &remotes_r {
+                                let tab = tab_r.clone();
+                                let host = host_r.clone();
+                                let scope = scope_r.clone();
+                                let tag = tag_r.clone();
+                                let remote = remote.clone();
+                                submenu = submenu.item(
+                                    PopupMenuItem::new(
+                                        crate::t!(
+                                            "commit_menu.delete_remote_tag_named",
+                                            name = &tag,
+                                            remote = &remote
+                                        )
+                                        .to_string(),
+                                    )
+                                    .disabled(busy_or_stale)
+                                    .on_click(move |_, window, cx| {
+                                        crate::ui::commit_menu::confirm_delete_remote_tag(
+                                            tab.clone(),
+                                            host.clone(),
+                                            scope.clone(),
+                                            remote.clone(),
+                                            tag.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                );
+                            }
+                            submenu
+                        },
+                    );
+                    let tab_b = target.tab.clone();
+                    let host_b = target.host.commit_menu_host.clone();
+                    let scope_b = scope;
+                    let tag_b = name.clone();
+                    menu = menu.submenu_with_icon(
+                        Some(Icon::new(AssetIconName::TriangleAlert)),
+                        crate::t!("commit_menu.delete_tag_everywhere").to_string(),
+                        window,
+                        cx,
+                        move |submenu, _, _| {
+                            let mut submenu = submenu.min_w(px(240.0));
+                            for remote in &remotes {
+                                let tab = tab_b.clone();
+                                let host = host_b.clone();
+                                let scope = scope_b.clone();
+                                let tag = tag_b.clone();
+                                let remote = remote.clone();
+                                submenu = submenu.item(
+                                    PopupMenuItem::new(
+                                        crate::t!(
+                                            "commit_menu.delete_tag_everywhere_named",
+                                            name = &tag,
+                                            remote = &remote
+                                        )
+                                        .to_string(),
+                                    )
+                                    .disabled(busy_or_stale)
+                                    .on_click(move |_, window, cx| {
+                                        crate::ui::commit_menu::confirm_delete_tag_everywhere(
+                                            tab.clone(),
+                                            host.clone(),
+                                            scope.clone(),
+                                            remote.clone(),
+                                            tag.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                                );
+                            }
+                            submenu
+                        },
+                    );
+                }
+            }
         }
         SidebarTarget::Stash(_) => unreachable!("handled above"),
         SidebarTarget::Worktree(path) => {

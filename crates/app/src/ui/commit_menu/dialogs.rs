@@ -196,6 +196,141 @@ pub(super) fn run_branch_action(
     ready && (target.host.run_commit_operation)(target.tab.clone(), target.oid, action, cx)
 }
 
+pub(crate) fn confirm_delete_local_tag(
+    tab: Entity<RepoTab>,
+    host: CommitMenuHost,
+    scope: CommitMenuScope,
+    tag: String,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    window.defer(cx, move |window, cx| {
+        let danger = cx.theme().danger;
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            alert
+                .title(crate::t!("sidebar_menu.delete_tag_title").to_string())
+                .description(
+                    crate::t!("sidebar_menu.delete_tag_description", name = &tag).to_string(),
+                )
+                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
+                .confirm()
+                .ok_text(crate::t!("sidebar_menu.delete_tag").to_string())
+                .cancel_text(crate::t!("common.cancel").to_string())
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok({
+                    let tab = tab.clone();
+                    let host = host.clone();
+                    let scope = scope.clone();
+                    let tag = tag.clone();
+                    move |_, _, cx| {
+                        let ready = scope.is_active(&host, cx) && tab.read(cx).busy.is_none();
+                        if ready {
+                            (host.delete_tag)(tab.clone(), tag.clone(), cx);
+                        }
+                        true
+                    }
+                })
+        });
+    });
+}
+
+pub(crate) fn confirm_delete_remote_tag(
+    tab: Entity<RepoTab>,
+    host: CommitMenuHost,
+    scope: CommitMenuScope,
+    remote: String,
+    tag: String,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    window.defer(cx, move |window, cx| {
+        let danger = cx.theme().danger;
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            alert
+                .title(crate::t!("commit_menu.delete_remote_tag_title", name = &tag).to_string())
+                .description(
+                    crate::t!(
+                        "commit_menu.delete_remote_tag_description",
+                        name = &tag,
+                        remote = &remote
+                    )
+                    .to_string(),
+                )
+                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
+                .confirm()
+                .ok_text(crate::t!("commit_menu.delete_remote_tag").to_string())
+                .cancel_text(crate::t!("common.cancel").to_string())
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok({
+                    let tab = tab.clone();
+                    let host = host.clone();
+                    let scope = scope.clone();
+                    let remote = remote.clone();
+                    let tag = tag.clone();
+                    move |_, _, cx| {
+                        let ready = scope.is_active(&host, cx) && tab.read(cx).busy.is_none();
+                        if ready {
+                            (host.delete_remote_tag)(tab.clone(), remote.clone(), tag.clone(), cx);
+                        }
+                        true
+                    }
+                })
+        });
+    });
+}
+
+pub(crate) fn confirm_delete_tag_everywhere(
+    tab: Entity<RepoTab>,
+    host: CommitMenuHost,
+    scope: CommitMenuScope,
+    remote: String,
+    tag: String,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    window.defer(cx, move |window, cx| {
+        let danger = cx.theme().danger;
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            alert
+                .title(
+                    crate::t!("commit_menu.delete_tag_everywhere_title", name = &tag).to_string(),
+                )
+                .description(
+                    crate::t!(
+                        "commit_menu.delete_tag_everywhere_description",
+                        name = &tag,
+                        remote = &remote
+                    )
+                    .to_string(),
+                )
+                .icon(Icon::new(IconName::TriangleAlert).text_color(danger))
+                .confirm()
+                .ok_text(crate::t!("commit_menu.delete_tag_everywhere").to_string())
+                .cancel_text(crate::t!("common.cancel").to_string())
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok({
+                    let tab = tab.clone();
+                    let host = host.clone();
+                    let scope = scope.clone();
+                    let remote = remote.clone();
+                    let tag = tag.clone();
+                    move |_, _, cx| {
+                        let ready = scope.is_active(&host, cx) && tab.read(cx).busy.is_none();
+                        if ready {
+                            (host.delete_tag_everywhere)(
+                                tab.clone(),
+                                remote.clone(),
+                                tag.clone(),
+                                cx,
+                            );
+                        }
+                        true
+                    }
+                })
+        });
+    });
+}
+
 pub(super) fn open_name_dialog(
     target: &CommitMenuTarget,
     kind: NameDialogKind,
