@@ -434,7 +434,7 @@ pub(super) fn collect_clamped_edge_rails(
                                 layout.incoming_lane_color(row, row.lane),
                                 row_placement.edge_progress,
                             ),
-                            row.dashed_incoming_lanes.contains(&row.lane),
+                            row.dashed_incoming_lanes().contains(&row.lane),
                         ))
                     } else if let Some((lane, placement)) = list_for_edge(&row.incoming_lanes, edge)
                     {
@@ -444,14 +444,14 @@ pub(super) fn collect_clamped_edge_rails(
                                 layout.incoming_lane_color(row, lane),
                                 placement.edge_progress,
                             ),
-                            row.dashed_incoming_lanes.contains(&lane),
+                            row.dashed_incoming_lanes().contains(&lane),
                         ))
                     } else {
                         through.map(|(lane, color_idx, placement)| {
                             (
                                 row_placement.x,
                                 color_for(color_idx, placement.edge_progress),
-                                row.dashed_lanes.contains(&lane),
+                                row.dashed_lanes().contains(&lane),
                             )
                         })
                     };
@@ -466,7 +466,7 @@ pub(super) fn collect_clamped_edge_rails(
                                 layout.outgoing_lane_color(row, row.lane),
                                 row_placement.edge_progress,
                             ),
-                            row.dashed_outgoing_lanes.contains(&row.lane),
+                            row.dashed_outgoing_lanes().contains(&row.lane),
                         ))
                     } else if let Some((lane, placement)) = list_for_edge(&row.outgoing_lanes, edge)
                     {
@@ -476,14 +476,14 @@ pub(super) fn collect_clamped_edge_rails(
                                 layout.outgoing_lane_color(row, lane),
                                 placement.edge_progress,
                             ),
-                            row.dashed_outgoing_lanes.contains(&lane),
+                            row.dashed_outgoing_lanes().contains(&lane),
                         ))
                     } else {
                         through.map(|(lane, color_idx, placement)| {
                             (
                                 row_placement.x,
                                 color_for(color_idx, placement.edge_progress),
-                                row.dashed_lanes.contains(&lane),
+                                row.dashed_lanes().contains(&lane),
                             )
                         })
                     };
@@ -497,7 +497,7 @@ pub(super) fn collect_clamped_edge_rails(
                         top,
                         bottom,
                         color_for(color_idx, placement.edge_progress),
-                        row.dashed_lanes.contains(&lane),
+                        row.dashed_lanes().contains(&lane),
                     );
                 }
             }

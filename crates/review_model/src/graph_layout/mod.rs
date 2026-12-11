@@ -36,6 +36,15 @@ enum LaneState {
 /// so `GraphLayout::lane_color` resolves them from `lane_colors` when painting.
 /// Through-lanes are reconstructed on demand from periodic checkpoints in
 /// `GraphLayout` rather than allocated per row.
+/// Out-of-line dashed lane metadata allocated only for rows carrying stash
+/// edges (>99.9% of commits in large repositories pay zero bytes beyond `None`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DashedRowLanes {
+    pub lanes: LaneList,
+    pub incoming: LaneList,
+    pub outgoing: LaneList,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GraphRow {
     pub lane: LaneIndex,
@@ -46,14 +55,31 @@ pub struct GraphRow {
     pub outgoing_lanes: LaneList,
     /// Color index for each lane in `outgoing_lanes`.
     pub outgoing_colors: LaneList,
-    /// Lanes passing through this row or carrying a dashed edge for a stash commit.
-    pub dashed_lanes: LaneList,
-    /// Incoming lanes into this row whose edge is drawn dashed.
-    pub dashed_incoming_lanes: LaneList,
-    /// Outgoing lanes leaving this row whose edge is drawn dashed.
-    pub dashed_outgoing_lanes: LaneList,
+    /// Sparse dashed-lane lists (present only on rows touched by a stash line).
+    pub dashed: Option<Box<DashedRowLanes>>,
     /// Whether this row represents a stash entry commit.
     pub is_stash: bool,
+}
+
+impl GraphRow {
+    #[inline]
+    pub fn dashed_lanes(&self) -> &[LaneIndex] {
+        self.dashed.as_deref().map_or(&[], |d| d.lanes.as_slice())
+    }
+
+    #[inline]
+    pub fn dashed_incoming_lanes(&self) -> &[LaneIndex] {
+        self.dashed
+            .as_deref()
+            .map_or(&[], |d| d.incoming.as_slice())
+    }
+
+    #[inline]
+    pub fn dashed_outgoing_lanes(&self) -> &[LaneIndex] {
+        self.dashed
+            .as_deref()
+            .map_or(&[], |d| d.outgoing.as_slice())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -504,7 +530,10 @@ fn update_dashed_lanes(
     outgoing_lanes: &LaneList,
     lane: usize,
     is_stash: bool,
-) -> (LaneList, LaneList, LaneList) {
+) -> Option<Box<DashedRowLanes>> {
+    if dashed_lanes.is_empty() && !is_stash {
+        return None;
+    }
     // A stash is history the user set aside, so its line is drawn dashed.
     // The dash starts on the stash commit's outgoing edges, follows every
     // through-row along those lanes, and stops cleanly when entering the
@@ -542,11 +571,18 @@ fn update_dashed_lanes(
             dashed_lanes.insert(usize::from(outgoing));
         }
     }
-    (
-        row_dashed_lanes,
-        dashed_incoming_lanes,
-        dashed_outgoing_lanes,
-    )
+    if row_dashed_lanes.is_empty()
+        && dashed_incoming_lanes.is_empty()
+        && dashed_outgoing_lanes.is_empty()
+    {
+        None
+    } else {
+        Some(Box::new(DashedRowLanes {
+            lanes: row_dashed_lanes,
+            incoming: dashed_incoming_lanes,
+            outgoing: dashed_outgoing_lanes,
+        }))
+    }
 }
 
 fn layout_graph_with_options<'a>(
@@ -628,7 +664,7 @@ fn layout_graph_with_options<'a>(
         );
 
         let is_stash = refs.iter().any(|reference| is_stash_ref(reference));
-        let (row_dashed_lanes, dashed_incoming_lanes, dashed_outgoing_lanes) = update_dashed_lanes(
+        let dashed = update_dashed_lanes(
             &mut dashed_lanes,
             &incoming_entries,
             &outgoing_lanes,
@@ -643,9 +679,7 @@ fn layout_graph_with_options<'a>(
             incoming_colors,
             outgoing_lanes,
             outgoing_colors,
-            dashed_lanes: row_dashed_lanes,
-            dashed_incoming_lanes,
-            dashed_outgoing_lanes,
+            dashed,
             is_stash,
         });
     }
