@@ -328,6 +328,58 @@ impl GitHunk {
         );
     }
 
+    pub(crate) fn abort_merge(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.run_toolbar_git_operation(
+            tab,
+            t!("conflict.aborting_merge").to_string(),
+            "merge --abort".to_owned(),
+            githunk_git_core::abort_merge,
+            Some(t!("conflict.merge_aborted").to_string()),
+            cx,
+        );
+    }
+
+    pub(crate) fn continue_merge(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.run_toolbar_git_operation_inner(
+            tab,
+            t!("conflict.completing_merge").to_string(),
+            "merge --continue".to_owned(),
+            githunk_git_core::continue_merge,
+            Some(t!("conflict.merge_completed").to_string()),
+            true,
+            cx,
+        );
+    }
+
+    pub(crate) fn save_and_stage_resolved_conflict(
+        &mut self,
+        path: PathBuf,
+        content: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let log_detail = format!("resolve {}", path.display());
+        let notice = t!("conflict.file_resolved", path = path.display().to_string()).to_string();
+        self.run_toolbar_git_operation(
+            tab,
+            t!("conflict.saving_resolved").to_string(),
+            log_detail,
+            move |cli, context| {
+                githunk_git_core::write_resolved_file(cli, context, &path, &content)
+            },
+            Some(notice),
+            cx,
+        );
+    }
+
     pub(crate) fn stage_selected(&mut self, cx: &mut Context<Self>) {
         let Some((path, unstage)) = self.active_tab().and_then(|tab| {
             let tab = tab.read(cx);

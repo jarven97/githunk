@@ -833,3 +833,21 @@ command_palette.action.close_terminal: 关闭当前终端
 command_palette.action.open_settings_general: 打开通用设置
 command_palette.action.open_settings_activity: 打开活跃度设置
 command_palette.action.theme: "主题：%{name}"
+conflict.progress: "已解决 %{resolved} / %{total} 处冲突"
+conflict.all_resolved: "全部 %{count} 处冲突已解决 — 可以保存并暂存"
+conflict.no_markers: "未检测到冲突标记 — 可以直接暂存"
+conflict.accept_all_current: 全部采用当前更改
+conflict.accept_all_incoming: 全部采用传入更改
+conflict.accept_all_both: 全部保留双方更改
+conflict.reset: 重置
+conflict.save_and_stage: 保存并暂存
+conflict.saving_resolved: 正在保存已解决的文件…
+conflict.file_resolved: "已解决并暂存 %{path}"
+conflict.merge_banner_conflicts: "正在合并 · %{count} 个冲突文件"
+conflict.merge_banner_ready: "冲突已全部解决，可以完成合并"
+conflict.abort_merge: 中止合并
+conflict.complete_merge: 完成合并
+conflict.aborting_merge: 正在中止合并…
+conflict.merge_aborted: 已中止合并
+conflict.completing_merge: 正在完成合并…
+conflict.merge_completed: 合并已完成

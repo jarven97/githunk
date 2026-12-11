@@ -9,8 +9,9 @@ use githunk_review_ledger::{ReviewCategory, ReviewSeverity};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
-    Diff, DiffAnnotation, DiffDecoration, DiffFile, DiffGutterMarker, DiffLinePosition,
-    DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState, DiffTextPosition,
+    Diff, DiffAnnotation, DiffConflictResolution, DiffDecoration, DiffFile, DiffFileStatus,
+    DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight,
+    DiffState, DiffTextPosition,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
@@ -33,6 +34,7 @@ pub(crate) struct DiffViewerProps {
     pub(crate) is_worktree: bool,
     pub(crate) has_change: bool,
     pub(crate) change_is_staged: bool,
+    pub(crate) change_is_conflict: bool,
     pub(crate) added: u32,
     pub(crate) removed: u32,
     pub(crate) diff_state: Entity<DiffState>,
@@ -91,6 +93,7 @@ pub(crate) type DiffPatchCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub(crate) type DiffSubmoduleCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub(crate) type DiffTextHoverCallback = Rc<dyn Fn(&DiffTextPosition, &mut Window, &mut App)>;
 pub(crate) type DiffLineClickCallback = Rc<dyn Fn(&DiffLinePosition, &mut Window, &mut App)>;
+pub(crate) type DiffSaveResolvedCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
 
 pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_set_mode: DiffModeCallback,
@@ -104,6 +107,7 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_enter_submodule: DiffSubmoduleCallback,
     pub(crate) on_toggle_viewed: DiffClickCallback,
     pub(crate) on_stage_selected: DiffClickCallback,
+    pub(crate) on_save_resolved: DiffSaveResolvedCallback,
     pub(crate) on_close: DiffClickCallback,
     pub(crate) image_view: ImageViewCallbacks,
 }
@@ -120,6 +124,7 @@ pub(crate) fn render_diff(
         is_worktree,
         has_change,
         change_is_staged,
+        change_is_conflict,
         added,
         removed,
         diff_state,
@@ -157,10 +162,152 @@ pub(crate) fn render_diff(
     let has_markdown = markdown_preview.is_some() || markdown_before.is_some();
     let has_image = image.is_some();
     let is_submodule = submodule.is_some();
-    let showing_markdown_preview = has_diff && has_markdown && markdown_preview_active;
+    let is_conflict_view =
+        is_worktree && change_is_conflict && has_diff && !is_submodule && !has_image;
+    let showing_markdown_preview =
+        has_diff && has_markdown && markdown_preview_active && !is_conflict_view;
     let showing_image_visual = has_diff && has_image;
     let showing_text_diff =
         has_diff && !is_submodule && !showing_markdown_preview && !showing_image_visual;
+
+    let conflict_bar = is_conflict_view.then(|| {
+        let state_ref = diff_state.read(cx);
+        let conflict_file = state_ref
+            .files()
+            .first()
+            .filter(|file| file.status() == DiffFileStatus::Conflicted);
+        let conflict_path_str = conflict_file
+            .map(|file| file.path().clone())
+            .unwrap_or_default();
+        let total_conflicts = conflict_file.map_or(0, |file| file.conflicts().len());
+        let resolved_conflicts = if total_conflicts > 0 {
+            (0..total_conflicts)
+                .filter(|&ix| {
+                    state_ref
+                        .conflict_resolution(&conflict_path_str, ix)
+                        .is_some()
+                })
+                .count()
+        } else {
+            0
+        };
+        let all_resolved = total_conflicts == 0 || resolved_conflicts == total_conflicts;
+        let resolved_text = (total_conflicts > 0 && all_resolved)
+            .then(|| state_ref.resolved_text(&conflict_path_str))
+            .flatten();
+
+        let status_color = if all_resolved {
+            colors.success
+        } else {
+            colors.warning
+        };
+        let status_icon = if all_resolved {
+            AssetIconName::Check
+        } else {
+            AssetIconName::TriangleAlert
+        };
+        let status_text = if total_conflicts == 0 {
+            crate::t!("conflict.no_markers").to_string()
+        } else if all_resolved {
+            crate::t!("conflict.all_resolved", count = total_conflicts).to_string()
+        } else {
+            crate::t!(
+                "conflict.progress",
+                resolved = resolved_conflicts,
+                total = total_conflicts
+            )
+            .to_string()
+        };
+
+        let apply_all = |resolution: Option<DiffConflictResolution>| {
+            let state = diff_state.clone();
+            let path = conflict_path_str.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                state.update(cx, |state, cx| {
+                    for ix in 0..total_conflicts {
+                        state.resolve_conflict(&path, ix, resolution, cx);
+                    }
+                });
+            }
+        };
+
+        div()
+            .debug_selector(|| "diff-conflict-bar".into())
+            .flex_shrink_0()
+            .px_3()
+            .py_1p5()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .bg(status_color.opacity(0.08))
+            .border_b_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(status_color)
+                    .child(Icon::new(status_icon).size_3p5().text_color(status_color))
+                    .child(status_text),
+            )
+            .child(div().flex_1())
+            .when(total_conflicts > 0, |bar| {
+                bar.child(
+                    Button::new("conflict-accept-all-current")
+                        .label(crate::t!("conflict.accept_all_current").to_string())
+                        .secondary()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(apply_all(Some(DiffConflictResolution::Current))),
+                )
+                .child(
+                    Button::new("conflict-accept-all-incoming")
+                        .label(crate::t!("conflict.accept_all_incoming").to_string())
+                        .secondary()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(apply_all(Some(DiffConflictResolution::Incoming))),
+                )
+                .child(
+                    Button::new("conflict-accept-all-both")
+                        .label(crate::t!("conflict.accept_all_both").to_string())
+                        .ghost()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(apply_all(Some(DiffConflictResolution::Both))),
+                )
+                .child(
+                    Button::new("conflict-reset-all")
+                        .label(crate::t!("conflict.reset").to_string())
+                        .ghost()
+                        .compact()
+                        .disabled(busy || resolved_conflicts == 0)
+                        .on_click(apply_all(None)),
+                )
+            })
+            .child({
+                let save_path = selected_path.clone();
+                let on_save_resolved = callbacks.on_save_resolved.clone();
+                let on_stage_selected = callbacks.on_stage_selected.clone();
+                Button::new("conflict-save-and-stage")
+                    .label(crate::t!("conflict.save_and_stage").to_string())
+                    .primary()
+                    .compact()
+                    .disabled(busy || !all_resolved)
+                    .on_click(move |event, window, cx| {
+                        if let (Some(path), Some(text)) = (save_path.clone(), resolved_text.clone())
+                        {
+                            on_save_resolved(path, text, window, cx);
+                        } else {
+                            on_stage_selected(event, window, cx);
+                        }
+                    })
+            })
+    });
 
     let content: AnyElement = if let Some(sub) = submodule {
         render_submodule_diff(
@@ -599,6 +746,7 @@ pub(crate) fn render_diff(
                         }),
                 ),
         )
+        .children(conflict_bar)
         .child(content)
 }
 
