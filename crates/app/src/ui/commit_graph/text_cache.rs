@@ -205,9 +205,14 @@ impl CommitTextCache {
     ) -> &gpui_kit::ShapedLine {
         let initials = author_initials(author_name);
         let key = author_initials_key(&initials, node_fill);
+        let rem_size = window.rem_size();
         self.author_initials.entry(key).or_insert_with(|| {
             let text_color = contrasting_node_ink(node_fill, colors);
-            let font_size = if key.len <= 1 { px(10.0) } else { px(8.5) };
+            let font_size = if key.len <= 1 {
+                rem_size * 0.625
+            } else {
+                rem_size * 0.53125
+            };
             let run = TextRun {
                 len: initials.len(),
                 font: gpui_kit::Font {
@@ -341,7 +346,7 @@ impl CommitTextCache {
             self.wip_label = Some(fit_text_highlighted(
                 &label,
                 max_width,
-                px(14.0),
+                rem_size * 0.8125,
                 color,
                 gpui_kit::FontWeight::MEDIUM,
                 &[],
@@ -735,7 +740,7 @@ pub(super) fn fitted_commit_text(
         subject: fit_text_highlighted(
             &display_description,
             column_text_width(column_widths, CommitGraphColumn::Description, rem_size),
-            px(14.0),
+            rem_size * 0.8125,
             if selected {
                 colors.accent_foreground
             } else {
@@ -750,7 +755,7 @@ pub(super) fn fitted_commit_text(
         date: fit_text_highlighted(
             &date,
             column_text_width(column_widths, CommitGraphColumn::Date, rem_size),
-            px(12.0),
+            rem_size * 0.75,
             colors.muted_foreground.opacity(content_opacity),
             gpui_kit::FontWeight::NORMAL,
             &[],
@@ -760,7 +765,7 @@ pub(super) fn fitted_commit_text(
         author: fit_text_highlighted(
             &commit.author_name,
             column_text_width(column_widths, CommitGraphColumn::Author, rem_size),
-            px(12.0),
+            rem_size * 0.75,
             if author_matches {
                 colors.foreground.opacity(content_opacity)
             } else {
@@ -778,7 +783,7 @@ pub(super) fn fitted_commit_text(
         commit: fit_text_highlighted(
             short_oid,
             column_text_width(column_widths, CommitGraphColumn::Commit, rem_size),
-            px(12.0),
+            rem_size * 0.75,
             colors.muted_foreground.opacity(content_opacity),
             gpui_kit::FontWeight::NORMAL,
             &oid_ranges,

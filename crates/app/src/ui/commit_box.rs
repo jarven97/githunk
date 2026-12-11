@@ -110,7 +110,7 @@ pub(crate) fn render(
                 .child(
                     Input::new(props.commit_summary_input)
                         .aria_label(crate::t!("commit.summary_label").to_string())
-                        .small()
+                        .xsmall()
                         .w_full()
                         .suffix(
                             div()
@@ -131,7 +131,7 @@ pub(crate) fn render(
                 .child(
                     Textarea::new(props.commit_input)
                         .aria_label(crate::t!("commit.description_label").to_string())
-                        .small()
+                        .xsmall()
                         .h(relative(1.))
                         .w_full(),
                 ),
@@ -148,7 +148,7 @@ pub(crate) fn render(
                 .child(
                     Checkbox::new(("no-verify", id))
                         .label(crate::t!("commit.no_verify").to_string())
-                        .small()
+                        .xsmall()
                         .checked(props.no_verify)
                         .disabled(props.busy.is_some())
                         .on_change(on_no_verify_change),
@@ -156,7 +156,7 @@ pub(crate) fn render(
                 .child(
                     Checkbox::new(("amend", id))
                         .label(crate::t!("commit.amend").to_string())
-                        .small()
+                        .xsmall()
                         .checked(props.amend)
                         .disabled(props.busy.is_some() || !props.can_amend)
                         .on_change(on_amend_change),
@@ -164,7 +164,7 @@ pub(crate) fn render(
                 .child(
                     Checkbox::new(("push-after-commit", id))
                         .label(crate::t!("commit.push_after_commit").to_string())
-                        .small()
+                        .xsmall()
                         .checked(props.push_after_commit)
                         .disabled(props.busy.is_some())
                         .on_change(on_push_after_commit_change),
@@ -182,6 +182,8 @@ pub(crate) fn render(
         .child(
             Button::new(("commit", id))
                 .label(action)
+                .xsmall()
+                .h_7()
                 .primary()
                 .disabled(!props.can_commit)
                 .flex_shrink_0()

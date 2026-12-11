@@ -202,7 +202,7 @@ pub(crate) fn render_diff(
                             .child(
                                 Button::new("diff-image-visual")
                                     .label(crate::t!("diff.visual").to_string())
-                                    .small()
+                                    .xsmall().h_6()
                                     .when(visual_mode_active, |b| b.secondary())
                                     .when(!visual_mode_active, |b| b.ghost())
                                     .toggled(visual_mode_active)
@@ -218,7 +218,7 @@ pub(crate) fn render_diff(
                             .child(
                                 Button::new("diff-image-patch")
                                     .label(crate::t!("diff.patch").to_string())
-                                    .small()
+                                    .xsmall().h_6()
                                     .when(!visual_mode_active, |b| b.secondary())
                                     .when(visual_mode_active, |b| b.ghost())
                                     .toggled(!visual_mode_active)
@@ -240,7 +240,7 @@ pub(crate) fn render_diff(
                             .child(
                                 Button::new("diff-markdown-diff")
                                     .label(crate::t!("diff.diff").to_string())
-                                    .small()
+                                    .xsmall().h_6()
                                     .when(!markdown_preview_active, |b| b.secondary())
                                     .when(markdown_preview_active, |b| b.ghost())
                                     .toggled(!markdown_preview_active)
@@ -256,7 +256,7 @@ pub(crate) fn render_diff(
                             .child(
                                 Button::new("diff-markdown-preview")
                                     .label(crate::t!("diff.preview").to_string())
-                                    .small()
+                                    .xsmall().h_6()
                                     .when(markdown_preview_active, |b| b.secondary())
                                     .when(!markdown_preview_active, |b| b.ghost())
                                     .toggled(markdown_preview_active)
@@ -296,7 +296,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-previous-change")
                                                 .icon(Icon::new(AssetIconName::ArrowUp))
-                                                .small()
+                                                .xsmall().h_6()
                                                 .ghost()
                                                 .tooltip(crate::t!("diff.previous_change").to_string())
                                                 .accessibility_label(
@@ -315,7 +315,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-next-change")
                                                 .icon(Icon::new(AssetIconName::ArrowDown))
-                                                .small()
+                                                .xsmall().h_6()
                                                 .ghost()
                                                 .tooltip(crate::t!("diff.next_change").to_string())
                                                 .accessibility_label(
@@ -340,7 +340,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-toggle-context")
                                                 .icon(Icon::new(AssetIconName::ChevronsUpDown))
-                                                .small()
+                                                .xsmall().h_6()
                                                 .when(full_context, |b| b.secondary())
                                                 .when(!full_context, |b| b.ghost())
                                                 .toggled(full_context)
@@ -364,7 +364,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-toggle-inline-unit")
                                                 .label(if char_inline { "Aa" } else { "W" })
-                                                .small()
+                                                .xsmall().h_6()
                                                 .when(char_inline, |b| b.secondary())
                                                 .when(!char_inline, |b| b.ghost())
                                                 .toggled(char_inline)
@@ -394,7 +394,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-mode-split")
                                                 .icon(Icon::new(AssetIconName::Columns2))
-                                                .small()
+                                                .xsmall().h_6()
                                                 .when(mode == DiffMode::Split, |button| {
                                                     button.secondary()
                                                 })
@@ -422,7 +422,7 @@ pub(crate) fn render_diff(
                                         .child(
                                             Button::new("diff-mode-unified")
                                                 .icon(Icon::new(AssetIconName::Rows3))
-                                                .small()
+                                                .xsmall().h_6()
                                                 .when(mode == DiffMode::Unified, |button| {
                                                     button.secondary()
                                                 })
@@ -453,7 +453,7 @@ pub(crate) fn render_diff(
                             toolbar.child(
                                 Button::new("diff-copy-patch")
                                     .icon(Icon::new(AssetIconName::Copy))
-                                    .small()
+                                    .xsmall().h_6()
                                     .ghost()
                                     .tooltip(crate::t!("diff.copy_patch").to_string())
                                     .accessibility_label(crate::t!("diff.copy_patch").to_string())
@@ -477,7 +477,7 @@ pub(crate) fn render_diff(
                                     } else {
                                         crate::t!("diff.mark_reviewed").to_string()
                                     })
-                                    .small()
+                                    .xsmall().h_6()
                                     .ghost()
                                     .disabled(busy)
                                     .on_click(move |event, window, cx| {
@@ -491,7 +491,7 @@ pub(crate) fn render_diff(
                                     } else {
                                         crate::t!("diff.stage").to_string()
                                     })
-                                    .small()
+                                    .xsmall().h_6()
                                     .primary()
                                     .disabled(busy || !has_change)
                                     .on_click(move |event, window, cx| {
@@ -503,7 +503,7 @@ pub(crate) fn render_diff(
                 .child(
                     Button::new("diff-close")
                         .icon(Icon::new(AssetIconName::X))
-                        .small()
+                        .xsmall().h_6()
                         .ghost()
                         .tooltip(crate::t!("diff.close").to_string())
                         .accessibility_label(crate::t!("diff.close").to_string())
