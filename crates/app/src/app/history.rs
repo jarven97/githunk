@@ -311,14 +311,24 @@ impl GitHunk {
 
     /// Finishes a sidebar jump whose commit was not in the history yet.
     pub(crate) fn apply_pending_reveal(&mut self, cx: &mut Context<Self>) {
-        let Some((tab_id, oid)) = self.graph_ui.pending_reveal else {
-            return;
-        };
-        let active_matches = self
-            .active_tab()
-            .is_some_and(|tab| tab.read(cx).id == tab_id);
-        if !active_matches || self.reveal_commit_row(oid, cx) {
-            self.graph_ui.pending_reveal = None;
+        if let Some((tab_id, oid)) = self.graph_ui.pending_reveal {
+            let active_matches = self
+                .active_tab()
+                .is_some_and(|tab| tab.read(cx).id == tab_id);
+            if !active_matches || self.reveal_commit_row(oid, cx) {
+                self.graph_ui.pending_reveal = None;
+            }
+        }
+        if let Some((tab_id, _, _)) = self.graph_ui.pending_review_restore.as_ref() {
+            let ready = self.active_tab().is_some_and(|tab| {
+                let tab = tab.read(cx);
+                tab.id == *tab_id && tab.history().is_some()
+            });
+            if ready
+                && let Some((_, record, first_path)) = self.graph_ui.pending_review_restore.take()
+            {
+                self.restore_review_record(&record, first_path, cx);
+            }
         }
     }
 

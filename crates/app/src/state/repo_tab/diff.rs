@@ -260,6 +260,12 @@ impl RepoTab {
         self.review().viewed.contains(path)
     }
 
+    pub(crate) fn set_viewed_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
+        let review = self.review_mut();
+        review.viewed.clear();
+        review.viewed.extend(paths);
+    }
+
     pub(crate) fn viewed_paths(&self) -> &HashSet<PathBuf> {
         &self.review().viewed
     }

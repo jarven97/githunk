@@ -844,9 +844,11 @@ impl GitHunk {
             }),
             on_open_review_target: std::rc::Rc::new({
                 let app = app_weak.clone();
-                move |record, _, _, cx| {
-                    app.update(cx, |app, cx| app.open_review_record_target(&record, cx))
-                        .ok();
+                move |record, first_path, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.open_review_record_target(&record, first_path, cx)
+                    })
+                    .ok();
                 }
             }),
             on_filter_author_in_repo: std::rc::Rc::new({
@@ -1020,6 +1022,7 @@ impl GitHunk {
     pub(crate) fn open_review_record_target(
         &mut self,
         record: &githunk_review_ledger::ReviewRecord,
+        first_path: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
         let work_dir = self
@@ -1047,20 +1050,18 @@ impl GitHunk {
             return;
         };
 
-        let target_oid_hex = match &record.target {
-            githunk_review_ledger::ReviewTarget::Commit { oid } => Some(oid.as_str()),
-            githunk_review_ledger::ReviewTarget::CommitRange { target_oid, .. } => {
-                Some(target_oid.as_str())
+        self.open_repository(work_dir, cx);
+        if let Some(tab) = self.active_tab() {
+            let (tab_id, has_history) = {
+                let tab = tab.read(cx);
+                (tab.id, tab.history().is_some())
+            };
+            if has_history {
+                self.restore_review_record(record, first_path, cx);
+            } else {
+                self.graph_ui.pending_review_restore =
+                    Some((tab_id, record.clone(), first_path));
             }
-            githunk_review_ledger::ReviewTarget::PullRequest { head_oid, .. } => {
-                Some(head_oid.as_str())
-            }
-        };
-
-        if let Some(oid) = target_oid_hex.and_then(parse_oid_hex_str) {
-            self.open_and_reveal_commit(work_dir, oid, cx);
-        } else {
-            self.open_repository(work_dir, cx);
         }
     }
 
@@ -2090,19 +2091,6 @@ impl GitHunk {
             self.show_initial_welcome(cx);
         }
     }
-}
-
-fn parse_oid_hex_str(hex: &str) -> Option<[u8; 20]> {
-    let trimmed = hex.trim();
-    if trimmed.len() != 40 || !trimmed.is_ascii() {
-        return None;
-    }
-    let mut oid = [0_u8; 20];
-    for (idx, chunk) in trimmed.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-        let pair = std::str::from_utf8(chunk).ok()?;
-        oid[idx] = u8::from_str_radix(pair, 16).ok()?;
-    }
-    Some(oid)
 }
 
 /// Scans a workspace folder for valid Git repositories (checking direct

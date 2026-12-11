@@ -189,6 +189,10 @@ pub(crate) struct CommitGraphUiState {
     /// (its row was not in the loaded history): retried once the history
     /// finishes loading.
     pub(crate) pending_reveal: Option<(u64, [u8; 20])>,
+    /// A saved review record clicked from Activity whose repository history
+    /// had not loaded yet: restored once history becomes available.
+    pub(crate) pending_review_restore:
+        Option<(u64, githunk_review_ledger::ReviewRecord, Option<PathBuf>)>,
     pub(crate) bisect_last_message: Option<String>,
 }
 
@@ -219,6 +223,7 @@ impl CommitGraphUiState {
             commit_graph_column_drag_indicator: None,
             commit_graph_resize_origin: None,
             pending_reveal: None,
+            pending_review_restore: None,
             bisect_last_message: None,
         }
     }
