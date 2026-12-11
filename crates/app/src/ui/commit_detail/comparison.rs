@@ -1,4 +1,29 @@
+use std::num::NonZeroUsize;
+use std::sync::{Mutex, OnceLock};
+
+use lru::LruCache;
+
 use super::*;
+
+fn cached_commit_body(context: &githunk_git_core::RepoContext, oid: [u8; 20]) -> Option<String> {
+    static CACHE: OnceLock<Mutex<LruCache<(PathBuf, [u8; 20]), Option<String>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(LruCache::new(
+            NonZeroUsize::new(64).expect("nonzero commit body cache capacity"),
+        ))
+    });
+    let key = (context.work_dir.clone(), oid);
+    if let Ok(mut guard) = cache.lock()
+        && let Some(cached) = guard.get(&key)
+    {
+        return cached.clone();
+    }
+    let loaded = githunk_git_core::load_commit_body(context, oid);
+    if let Ok(mut guard) = cache.lock() {
+        guard.put(key, loaded.clone());
+    }
+    loaded
+}
 
 pub(super) fn render_comparison_panes(
     props: &CommitDetailProps,
@@ -212,7 +237,14 @@ pub(super) fn commit_card(
     } else {
         format!("{} <{}>", commit.author_name, commit.author_email)
     };
-    let trimmed_body = commit.body.trim();
+    let on_demand_body = if commit.body.trim().is_empty() {
+        tab.snapshot
+            .as_ref()
+            .and_then(|snapshot| cached_commit_body(&snapshot.context, oid))
+    } else {
+        None
+    };
+    let trimmed_body = on_demand_body.as_deref().unwrap_or(commit.body.trim());
     let full_message = if trimmed_body.is_empty() {
         commit.subject.to_string()
     } else {

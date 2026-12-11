@@ -310,21 +310,21 @@ pub(super) fn parse_commit_with_interner(
     let author_email = intern(fields.next().ok_or(HistoryError::InvalidRecord)?);
     let authored_at = fields.next().ok_or(HistoryError::InvalidRecord)?.to_owned();
     let subject = fields.next().ok_or(HistoryError::InvalidRecord)?.to_owned();
-    let body = fields
-        .next()
-        .ok_or(HistoryError::InvalidRecord)?
-        .trim_end()
-        .to_owned();
-    let refs = fields
-        .next()
-        .ok_or(HistoryError::InvalidRecord)?
+    let seventh = fields.next().ok_or(HistoryError::InvalidRecord)?;
+    let (body, refs_raw) = match fields.next() {
+        Some(eighth) => {
+            if fields.next().is_some() {
+                return Err(HistoryError::InvalidRecord);
+            }
+            (seventh.trim_end().to_owned(), eighth)
+        }
+        None => (String::new(), seventh),
+    };
+    let refs = refs_raw
         .split(", ")
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
         .collect();
-    if fields.next().is_some() {
-        return Err(HistoryError::InvalidRecord);
-    }
     Ok(CommitInfo {
         oid,
         parents,
