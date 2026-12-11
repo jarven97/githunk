@@ -432,6 +432,87 @@ impl DockSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub(crate) enum PullAction {
+    #[serde(rename = "fetch_all")]
+    FetchAll,
+    #[default]
+    #[serde(rename = "ff")]
+    FastForwardIfPossible,
+    #[serde(rename = "ff_only")]
+    FastForwardOnly,
+    #[serde(rename = "rebase")]
+    Rebase,
+}
+
+impl PullAction {
+    pub(crate) const ALL: [Self; 4] = [
+        Self::FetchAll,
+        Self::FastForwardIfPossible,
+        Self::FastForwardOnly,
+        Self::Rebase,
+    ];
+
+    pub(crate) fn from_str(value: &str) -> Self {
+        match value {
+            "fetch_all" => Self::FetchAll,
+            "ff" => Self::FastForwardIfPossible,
+            "ff_only" => Self::FastForwardOnly,
+            "rebase" => Self::Rebase,
+            _ => Self::FastForwardIfPossible,
+        }
+    }
+
+    pub(crate) fn git_args(self) -> Vec<String> {
+        match self {
+            Self::FetchAll => vec!["fetch".into(), "--all".into(), "--progress".into()],
+            Self::FastForwardIfPossible => {
+                vec!["pull".into(), "--ff".into(), "--progress".into()]
+            }
+            Self::FastForwardOnly => {
+                vec!["pull".into(), "--ff-only".into(), "--progress".into()]
+            }
+            Self::Rebase => vec!["pull".into(), "--rebase".into(), "--progress".into()],
+        }
+    }
+
+    pub(crate) fn toolbar_label(self) -> String {
+        match self {
+            Self::FetchAll => crate::t!("toolbar.fetch").to_string(),
+            Self::FastForwardIfPossible | Self::FastForwardOnly | Self::Rebase => {
+                crate::t!("toolbar.pull").to_string()
+            }
+        }
+    }
+
+    pub(crate) fn menu_label(self) -> String {
+        match self {
+            Self::FetchAll => crate::t!("toolbar.pull_fetch_all").to_string(),
+            Self::FastForwardIfPossible => crate::t!("toolbar.pull_ff").to_string(),
+            Self::FastForwardOnly => crate::t!("toolbar.pull_ff_only").to_string(),
+            Self::Rebase => crate::t!("toolbar.pull_rebase").to_string(),
+        }
+    }
+
+    pub(crate) fn busy_message(self) -> String {
+        match self {
+            Self::FetchAll => crate::t!("commit.fetching").to_string(),
+            Self::FastForwardIfPossible | Self::FastForwardOnly | Self::Rebase => {
+                crate::t!("commit.pulling").to_string()
+            }
+        }
+    }
+
+    pub(crate) fn success_message(self) -> String {
+        match self {
+            Self::FetchAll => crate::t!("commit.fetch_complete").to_string(),
+            Self::FastForwardIfPossible | Self::FastForwardOnly | Self::Rebase => {
+                crate::t!("commit.pull_complete").to_string()
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "settings_version")]
@@ -452,6 +533,8 @@ pub(crate) struct AppSettings {
     #[serde(default, serialize_with = "serialize_diff_mode")]
     pub(crate) diff_mode: DiffMode,
     #[serde(default)]
+    pub(crate) pull_action: PullAction,
+    #[serde(default)]
     pub(crate) dock: DockSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) commit_graph_column_widths: Option<[f32; 6]>,
@@ -471,6 +554,8 @@ struct AppSettingsWire {
     custom_commands: Vec<CustomCommand>,
     #[serde(default)]
     diff_mode: Option<String>,
+    #[serde(default)]
+    pull_action: Option<String>,
     #[serde(default)]
     dock: DockSettings,
     #[serde(default)]
@@ -496,6 +581,11 @@ impl<'de> Deserialize<'de> for AppSettings {
             branch_grouping_separator,
             custom_commands: wire.custom_commands,
             diff_mode: diff_mode_from_wire(wire.diff_mode.as_deref()),
+            pull_action: wire
+                .pull_action
+                .as_deref()
+                .map(PullAction::from_str)
+                .unwrap_or_default(),
             dock: wire.dock.sanitized(),
             commit_graph_column_widths: sanitize_column_widths(wire.commit_graph_column_widths),
         })
@@ -511,6 +601,7 @@ impl Default for AppSettings {
             branch_grouping_separator: BranchGroupingRules::default(),
             custom_commands: Vec::new(),
             diff_mode: DiffMode::Unified,
+            pull_action: PullAction::default(),
             dock: DockSettings::default(),
             commit_graph_column_widths: None,
         }

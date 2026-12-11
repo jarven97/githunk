@@ -1451,6 +1451,36 @@ impl GitHunk {
         true
     }
 
+    pub(crate) fn run_pull_action(
+        &mut self,
+        action: settings::PullAction,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        self.run_toolbar_git_operation(
+            tab,
+            action.busy_message(),
+            action.git_args(),
+            Some(action.success_message()),
+            cx,
+        );
+    }
+
+    pub(crate) fn select_and_run_pull_action(
+        &mut self,
+        action: settings::PullAction,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_form.settings.pull_action != action {
+            self.settings_form.settings.pull_action = action;
+            self.save_settings();
+            cx.notify();
+        }
+        self.run_pull_action(action, cx);
+    }
+
     pub(crate) fn run_toolbar_git_operation(
         &mut self,
         tab: Entity<RepoTab>,
