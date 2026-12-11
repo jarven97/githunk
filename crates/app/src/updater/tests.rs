@@ -1,4 +1,6 @@
 use super::*;
+use sha2::{Digest as _, Sha256};
+use std::io::Write as _;
 use std::net::TcpListener;
 use std::sync::mpsc;
 
