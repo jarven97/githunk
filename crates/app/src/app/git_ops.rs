@@ -438,11 +438,13 @@ impl GitHunk {
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
                 move || {
-                    if unstage {
-                        unstage_file(&cli, &context, &path)
-                    } else {
-                        stage_file(&cli, &context, &path)
-                    }
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || {
+                        if unstage {
+                            unstage_file(&cli, &context, &path)
+                        } else {
+                            stage_file(&cli, &context, &path)
+                        }
+                    })
                 },
             )
             .await
@@ -546,11 +548,13 @@ impl GitHunk {
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
                 move || {
-                    if staged {
-                        stage_all_changes(&cli, &context)
-                    } else {
-                        unstage_all_changes(&cli, &context)
-                    }
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || {
+                        if staged {
+                            stage_all_changes(&cli, &context)
+                        } else {
+                            unstage_all_changes(&cli, &context)
+                        }
+                    })
                 },
             )
             .await
@@ -705,7 +709,11 @@ impl GitHunk {
             let Some(result) = run_git_task(
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
-                move || commit(&cli, &context, &message, no_verify, amend),
+                move || {
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || {
+                        commit(&cli, &context, &message, no_verify, amend)
+                    })
+                },
             )
             .await
             else {
@@ -812,7 +820,9 @@ impl GitHunk {
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
                 move || {
-                    githunk_git_core::discard_file_changes(&cli, &context, &path_for_op, is_untracked)
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::discard_file_changes(&cli, &context, &path_for_op, is_untracked)
+                    })
                 },
             )
             .await
@@ -897,7 +907,11 @@ impl GitHunk {
             let Some(result) = run_git_task(
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
-                move || githunk_git_core::discard_all_changes(&cli, &context),
+                move || {
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::discard_all_changes(&cli, &context)
+                    })
+                },
             )
             .await
             else {
@@ -982,7 +996,11 @@ impl GitHunk {
             let Some(result) = run_git_task(
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
-                move || githunk_git_core::stash_file(&cli, &context, &path_for_op),
+                move || {
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::stash_file(&cli, &context, &path_for_op)
+                    })
+                },
             )
             .await
             else {
@@ -1390,7 +1408,7 @@ impl GitHunk {
                 move || {
                     let context = context;
                     let oid = operation_oid;
-                    match action {
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || match action {
                         CommitHistoryAction::Checkout => checkout_commit(&cli, &context, &oid),
                         CommitHistoryAction::CheckoutBranch(branch) => {
                             checkout_branch(&cli, &context, &branch)
@@ -1489,7 +1507,7 @@ impl GitHunk {
                                 },
                             )
                         }
-                    }
+                    })
                 },
             )
             .await
@@ -1654,7 +1672,11 @@ impl GitHunk {
             let Some(result) = run_git_task(
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
-                move || operation(&cli, &context),
+                move || {
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || {
+                        operation(&cli, &context)
+                    })
+                },
             )
             .await
             else {
@@ -1980,22 +2002,24 @@ impl GitHunk {
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
                 move || {
-                    if reset_to_remote {
-                        githunk_git_core::reset_branch_to_remote(
-                            &cli,
-                            &context,
-                            &remote_branch,
-                            &task_local,
-                        )
-                    } else {
-                        checkout_remote_branch(
-                            &cli,
-                            &context,
-                            &remote_branch,
-                            &task_local,
-                            create_tracking,
-                        )
-                    }
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || {
+                        if reset_to_remote {
+                            githunk_git_core::reset_branch_to_remote(
+                                &cli,
+                                &context,
+                                &remote_branch,
+                                &task_local,
+                            )
+                        } else {
+                            checkout_remote_branch(
+                                &cli,
+                                &context,
+                                &remote_branch,
+                                &task_local,
+                                create_tracking,
+                            )
+                        }
+                    })
                 },
             )
             .await
@@ -2305,7 +2329,11 @@ impl GitHunk {
             let Some(result) = run_git_task(
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
-                move || operation(&cli, &context),
+                move || {
+                    githunk_git_core::MutationGate::global().with_write(&context.common_dir, || {
+                        operation(&cli, &context)
+                    })
+                },
             )
             .await
             else {

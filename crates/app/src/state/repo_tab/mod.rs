@@ -420,6 +420,7 @@ impl RepoTab {
 
     /// True when the tab has been parked (its snapshot and review caches were
     /// released while inactive) and is not currently reloading.
+    #[cfg(test)]
     pub(crate) fn is_parked(&self) -> bool {
         self.snapshot.is_none() && !self.loading
     }

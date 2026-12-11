@@ -14,13 +14,19 @@ impl GitHunk {
             return;
         }
         let started = Instant::now();
+        let cancel = self.reset_tab_cancel_token(id);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let fast_path = path.clone();
-            let Some(fast) = run_git_task(
+            let Some(Some(fast)) = run_git_task(
                 cx,
                 githunk_git_core::GitExecutorPool::RepoLoad,
-                move || load_snapshot_fast(&fast_path),
+                move || {
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                    Some(load_snapshot_fast(&fast_path))
+                },
             )
             .await
             else {
@@ -142,14 +148,24 @@ impl GitHunk {
         }
         let started = Instant::now();
         let path = snapshot.context.work_dir.clone();
+        let common_dir = snapshot.context.common_dir.clone();
+        let cancel = self.tab_cancel_token(id);
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let full_path = path.clone();
-            let Some(full) = run_git_task(
+            let Some(Some(full)) = run_git_task(
                 cx,
                 githunk_git_core::GitExecutorPool::RepoLoad,
-                move || load_working_tree_snapshot(snapshot, &cli),
+                move || {
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                    Some(githunk_git_core::MutationGate::global().with_read(
+                        &common_dir,
+                        || load_working_tree_snapshot(snapshot, &cli),
+                    ))
+                },
             )
             .await
             else {
@@ -375,7 +391,12 @@ impl GitHunk {
             let Some(result) = run_git_task(
                 cx,
                 githunk_git_core::GitExecutorPool::Interactive,
-                move || githunk_git_core::fetch_all(&cli, &context),
+                move || {
+                    githunk_git_core::MutationGate::global().with_write(
+                        &context.common_dir,
+                        || githunk_git_core::fetch_all(&cli, &context),
+                    )
+                },
             )
             .await
             else {
@@ -486,16 +507,30 @@ impl GitHunk {
         cx.notify();
         let started = Instant::now();
         let refresh_path = path.clone();
+        let gate_dir = tab
+            .read(cx)
+            .common_dir
+            .clone()
+            .unwrap_or_else(|| path.clone());
+        let cancel = self.tab_cancel_token(id);
         let cli = self.cli.clone();
         let refresh_slot = self.git_slots.refresh_snapshot.entry(id).or_default().clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             const MIN_REFRESH_SPIN: Duration = Duration::from_millis(350);
-            let Some(result) = run_git_latest(
+            let Some(Some(result)) = run_git_latest(
                 cx,
                 githunk_git_core::GitExecutorPool::RepoLoad,
                 &refresh_slot,
-                move || load_snapshot_with_parents(&path, parent_stack, &cli),
+                move || {
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                    Some(githunk_git_core::MutationGate::global().with_read(
+                        &gate_dir,
+                        || load_snapshot_with_parents(&path, parent_stack, &cli),
+                    ))
+                },
             )
             .await
             else {

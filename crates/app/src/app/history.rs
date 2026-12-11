@@ -501,6 +501,7 @@ impl GitHunk {
             return false;
         };
         let cli = self.cli.clone();
+        let cancel = self.tab_cancel_token(id);
         let app = cx.entity();
         let page_pinned_colors = pinned_colors.clone();
         let history_path = context.work_dir.clone();
@@ -526,38 +527,48 @@ impl GitHunk {
                 let page_context = context.clone();
                 let page_cli = cli.clone();
                 let page_visibility = visibility.clone();
-                let Some(page) = run_git_task(
+                let page_cancel = cancel.clone();
+                let Some(Some(page)) = run_git_task(
                     cx,
                     githunk_git_core::GitExecutorPool::RepoLoad,
                     move || {
-                        // The snapshot already knows `HEAD`; asking git for it
-                        // again costs a whole subprocess on the first paint.
-                        let history = match head {
-                            Some(head) => load_history_page_at_head(
-                                &page_context,
-                                &page_cli,
-                                head,
-                                HISTORY_FIRST_PAGE_SIZE,
-                                &page_visibility,
-                            )?,
-                            None => load_history_page_with_visibility(
-                                &page_context,
-                                &page_cli,
-                                HISTORY_FIRST_PAGE_SIZE,
-                                &page_visibility,
-                            )?,
-                        };
-                        let layout_started = Instant::now();
-                        let layout = layout_history_graph_with_colors(
-                            &history,
-                            history.is_complete(),
-                            has_changes,
-                            page_pinned_colors.as_deref(),
-                        );
-                        let layout_ms = layout_started.elapsed().as_millis();
-                        let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
-                        Ok::<_, githunk_git_core::HistoryError>((
-                            history, layout, authors, layout_ms,
+                        if page_cancel.is_cancelled() {
+                            return None;
+                        }
+                        Some(githunk_git_core::MutationGate::global().with_read(
+                            &page_context.common_dir,
+                            || {
+                                // The snapshot already knows `HEAD`; asking git for it
+                                // again costs a whole subprocess on the first paint.
+                                let history = match head {
+                                    Some(head) => load_history_page_at_head(
+                                        &page_context,
+                                        &page_cli,
+                                        head,
+                                        HISTORY_FIRST_PAGE_SIZE,
+                                        &page_visibility,
+                                    )?,
+                                    None => load_history_page_with_visibility(
+                                        &page_context,
+                                        &page_cli,
+                                        HISTORY_FIRST_PAGE_SIZE,
+                                        &page_visibility,
+                                    )?,
+                                };
+                                let layout_started = Instant::now();
+                                let layout = layout_history_graph_with_colors(
+                                    &history,
+                                    history.is_complete(),
+                                    has_changes,
+                                    page_pinned_colors.as_deref(),
+                                );
+                                let layout_ms = layout_started.elapsed().as_millis();
+                                let authors =
+                                    Arc::new(state::repo_tab::compute_commit_authors(&history));
+                                Ok::<_, githunk_git_core::HistoryError>((
+                                    history, layout, authors, layout_ms,
+                                ))
+                            },
                         ))
                     },
                 )
@@ -658,30 +669,39 @@ impl GitHunk {
             // switched tab are still rejected. Both loads share the same
             // ordering, so the full history keeps the visible page as its
             // prefix and the graph does not re-lay out underneath the user.
-            let Some(result) = run_git_task(
+            let Some(Some(result)) = run_git_task(
                 cx,
                 githunk_git_core::GitExecutorPool::RepoLoad,
                 move || {
-                    let history = match head {
-                        Some(head) => load_history_at_head_with_visibility(
-                            &context,
-                            &cli,
-                            head,
-                            &visibility,
-                        )?,
-                        None => load_history_with_visibility(&context, &cli, &visibility)?,
-                    };
-                    let layout_started = Instant::now();
-                    let layout = layout_history_graph_with_colors(
-                        &history,
-                        true,
-                        has_changes,
-                        pinned_colors.as_deref(),
-                    );
-                    let layout_ms = layout_started.elapsed().as_millis();
-                    let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
-                    Ok::<_, githunk_git_core::HistoryError>((
-                        history, layout, authors, layout_ms,
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                    Some(githunk_git_core::MutationGate::global().with_read(
+                        &context.common_dir,
+                        || {
+                            let history = match head {
+                                Some(head) => load_history_at_head_with_visibility(
+                                    &context,
+                                    &cli,
+                                    head,
+                                    &visibility,
+                                )?,
+                                None => load_history_with_visibility(&context, &cli, &visibility)?,
+                            };
+                            let layout_started = Instant::now();
+                            let layout = layout_history_graph_with_colors(
+                                &history,
+                                true,
+                                has_changes,
+                                pinned_colors.as_deref(),
+                            );
+                            let layout_ms = layout_started.elapsed().as_millis();
+                            let authors =
+                                Arc::new(state::repo_tab::compute_commit_authors(&history));
+                            Ok::<_, githunk_git_core::HistoryError>((
+                                history, layout, authors, layout_ms,
+                            ))
+                        },
                     ))
                 },
             )
