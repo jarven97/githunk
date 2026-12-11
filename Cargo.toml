@@ -26,6 +26,9 @@ serde_json = "1"
 regex = "1"
 sha2 = "0.11"
 image = { version = "0.25", default-features = false, features = ["png"] }
+tree-sitter = "0.26"
+arborium-vue = "2.18"
+arborium-scss = "2.18"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

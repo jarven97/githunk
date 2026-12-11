@@ -2029,6 +2029,9 @@ fn detect_blame_language(path: &Path) -> Option<String> {
     if ext == "vue" {
         return Some("vue".to_owned());
     }
+    if ext == "scss" || ext == "sass" {
+        return Some("scss".to_owned());
+    }
     let lang = gpui_kit::component::highlighter::Language::from_str(&ext);
     let name = lang.name();
     if name == "plain" || name == "text" || name == "unknown" {
