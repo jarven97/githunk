@@ -762,7 +762,13 @@ fn column_resize_handle(
     let appearance: ResizeHandleRenderer = Rc::new(move |handle, _, cx| {
         let colors = cx.theme().colors;
         let color = match handle.state() {
-            ResizeHandleState::Idle if !show_idle_line => return None,
+            ResizeHandleState::Idle if !show_idle_line => {
+                // Returning `None` tells `gpui_base::resize_handle` to draw its
+                // built-in opaque divider line on top of the graph body (which
+                // slices across the HEAD branch connector). Return an empty
+                // transparent element instead so idle body dividers stay hidden.
+                return Some(div().into_any_element());
+            }
             ResizeHandleState::Idle => colors.border,
             ResizeHandleState::Hovered => colors.ring,
             ResizeHandleState::Pressed | ResizeHandleState::Dragging => colors.primary,
