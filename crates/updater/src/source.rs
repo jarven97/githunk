@@ -38,6 +38,7 @@ pub(super) fn configured_repo() -> Option<String> {
     option_env!("GITHUNK_UPDATE_REPO").and_then(parse_repo)
 }
 
+#[cfg(debug_assertions)]
 pub(crate) fn repo_url() -> Option<String> {
     configured_repo().map(|repo| format!("https://github.com/{repo}"))
 }

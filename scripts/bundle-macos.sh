@@ -88,9 +88,14 @@ if [[ ! -s "$ICON" ]]; then
   python3 "$ROOT/scripts/generate-icons.py"
 fi
 if [[ -n "$TARGET" ]] && command -v lipo >/dev/null 2>&1; then
+  case "$TARGET" in
+    aarch64-apple-darwin) EXPECTED_ARCH="arm64" ;;
+    x86_64-apple-darwin) EXPECTED_ARCH="x86_64" ;;
+    *) EXPECTED_ARCH="${TARGET%%-*}" ;;
+  esac
   case " $(lipo -archs "$BIN") " in
-    *" ${TARGET%%-*} "*) ;;
-    *) echo "binary $BIN does not contain ${TARGET%%-*}" >&2; exit 1 ;;
+    *" $EXPECTED_ARCH "*) ;;
+    *) echo "binary $BIN does not contain $EXPECTED_ARCH (found: $(lipo -archs "$BIN"))" >&2; exit 1 ;;
   esac
 fi
 
