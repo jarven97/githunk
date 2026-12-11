@@ -499,11 +499,11 @@ pub fn finish_command(
     let exit_code = status.and_then(|status| status.code());
     let stdout_len = stdout.len();
     let stored_stdout = if (capture_stdout || !succeeded) && !stdout.is_empty() {
-        normalize_multiline(&String::from_utf8_lossy(stdout))
+        format_captured_output(stdout)
     } else {
         String::new()
     };
-    let stored_stderr = normalize_multiline(&String::from_utf8_lossy(stderr));
+    let stored_stderr = format_captured_output(stderr);
     let disk_stderr = clip(&String::from_utf8_lossy(stderr));
     let disk_stdout = if !succeeded && !stdout.is_empty() {
         clip(&String::from_utf8_lossy(stdout))
@@ -731,6 +731,54 @@ fn normalize_multiline(text: &str) -> String {
     out.trim().to_string()
 }
 
+/// Formats captured command output for Repo Log display & clipboard copy.
+///
+/// Detects raw binary blobs (e.g. image/archive data from `git show` or
+/// `git cat-file`) so the UI never tries to shape megabytes of binary bytes,
+/// while rendering Git's machine-readable text delimiters (`\x1e`, `\x1f`,
+/// `\0`) as readable line/column separators instead of control-char boxes.
+fn format_captured_output(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    if looks_like_binary(bytes) {
+        return format!("<binary output: {} bytes>", bytes.len());
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let mut readable = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\x1e' | '\0' => readable.push('\n'),
+            '\x1f' => readable.push_str(" | "),
+            _ => readable.push(ch),
+        }
+    }
+    normalize_multiline(&readable)
+}
+
+fn looks_like_binary(bytes: &[u8]) -> bool {
+    let sample = &bytes[..bytes.len().min(8192)];
+    if sample.starts_with(b"\x89PNG\r\n\x1a\n")
+        || sample.starts_with(b"\xff\xd8\xff")
+        || sample.starts_with(b"GIF8")
+        || sample.starts_with(b"%PDF-")
+        || sample.starts_with(b"PK\x03\x04")
+        || sample.starts_with(b"\x1f\x8b")
+    {
+        return true;
+    }
+    let bad_ctrl = sample
+        .iter()
+        .filter(|&&b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0 | 0x1e | 0x1f))
+        .count();
+    if bad_ctrl * 20 > sample.len() {
+        return true;
+    }
+    let decoded = String::from_utf8_lossy(sample);
+    let replacements = decoded.chars().filter(|&c| c == '\u{FFFD}').count();
+    replacements * 10 > sample.len().max(1)
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
@@ -849,5 +897,20 @@ mod tests {
         clear_for_directories(std::slice::from_ref(&dir_b));
         std::fs::remove_dir_all(dir_a).unwrap();
         std::fs::remove_dir_all(dir_b).unwrap();
+    }
+
+    #[test]
+    fn formats_machine_delimited_git_output_readably_and_summarizes_binary() {
+        let log_out = b"abc123\x1fparent1\x1fJarven\x1fjarven@example.com\x1ffeat: test\x1e";
+        assert_eq!(
+            format_captured_output(log_out),
+            "abc123 | parent1 | Jarven | jarven@example.com | feat: test"
+        );
+
+        let nul_out = b"src/main.rs\0src/lib.rs\0";
+        assert_eq!(format_captured_output(nul_out), "src/main.rs\nsrc/lib.rs");
+
+        let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+        assert_eq!(format_captured_output(png), "<binary output: 16 bytes>");
     }
 }
