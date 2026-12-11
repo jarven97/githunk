@@ -3171,13 +3171,14 @@ impl Render for GitHunk {
                             .branch_grouping_rule_inputs
                             .iter()
                             .map(|rule| ui::BranchGroupingRuleRowProps {
-                                id: rule.id(),
-                                pattern: rule.pattern(),
+                                id: rule.id().to_owned(),
+                                pattern: rule.pattern().clone(),
                                 error: self
                                     .settings_form
                                     .settings
                                     .branch_grouping_separator
-                                    .error(rule.id()),
+                                    .error(rule.id())
+                                    .map(str::to_owned),
                             })
                             .collect();
                         let custom_commands = self
@@ -3185,10 +3186,10 @@ impl Render for GitHunk {
                             .custom_command_inputs
                             .iter()
                             .map(|row| ui::CustomCommandRowProps {
-                                id: row.id(),
-                                name: row.name(),
-                                program: row.program(),
-                                args: row.args(),
+                                id: row.id().to_owned(),
+                                name: row.name().clone(),
+                                program: row.program().clone(),
+                                args: row.args().clone(),
                             })
                             .collect();
                         let alias_configs: Vec<githunk_activity::AuthorAliasGroupConfig> = self
@@ -3228,9 +3229,9 @@ impl Render for GitHunk {
                                     })
                                     .collect();
                                 ui::AuthorAliasGroupRowProps {
-                                    id: row.id(),
-                                    display_name: row.display_name(),
-                                    emails: row.emails(),
+                                    id: row.id().to_owned(),
+                                    display_name: row.display_name().clone(),
+                                    emails: row.emails().clone(),
                                     parsed_emails,
                                     conflicts,
                                 }
@@ -3243,7 +3244,7 @@ impl Render for GitHunk {
                         let has_log_directory = githunk_git_core::oplog::log_directory().is_some();
                         ui::render_settings(
                             ui::SettingsProps {
-                                active_section: self.settings_form.active_section,
+                                settings_state: &self.settings_form.settings_view_state,
                                 current_theme: self.settings_form.settings.theme,
                                 current_language: self.settings_form.settings.language,
                                 branch_grouping_rules,

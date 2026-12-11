@@ -121,6 +121,21 @@ impl GitHunk {
         section: SettingsSection,
         cx: &mut Context<Self>,
     ) {
+        let page_ix = match section {
+            SettingsSection::General => 0,
+            SettingsSection::Activity => 1,
+        };
+        self.settings_form
+            .settings_view_state
+            .update(cx, |state, cx| {
+                state.set_selected_index(
+                    gpui_kit::component::setting::SelectIndex {
+                        page_ix,
+                        group_ix: None,
+                    },
+                    cx,
+                );
+            });
         if self.settings_form.active_section != section {
             self.settings_form.active_section = section;
             cx.notify();

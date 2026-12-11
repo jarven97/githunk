@@ -643,6 +643,7 @@ impl Default for BottomPanelState {
 
 pub(crate) struct SettingsFormState {
     pub(crate) active_section: SettingsSection,
+    pub(crate) settings_view_state: Entity<gpui_kit::component::setting::SettingsState>,
     pub(crate) branch_grouping_rule_inputs: Vec<BranchGroupingRuleInput>,
     pub(crate) branch_grouping_rule_subscriptions: Vec<(String, Subscription)>,
     pub(crate) author_alias_group_inputs: Vec<AuthorAliasGroupInput>,
@@ -686,8 +687,11 @@ impl SettingsFormState {
             custom_command_inputs.push(input);
             custom_command_subscriptions.extend(subscriptions);
         }
+        let settings_view_state =
+            cx.new(|cx| gpui_kit::component::setting::SettingsState::new(window, cx));
         Self {
             active_section: SettingsSection::General,
+            settings_view_state,
             branch_grouping_rule_inputs,
             branch_grouping_rule_subscriptions,
             author_alias_group_inputs,

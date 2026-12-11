@@ -545,7 +545,7 @@ impl GitHunk {
         section: SettingsSection,
         cx: &mut Context<Self>,
     ) {
-        self.settings_form.active_section = section;
+        self.set_settings_section(section, cx);
         self.open_settings(cx);
     }
 
