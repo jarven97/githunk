@@ -438,7 +438,7 @@ pub(super) struct FrameDates<'a> {
 #[cfg(test)]
 impl<'a> FrameDates<'a> {
     pub(super) fn get(&mut self, value: &'a str) -> &str {
-        let key = value.get(..10).unwrap_or(value);
+        let key = value.get(..19).unwrap_or(value);
         if let Some(index) = self.entries.iter().position(|(source, _)| *source == key) {
             return &self.entries[index].1;
         }
@@ -462,31 +462,46 @@ pub(super) fn short_oid_text<'a>(oid: &[u8; 20], buffer: &'a mut [u8; 7]) -> &'a
 }
 
 pub(super) fn format_date(value: &str) -> String {
-    if value.len() < 10 {
-        return value.to_owned();
-    }
     let Some(prefix) = value.get(..10) else {
         return value.to_owned();
     };
-    let month = match value.get(5..7) {
-        Some("01") => crate::t!("graph.month.jan"),
-        Some("02") => crate::t!("graph.month.feb"),
-        Some("03") => crate::t!("graph.month.mar"),
-        Some("04") => crate::t!("graph.month.apr"),
-        Some("05") => crate::t!("graph.month.may"),
-        Some("06") => crate::t!("graph.month.jun"),
-        Some("07") => crate::t!("graph.month.jul"),
-        Some("08") => crate::t!("graph.month.aug"),
-        Some("09") => crate::t!("graph.month.sep"),
-        Some("10") => crate::t!("graph.month.oct"),
-        Some("11") => crate::t!("graph.month.nov"),
-        Some("12") => crate::t!("graph.month.dec"),
-        _ => return prefix.to_owned(),
-    };
-    let (Some(year), Some(day)) = (value.get(..4), value.get(8..10)) else {
-        return prefix.to_owned();
-    };
-    crate::t!("graph.date", year = year, month = month, day = day).to_string()
+    let bytes = prefix.as_bytes();
+    let month_ok = matches!(
+        &bytes[5..7],
+        b"01"
+            | b"02"
+            | b"03"
+            | b"04"
+            | b"05"
+            | b"06"
+            | b"07"
+            | b"08"
+            | b"09"
+            | b"10"
+            | b"11"
+            | b"12"
+    );
+    let valid_date = bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[4] == b'-'
+        && month_ok
+        && bytes[7] == b'-'
+        && bytes[8..10].iter().all(u8::is_ascii_digit);
+    if !valid_date {
+        return value.to_owned();
+    }
+    if let Some(time_part) = value.get(10..19) {
+        let tb = time_part.as_bytes();
+        let valid_time = matches!(tb[0], b'T' | b't' | b' ')
+            && tb[1..3].iter().all(u8::is_ascii_digit)
+            && tb[3] == b':'
+            && tb[4..6].iter().all(u8::is_ascii_digit)
+            && tb[6] == b':'
+            && tb[7..9].iter().all(u8::is_ascii_digit);
+        if valid_time {
+            return format!("{prefix} {}", &time_part[1..]);
+        }
+    }
+    prefix.to_owned()
 }
 
 pub(super) fn paint_text(

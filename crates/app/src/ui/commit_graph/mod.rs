@@ -107,7 +107,7 @@ const BASE_LANE_STEP: f32 = 22.0;
 /// column edge and nodes keep the same inset on the right.
 const LANE_INSET_LEFT: f32 = 12.0;
 const LANE_INSET_RIGHT: f32 = 9.0;
-pub(crate) const DEFAULT_COLUMN_WIDTHS: [f32; 6] = [160.0, 200.0, 0.0, 112.0, 120.0, 76.0];
+pub(crate) const DEFAULT_COLUMN_WIDTHS: [f32; 6] = [160.0, 200.0, 0.0, 164.0, 120.0, 76.0];
 const COMMIT_GRAPH_TOOLTIP_PRIORITY: usize = gpui_kit::base::POPUP_PRIORITY + 100;
 const COMMIT_TEXT_CACHE_CAPACITY: usize = 256;
 

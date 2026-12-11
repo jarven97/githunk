@@ -2160,12 +2160,12 @@ fn partial_first_row_graph_mask_is_clipped_to_the_body_viewport() {
 #[test]
 fn automatic_description_recomputes_with_the_available_width() {
     let widths = resolved_column_widths(DEFAULT_COLUMN_WIDTHS, 1000.0);
-    assert_eq!(widths[CommitGraphColumn::Description.index()], 332.0);
+    assert_eq!(widths[CommitGraphColumn::Description.index()], 280.0);
     assert_eq!(widths.iter().sum::<f32>(), 1000.0);
 
-    let shrunk = resolved_column_widths(DEFAULT_COLUMN_WIDTHS, 800.0);
-    assert_eq!(shrunk[CommitGraphColumn::Description.index()], 132.0);
-    assert_eq!(shrunk.iter().sum::<f32>(), 800.0);
+    let shrunk = resolved_column_widths(DEFAULT_COLUMN_WIDTHS, 860.0);
+    assert_eq!(shrunk[CommitGraphColumn::Description.index()], 140.0);
+    assert_eq!(shrunk.iter().sum::<f32>(), 860.0);
 }
 
 #[test]
@@ -2418,16 +2418,17 @@ fn frame_dates_reuse_formatted_text_for_repeated_values() {
     let mut dates = FrameDates::default();
 
     let first = dates.get(&first_date);
-    assert_eq!(first, "01 Jan 2024");
+    assert_eq!(first, "2024-01-01 12:00:00");
     let first_ptr = first as *const str;
     let repeated = dates.get(&first_date) as *const str;
     let second = dates.get(&second_date);
-    assert_eq!(second, "02 Jan 2024");
-    let same_day = dates.get("2024-01-01T23:59:59Z");
+    assert_eq!(second, "2024-01-02 12:00:00");
+    let later_same_day = dates.get("2024-01-01T23:59:59Z");
+    assert_eq!(later_same_day, "2024-01-01 23:59:59");
 
     assert_eq!(first_ptr, repeated);
-    assert_eq!(first_ptr, same_day as *const str);
-    assert_eq!(dates.entries.len(), 2);
+    assert_ne!(first_ptr, later_same_day as *const str);
+    assert_eq!(dates.entries.len(), 3);
 }
 
 #[test]
@@ -2477,19 +2478,19 @@ fn curve_buffers_reuse_their_storage_between_rows() {
 #[test]
 fn date_formatting_handles_boundaries_without_slicing_inside_utf8() {
     rust_i18n::set_locale("en");
-    for value in ["", "2024", "2024-01-1", "not-a-date", "2024-13-01"] {
+    for value in ["", "2024", "2024-01-1", "not-a-date", "2024-13-01", "2024-01-xé"] {
         assert_eq!(format_date(value), value);
     }
-    assert_eq!(format_date("2024-01-01"), "01 Jan 2024");
-    assert_eq!(format_date("2024-12-31T23:59:59Z"), "31 Dec 2024");
-    assert_eq!(format_date("2024-01-xé"), "2024-01-xé");
+    assert_eq!(format_date("2024-01-01"), "2024-01-01");
+    assert_eq!(format_date("2024-12-31T23:59:59Z"), "2024-12-31 23:59:59");
+    assert_eq!(
+        format_date("2026-12-03T16:53:06+09:00"),
+        "2026-12-03 16:53:06"
+    );
 
-    let months = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    for (index, month) in months.into_iter().enumerate() {
-        let value = format!("2024-{:02}-02", index + 1);
-        assert_eq!(format_date(&value), format!("02 {month} 2024"));
+    for index in 0..12 {
+        let value = format!("2024-{:02}-02T09:08:07Z", index + 1);
+        assert_eq!(format_date(&value), format!("2024-{:02}-02 09:08:07", index + 1));
     }
 }
 
@@ -2506,16 +2507,16 @@ fn resizing_moves_only_the_adjacent_column() {
 
 #[test]
 fn double_click_reset_restores_the_column_and_compensates_its_neighbor() {
-    let base = [160.0, 200.0, 300.0, 112.0, 120.0, 76.0];
-    let widths = resize_column_widths(base, CommitGraphColumn::Date, 24.0, 1000.0);
+    let base = [160.0, 200.0, 300.0, 164.0, 120.0, 76.0];
+    let widths = resize_column_widths(base, CommitGraphColumn::Date, 24.0, 1020.0);
     assert_eq!(
-        reset_column_widths(widths, CommitGraphColumn::Date, 1000.0),
+        reset_column_widths(widths, CommitGraphColumn::Date, 1020.0),
         base
     );
 
-    let widths = resize_column_widths(base, CommitGraphColumn::Commit, 28.0, 1000.0);
+    let widths = resize_column_widths(base, CommitGraphColumn::Commit, 28.0, 1020.0);
     assert_eq!(
-        reset_column_widths(widths, CommitGraphColumn::Commit, 1000.0),
+        reset_column_widths(widths, CommitGraphColumn::Commit, 1020.0),
         base
     );
 }
