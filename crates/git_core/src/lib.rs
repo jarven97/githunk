@@ -45,7 +45,8 @@ pub use fuzzy::{fuzzy_match_ranges, fuzzy_matches, oid_prefix_match_range};
 pub use operations::{
     ResetMode, add_remote, add_worktree, apply_patch, checkout_branch, checkout_commit,
     checkout_remote_branch, cherry_pick_commit, commit, create_branch, create_tag, delete_branch,
-    delete_remote_branch, edit_remote, fetch_remote, head_commit_message, pull, push,
-    remove_remote, rename_branch, reset_commit, revert_commit, set_upstream, stage_file,
-    unstage_file,
+    delete_remote_branch, delete_worktree_file, discard_all_changes, discard_file_changes,
+    edit_remote, fetch_remote, head_commit_message, ignore_pattern, ignore_patterns_for_path,
+    pull, push, remove_remote, rename_branch, reset_commit, revert_commit, set_upstream,
+    stage_file, stash_file, unstage_file,
 };

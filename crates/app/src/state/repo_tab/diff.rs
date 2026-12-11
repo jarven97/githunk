@@ -125,6 +125,14 @@ impl RepoTab {
         self.review_mut().no_verify = no_verify;
     }
 
+    pub(crate) fn push_after_commit(&self) -> bool {
+        self.review().push_after_commit
+    }
+
+    pub(crate) fn set_push_after_commit(&mut self, push_after_commit: bool) {
+        self.review_mut().push_after_commit = push_after_commit;
+    }
+
     pub(crate) fn amend(&self) -> bool {
         self.review().amend
     }

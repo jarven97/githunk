@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tree::{Tree, TreeItem, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
@@ -30,7 +31,9 @@ pub(crate) use tree_builder::{
 pub(crate) type FileTreeActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type FileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub(crate) type FileTreeBoolCallback = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type FileTreePathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
 pub(crate) type FileTreePathFlagCallback = Rc<dyn Fn(PathBuf, bool, &mut App)>;
+pub(crate) type FileTreeStringCallback = Rc<dyn Fn(String, &mut App)>;
 
 pub(crate) struct FileTreeProps<'a> {
     pub(crate) tab: Entity<RepoTab>,
@@ -45,8 +48,17 @@ pub(crate) struct FileTreeCallbacks {
     pub(crate) on_set_all_expanded: FileTreeBoolCallback,
     pub(crate) on_stage_all: FileTreeActionCallback,
     pub(crate) on_unstage_all: FileTreeActionCallback,
+    pub(crate) on_discard_all: FileTreeActionCallback,
     pub(crate) on_stage_path: FileTreePathFlagCallback,
     pub(crate) on_select_path: FileTreePathFlagCallback,
+    pub(crate) on_discard_path: FileTreePathCallback,
+    pub(crate) on_stash_path: FileTreePathCallback,
+    pub(crate) on_ignore_pattern: FileTreeStringCallback,
+    pub(crate) on_open_default: FileTreePathCallback,
+    pub(crate) on_show_in_finder: FileTreePathCallback,
+    pub(crate) on_copy_path: FileTreePathCallback,
+    pub(crate) on_create_patch: FileTreePathFlagCallback,
+    pub(crate) on_delete_path: FileTreePathCallback,
 }
 
 pub(crate) fn render(
@@ -115,8 +127,17 @@ pub(crate) fn render(
     let on_set_all_expanded = callbacks.on_set_all_expanded;
     let on_stage_all = callbacks.on_stage_all;
     let on_unstage_all = callbacks.on_unstage_all;
+    let on_discard_all = callbacks.on_discard_all;
     let on_stage_path = callbacks.on_stage_path;
     let on_select_path = callbacks.on_select_path;
+    let on_discard_path = callbacks.on_discard_path;
+    let on_stash_path = callbacks.on_stash_path;
+    let on_ignore_pattern = callbacks.on_ignore_pattern;
+    let on_open_default = callbacks.on_open_default;
+    let on_show_in_finder = callbacks.on_show_in_finder;
+    let on_copy_path = callbacks.on_copy_path;
+    let on_create_patch = callbacks.on_create_patch;
+    let on_delete_path = callbacks.on_delete_path;
 
     div()
         .size_full()
@@ -204,6 +225,16 @@ pub(crate) fn render(
                                 .accessibility_label(expansion_label.clone())
                                 .tooltip(expansion_label)
                                 .on_click(move |_, _, cx| on_set_all_expanded(!all_expanded, cx)),
+                        )
+                        .child(
+                            Button::new("discard-all-changes")
+                                .icon(Icon::new(AssetIconName::RotateCcw))
+                                .xsmall()
+                                .ghost()
+                                .disabled(busy || total == 0)
+                                .accessibility_label(crate::t!("files.discard_all").to_string())
+                                .tooltip(crate::t!("files.discard_all").to_string())
+                                .on_click(move |_, _, cx| on_discard_all(cx)),
                         ),
                 ),
         )
@@ -453,7 +484,181 @@ pub(crate) fn render(
                                         );
                                     })
                                 })
-                                .child(contents)
+                                .child(if let Some(menu_path) = file_path {
+                                    let selection_staged = section == Some(ChangeSection::Staged);
+                                    let on_stage_menu = on_stage_path.clone();
+                                    let on_discard_menu = on_discard_path.clone();
+                                    let on_stash_menu = on_stash_path.clone();
+                                    let on_ignore_menu = on_ignore_pattern.clone();
+                                    let on_open_menu = on_open_default.clone();
+                                    let on_finder_menu = on_show_in_finder.clone();
+                                    let on_copy_menu = on_copy_path.clone();
+                                    let on_patch_menu = on_create_patch.clone();
+                                    let on_delete_menu = on_delete_path.clone();
+                                    div()
+                                        .w_full()
+                                        .min_w_0()
+                                        .child(contents)
+                                        .context_menu(move |menu, window, cx| {
+                                        let (exact_pat, ext_pat, dir_pat) =
+                                            githunk_git_core::ignore_patterns_for_path(&menu_path);
+                                        let file_name = menu_path
+                                            .file_name()
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or(&exact_pat)
+                                            .to_owned();
+                                        let stage_label = if selection_staged {
+                                            crate::t!("diff.unstage").to_string()
+                                        } else {
+                                            crate::t!("diff.stage").to_string()
+                                        };
+                                        menu.item(
+                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                stage_label,
+                                            )
+                                            .on_click({
+                                                let on_stage = on_stage_menu.clone();
+                                                let path = menu_path.clone();
+                                                move |_, _, cx| {
+                                                    on_stage(path.clone(), selection_staged, cx)
+                                                }
+                                            }),
+                                        )
+                                        .item(
+                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                crate::t!("files.discard_changes").to_string(),
+                                            )
+                                            .on_click({
+                                                let on_discard = on_discard_menu.clone();
+                                                let path = menu_path.clone();
+                                                move |_, _, cx| on_discard(path.clone(), cx)
+                                            }),
+                                        )
+                                        .submenu(
+                                            crate::t!("files.ignore").to_string(),
+                                            window,
+                                            cx,
+                                            {
+                                                let on_ignore_sub = on_ignore_menu.clone();
+                                                move |sub: gpui_kit::component::menu::PopupMenu, _, _| {
+                                                    let mut sub = sub.item(
+                                                        gpui_kit::component::menu::PopupMenuItem::new(
+                                                            crate::t!(
+                                                                "files.ignore_file",
+                                                                name = file_name.clone()
+                                                            )
+                                                            .to_string(),
+                                                        )
+                                                        .on_click({
+                                                            let on_ignore = on_ignore_sub.clone();
+                                                            let pat = exact_pat.clone();
+                                                            move |_, _, cx| on_ignore(pat.clone(), cx)
+                                                        }),
+                                                    );
+                                                    if let Some(ext) = ext_pat.clone() {
+                                                        sub = sub.item(
+                                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                                crate::t!(
+                                                                    "files.ignore_ext",
+                                                                    ext = ext.clone()
+                                                                )
+                                                                .to_string(),
+                                                            )
+                                                            .on_click({
+                                                                let on_ignore = on_ignore_sub.clone();
+                                                                move |_, _, cx| on_ignore(ext.clone(), cx)
+                                                            }),
+                                                        );
+                                                    }
+                                                    if let Some(dir) = dir_pat.clone() {
+                                                        sub = sub.item(
+                                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                                crate::t!(
+                                                                    "files.ignore_dir",
+                                                                    dir = dir.clone()
+                                                                )
+                                                                .to_string(),
+                                                            )
+                                                            .on_click({
+                                                                let on_ignore = on_ignore_sub.clone();
+                                                                move |_, _, cx| on_ignore(dir.clone(), cx)
+                                                            }),
+                                                        );
+                                                    }
+                                                    sub
+                                                }
+                                            },
+                                        )
+                                        .item(
+                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                crate::t!("files.stash_file").to_string(),
+                                            )
+                                            .on_click({
+                                                let on_stash = on_stash_menu.clone();
+                                                let path = menu_path.clone();
+                                                move |_, _, cx| on_stash(path.clone(), cx)
+                                            }),
+                                        )
+                                        .separator()
+                                        .item(
+                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                crate::t!("files.open_default").to_string(),
+                                            )
+                                            .on_click({
+                                                let on_open = on_open_menu.clone();
+                                                let path = menu_path.clone();
+                                                move |_, _, cx| on_open(path.clone(), cx)
+                                            }),
+                                        )
+                                        .item(
+                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                crate::t!("files.show_in_finder").to_string(),
+                                            )
+                                            .on_click({
+                                                let on_finder = on_finder_menu.clone();
+                                                let path = menu_path.clone();
+                                                move |_, _, cx| on_finder(path.clone(), cx)
+                                            }),
+                                        )
+                                        .separator()
+                                        .item(
+                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                crate::t!("files.copy_path").to_string(),
+                                            )
+                                            .on_click({
+                                                let on_copy = on_copy_menu.clone();
+                                                let path = menu_path.clone();
+                                                move |_, _, cx| on_copy(path.clone(), cx)
+                                            }),
+                                        )
+                                        .item(
+                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                crate::t!("files.create_patch").to_string(),
+                                            )
+                                            .on_click({
+                                                let on_patch = on_patch_menu.clone();
+                                                let path = menu_path.clone();
+                                                move |_, _, cx| {
+                                                    on_patch(path.clone(), selection_staged, cx)
+                                                }
+                                            }),
+                                        )
+                                        .separator()
+                                        .item(
+                                            gpui_kit::component::menu::PopupMenuItem::new(
+                                                crate::t!("files.delete_file").to_string(),
+                                            )
+                                            .on_click({
+                                                let on_delete = on_delete_menu.clone();
+                                                let path = menu_path.clone();
+                                                move |_, _, cx| on_delete(path.clone(), cx)
+                                            }),
+                                        )
+                                    })
+                                    .into_any_element()
+                                } else {
+                                    contents.into_any_element()
+                                })
                         },
                     ))
                 })

@@ -821,3 +821,54 @@ fn branch_exists(cli: &GitCli, repo: &TestRepo, branch: &str) -> bool {
         .unwrap();
     !String::from_utf8_lossy(&output.stdout).trim().is_empty()
 }
+
+#[test]
+fn discard_stash_ignore_and_delete_worktree_file_operations() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let context = context(&repo);
+
+    std::fs::write(repo.0.join("tracked.txt"), "v1\n").unwrap();
+    cli.run(&repo.0, &["add", "tracked.txt"]).unwrap();
+    cli.run(&repo.0, &["commit", "-m", "initial"]).unwrap();
+
+    // Modify tracked file and discard it.
+    std::fs::write(repo.0.join("tracked.txt"), "v2\n").unwrap();
+    discard_file_changes(&cli, &context, Path::new("tracked.txt"), false).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(repo.0.join("tracked.txt")).unwrap(),
+        "v1\n"
+    );
+
+    // Untracked file: stash_file and delete_worktree_file.
+    std::fs::create_dir_all(repo.0.join("src/nested")).unwrap();
+    std::fs::write(repo.0.join("src/nested/tmp.ts"), "export {};\n").unwrap();
+    stash_file(&cli, &context, Path::new("src/nested/tmp.ts")).unwrap();
+    assert!(!repo.0.join("src/nested/tmp.ts").exists());
+
+    // Ignore patterns helper and .gitignore append.
+    let (exact, ext, dir) = ignore_patterns_for_path(Path::new("src/nested/tmp.ts"));
+    assert_eq!(exact, "src/nested/tmp.ts");
+    assert_eq!(ext.as_deref(), Some("*.ts"));
+    assert_eq!(dir.as_deref(), Some("src/nested/"));
+    ignore_pattern(&context, "*.ts").unwrap();
+    ignore_pattern(&context, "*.ts").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(repo.0.join(".gitignore")).unwrap(),
+        "*.ts\n"
+    );
+
+    // Discard all changes.
+    std::fs::write(repo.0.join("tracked.txt"), "dirty\n").unwrap();
+    discard_all_changes(&cli, &context).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(repo.0.join("tracked.txt")).unwrap(),
+        "v1\n"
+    );
+    assert!(!repo.0.join(".gitignore").exists());
+
+    // Delete file directly.
+    std::fs::write(repo.0.join("extra.txt"), "bye\n").unwrap();
+    delete_worktree_file(&context, Path::new("extra.txt")).unwrap();
+    assert!(!repo.0.join("extra.txt").exists());
+}
