@@ -6,11 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-git-core = { path = "../git_core" }
-logging = { path = "../logging" }
-review-model = { path = "../review_model" }
-terminal = { path = "../terminal" }
-updater = { path = "../updater" }
+githunk-git-core = { path = "../git_core" }
+githunk-logger = { path = "../logger" }
+githunk-review-model = { path = "../review_model" }
+githunk-terminal = { path = "../terminal" }
+githunk-updater = { path = "../updater" }
 gpui-kit.workspace = true
 lru.workspace = true
 anyhow.workspace = true
@@ -30,8 +30,8 @@ embed-resource = "3"
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
-terminal = { path = "../terminal", features = ["test-support"] }
-updater = { path = "../updater", features = ["test-support"] }
+githunk-terminal = { path = "../terminal", features = ["test-support"] }
+githunk-updater = { path = "../updater", features = ["test-support"] }
 
 [lints]
 workspace = true

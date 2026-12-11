@@ -1,5 +1,5 @@
 use super::*;
-use git_core::{ChangeKind, RepoContext};
+use githunk_git_core::{ChangeKind, RepoContext};
 
 fn snapshot(work_dir: &str, file: &str) -> RepoSnapshot {
     RepoSnapshot {
@@ -43,10 +43,10 @@ fn diff_at(path: &Path, content: &str) -> FileDiff {
     });
     FileDiff {
         path: path.to_path_buf(),
-        rows: std::sync::Arc::new(vec![review_model::DiffRow::CodeLine {
+        rows: std::sync::Arc::new(vec![githunk_review_model::DiffRow::CodeLine {
             old_line: None,
             new_line: Some(1),
-            kind: review_model::LineKind::Added,
+            kind: githunk_review_model::LineKind::Added,
             content: content.into(),
             word_highlights: Default::default(),
         }]),
@@ -94,7 +94,7 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
     tab.apply_history_page(
         CommitHistory {
             head: Some([1; 20]),
-            commits: vec![git_core::CommitInfo {
+            commits: vec![githunk_git_core::CommitInfo {
                 oid: [1; 20],
                 parents: Default::default(),
                 author_name: "A".into(),
@@ -115,7 +115,7 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
         CommitHistory {
             head: Some([1; 20]),
             commits: vec![
-                git_core::CommitInfo {
+                githunk_git_core::CommitInfo {
                     oid: [1; 20],
                     parents: Default::default(),
                     author_name: "A".into(),
@@ -124,7 +124,7 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
                     subject: "first page".into(),
                     refs: Vec::new(),
                 },
-                git_core::CommitInfo {
+                githunk_git_core::CommitInfo {
                     oid: [2; 20],
                     parents: Default::default(),
                     author_name: "B".into(),
@@ -464,9 +464,9 @@ fn file_selection_opens_only_the_matching_authoritative_diff() {
 
     let oid = [7; 20];
     tab.apply_history(
-        git_core::CommitHistory {
+        githunk_git_core::CommitHistory {
             head: Some(oid),
-            commits: vec![git_core::CommitInfo {
+            commits: vec![githunk_git_core::CommitInfo {
                 oid,
                 parents: Default::default(),
                 author_name: "Ada".into(),
@@ -518,7 +518,7 @@ fn search_history() -> CommitHistory {
     CommitHistory {
         head: Some([3; 20]),
         commits: vec![
-            git_core::CommitInfo {
+            githunk_git_core::CommitInfo {
                 oid: [1; 20],
                 parents: Default::default(),
                 author_name: "Ada".into(),
@@ -527,7 +527,7 @@ fn search_history() -> CommitHistory {
                 subject: "Review graph layout".into(),
                 refs: Vec::new(),
             },
-            git_core::CommitInfo {
+            githunk_git_core::CommitInfo {
                 oid: [2; 20],
                 parents: Default::default(),
                 author_name: "Grace".into(),
@@ -536,7 +536,7 @@ fn search_history() -> CommitHistory {
                 subject: "Fix graph scrolling".into(),
                 refs: Vec::new(),
             },
-            git_core::CommitInfo {
+            githunk_git_core::CommitInfo {
                 oid: [3; 20],
                 parents: Default::default(),
                 author_name: "Linus".into(),
@@ -610,7 +610,7 @@ fn author_filter_history() -> CommitHistory {
         ([5; 20], "ada", ""),
     ]
     .into_iter()
-    .map(|(oid, name, email)| git_core::CommitInfo {
+    .map(|(oid, name, email)| githunk_git_core::CommitInfo {
         oid,
         parents: Default::default(),
         author_name: name.into(),

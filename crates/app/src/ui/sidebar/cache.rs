@@ -73,12 +73,12 @@ impl Default for GroupCache {
 }
 
 pub(super) fn entry_matches_query(entry: &SidebarEntry, query: &str) -> bool {
-    git_core::fuzzy_matches(&entry.search_text, query)
-        || git_core::fuzzy_matches(&entry.label, query)
+    githunk_git_core::fuzzy_matches(&entry.search_text, query)
+        || githunk_git_core::fuzzy_matches(&entry.label, query)
         || entry
             .suffix
             .as_ref()
-            .is_some_and(|suffix| git_core::fuzzy_matches(suffix, query))
+            .is_some_and(|suffix| githunk_git_core::fuzzy_matches(suffix, query))
 }
 
 pub(super) fn filter_matching_entries(
@@ -325,7 +325,7 @@ pub(super) fn branch_entries(
         .collect()
 }
 
-pub(super) fn worktree_tooltip_text(worktree: &git_core::WorktreeInfo) -> SharedString {
+pub(super) fn worktree_tooltip_text(worktree: &githunk_git_core::WorktreeInfo) -> SharedString {
     let kind = if worktree.is_main {
         crate::t!("worktree.main")
     } else {

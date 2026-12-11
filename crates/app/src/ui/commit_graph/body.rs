@@ -186,10 +186,10 @@ impl CommitGraphThemeKey {
 pub(super) struct CommitGraphBodyState {
     pub(super) tab_id: u64,
     pub(super) worktree: PathBuf,
-    pub(super) commits: Arc<git_core::CommitHistory>,
+    pub(super) commits: Arc<githunk_git_core::CommitHistory>,
     pub(super) layout: Arc<GraphLayout>,
     pub(super) selected_commits: SelectedCommits,
-    pub(super) comparison_pair: Option<git_core::CommitPair>,
+    pub(super) comparison_pair: Option<githunk_git_core::CommitPair>,
     pub(super) search_match: Option<[u8; 20]>,
     pub(super) search_query: SharedString,
     pub(super) author_filter_active: bool,

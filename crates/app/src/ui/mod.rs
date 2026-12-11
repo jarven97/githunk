@@ -31,12 +31,12 @@ pub(crate) use file_tree::{
     file_selection_from_item_id, render as render_file_tree, selected_file_id_for_section,
     selected_item_id_for_section, selected_tree_item_id,
 };
+pub(crate) use githunk_terminal::{TerminalLabels, TerminalView};
 pub(crate) use log_panel::{LogPanelCallbacks, LogPanelProps, render as render_log_panel};
 pub(crate) use settings::{
     BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks, SettingsProps,
     render as render_settings,
 };
-pub(crate) use terminal::{TerminalLabels, TerminalView};
 pub(crate) use welcome::{WelcomeProps, render as render_welcome};
 pub(crate) use workspace_dock::{
     LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock, WorkspaceDockCallbacks, WorkspaceDockRenderProps,

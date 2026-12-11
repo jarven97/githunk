@@ -1,5 +1,5 @@
 [package]
-name = "git-core"
+name = "githunk-git-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,8 @@ license.workspace = true
 [dependencies]
 chrono.workspace = true
 gix.workspace = true
-logging = { path = "../logging" }
-review-model = { path = "../review_model" }
+githunk-logger = { path = "../logger" }
+githunk-review-model = { path = "../review_model" }
 notify.workspace = true
 parking_lot.workspace = true
 smallvec.workspace = true

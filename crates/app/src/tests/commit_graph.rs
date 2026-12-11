@@ -55,7 +55,7 @@ fn right_click_menu_checks_out_the_bound_commit_without_selecting_it() {
             .expect("read checked out HEAD");
         assert_eq!(
             String::from_utf8(head.stdout).unwrap().trim(),
-            git_core::oid_hex(&target_oid)
+            githunk_git_core::oid_hex(&target_oid)
         );
         let snapshot = load_snapshot(&repo.path, &cli).expect("reload detached snapshot");
         assert_eq!(snapshot.branch, "HEAD");
@@ -102,7 +102,7 @@ fn commit_menu_disables_git_actions_while_the_tab_is_busy() {
             .expect("read HEAD after disabled checkout");
         assert_eq!(
             String::from_utf8(head.stdout).unwrap().trim(),
-            git_core::oid_hex(&initial_oid)
+            githunk_git_core::oid_hex(&initial_oid)
         );
         assert_ne!(initial_oid, target_oid);
         with_app(cx, |cx| {
@@ -362,7 +362,7 @@ fn commit_menu_deletes_a_remote_branch() {
         let mut repo = test_repo_with_remote();
         let cli = GitCli::default();
         let parent_oid = repo.history.commits[1].oid;
-        let parent = git_core::oid_hex(&parent_oid);
+        let parent = githunk_git_core::oid_hex(&parent_oid);
         cli.run(&repo.path, &["branch", "feature/pushed", &parent])
             .expect("create the branch");
         cli.run(&repo.path, &["push", "origin", "feature/pushed"])
@@ -408,7 +408,7 @@ fn commit_menu_sets_the_tracking_branch() {
         let mut repo = test_repo_with_remote();
         let cli = GitCli::default();
         let parent_oid = repo.history.commits[1].oid;
-        let parent = git_core::oid_hex(&parent_oid);
+        let parent = githunk_git_core::oid_hex(&parent_oid);
         cli.run(&repo.path, &["branch", "feature/track", &parent])
             .expect("create the branch");
         cli.run(&repo.path, &["push", "origin", "feature/track"])
@@ -502,7 +502,11 @@ fn solo_narrows_the_history_to_one_branch() {
         let parent_oid = repo.history.commits[1].oid;
         cli.run(
             &repo.path,
-            &["branch", "feature/solo", &git_core::oid_hex(&parent_oid)],
+            &[
+                "branch",
+                "feature/solo",
+                &githunk_git_core::oid_hex(&parent_oid),
+            ],
         )
         .expect("create branch at the parent commit");
         repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
@@ -582,7 +586,7 @@ fn solo_menu_scopes_to_associated_branches_and_preserves_graph_colors() {
             ],
         )
         .unwrap();
-        let side_oid = git_core::head_oid(&repo.snapshot.context, &cli)
+        let side_oid = githunk_git_core::head_oid(&repo.snapshot.context, &cli)
             .unwrap()
             .unwrap();
         cli.run(&repo.path, &["push", "-u", "origin", "feature/side"])
@@ -706,7 +710,11 @@ fn solo_banner_exits_solo_in_one_click() {
         let parent_oid = repo.history.commits[1].oid;
         cli.run(
             &repo.path,
-            &["branch", "feature/solo", &git_core::oid_hex(&parent_oid)],
+            &[
+                "branch",
+                "feature/solo",
+                &githunk_git_core::oid_hex(&parent_oid),
+            ],
         )
         .expect("create branch at the parent commit");
         repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
@@ -775,7 +783,7 @@ fn hard_reset_requires_danger_confirmation_before_changing_the_repository() {
             .expect("read HEAD before confirmation");
         assert_eq!(
             String::from_utf8(head.stdout).unwrap().trim(),
-            git_core::oid_hex(&initial_oid)
+            githunk_git_core::oid_hex(&initial_oid)
         );
         let confirm_label = crate::t!("commit_menu.hard_reset_confirm").to_string();
         assert!(cx.update(|window, _| window.try_find_by_label(&confirm_label).is_some()));
@@ -787,7 +795,7 @@ fn hard_reset_requires_danger_confirmation_before_changing_the_repository() {
             .expect("read reset HEAD");
         assert_eq!(
             String::from_utf8(head.stdout).unwrap().trim(),
-            git_core::oid_hex(&target_oid)
+            githunk_git_core::oid_hex(&target_oid)
         );
         assert_eq!(
             fs::read_to_string(repo.path.join("notes.txt")).unwrap(),
@@ -880,7 +888,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(git_core::CommitPair::new(earlier, later))
+            Some(githunk_git_core::CommitPair::new(earlier, later))
         );
         assert!(
             !tab.comparison_files(tab.comparison_pair().unwrap())
@@ -967,7 +975,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(git_core::CommitPair::new(earlier, later))
+            Some(githunk_git_core::CommitPair::new(earlier, later))
         );
         assert_eq!(tab.center_view(), CenterView::Diff);
     });
@@ -991,7 +999,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(git_core::CommitPair::new(later, earlier))
+            Some(githunk_git_core::CommitPair::new(later, earlier))
         );
         assert!(
             tab.comparison_diff()
@@ -1009,7 +1017,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(git_core::CommitPair::new(earlier, later))
+            Some(githunk_git_core::CommitPair::new(earlier, later))
         );
         assert_eq!(tab.comparison_diff().unwrap().patch, original_patch);
     });
@@ -1022,7 +1030,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(git_core::CommitPair::new(earlier, later))
+            Some(githunk_git_core::CommitPair::new(earlier, later))
         );
         assert_eq!(tab.comparison_diff().unwrap().patch, original_patch);
         assert_eq!(tab.center_view(), CenterView::Graph);
@@ -1068,7 +1076,7 @@ fn run_ctrl_click_adds_to_single_selection(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(tab.selected_commits(), &[first, second]);
         assert_eq!(
             tab.comparison_pair(),
-            Some(git_core::CommitPair::new(first, second))
+            Some(githunk_git_core::CommitPair::new(first, second))
         );
         assert_eq!(tab.selected_commit(), Some(second));
     });
@@ -1125,7 +1133,7 @@ fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     let matching_oid = with_app(cx, |cx| {
         let tab = tab.read(cx);
         let history = tab.history().unwrap();
-        let graph_rows = git_core::matching_commit_indexes(history, "graph");
+        let graph_rows = githunk_git_core::matching_commit_indexes(history, "graph");
         let expected_oid = history.commits[graph_rows[1]].oid;
         assert_eq!(tab.commit_search_match_position(), Some(2));
         assert_eq!(tab.selected_commit(), Some(expected_oid));
@@ -1146,7 +1154,7 @@ fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(tab.selected_commit(), Some(matching_oid));
     });
 
-    let short_oid = git_core::oid_hex(&matching_oid)[..7].to_owned();
+    let short_oid = githunk_git_core::oid_hex(&matching_oid)[..7].to_owned();
     replace_search_input(cx, &short_oid);
     with_app(cx, |cx| {
         let tab = tab.read(cx);
@@ -1753,7 +1761,7 @@ fn commit_menu_solo_branch_with_associated_remote_and_hide() {
         let mut repo = test_repo_with_remote();
         let cli = GitCli::default();
         let base_oid = repo.history.commits[1].oid;
-        let base_hex = git_core::oid_hex(&base_oid);
+        let base_hex = githunk_git_core::oid_hex(&base_oid);
 
         // Local branch `feature/pair` with a diverged commit.
         cli.run(&repo.path, &["switch", "-c", "feature/pair", &base_hex])
@@ -1840,8 +1848,8 @@ fn commit_menu_solo_branch_with_associated_remote_and_hide() {
             None,
         )
         .unwrap();
-        let main_unpushed_oid = git_core::oid_hex(
-            &git_core::head_oid(&repo.snapshot.context, &cli)
+        let main_unpushed_oid = githunk_git_core::oid_hex(
+            &githunk_git_core::head_oid(&repo.snapshot.context, &cli)
                 .unwrap()
                 .unwrap(),
         );
@@ -1873,7 +1881,7 @@ fn commit_menu_solo_branch_with_associated_remote_and_hide() {
                 .unwrap()
                 .commits
                 .iter()
-                .position(|commit| git_core::oid_hex(&commit.oid) == local_hex)
+                .position(|commit| githunk_git_core::oid_hex(&commit.oid) == local_hex)
                 .unwrap()
         });
         right_click_graph_row(cx, local_row);
@@ -1898,7 +1906,7 @@ fn commit_menu_solo_branch_with_associated_remote_and_hide() {
             let oids: Vec<String> = history
                 .commits
                 .iter()
-                .map(|commit| git_core::oid_hex(&commit.oid))
+                .map(|commit| githunk_git_core::oid_hex(&commit.oid))
                 .collect();
             assert!(oids.contains(&local_hex));
             assert!(oids.contains(&remote_hex));
@@ -2216,7 +2224,7 @@ fn run_stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop(
     cli.run(&repo.path, &["stash", "push", "-u", "-qm", "newer stash"])
         .expect("push newer stash");
     let multi_stash_snapshot =
-        git_core::load_snapshot(&repo.path, &cli).expect("load multi-stash snapshot");
+        githunk_git_core::load_snapshot(&repo.path, &cli).expect("load multi-stash snapshot");
     assert_eq!(multi_stash_snapshot.stashes.len(), 2);
     let newer_oid = multi_stash_snapshot.stashes[0].oid;
     let older_oid = multi_stash_snapshot.stashes[1].oid;

@@ -45,7 +45,11 @@ impl GitHunk {
         let diff_kind = match &target {
             ActiveDiff::Worktree { path } => format!("worktree:{}", path.display()),
             ActiveDiff::Commit { oid, path } => {
-                format!("commit:{} path={}", git_core::oid_hex(oid), path.display())
+                format!(
+                    "commit:{} path={}",
+                    githunk_git_core::oid_hex(oid),
+                    path.display()
+                )
             }
             ActiveDiff::Comparison { .. } => "comparison".to_string(),
         };
@@ -193,7 +197,7 @@ impl GitHunk {
                     match target {
                         Comparison::Commits(pair) => load_commit_pair_files(&context, &cli, pair),
                         Comparison::Worktree { oid } => {
-                            git_core::commit_worktree_files(&context, &cli, oid)
+                            githunk_git_core::commit_worktree_files(&context, &cli, oid)
                         }
                     }
                 })
@@ -225,7 +229,7 @@ impl GitHunk {
         worktree: PathBuf,
         target: Comparison,
         generation: u64,
-        result: Result<Vec<git_core::FileChange>, git_core::HistoryError>,
+        result: Result<Vec<githunk_git_core::FileChange>, githunk_git_core::HistoryError>,
         cx: &mut Context<Self>,
     ) {
         let accepted = current.update(cx, |tab, cx| {
@@ -421,7 +425,7 @@ impl GitHunk {
         let started = Instant::now();
         let diff_kind = format!(
             "commit:{} path={}",
-            git_core::oid_hex(&oid),
+            githunk_git_core::oid_hex(&oid),
             target.path().display()
         );
         let app = cx.entity();
@@ -834,7 +838,7 @@ impl GitHunk {
 }
 
 pub(crate) fn load_worktree_changes_diff(
-    context: &git_core::RepoContext,
+    context: &githunk_git_core::RepoContext,
     target: &ActiveDiff,
     changes: &[FileChange],
     staged: bool,
@@ -853,7 +857,7 @@ pub(crate) fn load_worktree_changes_diff(
 }
 
 pub(crate) fn load_commit_changes_diff(
-    context: &git_core::RepoContext,
+    context: &githunk_git_core::RepoContext,
     oid: &[u8; 20],
     target: &ActiveDiff,
     changes: &[FileChange],
@@ -866,7 +870,7 @@ pub(crate) fn load_commit_changes_diff(
 }
 
 pub(crate) fn load_comparison_changes_diff(
-    context: &git_core::RepoContext,
+    context: &githunk_git_core::RepoContext,
     target: Comparison,
     path: &Path,
     changes: &[FileChange],
@@ -876,7 +880,7 @@ pub(crate) fn load_comparison_changes_diff(
         let diff = match target {
             Comparison::Commits(pair) => load_commit_pair_file_diff(context, pair, change),
             Comparison::Worktree { oid } => {
-                git_core::load_commit_worktree_file_diff(context, &oid, change)
+                githunk_git_core::load_commit_worktree_file_diff(context, &oid, change)
             }
         }
         .map_err(|error| error.to_string())?;

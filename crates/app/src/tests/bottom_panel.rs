@@ -5,7 +5,7 @@ fn run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel(
 ) {
     let repo = test_repo();
     let cli = GitCli::default();
-    git_core::oplog::repo_action(&repo.path, "ui-test", "repo opened");
+    githunk_git_core::oplog::repo_action(&repo.path, "ui-test", "repo opened");
     let _ = cli.output(
         &repo.path,
         &["rev-parse", "--verify", "refs/heads/no-such-branch-for-log"],
@@ -65,7 +65,10 @@ fn run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel(
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    assert!(git_core::oplog::entries_for_directories(std::slice::from_ref(&repo.path)).is_empty());
+    assert!(
+        githunk_git_core::oplog::entries_for_directories(std::slice::from_ref(&repo.path))
+            .is_empty()
+    );
 
     let close_btn = cx.debug_bounds("log-panel-close").expect("close button");
     cx.simulate_click(close_btn.center(), gpui_kit::Modifiers::default());

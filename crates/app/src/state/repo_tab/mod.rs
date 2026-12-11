@@ -9,12 +9,12 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use git_core::{
+use githunk_git_core::{
     CommitHistory, CommitPair, FileChange, FileDiff, HistoryVisibility, RepoSnapshot,
     matching_commit_indexes,
 };
+use githunk_review_model::GraphLayout;
 use lru::LruCache;
-use review_model::GraphLayout;
 
 use types::commit_author_identity;
 pub(crate) use types::{
@@ -661,7 +661,7 @@ impl RepoTab {
 }
 
 #[cfg(test)]
-use git_core::CommitInfo;
+use githunk_git_core::CommitInfo;
 
 #[cfg(test)]
 mod tests;

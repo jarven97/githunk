@@ -55,11 +55,11 @@ fn a_dashed_run_never_merges_with_a_solid_one() {
     assert_eq!(painted[1].bottom, px(30.0));
 }
 
-fn test_history() -> git_core::CommitHistory {
-    git_core::CommitHistory {
+fn test_history() -> githunk_git_core::CommitHistory {
+    githunk_git_core::CommitHistory {
         commits: [[1; 20], [2; 20], [3; 20]]
             .into_iter()
-            .map(|oid| git_core::CommitInfo {
+            .map(|oid| githunk_git_core::CommitInfo {
                 oid,
                 parents: Default::default(),
                 author_name: "".into(),
@@ -106,12 +106,12 @@ fn with_shaping_window(
     handle.update(cx, |_, window, _| test(window)).unwrap();
 }
 
-fn graph_history(count: usize) -> git_core::CommitHistory {
-    git_core::CommitHistory {
+fn graph_history(count: usize) -> githunk_git_core::CommitHistory {
+    githunk_git_core::CommitHistory {
         commits: (0..count)
             .map(|index| {
                 let oid = [index as u8; 20];
-                git_core::CommitInfo {
+                githunk_git_core::CommitInfo {
                     oid,
                     parents: if index + 1 < count {
                         vec![[index as u8 + 1; 20]]
@@ -145,7 +145,7 @@ pub(super) fn mount_graph(
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
     let history = graph_history(80);
-    let layout = review_model::layout_graph(history.commits.iter().map(|commit| {
+    let layout = githunk_review_model::layout_graph(history.commits.iter().map(|commit| {
         (
             &commit.oid,
             commit.parents.as_slice(),
@@ -2418,14 +2418,14 @@ fn short_oids_match_the_full_hex_encoder_without_allocating() {
     assert_eq!(short_oid_text(&oid, &mut buffer), "0001020");
     assert_eq!(
         short_oid_text(&oid, &mut buffer),
-        &git_core::oid_hex(&oid)[..7]
+        &githunk_git_core::oid_hex(&oid)[..7]
     );
 
     let oid = [0xab; 20];
     assert_eq!(short_oid_text(&oid, &mut buffer), "abababa");
     assert_eq!(
         short_oid_text(&oid, &mut buffer),
-        &git_core::oid_hex(&oid)[..7]
+        &githunk_git_core::oid_hex(&oid)[..7]
     );
 }
 
@@ -2598,13 +2598,13 @@ fn commit_text_cache_hits_and_invalidates_on_width_or_history_change(
     let (_app, cx) = mount_graph(cx);
     let history_a = Arc::new(test_history());
     let history_b = Arc::new(test_history());
-    let layout_a = review_model::layout_graph(
+    let layout_a = githunk_review_model::layout_graph(
         history_a
             .commits
             .iter()
             .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
     );
-    let layout_b = review_model::layout_graph(
+    let layout_b = githunk_review_model::layout_graph(
         history_b
             .commits
             .iter()
@@ -2865,7 +2865,7 @@ fn mount_wide_graph(
     };
     let parent_oids: Vec<[u8; 20]> = (1..=lane_count).map(make_oid).collect();
     let mut commits = Vec::with_capacity(lane_count + 1);
-    commits.push(git_core::CommitInfo {
+    commits.push(githunk_git_core::CommitInfo {
         oid: make_oid(0),
         parents: parent_oids.iter().copied().collect(),
         author_name: "Ada".into(),
@@ -2875,7 +2875,7 @@ fn mount_wide_graph(
         refs: vec!["main".into()],
     });
     for index in 1..=lane_count {
-        commits.push(git_core::CommitInfo {
+        commits.push(githunk_git_core::CommitInfo {
             oid: make_oid(index),
             parents: Default::default(),
             author_name: "Grace".into(),
@@ -2885,12 +2885,12 @@ fn mount_wide_graph(
             refs: Vec::new(),
         });
     }
-    let history = git_core::CommitHistory {
+    let history = githunk_git_core::CommitHistory {
         head: Some(make_oid(0)),
         commits,
         truncated: false,
     };
-    let layout = review_model::layout_graph(history.commits.iter().map(|commit| {
+    let layout = githunk_review_model::layout_graph(history.commits.iter().map(|commit| {
         (
             &commit.oid,
             commit.parents.as_slice(),
@@ -3376,7 +3376,7 @@ fn branch_owners_propagate_down_first_parents_and_merged_side_branches() {
     history.commits[1].parents = vec![history.commits[2].oid].into();
     history.commits[2].refs.clear();
     history.head = Some(history.commits[0].oid);
-    let layout = review_model::layout_graph_with_head(
+    let layout = githunk_review_model::layout_graph_with_head(
         history
             .commits
             .iter()
@@ -3393,7 +3393,7 @@ fn branch_owners_propagate_down_first_parents_and_merged_side_branches() {
 fn wip_row_tracks_head_lane_only_when_working_tree_has_changes() {
     let mut history = test_history();
     history.head = Some(history.commits[1].oid);
-    let layout = review_model::layout_graph_with_head(
+    let layout = githunk_review_model::layout_graph_with_head(
         history
             .commits
             .iter()
@@ -3550,7 +3550,7 @@ fn clamped_edge_rails_connect_offscreen_nodes_and_align_flush_with_dividers() {
         (oid(50), vec![], vec!["base".to_owned()]),
     ];
     let _ = commits;
-    let layout = review_model::layout_graph(
+    let layout = githunk_review_model::layout_graph(
         commits_wide
             .iter()
             .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),

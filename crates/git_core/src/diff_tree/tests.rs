@@ -528,7 +528,7 @@ fn handles_oversized_untracked_staged_and_committed_files() {
     );
     std::fs::File::create(dir.join("large.bin"))
         .unwrap()
-        .set_len(review_model::diff_engine::MAX_DIFF_BYTES as u64 + 1)
+        .set_len(githunk_review_model::diff_engine::MAX_DIFF_BYTES as u64 + 1)
         .unwrap();
     let context = RepoContext::open(&dir).unwrap();
     let change = FileChange {

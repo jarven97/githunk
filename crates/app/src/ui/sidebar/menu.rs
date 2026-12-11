@@ -356,7 +356,7 @@ pub(super) fn build_sidebar_context_menu(
                 .as_ref()
                 .and_then(|snapshot| snapshot.remotes.iter().find(|remote| &remote.name == name))
                 .cloned()
-                .unwrap_or_else(|| git_core::RemoteInfo {
+                .unwrap_or_else(|| githunk_git_core::RemoteInfo {
                     name: name.clone(),
                     fetch_url: String::new(),
                     push_url: None,
@@ -483,8 +483,8 @@ pub(super) fn build_sidebar_context_menu(
                         if !copy_target.is_active(cx) {
                             return;
                         }
-                        let link =
-                            git_core::remote_web_url(&copy_url).unwrap_or_else(|| copy_url.clone());
+                        let link = githunk_git_core::remote_web_url(&copy_url)
+                            .unwrap_or_else(|| copy_url.clone());
                         copy_target.tab.update(cx, |tab, cx| {
                             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
                                 link.clone(),

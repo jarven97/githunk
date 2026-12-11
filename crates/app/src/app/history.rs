@@ -426,7 +426,7 @@ impl GitHunk {
                             );
                             let layout_ms = layout_started.elapsed().as_millis();
                             let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
-                            Ok::<_, git_core::HistoryError>((history, layout, authors, layout_ms))
+                            Ok::<_, githunk_git_core::HistoryError>((history, layout, authors, layout_ms))
                         }
                     })
                     .await;
@@ -536,7 +536,7 @@ impl GitHunk {
                     );
                     let layout_ms = layout_started.elapsed().as_millis();
                     let authors = Arc::new(state::repo_tab::compute_commit_authors(&history));
-                    Ok::<_, git_core::HistoryError>((history, layout, authors, layout_ms))
+                    Ok::<_, githunk_git_core::HistoryError>((history, layout, authors, layout_ms))
                 })
                 .await;
             app.update(cx, |app, cx| {

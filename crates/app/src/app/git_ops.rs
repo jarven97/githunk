@@ -2,8 +2,8 @@ use super::*;
 
 pub(crate) fn stage_all_changes(
     cli: &GitCli,
-    context: &git_core::RepoContext,
-) -> Result<(), git_core::CliError> {
+    context: &githunk_git_core::RepoContext,
+) -> Result<(), githunk_git_core::CliError> {
     cli.run(
         &context.work_dir,
         &["--literal-pathspecs", "add", "--all", "--"],
@@ -23,8 +23,8 @@ pub(crate) fn custom_command_result_is_stale(
 
 pub(crate) fn unstage_all_changes(
     cli: &GitCli,
-    context: &git_core::RepoContext,
-) -> Result<(), git_core::CliError> {
+    context: &githunk_git_core::RepoContext,
+) -> Result<(), githunk_git_core::CliError> {
     let has_head = cli
         .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
         .status
@@ -54,7 +54,7 @@ impl GitHunk {
     pub(crate) fn commit_context_menu(
         &mut self,
         tab: &Entity<RepoTab>,
-        commit: git_core::CommitInfo,
+        commit: githunk_git_core::CommitInfo,
         menu: PopupMenu,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
@@ -68,7 +68,7 @@ impl GitHunk {
             .as_ref()
             .and_then(|snapshot| snapshot.remote_url.clone());
         let scope = (id, worktree.clone(), generation);
-        let full_oid = git_core::oid_hex(&commit.oid);
+        let full_oid = githunk_git_core::oid_hex(&commit.oid);
         let branch = commit_branch_name(&commit).map(str::to_owned);
         let remote_url = remote.and_then(|remote| commit_url_from_remote(&remote, &commit.oid));
         let app = cx.weak_entity();
@@ -735,7 +735,7 @@ impl GitHunk {
 
         let placeholders = tab.update(cx, |tab, _| {
             let snapshot = tab.snapshot.as_ref()?;
-            let commit = git_core::oid_hex(&oid);
+            let commit = githunk_git_core::oid_hex(&oid);
             let repo = snapshot
                 .context
                 .common_dir
@@ -879,18 +879,18 @@ impl GitHunk {
             return false;
         };
         let operation_generation = tab.update(cx, |tab, _| tab.begin_operation());
-        git_core::oplog::repo_action(
+        githunk_git_core::oplog::repo_action(
             &worktree,
             "commit-op",
-            &format!("{action:?} oid={}", git_core::oid_hex(&oid)),
+            &format!("{action:?} oid={}", githunk_git_core::oid_hex(&oid)),
         );
         let started = Instant::now();
         let log_action = format!("{action:?}");
-        let log_oid = git_core::oid_hex(&oid);
+        let log_oid = githunk_git_core::oid_hex(&oid);
         let success_message = action.success_message();
         let cli = self.cli.clone();
         let operation_worktree = worktree.clone();
-        let operation_oid = git_core::oid_hex(&oid);
+        let operation_oid = githunk_git_core::oid_hex(&oid);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx
@@ -943,7 +943,7 @@ impl GitHunk {
                         CommitHistoryAction::EditMessage(message) => {
                             rewrite(&cli, &context, &oid, Rewrite::Message, Some(&message)).map_err(
                                 |error| match error {
-                                    git_core::RewriteError::Cli(error) => error,
+                                    githunk_git_core::RewriteError::Cli(error) => error,
                                     _ => CliError::Spawn {
                                         program: "git rebase".into(),
                                         source: std::io::Error::other(error.to_string()),
@@ -954,7 +954,7 @@ impl GitHunk {
                         CommitHistoryAction::DropCommit => {
                             rewrite(&cli, &context, &oid, Rewrite::Drop, None).map_err(|error| {
                                 match error {
-                                    git_core::RewriteError::Cli(error) => error,
+                                    githunk_git_core::RewriteError::Cli(error) => error,
                                     _ => CliError::Spawn {
                                         program: "git rebase".into(),
                                         source: std::io::Error::other(error.to_string()),
@@ -965,7 +965,7 @@ impl GitHunk {
                         CommitHistoryAction::MoveDown => {
                             rewrite(&cli, &context, &oid, Rewrite::MoveDown, None).map_err(
                                 |error| match error {
-                                    git_core::RewriteError::Cli(error) => error,
+                                    githunk_git_core::RewriteError::Cli(error) => error,
                                     _ => CliError::Spawn {
                                         program: "git rebase".into(),
                                         source: std::io::Error::other(error.to_string()),
@@ -1069,7 +1069,7 @@ impl GitHunk {
         let operation_worktree = worktree.clone();
         let log_args = args.join(" ");
         let log_command = format!("git {log_args}");
-        git_core::oplog::repo_action(&worktree, "git-op", &log_command);
+        githunk_git_core::oplog::repo_action(&worktree, "git-op", &log_command);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx
@@ -1203,7 +1203,7 @@ impl GitHunk {
             return false;
         };
         let cli = self.cli.clone();
-        git_core::oplog::repo_action(
+        githunk_git_core::oplog::repo_action(
             &worktree,
             "git-op",
             &format!("checkout remote {remote_branch} -> {local_branch}"),
@@ -1469,7 +1469,9 @@ impl GitHunk {
         busy_message: String,
         success_message: String,
         log_detail: String,
-        operation: impl FnOnce(&GitCli, &git_core::RepoContext) -> Result<(), CliError> + Send + 'static,
+        operation: impl FnOnce(&GitCli, &githunk_git_core::RepoContext) -> Result<(), CliError>
+        + Send
+        + 'static,
         on_success: impl FnOnce(&mut RepoTab) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -1490,7 +1492,7 @@ impl GitHunk {
         };
         let started = Instant::now();
         let cli = self.cli.clone();
-        git_core::oplog::repo_action(&worktree, "remote-op", &log_detail);
+        githunk_git_core::oplog::repo_action(&worktree, "remote-op", &log_detail);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx

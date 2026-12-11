@@ -460,7 +460,10 @@ fn run_comparison_directory_toggles_without_opening_a_diff(cx: &mut gpui_kit::Te
         let history = repo.history.commits.as_slice();
         assert_eq!(
             tab.read(cx).comparison_pair(),
-            Some(git_core::CommitPair::new(history[2].oid, history[0].oid))
+            Some(githunk_git_core::CommitPair::new(
+                history[2].oid,
+                history[0].oid
+            ))
         );
     });
     let preview_path = with_app(cx, |cx| {
@@ -718,7 +721,7 @@ fn stale_worktree_diff_completion_allows_the_same_file_to_reload() {
             });
             fs::write(repo.path.join("notes.txt"), "one\nfresh\n").expect("update diff fixture");
             tab.update(cx, |tab, _| tab.generation += 1);
-            let stale = git_core::FileDiff {
+            let stale = githunk_git_core::FileDiff {
                 path: "notes.txt".into(),
                 rows: std::sync::Arc::new(Vec::new()),
                 patch: "stale".into(),
@@ -953,7 +956,7 @@ fn unstage_all_without_head_removes_only_the_index_entries() {
     assert!(reloaded.changes.iter().any(|change| {
         change.path.as_os_str() == "first.txt"
             && change.staged.is_none()
-            && change.unstaged == Some(git_core::ChangeKind::Untracked)
+            && change.unstaged == Some(githunk_git_core::ChangeKind::Untracked)
     }));
     fs::remove_dir_all(path).expect("remove unborn test repository");
 }

@@ -1,5 +1,5 @@
 [package]
-name = "terminal"
+name = "githunk-terminal"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,7 +12,7 @@ test-support = []
 alacritty_terminal.workspace = true
 futures.workspace = true
 gpui-kit.workspace = true
-logging = { path = "../logging" }
+githunk-logger = { path = "../logger" }
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

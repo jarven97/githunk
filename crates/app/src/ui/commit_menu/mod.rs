@@ -5,7 +5,7 @@ mod visibility;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use git_core::{HistoryVisibility, ResetMode, VisibilityTarget};
+use githunk_git_core::{HistoryVisibility, ResetMode, VisibilityTarget};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariant};
@@ -261,7 +261,7 @@ pub(super) fn build(
     // A worktree starts at a commit or at one of its branches.
     let worktree_target = target.clone();
     let worktree_branches = facts.branches.clone();
-    let worktree_start = git_core::oid_hex(&oid);
+    let worktree_start = githunk_git_core::oid_hex(&oid);
     menu = menu.submenu_with_icon(
         Some(Icon::new(IconName::FolderPlus)),
         crate::t!("commit_menu.worktree").to_string(),

@@ -13,7 +13,7 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, T
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Entity, Focusable as _, ScrollHandle, Window, div};
 
-use git_core::oplog::{
+use githunk_git_core::oplog::{
     OpLogEntry, OpLogKind, clear_for_directories, entries_for_directories, format_entry, revision,
 };
 

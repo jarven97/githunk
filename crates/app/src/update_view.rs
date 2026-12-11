@@ -17,7 +17,7 @@ use gpui_kit::{
     Window, WindowBounds, WindowOptions, div, px, size,
 };
 
-use updater::Phase;
+use githunk_updater::{self as updater, Phase};
 
 #[derive(Default)]
 struct UpdateWindows(Option<AnyWindowHandle>);
@@ -473,8 +473,8 @@ pub(crate) fn open(window: &mut Window, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use githunk_updater::set_test_release;
     use gpui_kit::test::TestWindowExt as _;
-    use updater::set_test_release;
 
     #[gpui_kit::test]
     fn update_window_confirms_prerelease_before_download(cx: &mut gpui_kit::TestAppContext) {

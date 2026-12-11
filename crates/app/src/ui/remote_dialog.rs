@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use git_core::RemoteInfo;
+use githunk_git_core::RemoteInfo;
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;

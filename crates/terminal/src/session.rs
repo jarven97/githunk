@@ -107,7 +107,7 @@ impl TerminalSession {
         let tx = event_loop.channel();
         let io_thread = Some(event_loop.spawn());
 
-        logging::app_log::timed(
+        githunk_logger::app_log::timed(
             "terminal",
             "spawn",
             working_dir.display().to_string(),

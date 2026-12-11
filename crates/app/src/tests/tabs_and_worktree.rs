@@ -796,7 +796,7 @@ fn run_titlebar_only_contains_repository_tabs_and_orders_the_command_toolbar(
                 if let Some(snapshot) = &mut tab.snapshot {
                     let linked_path = tab.path.join("linked-worktree");
                     snapshot.worktrees = vec![
-                        git_core::WorktreeInfo {
+                        githunk_git_core::WorktreeInfo {
                             path: tab.path.clone(),
                             branch: Some("main".into()),
                             is_current: false,
@@ -805,7 +805,7 @@ fn run_titlebar_only_contains_repository_tabs_and_orders_the_command_toolbar(
                             ahead: 0,
                             behind: 0,
                         },
-                        git_core::WorktreeInfo {
+                        githunk_git_core::WorktreeInfo {
                             path: linked_path.clone(),
                             branch: Some(snapshot.branch.clone()),
                             is_current: true,
