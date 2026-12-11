@@ -866,22 +866,56 @@ fn split_markdown_blocks(source: &str) -> Vec<String> {
     blocks
 }
 
+fn coalesce_unchanged_rows(rows: Vec<MarkdownDiffRow>) -> Vec<MarkdownDiffRow> {
+    let mut merged: Vec<MarkdownDiffRow> = Vec::with_capacity(rows.len());
+    let mut pending_unchanged: Vec<String> = Vec::new();
+
+    let flush_unchanged = |merged: &mut Vec<MarkdownDiffRow>, pending: &mut Vec<String>| {
+        if !pending.is_empty() {
+            merged.push(MarkdownDiffRow::Unchanged(SharedString::from(
+                pending.join("\n\n"),
+            )));
+            pending.clear();
+        }
+    };
+
+    for row in rows {
+        match row {
+            MarkdownDiffRow::Unchanged(text) => pending_unchanged.push(text.to_string()),
+            other => {
+                flush_unchanged(&mut merged, &mut pending_unchanged);
+                merged.push(other);
+            }
+        }
+    }
+    flush_unchanged(&mut merged, &mut pending_unchanged);
+    merged
+}
+
 fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<MarkdownDiffRow> {
+    let before_trimmed = before.map(str::trim).filter(|s| !s.is_empty());
+    let after_trimmed = after.map(str::trim).filter(|s| !s.is_empty());
+
+    match (before_trimmed, after_trimmed) {
+        (None, None) => return Vec::new(),
+        (None, Some(after_text)) => {
+            return vec![MarkdownDiffRow::Added(SharedString::from(
+                after_text.to_owned(),
+            ))];
+        }
+        (Some(before_text), None) => {
+            return vec![MarkdownDiffRow::Removed(SharedString::from(
+                before_text.to_owned(),
+            ))];
+        }
+        (Some(b), Some(a)) if b == a => {
+            return vec![MarkdownDiffRow::Unchanged(SharedString::from(a.to_owned()))];
+        }
+        _ => {}
+    }
+
     let before_blocks = before.map(split_markdown_blocks).unwrap_or_default();
     let after_blocks = after.map(split_markdown_blocks).unwrap_or_default();
-
-    if before_blocks.is_empty() {
-        return after_blocks
-            .into_iter()
-            .map(|b| MarkdownDiffRow::Added(SharedString::from(b)))
-            .collect();
-    }
-    if after_blocks.is_empty() {
-        return before_blocks
-            .into_iter()
-            .map(|b| MarkdownDiffRow::Removed(SharedString::from(b)))
-            .collect();
-    }
 
     let n = before_blocks.len();
     let m = after_blocks.len();
@@ -906,7 +940,7 @@ fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<Markd
                 (None, None) => {}
             }
         }
-        return rows;
+        return coalesce_unchanged_rows(rows);
     }
 
     let mut dp = vec![vec![0u32; m + 1]; n + 1];
@@ -962,7 +996,7 @@ fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<Markd
         }
     }
     flush_pending(&mut rows, &mut pending_removed, &mut pending_added);
-    rows
+    coalesce_unchanged_rows(rows)
 }
 
 struct CachedMarkdownDiff {
@@ -1039,7 +1073,7 @@ fn render_markdown_preview(
                         .flex_1()
                         .min_w_0()
                         .px_3()
-                        .py_1p5()
+                        .py_2()
                         .child(TextView::markdown(id, markdown).selectable(true)),
                 )
                 .into_any_element(),
@@ -1120,8 +1154,6 @@ fn render_markdown_preview(
                         .w_full()
                         .flex()
                         .flex_row()
-                        .border_b_1()
-                        .border_color(colors.border.opacity(0.35))
                         .child(
                             div()
                                 .flex_1()
