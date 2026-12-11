@@ -1101,8 +1101,9 @@ impl GitHunk {
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
                     if push_after_commit {
-                        app.run_toolbar_git_operation(
+                        app.run_toolbar_git_operation_with_kind(
                             current.clone(),
+                            Some(state::ActiveToolbarOperation::Push),
                             t!("commit.pushing").to_string(),
                             "push".to_owned(),
                             push,
@@ -1722,6 +1723,15 @@ impl GitHunk {
             let prev_checkout = current_checkout_target(snapshot);
             let worktree = tab.active_worktree.clone();
             tab.busy = Some(action.busy_message());
+            tab.active_toolbar_op = match &action {
+                CommitHistoryAction::Pull | CommitHistoryAction::PullBranch { .. } => {
+                    Some(state::ActiveToolbarOperation::Pull)
+                }
+                CommitHistoryAction::Push
+                | CommitHistoryAction::PushBranch { .. }
+                | CommitHistoryAction::PushTag { .. } => Some(state::ActiveToolbarOperation::Push),
+                _ => None,
+            };
             tab.error = None;
             tab.notice = None;
             cx.notify();
@@ -2069,8 +2079,9 @@ impl GitHunk {
             return;
         };
         let mode = action.to_pull_mode();
-        self.run_toolbar_git_operation(
+        self.run_toolbar_git_operation_with_kind(
             tab,
+            Some(state::ActiveToolbarOperation::Pull),
             action.busy_message(),
             action.log_label().to_owned(),
             move |cli, context| pull_with_mode(cli, context, mode),
@@ -2083,8 +2094,9 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        self.run_toolbar_git_operation(
+        self.run_toolbar_git_operation_with_kind(
             tab,
+            Some(state::ActiveToolbarOperation::Push),
             t!("commit.pushing").to_string(),
             "push".to_owned(),
             push,
@@ -2102,8 +2114,9 @@ impl GitHunk {
         match branch_target {
             Some((remote, local_branch, remote_branch)) => {
                 let log_detail = format!("push --force {remote} {local_branch}:{remote_branch}");
-                self.run_toolbar_git_operation(
+                self.run_toolbar_git_operation_with_kind(
                     tab,
+                    Some(state::ActiveToolbarOperation::Push),
                     t!("push_rejected.force_pushing").to_string(),
                     log_detail,
                     move |cli, context| {
@@ -2120,8 +2133,9 @@ impl GitHunk {
                 );
             }
             None => {
-                self.run_toolbar_git_operation(
+                self.run_toolbar_git_operation_with_kind(
                     tab,
+                    Some(state::ActiveToolbarOperation::Push),
                     t!("push_rejected.force_pushing").to_string(),
                     "push --force".to_owned(),
                     githunk_git_core::push_force,
@@ -2141,8 +2155,9 @@ impl GitHunk {
         match branch_target {
             Some((remote, local_branch, remote_branch)) => {
                 let log_detail = format!("fetch {remote} {remote_branch}:{local_branch}");
-                self.run_toolbar_git_operation(
+                self.run_toolbar_git_operation_with_kind(
                     tab,
+                    Some(state::ActiveToolbarOperation::Pull),
                     t!("commit.pulling").to_string(),
                     log_detail,
                     move |cli, context| {
@@ -2158,8 +2173,9 @@ impl GitHunk {
                     other => other,
                 };
                 let mode = action.to_pull_mode();
-                self.run_toolbar_git_operation(
+                self.run_toolbar_git_operation_with_kind(
                     tab,
+                    Some(state::ActiveToolbarOperation::Pull),
                     action.busy_message(),
                     action.log_label().to_owned(),
                     move |cli, context| pull_with_mode(cli, context, mode),
@@ -2312,6 +2328,32 @@ impl GitHunk {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub(crate) fn run_toolbar_git_operation_with_kind(
+        &mut self,
+        tab: Entity<RepoTab>,
+        toolbar_op: Option<state::ActiveToolbarOperation>,
+        busy_message: String,
+        log_detail: String,
+        operation: impl FnOnce(&GitCli, &githunk_git_core::RepoContext) -> Result<(), CliError>
+        + Send
+        + 'static,
+        success: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_toolbar_git_operation_full(
+            tab,
+            toolbar_op,
+            busy_message,
+            log_detail,
+            operation,
+            success,
+            false,
+            None,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn run_toolbar_git_operation_inner(
         &mut self,
         tab: Entity<RepoTab>,
@@ -2350,6 +2392,34 @@ impl GitHunk {
         undo_entry: Option<state::RepoUndoEntry>,
         cx: &mut Context<Self>,
     ) {
+        self.run_toolbar_git_operation_full(
+            tab,
+            None,
+            busy_message,
+            log_detail,
+            operation,
+            success,
+            clear_commit_draft,
+            undo_entry,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_toolbar_git_operation_full(
+        &mut self,
+        tab: Entity<RepoTab>,
+        toolbar_op: Option<state::ActiveToolbarOperation>,
+        busy_message: String,
+        log_detail: String,
+        operation: impl FnOnce(&GitCli, &githunk_git_core::RepoContext) -> Result<(), CliError>
+        + Send
+        + 'static,
+        success: Option<String>,
+        clear_commit_draft: bool,
+        undo_entry: Option<state::RepoUndoEntry>,
+        cx: &mut Context<Self>,
+    ) {
         let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
             if tab.busy.is_some() {
                 return None;
@@ -2357,6 +2427,7 @@ impl GitHunk {
             let context = tab.snapshot.as_ref()?.context.clone();
             let worktree = tab.active_worktree.clone();
             tab.busy = Some(busy_message);
+            tab.active_toolbar_op = toolbar_op;
             tab.error = None;
             tab.notice = None;
             tab.generation += 1;
