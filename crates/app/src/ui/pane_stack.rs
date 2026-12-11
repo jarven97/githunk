@@ -1,7 +1,9 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
+use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::ActiveTheme;
+use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ElementId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -19,6 +21,75 @@ pub(crate) struct AccordionPane {
     pub(crate) body: Option<AnyElement>,
     pub(crate) expanded: bool,
     pub(crate) min_height: f32,
+    pub(crate) max_height: Option<f32>,
+}
+
+/// Reusable collapsible section header shared by right inspector panes and left
+/// sidebar collapsible groups.
+pub(crate) fn collapsible_section_header(
+    id: impl Into<ElementId>,
+    title: String,
+    title_selector: Option<&'static str>,
+    count: Option<usize>,
+    collapsed: bool,
+    on_toggle: Rc<dyn Fn(&mut App)>,
+    trailing: Option<AnyElement>,
+    colors: ThemeColor,
+) -> AnyElement {
+    let mut title_el = div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .child(title);
+    if let Some(selector) = title_selector {
+        title_el = title_el.debug_selector(move || selector.into());
+    }
+    div()
+        .id(id)
+        .h_9()
+        .w_full()
+        .flex_shrink_0()
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .bg(colors.sidebar)
+        .cursor_pointer()
+        .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
+        .on_click(move |_, _, cx| on_toggle(cx))
+        .child(
+            Icon::new(if collapsed {
+                AssetIconName::ChevronRight
+            } else {
+                AssetIconName::ChevronDown
+            })
+            .size_3p5()
+            .flex_shrink_0()
+            .text_color(colors.muted_foreground),
+        )
+        .child(title_el)
+        .when_some(count, |row, count| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(count.to_string()),
+            )
+        })
+        .when_some(trailing, |row, trailing| {
+            row.child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(trailing),
+            )
+        })
+        .into_any_element()
 }
 
 #[derive(Clone, Debug)]
@@ -29,7 +100,9 @@ struct PaneDragState {
     upper_start_h: f32,
     lower_start_h: f32,
     upper_min_h: f32,
+    upper_max_h: f32,
     lower_min_h: f32,
+    lower_max_h: f32,
 }
 
 #[derive(Default)]
@@ -53,45 +126,57 @@ impl AccordionPaneStackState {
             .max(1.0);
 
         let default_share = available / expanded.len() as f32;
-        let mut raw: Vec<(&'static str, f32, f32)> = expanded
+        let mut raw: Vec<(&'static str, f32, f32, f32)> = expanded
             .iter()
             .map(|p| {
-                let h = self
+                let max_h = p.max_height.unwrap_or(f32::INFINITY).max(p.min_height);
+                let initial = self
                     .heights
                     .get(p.id)
                     .copied()
-                    .unwrap_or(default_share)
-                    .max(p.min_height);
-                (p.id, h, p.min_height)
+                    .unwrap_or_else(|| p.max_height.unwrap_or(default_share));
+                let h = initial.clamp(p.min_height, max_h);
+                (p.id, h, p.min_height, max_h)
             })
             .collect();
 
-        // Normalize so total equals `available` while respecting `min_height`.
-        for _ in 0..4 {
-            let sum: f32 = raw.iter().map(|(_, h, _)| *h).sum();
+        // Normalize so total equals `available` while respecting `[min_height, max_height]`.
+        for _ in 0..6 {
+            let sum: f32 = raw.iter().map(|(_, h, _, _)| *h).sum();
             let diff = available - sum;
             if diff.abs() < 0.5 {
                 break;
             }
             if diff > 0.0 {
-                let weight_sum: f32 = raw.iter().map(|(_, h, _)| *h).sum();
-                for (_, h, _) in &mut raw {
-                    *h += diff * (*h / weight_sum.max(1.0));
+                let growable_count = raw.iter().filter(|(_, h, _, max_h)| *h < *max_h - 0.5).count();
+                if growable_count == 0 {
+                    break;
+                }
+                let weight_sum: f32 = raw
+                    .iter()
+                    .filter(|(_, h, _, max_h)| *h < *max_h - 0.5)
+                    .map(|(_, h, _, _)| *h)
+                    .sum();
+                for (_, h, _, max_h) in &mut raw {
+                    if *h < *max_h - 0.5 {
+                        let share = diff * (*h / weight_sum.max(1.0));
+                        *h = (*h + share).min(*max_h);
+                    }
                 }
             } else {
-                let reducible_sum: f32 = raw.iter().map(|(_, h, m)| (*h - *m).max(0.0)).sum();
+                let reducible_sum: f32 = raw.iter().map(|(_, h, m, _)| (*h - *m).max(0.0)).sum();
                 if reducible_sum <= 0.5 {
                     break;
                 }
                 let shrink = (-diff).min(reducible_sum);
-                for (_, h, m) in &mut raw {
+                for (_, h, m, _) in &mut raw {
                     let slack = (*h - *m).max(0.0);
                     *h -= shrink * (slack / reducible_sum);
                 }
             }
         }
 
-        for (id, h, _) in raw {
+        for (id, h, _, _) in raw {
             result.insert(id, h);
         }
         result
@@ -111,6 +196,15 @@ pub(crate) fn render_accordion_pane_stack(
     let active_drag_lower = state.read(cx).drag.as_ref().map(|d| d.lower_id);
     let min_heights: HashMap<&'static str, f32> =
         panes.iter().map(|p| (p.id, p.min_height)).collect();
+    let max_heights: HashMap<&'static str, f32> = panes
+        .iter()
+        .map(|p| (p.id, p.max_height.unwrap_or(f32::INFINITY).max(p.min_height)))
+        .collect();
+    let single_capped = expanded_count == 1
+        && panes
+            .iter()
+            .find(|p| p.expanded)
+            .is_some_and(|p| p.max_height.is_some());
 
     // Find the previous expanded pane for each expanded pane so we can place a
     // resize handle along the top seam of every expanded pane after the first.
@@ -136,7 +230,9 @@ pub(crate) fn render_accordion_pane_stack(
                     .copied()
                     .unwrap_or(pane.min_height);
                 let upper_min = min_heights.get(upper_id).copied().unwrap_or(120.0);
+                let upper_max = max_heights.get(upper_id).copied().unwrap_or(f32::INFINITY);
                 let lower_min = pane.min_height;
+                let lower_max = max_heights.get(pane_id).copied().unwrap_or(f32::INFINITY);
                 let is_active = active_drag_lower == Some(pane_id);
                 let handle_group: SharedString =
                     format!("{id}-handle-{upper_id}-{pane_id}").into();
@@ -177,7 +273,9 @@ pub(crate) fn render_accordion_pane_stack(
                                 upper_start_h: upper_h,
                                 lower_start_h: lower_h,
                                 upper_min_h: upper_min,
+                                upper_max_h: upper_max,
                                 lower_min_h: lower_min,
+                                lower_max_h: lower_max,
                             });
                             cx.notify();
                         });
@@ -189,10 +287,6 @@ pub(crate) fn render_accordion_pane_stack(
         };
 
         if !is_expanded {
-            // Only draw a single top border between panes (not on the very top
-            // pane, which already sits under the toolbar border), and only draw
-            // a bottom border on the last collapsed pane when all panes are
-            // collapsed so it separates cleanly from the empty spacer below.
             children.push(
                 div()
                     .id(ElementId::Name(format!("{id}-pane-{pane_id}").into()))
@@ -205,7 +299,7 @@ pub(crate) fn render_accordion_pane_stack(
                     .when(!is_first, |d| {
                         d.border_t_1().border_color(colors.sidebar_border)
                     })
-                    .when(is_last && expanded_count == 0, |d| {
+                    .when(is_last && (expanded_count == 0 || single_capped), |d| {
                         d.border_b_1().border_color(colors.sidebar_border)
                     })
                     .child(pane.header)
@@ -245,9 +339,15 @@ pub(crate) fn render_accordion_pane_stack(
                 .children(sash);
 
             if expanded_count == 1 {
-                container = container.flex_1();
+                if let Some(max_h) = pane.max_height {
+                    container = container.h(px(max_h)).flex_shrink_0();
+                } else {
+                    container = container.flex_1();
+                }
             } else if let Some(&h) = computed_heights.get(pane_id) {
                 container = container.h(px(h)).flex_shrink_0();
+            } else if let Some(max_h) = pane.max_height {
+                container = container.h(px(max_h)).flex_shrink_0();
             } else {
                 container = container.flex_1();
             }
@@ -255,7 +355,7 @@ pub(crate) fn render_accordion_pane_stack(
         }
     }
 
-    if expanded_count == 0 {
+    if expanded_count == 0 || single_capped {
         children.push(div().flex_1().min_h_0().into_any_element());
     }
 
@@ -296,8 +396,12 @@ pub(crate) fn render_accordion_pane_stack(
             state_move.update(cx, |st, cx| {
                 if let Some(drag) = st.drag.as_ref() {
                     let delta = current_y - drag.start_y;
-                    let max_grow_upper = (drag.lower_start_h - drag.lower_min_h).max(0.0);
-                    let max_shrink_upper = (drag.upper_start_h - drag.upper_min_h).max(0.0);
+                    let max_grow_upper = (drag.lower_start_h - drag.lower_min_h)
+                        .min((drag.upper_max_h - drag.upper_start_h).max(0.0))
+                        .max(0.0);
+                    let max_shrink_upper = (drag.upper_start_h - drag.upper_min_h)
+                        .min((drag.lower_max_h - drag.lower_start_h).max(0.0))
+                        .max(0.0);
                     let clamped = delta.clamp(-max_shrink_upper, max_grow_upper);
                     st.heights
                         .insert(drag.upper_id, drag.upper_start_h + clamped);

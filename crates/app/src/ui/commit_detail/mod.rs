@@ -20,7 +20,9 @@ use crate::state::{Comparison, RepoTab};
 use crate::ui::commit_graph::{
     RefSlotMetadata, build_ref_slot_badges, commit_lane_color, commit_owner_badges,
 };
-use crate::ui::{AccordionPane, AccordionPaneStackState, render_accordion_pane_stack};
+use crate::ui::{
+    AccordionPane, AccordionPaneStackState, collapsible_section_header, render_accordion_pane_stack,
+};
 use githunk_file_tree::FileTreeView;
 
 pub(crate) type CommitPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
@@ -28,8 +30,6 @@ pub(crate) type CommitFilePathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
 pub(crate) type CommitActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type CommitFileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub(crate) type CommitBoolCallback = Rc<dyn Fn(bool, &mut App)>;
-pub(crate) type CommitStashActionCallback =
-    Rc<dyn Fn(String, crate::ui::sidebar::SidebarStashAction, &mut Window, &mut App)>;
 
 pub(crate) struct CommitDetailProps {
     pub(crate) tab: Entity<RepoTab>,
@@ -56,48 +56,35 @@ pub(crate) struct CommitDetailCallbacks {
     pub(crate) on_set_all_expanded: CommitBoolCallback,
     pub(crate) on_toggle_commits_collapsed: CommitActionCallback,
     pub(crate) on_toggle_files_collapsed: CommitActionCallback,
-    pub(crate) on_stash_action: CommitStashActionCallback,
     pub(crate) on_close: CommitActionCallback,
 }
 
-fn commits_section_header(
+pub(super) fn commits_section_header(
     title: String,
     collapsed: bool,
     on_toggle: CommitActionCallback,
+    on_close: CommitActionCallback,
     colors: ThemeColor,
 ) -> AnyElement {
-    div()
-        .id("commit-summary-section-header")
-        .h_9()
-        .w_full()
-        .flex_shrink_0()
-        .px_3()
-        .flex()
-        .items_center()
-        .gap_1p5()
-        .bg(colors.sidebar)
-        .cursor_pointer()
-        .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
-        .on_click(move |_, _, cx| on_toggle(cx))
-        .child(
-            Icon::new(if collapsed {
-                AssetIconName::ChevronRight
-            } else {
-                AssetIconName::ChevronDown
-            })
-            .size_3p5()
-            .flex_shrink_0()
-            .text_color(colors.muted_foreground),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .into_any_element()
+    let close_button = Button::new("close-commit-detail")
+        .debug_selector(|| "close-commit-detail".into())
+        .ghost()
+        .compact()
+        .icon(Icon::new(IconName::Close).size_3p5())
+        .tooltip(crate::t!("commit_detail.close").to_string())
+        .on_click(move |_, _, cx| on_close(cx))
+        .into_any_element();
+
+    collapsible_section_header(
+        "commit-summary-section-header",
+        title,
+        Some("commit-detail-title"),
+        None,
+        collapsed,
+        on_toggle,
+        Some(close_button),
+        colors,
+    )
 }
 
 pub(crate) fn render(
@@ -124,7 +111,6 @@ pub(crate) fn render(
         crate::t!("commit_detail.title").to_string()
     };
 
-    let has_selection = target.is_some() || commit.is_some();
     let panes: Option<Vec<AccordionPane>> = if target.is_some() {
         Some(render_comparison_panes(
             &props,
@@ -147,13 +133,13 @@ pub(crate) fn render(
                     body: Some(rev_body),
                     expanded: !props.review_collapsed,
                     min_height: 160.0,
+                    max_height: None,
                 });
             }
             render_accordion_pane_stack("commit-detail-pane-stack", props.pane_stack, panes, cx)
         }
         None => empty_state(colors),
     };
-    let on_close = callbacks.on_close.clone();
 
     div()
         .size_full()
@@ -162,34 +148,6 @@ pub(crate) fn render(
         .text_color(colors.sidebar_foreground)
         .flex()
         .flex_col()
-        .child(
-            div()
-                .h_11()
-                .flex_shrink_0()
-                .px_3()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .border_b_1()
-                .border_color(colors.sidebar_border)
-                .child(
-                    div()
-                        .debug_selector(|| "commit-detail-title".into())
-                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .when(has_selection, |header| {
-                    header.child(
-                        Button::new("close-commit-detail")
-                            .debug_selector(|| "close-commit-detail".into())
-                            .ghost()
-                            .icon(Icon::new(IconName::Close).size_3p5())
-                            .tooltip(crate::t!("commit_detail.close").to_string())
-                            .on_click(move |_, _, cx| on_close(cx)),
-                    )
-                }),
-        )
         .child(div().flex_1().min_h_0().min_w_0().child(content))
 }
 
@@ -205,19 +163,17 @@ fn render_single_commit_panes(
     let ref_metadata = tab_state.ref_slot_metadata();
     let files = tab_state.commit_files(oid).unwrap_or_default();
     let loading = tab_state.commit_files_loading(oid);
-    let busy = tab_state.busy.is_some();
-    let stash_ref = tab_state
-        .snapshot
-        .as_ref()
-        .and_then(|s| s.stashes.iter().find(|st| st.oid == oid))
-        .map(|st| st.reference.clone());
     let colors = cx.theme().colors;
     let all_expanded = props.all_expanded;
+    let has_ref_badges = !build_ref_slot_badges(&commit.refs, &ref_metadata).is_empty()
+        || commit_owner_badges(tab_state, oid, &ref_metadata).is_some();
+    let single_card_pane_height = if has_ref_badges { 172.0 } else { 148.0 };
 
     let commits_header = commits_section_header(
         commits_title,
         props.commits_collapsed,
         callbacks.on_toggle_commits_collapsed.clone(),
+        callbacks.on_close.clone(),
         colors,
     );
     let commits_body = div()
@@ -237,71 +193,6 @@ fn render_single_commit_panes(
             colors.info,
             colors,
         ))
-        .when_some(stash_ref, |card, reference| {
-            let on_apply = callbacks.on_stash_action.clone();
-            let on_pop = callbacks.on_stash_action.clone();
-            let on_drop = callbacks.on_stash_action.clone();
-            let ref_apply = reference.clone();
-            let ref_pop = reference.clone();
-            let ref_drop = reference;
-            card.child(
-                div()
-                    .debug_selector(|| "stash-detail-actions".into())
-                    .pt_1()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .child(
-                        Button::new("stash-detail-apply")
-                            .label(
-                                crate::t!("sidebar_menu.apply_stash", reference = "")
-                                    .trim()
-                                    .to_string(),
-                            )
-                            .secondary()
-                            .compact()
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                on_apply(
-                                    ref_apply.clone(),
-                                    crate::ui::sidebar::SidebarStashAction::Apply,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    )
-                    .child(
-                        Button::new("stash-detail-pop")
-                            .label(crate::t!("toolbar.pop").to_string())
-                            .primary()
-                            .compact()
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                on_pop(
-                                    ref_pop.clone(),
-                                    crate::ui::sidebar::SidebarStashAction::Pop,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    )
-                    .child(
-                        Button::new("stash-detail-drop")
-                            .label(crate::t!("sidebar_menu.drop_stash").to_string())
-                            .ghost()
-                            .compact()
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                on_drop(
-                                    ref_drop.clone(),
-                                    crate::ui::sidebar::SidebarStashAction::Drop,
-                                    window,
-                                    cx,
-                                );
-                            }),
-                    ),
-            )
-        })
         .into_any_element();
 
     let (files_header, files_body) = file_tree_section(
@@ -330,7 +221,8 @@ fn render_single_commit_panes(
             header: commits_header,
             body: Some(commits_body),
             expanded: !props.commits_collapsed,
-            min_height: 140.0,
+            min_height: 112.0,
+            max_height: Some(single_card_pane_height),
         },
         AccordionPane {
             id: "cd-files",
@@ -338,6 +230,7 @@ fn render_single_commit_panes(
             body: Some(files_body),
             expanded: !props.files_collapsed,
             min_height: 130.0,
+            max_height: None,
         },
     ]
 }
