@@ -65,6 +65,7 @@ pub struct FileDiff {
     pub path: PathBuf,
     pub rows: Arc<Vec<DiffRow>>,
     pub patch: String,
+    pub full_patch: String,
     pub added: u32,
     pub removed: u32,
     pub fingerprint: u64,
@@ -370,6 +371,7 @@ pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDif
         path: path.to_path_buf(),
         rows: diff.rows,
         patch: normalize_quoted_patch_paths(diff.patch),
+        full_patch: normalize_quoted_patch_paths(diff.full_patch),
         added: diff.added,
         removed: diff.removed,
         fingerprint: content_fingerprint(before, after),
@@ -418,6 +420,7 @@ fn diff_sources(
     let mut diff =
         githunk_review_model::diff_blobs_with_presence(path, before.as_deref(), after.as_deref())?;
     diff.patch = patch_with_modes(diff.patch, before, after);
+    diff.full_patch = patch_with_modes(diff.full_patch, before, after);
     let image = extract_image_diff(path, before, after);
     let (markdown_before, markdown_preview) = if is_markdown_path(path) {
         (
@@ -437,6 +440,7 @@ fn diff_sources(
         path: path.to_path_buf(),
         rows: diff.rows,
         patch: diff.patch,
+        full_patch: diff.full_patch,
         added: diff.added,
         removed: diff.removed,
         fingerprint: sources_fingerprint(before, after),
@@ -491,10 +495,12 @@ fn submodule_diff(path: &Path, before: &BlobSource, after: &BlobSource) -> FileD
     )
     .map(|diff| diff.rows)
     .unwrap_or_default();
+    let full_patch = patch.clone();
     FileDiff {
         path: path.to_path_buf(),
         rows,
         patch,
+        full_patch,
         added,
         removed,
         fingerprint: sources_fingerprint(before, after),
@@ -567,10 +573,12 @@ fn normalize_quoted_patch_paths(patch: String) -> String {
 fn skipped_diff(path: &Path, size: u64, before: &BlobSource, after: &BlobSource) -> FileDiff {
     let mut diff = skipped_file_diff(path, size, false, before.is_missing(), after.is_missing());
     diff.patch = patch_with_modes(diff.patch, before, after);
+    let full_patch = diff.patch.clone();
     FileDiff {
         path: path.to_path_buf(),
         rows: diff.rows,
         patch: diff.patch,
+        full_patch,
         added: 0,
         removed: 0,
         fingerprint: sources_fingerprint(before, after),
