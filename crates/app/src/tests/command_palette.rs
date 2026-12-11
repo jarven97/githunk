@@ -74,6 +74,7 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         terminal_session_count: 0,
         diff_mode: DiffMode::Split,
         recent_repositories: vec![PathBuf::from("/tmp/repo")],
+        recent_workspace_groups: Vec::new(),
         current_theme: ThemePreference::Dark,
         mru_keys: vec!["git.push".into(), "terminal.open".into()],
     }

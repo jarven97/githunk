@@ -1,6 +1,6 @@
 _version: 1
-welcome.title: Welcome to GitHunk
-welcome.subtitle: Review Git history and changes in a fast, focused workspace.
+welcome.title: GitHunk Workspaces
+welcome.subtitle: Organize repositories by workspace, switch fast, and review changes.
 welcome.open: Open repository
 welcome.open_workspace: Open workspace
 welcome.workspace_empty: "No Git repositories found in %{path}"
@@ -392,12 +392,50 @@ update.no_release_notes: No release notes were provided.
 update.no_asset: This release has no verified package for your platform. Open the release page to download it manually.
 update.not_configured: This build has no update repository. Set GITHUNK_UPDATE_REPO when building.
 tray.open_repository: Open repository
+tray.recent_repositories: Recent repositories
+tray.no_recent_repositories: No recent repositories
 tray.refresh: Refresh
+tray.settings: Settings…
 tray.check_updates: Check updates
 tray.quit: Quit
+menu.file: File
 common.open_repository: Open Git repository
 common.refresh: Refresh
-welcome.tab: Welcome
+welcome.tab: Workspaces
+workspace.new: New workspace
+workspace.edit: Edit workspace
+workspace.delete: Delete workspace
+workspace.open_all: Open all
+workspace.ungrouped: Ungrouped
+workspace.empty_group: No repositories in this workspace
+workspace.repo_count: "%{count} repos"
+workspace.reused_notice: "Opened existing workspace %{name}"
+workspace.created_notice: "Created workspace %{name}"
+workspace.name_label: Workspace name
+workspace.name_placeholder: e.g. Frontend, Personal
+workspace.name_required: Enter a workspace name.
+workspace.color_label: Color tag
+workspace.repos_label: Repositories in this workspace
+workspace.repos_empty: Open a repository first to assign it here.
+workspace.create_title: New workspace
+workspace.edit_title: Edit workspace
+workspace.save: Save
+workspace.create_submit: Create
+workspace.move_to: Move to workspace
+workspace.remove_from_group: Remove from workspace
+workspace.collapse_group: Collapse group
+workspace.expand_group: Expand group
+workspace.close_group_tabs: Close group tabs
+workspace.tab_mode_grouped: "Tab bar: Grouped by workspace (click for flat list)"
+workspace.tab_mode_flat: "Tab bar: Flat list (click to group by workspace)"
+workspace.color.blue: Blue
+workspace.color.red: Red
+workspace.color.yellow: Yellow
+workspace.color.green: Green
+workspace.color.pink: Pink
+workspace.color.purple: Purple
+workspace.color.cyan: Cyan
+workspace.color.orange: Orange
 navigation.switch_worktree: Switch worktree
 navigation.switch_branch: Switch branch
 navigation.search_branch: Search branches

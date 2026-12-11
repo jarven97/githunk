@@ -753,6 +753,14 @@ impl ConflictViewMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TabBarDisplayMode {
+    #[default]
+    WorkspaceGroups,
+    Flat,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "settings_version")]
@@ -802,6 +810,8 @@ pub(crate) struct AppSettings {
     pub(crate) command_palette_mru: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) log_retention_days: Option<u32>,
+    #[serde(default)]
+    pub(crate) tab_bar_display_mode: TabBarDisplayMode,
 }
 
 #[derive(Deserialize)]
@@ -848,6 +858,8 @@ struct AppSettingsWire {
     command_palette_mru: Vec<String>,
     #[serde(default)]
     log_retention_days: Option<u32>,
+    #[serde(default)]
+    tab_bar_display_mode: TabBarDisplayMode,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -893,6 +905,7 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .take(12)
                 .collect(),
             log_retention_days: wire.log_retention_days.filter(|&days| days > 0),
+            tab_bar_display_mode: wire.tab_bar_display_mode,
         })
     }
 }
@@ -921,6 +934,7 @@ impl Default for AppSettings {
             activity: ActivitySettings::default(),
             command_palette_mru: Vec::new(),
             log_retention_days: None,
+            tab_bar_display_mode: TabBarDisplayMode::default(),
         }
     }
 }

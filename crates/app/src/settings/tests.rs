@@ -154,6 +154,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     activity: ActivitySettings::default(),
                     command_palette_mru: Vec::new(),
                     log_retention_days: None,
+                    tab_bar_display_mode: TabBarDisplayMode::default(),
                 };
                 save(&path, &settings).expect("save settings");
                 assert_eq!(AppSettings::load(&path), settings);
@@ -251,6 +252,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
         log_retention_days: None,
+        tab_bar_display_mode: TabBarDisplayMode::default(),
     };
 
     save(&path, &settings).expect("save settings");
@@ -425,6 +427,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
         log_retention_days: None,
+        tab_bar_display_mode: TabBarDisplayMode::default(),
     };
     save(&path, &expected).expect("save custom commands");
     let loaded = AppSettings::load(&path);

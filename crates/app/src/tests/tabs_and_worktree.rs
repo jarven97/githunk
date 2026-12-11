@@ -242,15 +242,15 @@ fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
         );
     });
 
-    cx.update(|window, cx| window.click(("close-app-tab", AppTabId::Welcome.key()), cx));
-    cx.run_until_parked();
-    with_app(cx, |cx| {
-        assert_eq!(
-            app.read(cx).active_app_tab().unwrap().id,
-            AppTabId::Settings
-        );
-    });
+    // The pinned Workspaces tab on the far left cannot be closed.
+    assert!(cx.update(|window, _| {
+        window
+            .try_find(("close-app-tab", AppTabId::Welcome.key()))
+            .is_none()
+    }));
     cx.update(|window, cx| window.click(("close-app-tab", AppTabId::Settings.key()), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.click(("repo-tab", 1_u64), cx));
     cx.run_until_parked();
     with_app(cx, |cx| {
         let app = app.read(cx);

@@ -58,8 +58,9 @@ use crate::custom_commands::{CommandPlaceholders, CustomCommand};
 use crate::recent_repositories::RecentRepositories;
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivityWeekStartPreference,
-    AppSettings, AuthorAliasGroup, LanguagePreference, ThemePreference,
+    AppSettings, AuthorAliasGroup, LanguagePreference, TabBarDisplayMode, ThemePreference,
 };
+use crate::workspaces::{self, WorkspaceColor, WorkspaceStore};
 use crate::state::repo_tab::{
     ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup,
 };
@@ -85,9 +86,17 @@ pub(crate) use types::*;
 /// file-descriptor usage and transparently reloaded when re-activated.
 pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 1;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum HubSection {
+    #[default]
+    Workspaces,
+    Activity,
+}
+
 pub(crate) struct TabState {
     pub(crate) tabs: Vec<AppTab>,
     pub(crate) active_tab: Option<usize>,
+    pub(crate) hub_section: HubSection,
     pub(crate) next_tab_id: u64,
     pub(crate) last_active_repository: Option<PathBuf>,
     pub(crate) tool_return_tabs: HashMap<AppTabId, AppTabId>,
@@ -99,6 +108,8 @@ pub(crate) struct TabState {
     pub(crate) tab_drag_auto_scroll_task: Option<Task<()>>,
     pub(crate) recent_repositories: RecentRepositories,
     pub(crate) recent_repositories_path: Option<PathBuf>,
+    pub(crate) workspaces: WorkspaceStore,
+    pub(crate) workspaces_path: Option<PathBuf>,
     #[cfg_attr(windows, allow(dead_code))]
     pub(crate) shell_environment_path: Option<PathBuf>,
     /// Tabs brought back from the previous session (or parked while inactive)
@@ -126,6 +137,7 @@ impl TabState {
         Self {
             tabs: Vec::new(),
             active_tab: None,
+            hub_section: HubSection::Workspaces,
             next_tab_id: 1,
             last_active_repository: None,
             tool_return_tabs: HashMap::new(),
@@ -141,6 +153,12 @@ impl TabState {
                 RecentRepositories::load(&recent_repositories::default_path())
             },
             recent_repositories_path: (!cfg!(test)).then(recent_repositories::default_path),
+            workspaces: if cfg!(test) {
+                WorkspaceStore::default()
+            } else {
+                WorkspaceStore::load(&workspaces::default_path())
+            },
+            workspaces_path: (!cfg!(test)).then(workspaces::default_path),
             shell_environment_path: (!cfg!(test)).then(shell_environment::default_path),
             restored_tabs: HashSet::new(),
             session_restored: false,
