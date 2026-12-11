@@ -16,6 +16,7 @@ pub(crate) struct CommitBoxProps<'a> {
     pub(crate) no_verify: bool,
     pub(crate) amend: bool,
     pub(crate) can_amend: bool,
+    pub(crate) push_after_commit: bool,
     pub(crate) staged: usize,
     pub(crate) busy: Option<&'a str>,
 }
@@ -49,6 +50,7 @@ pub(crate) fn render(
     props: CommitBoxProps<'_>,
     on_no_verify_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_amend_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    on_push_after_commit_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     on_commit: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
@@ -139,8 +141,10 @@ pub(crate) fn render(
                 .min_h_4()
                 .flex_shrink_0()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap_3()
+                .gap_x_3()
+                .gap_y_1()
                 .child(
                     Checkbox::new(("no-verify", id))
                         .label(crate::t!("commit.no_verify").to_string())
@@ -156,6 +160,14 @@ pub(crate) fn render(
                         .checked(props.amend)
                         .disabled(props.busy.is_some() || !props.can_amend)
                         .on_change(on_amend_change),
+                )
+                .child(
+                    Checkbox::new(("push-after-commit", id))
+                        .label(crate::t!("commit.push_after_commit").to_string())
+                        .small()
+                        .checked(props.push_after_commit)
+                        .disabled(props.busy.is_some())
+                        .on_change(on_push_after_commit_change),
                 ),
         )
         .when_some(busy_message, |panel, message| {

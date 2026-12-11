@@ -44,6 +44,26 @@ files.unstage_file: Unstage %{path}
 files.open_file: Open file
 files.list_view: List view
 files.tree_view: Tree view
+files.discard_all: Discard all
+files.discarding: Discarding changes…
+files.discarded: Discarded changes
+files.discard_changes: Discard changes
+files.stash_file: Stash file
+files.stashing_file: Stashing file…
+files.stashed_file: Stashed file
+files.ignore: Ignore
+files.ignore_file: "Ignore '%{name}'"
+files.ignore_ext: "All files with extension '%{ext}'"
+files.ignore_dir: "All files in '%{dir}'"
+files.ignored_pattern: "Added '%{pattern}' to .gitignore"
+files.open_default: Open in default program
+files.show_in_finder: Show in Finder
+files.copy_path: Copy file path
+files.copied_path: Copied file path
+files.create_patch: Create patch from file changes
+files.copied_patch: Copied file patch
+files.delete_file: Delete file
+files.deleted_file: Deleted file
 commit.title: Commit
 commit.action: Commit
 commit.amend: Amend
@@ -55,6 +75,7 @@ commit.description_label: Description
 commit.description_placeholder: Description
 commit.message_label: Commit message
 commit.no_verify: Skip Git hook
+commit.push_after_commit: Push after committing
 commit.amend_draft_kept: Existing draft kept; HEAD message was not loaded.
 commit.amend_no_head: Cannot amend because HEAD does not exist.
 commit.loading_head_message: Loading HEAD commit message…

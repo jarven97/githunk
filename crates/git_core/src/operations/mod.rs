@@ -410,5 +410,146 @@ pub fn remove_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<
     cli.run(&context.work_dir, &["remote", "remove", name])
 }
 
+pub fn discard_file_changes(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+    is_untracked: bool,
+) -> Result<(), CliError> {
+    if is_untracked {
+        return delete_worktree_file(context, path);
+    }
+    let has_head = cli
+        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
+        .status
+        .success();
+    if has_head {
+        let tracked_in_head = cli
+            .output_unchecked(
+                &context.work_dir,
+                &[
+                    OsStr::new("cat-file"),
+                    OsStr::new("-e"),
+                    OsStr::new(&format!("HEAD:{}", path.to_string_lossy().replace('\\', "/"))),
+                ],
+                None,
+            )?
+            .status
+            .success();
+        if tracked_in_head {
+            return cli.run(
+                &context.work_dir,
+                &[
+                    OsStr::new("--literal-pathspecs"),
+                    OsStr::new("checkout"),
+                    OsStr::new("HEAD"),
+                    OsStr::new("--"),
+                    path.as_os_str(),
+                ],
+            );
+        }
+    }
+    unstage_file(cli, context, path)?;
+    delete_worktree_file(context, path)
+}
+
+pub fn discard_all_changes(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    let has_head = cli
+        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
+        .status
+        .success();
+    if has_head {
+        cli.run(&context.work_dir, &["reset", "--hard", "HEAD"])?;
+    } else {
+        let _ = cli.output_unchecked(&context.work_dir, &["rm", "-rf", "--cached", "."], None)?;
+    }
+    cli.run(&context.work_dir, &["clean", "-fd"])
+}
+
+pub fn stash_file(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &[
+            OsStr::new("--literal-pathspecs"),
+            OsStr::new("stash"),
+            OsStr::new("push"),
+            OsStr::new("--include-untracked"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+    )
+}
+
+pub fn ignore_patterns_for_path(path: &Path) -> (String, Option<String>, Option<String>) {
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let exact = normalized.trim_start_matches('/').to_owned();
+    let ext = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .filter(|ext| !ext.is_empty())
+        .map(|ext| format!("*.{ext}"));
+    let dir = path
+        .parent()
+        .and_then(|parent| {
+            let s = parent.to_string_lossy().replace('\\', "/");
+            let trimmed = s.trim_matches('/');
+            (!trimmed.is_empty()).then(|| format!("{trimmed}/"))
+        });
+    (exact, ext, dir)
+}
+
+pub fn ignore_pattern(context: &RepoContext, pattern: &str) -> Result<(), CliError> {
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        return Ok(());
+    }
+    let gitignore_path = context.work_dir.join(".gitignore");
+    let existing = match std::fs::read_to_string(&gitignore_path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => {
+            return Err(CliError::Output {
+                program: "read .gitignore".to_string(),
+                source: err,
+            });
+        }
+    };
+    if existing.lines().any(|line| line.trim() == pattern) {
+        return Ok(());
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with('\n') {
+        updated.push('\n');
+    }
+    updated.push_str(pattern);
+    updated.push('\n');
+    std::fs::write(&gitignore_path, updated).map_err(|err| CliError::Output {
+        program: "write .gitignore".to_string(),
+        source: err,
+    })
+}
+
+pub fn delete_worktree_file(context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    let target = context.work_dir.join(path);
+    match std::fs::symlink_metadata(&target) {
+        Ok(metadata) => {
+            let res = if metadata.is_dir() {
+                std::fs::remove_dir_all(&target)
+            } else {
+                std::fs::remove_file(&target)
+            };
+            res.map_err(|err| CliError::Output {
+                program: format!("remove {}", path.display()),
+                source: err,
+            })
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(CliError::Output {
+            program: format!("remove {}", path.display()),
+            source: err,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests;

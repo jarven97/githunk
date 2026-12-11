@@ -720,6 +720,12 @@ impl GitHunk {
                         app.update(cx, |app, cx| app.unstage_all(cx)).ok();
                     }
                 }),
+                on_discard_all: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| app.discard_all(cx)).ok();
+                    }
+                }),
                 on_stage_path: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |path, unstage, cx| {
@@ -727,9 +733,63 @@ impl GitHunk {
                             .ok();
                     }
                 }),
-                on_select_path: std::rc::Rc::new(move |path, staged, cx| {
+                on_select_path: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, staged, cx| {
+                        app.update(cx, |app, cx| app.select_path(path, staged, cx))
+                            .ok();
+                    }
+                }),
+                on_discard_path: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, cx| {
+                        app.update(cx, |app, cx| app.discard_path(path, cx)).ok();
+                    }
+                }),
+                on_stash_path: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, cx| {
+                        app.update(cx, |app, cx| app.stash_path(path, cx)).ok();
+                    }
+                }),
+                on_ignore_pattern: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |pattern, cx| {
+                        app.update(cx, |app, cx| app.ignore_path_pattern(pattern, cx))
+                            .ok();
+                    }
+                }),
+                on_open_default: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, cx| {
+                        app.update(cx, |app, cx| app.open_worktree_path_default(path, false, cx))
+                            .ok();
+                    }
+                }),
+                on_show_in_finder: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, cx| {
+                        app.update(cx, |app, cx| app.open_worktree_path_default(path, true, cx))
+                            .ok();
+                    }
+                }),
+                on_copy_path: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, cx| {
+                        app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
+                            .ok();
+                    }
+                }),
+                on_create_patch: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, staged, cx| {
+                        app.update(cx, |app, cx| app.create_patch_for_path(path, staged, cx))
+                            .ok();
+                    }
+                }),
+                on_delete_path: std::rc::Rc::new(move |path, cx| {
                     app_weak
-                        .update(cx, |app, cx| app.select_path(path, staged, cx))
+                        .update(cx, |app, cx| app.delete_path(path, cx))
                         .ok();
                 }),
             },
@@ -783,6 +843,7 @@ impl GitHunk {
                             let no_verify = tab_ref.no_verify();
                             let amend = tab_ref.amend();
                             let can_amend = tab_ref.can_amend();
+                            let push_after_commit = tab_ref.push_after_commit();
                             let staged = tab_ref
                                 .changes()
                                 .iter()
@@ -800,6 +861,7 @@ impl GitHunk {
                                     no_verify,
                                     amend,
                                     can_amend,
+                                    push_after_commit,
                                     staged,
                                     busy: busy.as_deref(),
                                 },
@@ -816,6 +878,16 @@ impl GitHunk {
                                 cx.listener(move |app, checked: &bool, _, cx| {
                                     app.set_amend(id, *checked, cx);
                                     cx.notify();
+                                }),
+                                cx.listener(move |app, checked: &bool, _, cx| {
+                                    app.update_tab(
+                                        id,
+                                        |tab, cx| {
+                                            tab.set_push_after_commit(*checked);
+                                            cx.notify();
+                                        },
+                                        cx,
+                                    );
                                 }),
                                 cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
                                 cx,

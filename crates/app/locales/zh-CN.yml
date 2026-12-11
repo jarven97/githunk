@@ -44,6 +44,26 @@ files.unstage_file: 取消暂存 %{path}
 files.open_file: 打开文件
 files.list_view: 列表视图
 files.tree_view: 树视图
+files.discard_all: 全部丢弃
+files.discarding: 正在丢弃改动…
+files.discarded: 已丢弃改动
+files.discard_changes: 丢弃改动
+files.stash_file: Stash 此文件
+files.stashing_file: 正在 Stash 文件…
+files.stashed_file: 已 Stash 文件
+files.ignore: 忽略
+files.ignore_file: "忽略 '%{name}'"
+files.ignore_ext: "忽略所有 '%{ext}' 扩展名文件"
+files.ignore_dir: "忽略 '%{dir}' 目录下的所有文件"
+files.ignored_pattern: "已将 '%{pattern}' 添加到 .gitignore"
+files.open_default: 用默认程序打开
+files.show_in_finder: 在访达中显示
+files.copy_path: 复制文件路径
+files.copied_path: 已复制文件路径
+files.create_patch: 从文件改动创建补丁
+files.copied_patch: 已复制文件补丁
+files.delete_file: 删除文件
+files.deleted_file: 已删除文件
 commit.title: 提交
 commit.action: 提交
 commit.amend: 修改上次提交
@@ -55,6 +75,7 @@ commit.description_label: 详细描述
 commit.description_placeholder: 详细描述（可选）
 commit.message_label: 提交信息
 commit.no_verify: 跳过 Git hook
+commit.push_after_commit: 提交后自动推送
 commit.amend_draft_kept: 已保留现有草稿，未载入 HEAD 提交信息。
 commit.amend_no_head: HEAD 不存在，无法修改提交。
 commit.loading_head_message: 正在载入 HEAD 提交信息…
