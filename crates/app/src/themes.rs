@@ -97,6 +97,73 @@ impl BuiltinThemeSpec {
                 serde_json::Value::String(value.to_owned()),
             );
         }
+        let mut syntax = serde_json::Map::new();
+        let color_style = |color: &str| serde_json::json!({ "color": color });
+        let italic_color_style = |color: &str| {
+            serde_json::json!({ "color": color, "font_style": "italic" })
+        };
+        for (key, style) in [
+            ("comment", italic_color_style(self.muted_foreground)),
+            ("comment.doc", italic_color_style(self.muted_foreground)),
+            ("keyword", color_style(self.primary)),
+            ("preproc", color_style(self.primary)),
+            ("tag", color_style(self.primary)),
+            ("tag.doctype", color_style(self.primary)),
+            ("label", color_style(self.primary)),
+            ("function", color_style(self.info)),
+            ("link_text", color_style(self.info)),
+            ("title", serde_json::json!({ "color": self.info, "font_weight": 600 })),
+            ("string", color_style(self.success)),
+            ("string.escape", color_style(self.warning)),
+            ("string.regex", color_style(self.warning)),
+            ("string.special", color_style(self.success)),
+            ("string.special.symbol", color_style(self.danger)),
+            ("text.literal", color_style(self.success)),
+            ("text.code.span", color_style(self.success)),
+            ("type", color_style(self.warning)),
+            ("constructor", color_style(self.warning)),
+            ("enum", color_style(self.warning)),
+            ("variant", color_style(self.warning)),
+            ("attribute", color_style(self.warning)),
+            ("number", color_style(self.danger)),
+            ("boolean", color_style(self.danger)),
+            ("constant", color_style(self.danger)),
+            ("variable.special", color_style(self.danger)),
+            ("property", color_style(self.foreground)),
+            ("variable", color_style(self.foreground)),
+            ("embedded", color_style(self.foreground)),
+            ("primary", color_style(self.foreground)),
+            ("operator", color_style(self.muted_foreground)),
+            ("punctuation", color_style(self.muted_foreground)),
+            ("punctuation.bracket", color_style(self.muted_foreground)),
+            ("punctuation.delimiter", color_style(self.muted_foreground)),
+            ("punctuation.list_marker", color_style(self.primary)),
+            ("punctuation.special", color_style(self.primary)),
+            ("link_uri", italic_color_style(self.muted_foreground)),
+            ("emphasis", serde_json::json!({ "font_style": "italic" })),
+            ("emphasis.strong", serde_json::json!({ "font_weight": 700 })),
+        ] {
+            syntax.insert(key.to_owned(), style);
+        }
+
+        let highlight = serde_json::json!({
+            "editor.foreground": self.foreground,
+            "editor.background": self.background,
+            "editor.active_line.background": self.list_hover,
+            "editor.line_number": self.muted_foreground,
+            "editor.active_line_number": self.foreground,
+            "editor.gutter.background": self.background,
+            "created": self.success,
+            "deleted": self.danger,
+            "modified": self.warning,
+            "error": self.danger,
+            "warning": self.warning,
+            "info": self.info,
+            "hint": self.primary,
+            "success": self.success,
+            "syntax": syntax,
+        });
+
         let mut root = serde_json::Map::new();
         root.insert(
             "name".to_owned(),
@@ -104,6 +171,7 @@ impl BuiltinThemeSpec {
         );
         root.insert("mode".to_owned(), serde_json::Value::String(mode.to_owned()));
         root.insert("colors".to_owned(), serde_json::Value::Object(colors));
+        root.insert("highlight".to_owned(), highlight);
         let config: ThemeConfig = serde_json::from_value(serde_json::Value::Object(root))
             .expect("builtin gpui-kit theme config must be valid");
         Rc::new(config)
@@ -846,4 +914,35 @@ pub(crate) fn builtin_theme_spec(preference: ThemePreference) -> Option<&'static
     BUILTIN_THEMES
         .iter()
         .find(|spec| spec.preference == preference)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_builtin_themes_include_theme_matched_highlight_palettes() {
+        for spec in BUILTIN_THEMES {
+            let config = spec.to_theme_config();
+            let highlight = config
+                .highlight
+                .as_ref()
+                .expect("builtin theme must populate highlight palette");
+            assert!(highlight.syntax.keyword.is_some());
+            assert!(highlight.syntax.string.is_some());
+            assert!(highlight.syntax.function.is_some());
+            assert!(highlight.syntax.comment.is_some());
+        }
+
+        let dracula = builtin_theme_spec(ThemePreference::Dracula)
+            .unwrap()
+            .to_theme_config();
+        let tokyo = builtin_theme_spec(ThemePreference::TokyoNight)
+            .unwrap()
+            .to_theme_config();
+        assert_ne!(
+            dracula.highlight.as_ref().unwrap().syntax.keyword,
+            tokyo.highlight.as_ref().unwrap().syntax.keyword
+        );
+    }
 }
