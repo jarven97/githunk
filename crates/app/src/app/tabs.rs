@@ -36,7 +36,57 @@ impl GitHunk {
         else {
             return;
         };
-        if from == to {
+        self.move_app_tab_indices(from, to, cx);
+    }
+
+    pub(crate) fn drop_app_tab(
+        &mut self,
+        dragged: AppTabId,
+        target: AppTabId,
+        cx: &mut Context<Self>,
+    ) {
+        let indicator = self.tab_state.tab_drag_indicator.take();
+        if let Some((indicator_target, side)) = indicator
+            && indicator_target == target
+        {
+            self.move_app_tab_with_side(dragged, target, side, cx);
+        } else {
+            self.move_app_tab(dragged, target, cx);
+        }
+    }
+
+    pub(crate) fn move_app_tab_with_side(
+        &mut self,
+        dragged: AppTabId,
+        target: AppTabId,
+        side: DragInsertSide,
+        cx: &mut Context<Self>,
+    ) {
+        self.tab_state.tab_drag_indicator = None;
+        let (Some(from), Some(target_idx)) =
+            (self.app_tab_index(dragged), self.app_tab_index(target))
+        else {
+            return;
+        };
+        if from == target_idx {
+            cx.notify();
+            return;
+        }
+        let desired_slot = match side {
+            DragInsertSide::Before => target_idx,
+            DragInsertSide::After => target_idx + 1,
+        };
+        let to = if from < desired_slot {
+            desired_slot - 1
+        } else {
+            desired_slot
+        };
+        self.move_app_tab_indices(from, to, cx);
+    }
+
+    fn move_app_tab_indices(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
+        if from == to || from >= self.tab_state.tabs.len() || to >= self.tab_state.tabs.len() {
+            cx.notify();
             return;
         }
         let tab = self.tab_state.tabs.remove(from);
@@ -57,6 +107,65 @@ impl GitHunk {
         }
         self.sync_recent_repositories(cx);
         cx.notify();
+    }
+
+    pub(crate) fn close_other_tabs(&mut self, keep: AppTabId, cx: &mut Context<Self>) {
+        let Some(keep_index) = self.app_tab_index(keep) else {
+            return;
+        };
+        if self.tab_state.active_tab != Some(keep_index) {
+            self.activate_app_tab(keep_index, cx);
+        }
+        let indices: Vec<usize> = (0..self.tab_state.tabs.len())
+            .filter(|&i| self.tab_state.tabs[i].id != keep)
+            .rev()
+            .collect();
+        for index in indices {
+            self.close_tab(index, cx);
+        }
+    }
+
+    pub(crate) fn close_tabs_to_right(&mut self, anchor: AppTabId, cx: &mut Context<Self>) {
+        let Some(anchor_index) = self.app_tab_index(anchor) else {
+            return;
+        };
+        if self
+            .tab_state
+            .active_tab
+            .is_some_and(|active| active > anchor_index)
+        {
+            self.activate_app_tab(anchor_index, cx);
+        }
+        for index in (anchor_index + 1..self.tab_state.tabs.len()).rev() {
+            self.close_tab(index, cx);
+        }
+    }
+
+    pub(crate) fn close_tabs_to_left(&mut self, anchor: AppTabId, cx: &mut Context<Self>) {
+        let Some(anchor_index) = self.app_tab_index(anchor) else {
+            return;
+        };
+        if self
+            .tab_state
+            .active_tab
+            .is_some_and(|active| active < anchor_index)
+        {
+            self.activate_app_tab(anchor_index, cx);
+        }
+        for index in (0..anchor_index).rev() {
+            self.close_tab(index, cx);
+        }
+    }
+
+    pub(crate) fn close_all_tabs(&mut self, cx: &mut Context<Self>) {
+        if self.tab_state.tabs.is_empty() {
+            return;
+        }
+        self.tab_state.active_tab = None;
+        for index in (0..self.tab_state.tabs.len()).rev() {
+            self.close_tab(index, cx);
+        }
+        self.show_initial_welcome(cx);
     }
 
     pub(crate) fn update_tab(
@@ -179,24 +288,29 @@ impl GitHunk {
     }
 
     pub(crate) fn has_recent_repositories(&self) -> bool {
-        !self.tab_state.recent_repositories.is_empty()
+        self.tab_state.recent_repositories.has_saved_session()
     }
 
-    /// Brings the previous session back: every recorded tab reappears at once,
-    /// but only the tab that was active gets its repository read. The other
-    /// tabs load when they are first shown, so a session with four open
-    /// repositories pays for one snapshot instead of four.
+    /// Brings the previous session back: every recorded tab (repositories and
+    /// tool tabs such as Welcome, Settings, and Activity) reappears in order,
+    /// and whichever tab was active on exit becomes active again.
     pub(crate) fn restore_repositories(&mut self, cx: &mut Context<Self>) {
-        let paths = self.tab_state.recent_repositories.tab_paths();
-        if paths.is_empty() {
+        self.tab_state.session_restored = true;
+        let session_tabs = self.tab_state.recent_repositories.session_tabs();
+        if session_tabs.is_empty() {
             self.show_initial_welcome(cx);
             return;
         }
-        let active_path = self.tab_state.recent_repositories.active_path();
+        let active_session = self.tab_state.recent_repositories.active_session_tab();
         let should_activate = self.tab_state.tabs.is_empty()
             || (self.tab_state.tabs.len() == 1
                 && self.active_app_tab().map(|tab| tab.id) == Some(AppTabId::Welcome));
-        self.tab_state.last_active_repository = active_path.clone();
+        self.tab_state.last_active_repository = match &active_session {
+            Some(recent_repositories::PersistedSessionTab::Repository { path }) => {
+                Some(path.clone())
+            }
+            _ => None,
+        };
         if should_activate {
             self.dismiss_restore_welcome();
         }
@@ -204,39 +318,71 @@ impl GitHunk {
         let mut active_index = None;
         let mut first_index = None;
         let mut missing_paths = Vec::new();
-        for path in paths {
-            // A recorded tab whose directory is gone would only come back as a
-            // strip entry that fails the moment it is clicked.
-            if !path.exists() {
-                missing_paths.push(path);
-                continue;
-            }
-            if self
-                .repository_tabs()
-                .any(|tab| tab.read(cx).owns_worktree(&path))
-            {
-                continue;
-            }
-            let id = self.tab_state.next_tab_id;
-            self.tab_state.next_tab_id += 1;
-            let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
-            let tab = cx.new(|_| {
-                let mut tab = RepoTab::new(id, path.clone());
-                tab.set_sidebar_collapsed(sidebar_collapsed);
-                tab
-            });
-            self.tab_state.tabs.push(AppTab::repository(id, tab));
-            let index = self.tab_state.tabs.len() - 1;
-            first_index.get_or_insert(index);
+        for persisted in session_tabs {
+            let pushed_index = match &persisted {
+                recent_repositories::PersistedSessionTab::Repository { path } => {
+                    // A recorded tab whose directory is gone would only come back as a
+                    // strip entry that fails the moment it is clicked.
+                    if !path.exists() {
+                        missing_paths.push(path.clone());
+                        continue;
+                    }
+                    if self
+                        .repository_tabs()
+                        .any(|tab| tab.read(cx).owns_worktree(path))
+                    {
+                        continue;
+                    }
+                    let id = self.tab_state.next_tab_id;
+                    self.tab_state.next_tab_id += 1;
+                    let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
+                    let tab = cx.new(|_| {
+                        let mut tab = RepoTab::new(id, path.clone());
+                        tab.set_sidebar_collapsed(sidebar_collapsed);
+                        tab
+                    });
+                    self.tab_state.tabs.push(AppTab::repository(id, tab));
+                    self.tab_state.restored_tabs.insert(id);
+                    self.tab_state.tabs.len() - 1
+                }
+                recent_repositories::PersistedSessionTab::Welcome => {
+                    if self.app_tab_index(AppTabId::Welcome).is_some() {
+                        continue;
+                    }
+                    self.tab_state.tabs.push(AppTab::welcome());
+                    self.tab_state.tabs.len() - 1
+                }
+                recent_repositories::PersistedSessionTab::Settings => {
+                    if self.app_tab_index(AppTabId::Settings).is_some() {
+                        continue;
+                    }
+                    self.tab_state.tabs.push(AppTab::settings());
+                    self.tab_state.tabs.len() - 1
+                }
+                recent_repositories::PersistedSessionTab::Activity => {
+                    if self.app_tab_index(AppTabId::Activity).is_some() {
+                        continue;
+                    }
+                    self.tab_state.tabs.push(AppTab::activity());
+                    self.tab_state.tabs.len() - 1
+                }
+            };
+            first_index.get_or_insert(pushed_index);
             if active_index.is_none()
-                && active_path.as_ref().is_some_and(|active| {
-                    active == &path
-                        || std::fs::canonicalize(active).ok() == std::fs::canonicalize(&path).ok()
-                })
+                && active_session
+                    .as_ref()
+                    .is_some_and(|active| match (active, &persisted) {
+                        (
+                            recent_repositories::PersistedSessionTab::Repository { path: a },
+                            recent_repositories::PersistedSessionTab::Repository { path: b },
+                        ) => {
+                            a == b || std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok()
+                        }
+                        _ => active == &persisted,
+                    })
             {
-                active_index = Some(index);
+                active_index = Some(pushed_index);
             }
-            self.tab_state.restored_tabs.insert(id);
         }
 
         if !missing_paths.is_empty() {
@@ -275,6 +421,26 @@ impl GitHunk {
         std::fs::canonicalize(&path).unwrap_or(path)
     }
 
+    fn persisted_session_tab_for(
+        &self,
+        tab: &AppTab,
+        cx: &Context<Self>,
+    ) -> Option<recent_repositories::PersistedSessionTab> {
+        match tab.id {
+            AppTabId::Welcome => Some(recent_repositories::PersistedSessionTab::Welcome),
+            AppTabId::Settings => Some(recent_repositories::PersistedSessionTab::Settings),
+            AppTabId::Activity => Some(recent_repositories::PersistedSessionTab::Activity),
+            AppTabId::Repository(_) => {
+                let repo = tab.repository.as_ref()?.read(cx);
+                (repo.snapshot.is_some() || self.tab_state.restored_tabs.contains(&repo.id)).then(
+                    || recent_repositories::PersistedSessionTab::Repository {
+                        path: Self::persisted_tab_path(repo),
+                    },
+                )
+            }
+        }
+    }
+
     pub(crate) fn sync_recent_repositories(&mut self, cx: &Context<Self>) {
         let paths = self
             .repository_tabs()
@@ -284,12 +450,30 @@ impl GitHunk {
             })
             .map(|tab| Self::persisted_tab_path(tab.read(cx)))
             .collect::<Vec<_>>();
+        if !self.tab_state.session_restored
+            && paths.is_empty()
+            && self.tab_state.recent_repositories.has_saved_session()
+        {
+            return;
+        }
         for path in &paths {
             self.tab_state.recent_repositories.record(path);
         }
-        if !paths.is_empty() {
+        if !paths.is_empty() || self.tab_state.session_restored {
             self.tab_state.recent_repositories.set_tab_order(&paths);
         }
+        let session_tabs = self
+            .tab_state
+            .tabs
+            .iter()
+            .filter_map(|tab| self.persisted_session_tab_for(tab, cx))
+            .collect::<Vec<_>>();
+        let active_session_tab = self
+            .active_app_tab()
+            .and_then(|tab| self.persisted_session_tab_for(tab, cx));
+        self.tab_state
+            .recent_repositories
+            .set_session_tabs(session_tabs, active_session_tab);
         if let Some(tab) = self.active_tab() {
             let tab_ref = tab.read(cx);
             if tab_ref.snapshot.is_some() || self.tab_state.restored_tabs.contains(&tab_ref.id) {
@@ -487,6 +671,7 @@ impl GitHunk {
                 .into(),
             monthly_empty: t!("activity.monthly.empty").to_string().into(),
             monthly_no_reviews: t!("activity.monthly.no_reviews").to_string().into(),
+            monthly_no_large_commits: t!("activity.monthly.no_large_commits").to_string().into(),
             verdict_approved: t!("activity.review.verdict_approved").to_string().into(),
             verdict_commented: t!("activity.review.verdict_commented").to_string().into(),
             verdict_changes_requested: t!("activity.review.verdict_changes_requested")
@@ -702,6 +887,7 @@ impl GitHunk {
                 cx,
             )
         });
+        view.update(cx, |view, cx| view.refresh(false, cx));
         self.activity_view = Some(view.clone());
         view
     }
@@ -1096,18 +1282,14 @@ impl GitHunk {
         let _ = window;
     }
 
-    pub(crate) fn open_active_repo_in_app(&mut self, app_id: &'static str, cx: &mut Context<Self>) {
-        let Some(tab) = self.active_tab() else {
-            return;
-        };
-        let worktree = tab.read(cx).active_worktree.clone();
+    pub(crate) fn open_path_in_app(&mut self, worktree: &Path, app_id: &'static str) {
         let target_app = open_in::resolve_selected_app(Some(app_id));
         app_log::info(
             "app",
             "open-in",
             format!("{} {}", target_app.id, worktree.display()),
         );
-        if let Err(error) = open_in::open_directory_in_app(&target_app, &worktree) {
+        if let Err(error) = open_in::open_directory_in_app(&target_app, worktree) {
             log::warn!(
                 "Could not open {} in {}: {error}",
                 worktree.display(),
@@ -1119,6 +1301,38 @@ impl GitHunk {
                 format!("{} {}: {error}", target_app.id, worktree.display()),
             );
         }
+    }
+
+    pub(crate) fn reveal_path_in_file_manager(&self, path: &Path) {
+        #[cfg(target_os = "macos")]
+        let mut cmd = {
+            let mut c = std::process::Command::new("open");
+            c.arg("-R").arg("--").arg(path);
+            c
+        };
+        #[cfg(target_os = "windows")]
+        let mut cmd = {
+            let mut c = std::process::Command::new("explorer");
+            c.arg(format!("/select,{}", path.display()));
+            c
+        };
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let mut cmd = {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(path);
+            c
+        };
+        if let Err(error) = cmd.spawn() {
+            log::warn!("Could not reveal {}: {error}", path.display());
+        }
+    }
+
+    pub(crate) fn open_active_repo_in_app(&mut self, app_id: &'static str, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let worktree = tab.read(cx).active_worktree.clone();
+        self.open_path_in_app(&worktree, app_id);
     }
 
     pub(crate) fn select_and_open_in_app(&mut self, app_id: &'static str, cx: &mut Context<Self>) {

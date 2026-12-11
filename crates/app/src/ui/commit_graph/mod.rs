@@ -42,14 +42,16 @@ use gpui_kit::{
     Window, canvas, deferred, div, fill, point, px, relative, rems, size,
 };
 
-use crate::{CommitGraphColumn, state::RepoTab, state::repo_tab::CommitAuthor};
+use crate::{CommitGraphColumn, DragInsertSide, state::RepoTab, state::repo_tab::CommitAuthor};
 
 pub(crate) use author_filter::{
     AuthorFilterComboboxState, AuthorFilterStore, author_filter_control,
     author_filter_scope_is_active,
 };
 use geometry::*;
-pub(crate) use geometry::{available_table_width, reset_column_widths, resize_column_widths};
+pub(crate) use geometry::{
+    available_table_width_for, reset_column_widths_for, resize_column_widths_for,
+};
 use ref_badges::*;
 use text_cache::*;
 use tooltip::*;
@@ -57,6 +59,9 @@ use tooltip::*;
 pub(crate) type GraphStartResizeFn = Rc<dyn Fn(f32, CommitGraphColumn, &mut App)>;
 pub(crate) type GraphDragResizeFn = Rc<dyn Fn(Pixels, &mut App)>;
 pub(crate) type GraphColumnFn = Rc<dyn Fn(CommitGraphColumn, &mut App)>;
+pub(crate) type GraphColumnDragMoveFn =
+    Rc<dyn Fn(Option<(CommitGraphColumn, DragInsertSide)>, &mut App)>;
+pub(crate) type GraphColumnDropFn = Rc<dyn Fn(CommitGraphColumn, CommitGraphColumn, &mut App)>;
 pub(crate) type GraphBoolActionFn = Rc<dyn Fn(bool, &mut App)>;
 pub(crate) type GraphWindowActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -66,6 +71,9 @@ pub(crate) struct CommitGraphProps<'a> {
     pub(crate) scroll_handle: ScrollHandle,
     pub(crate) horizontal_scroll: ScrollHandle,
     pub(crate) column_widths: [f32; 6],
+    pub(crate) column_order: [CommitGraphColumn; 6],
+    pub(crate) hidden_columns: &'a [CommitGraphColumn],
+    pub(crate) column_drag_indicator: Option<(CommitGraphColumn, DragInsertSide)>,
     pub(crate) is_resizing: bool,
     pub(crate) row_height: &'a mut f32,
     pub(crate) lane_step: &'a mut f32,
@@ -81,6 +89,10 @@ pub(crate) struct CommitGraphCallbacks {
     pub(crate) on_drag_resize: GraphDragResizeFn,
     pub(crate) on_end_resize: GraphActionFn,
     pub(crate) on_reset_column_width: GraphColumnFn,
+    pub(crate) on_drag_column_move: GraphColumnDragMoveFn,
+    pub(crate) on_drop_column: GraphColumnDropFn,
+    pub(crate) on_toggle_column_visibility: GraphColumnFn,
+    pub(crate) on_reset_columns: GraphActionFn,
     pub(crate) on_scroll_to_top: GraphActionFn,
     pub(crate) on_step_search: GraphBoolActionFn,
     pub(crate) on_clear_search: GraphWindowActionFn,
@@ -89,7 +101,6 @@ pub(crate) struct CommitGraphCallbacks {
 
 const COLUMN_GAP: f32 = 12.0;
 const COLUMN_COUNT: usize = 6;
-const COLUMN_GAP_COUNT: usize = COLUMN_COUNT - 1;
 const REFS_INSET_REMS: f32 = 0.75;
 /// Dash length of a stash line. The gap between dashes matches it, so the mark
 /// stays readable at the two-pixel lane width.
@@ -152,6 +163,25 @@ pub(crate) fn commit_row_offset_for_tab(tab: &RepoTab) -> usize {
 }
 
 struct DraggedColumn;
+
+#[derive(Clone, Copy)]
+struct DraggedGraphColumn(CommitGraphColumn);
+
+struct DraggedGraphColumnLabel(String);
+
+impl gpui_kit::Render for DraggedGraphColumnLabel {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2p5()
+            .py_1()
+            .rounded_sm()
+            .bg(cx.theme().colors.accent)
+            .text_color(cx.theme().colors.accent_foreground)
+            .text_xs()
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .child(self.0.clone())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommitHighlight {
@@ -220,33 +250,30 @@ pub(crate) fn render(
             empty_state(&crate::t!("graph.no_commits"), colors)
         } else {
             let commits = history;
+            let visible_columns =
+                CommitGraphColumn::visible_columns(props.column_order, props.hidden_columns);
             let raw_column_widths = props.column_widths;
             let viewport_width = f32::from(props.scroll_handle.bounds().size.width);
             let available_width = if viewport_width > 0.0 {
-                available_table_width(viewport_width)
+                available_table_width_for(viewport_width, visible_columns.len())
             } else {
-                available_table_width(f32::from(window.bounds().size.width))
+                available_table_width_for(
+                    f32::from(window.bounds().size.width),
+                    visible_columns.len(),
+                )
             };
-            let column_widths = resolved_column_widths(raw_column_widths, available_width);
-            let graph_viewport_width = px(column_widths[CommitGraphColumn::Graph.index()]);
-            let ref_width = px(column_widths[CommitGraphColumn::Ref.index()]);
-            let subject_width = px(column_widths[CommitGraphColumn::Description.index()]);
-            let date_width = px(column_widths[CommitGraphColumn::Date.index()]);
-            let author_width = px(column_widths[CommitGraphColumn::Author.index()]);
-            let graph_left = ref_width + px(COLUMN_GAP);
-            let description_left = graph_left + graph_viewport_width + px(COLUMN_GAP);
-            let date_left = description_left + subject_width + px(COLUMN_GAP);
-            let author_left = date_left + date_width + px(COLUMN_GAP);
-            let commit_left = author_left + author_width + px(COLUMN_GAP);
-            let table_right = table_right_from_widths(column_widths);
-            let resize_positions = [
-                ref_width,
-                description_left - px(COLUMN_GAP),
-                date_left - px(COLUMN_GAP),
-                author_left - px(COLUMN_GAP),
-                commit_left - px(COLUMN_GAP),
-                table_right,
-            ];
+            let column_widths =
+                resolved_column_widths_for(raw_column_widths, &visible_columns, available_width);
+
+            let mut resize_positions = Vec::with_capacity(visible_columns.len());
+            let mut cursor_x = px(0.0);
+            for (idx, column) in visible_columns.iter().enumerate() {
+                cursor_x += px(column_widths[column.index()]);
+                resize_positions.push(cursor_x);
+                if idx + 1 < visible_columns.len() {
+                    cursor_x += px(COLUMN_GAP);
+                }
+            }
 
             let (tab_id, worktree, ref_metadata, working_tree_change_count, working_tree_selected) = {
                 let tab = tab.read(cx);
@@ -282,6 +309,7 @@ pub(crate) fn render(
                     ref_metadata,
                     working_tree_change_count,
                     working_tree_selected,
+                    visible_columns: visible_columns.clone(),
                     raw_column_widths,
                     column_widths,
                 },
@@ -296,38 +324,30 @@ pub(crate) fn render(
                     .into_any_element()
             };
 
-            let columns = [
-                CommitGraphColumn::Ref,
-                CommitGraphColumn::Graph,
-                CommitGraphColumn::Description,
-                CommitGraphColumn::Date,
-                CommitGraphColumn::Author,
-                CommitGraphColumn::Commit,
-            ];
-            let header_ids = [
-                "commit-ref-resize-header",
-                "commit-graph-resize-header",
-                "commit-description-resize-header",
-                "commit-date-resize-header",
-                "commit-author-resize-header",
-                "commit-commit-resize-header",
-            ];
-            let body_ids = [
-                "commit-ref-resize-body",
-                "commit-graph-resize-body",
-                "commit-description-resize-body",
-                "commit-date-resize-body",
-                "commit-author-resize-body",
-                "commit-commit-resize-body",
-            ];
+            let resize_header_id = |col: CommitGraphColumn| match col {
+                CommitGraphColumn::Ref => "commit-ref-resize-header",
+                CommitGraphColumn::Graph => "commit-graph-resize-header",
+                CommitGraphColumn::Description => "commit-description-resize-header",
+                CommitGraphColumn::Date => "commit-date-resize-header",
+                CommitGraphColumn::Author => "commit-author-resize-header",
+                CommitGraphColumn::Commit => "commit-commit-resize-header",
+            };
+            let resize_body_id = |col: CommitGraphColumn| match col {
+                CommitGraphColumn::Ref => "commit-ref-resize-body",
+                CommitGraphColumn::Graph => "commit-graph-resize-body",
+                CommitGraphColumn::Description => "commit-description-resize-body",
+                CommitGraphColumn::Date => "commit-date-resize-body",
+                CommitGraphColumn::Author => "commit-author-resize-body",
+                CommitGraphColumn::Commit => "commit-commit-resize-body",
+            };
             let mut header_resize_handles = Vec::new();
             let mut body_resize_handles = Vec::new();
-            for index in 0..columns.len() {
-                let show_idle_line = index + 1 < columns.len();
+            for (index, &column) in visible_columns.iter().enumerate() {
+                let show_idle_line = index + 1 < visible_columns.len();
                 header_resize_handles.push(column_resize_handle(
                     resize_positions[index],
-                    header_ids[index],
-                    columns[index],
+                    resize_header_id(column),
+                    column,
                     show_idle_line,
                     callbacks.on_start_resize.clone(),
                     callbacks.on_end_resize.clone(),
@@ -335,8 +355,8 @@ pub(crate) fn render(
                 ));
                 body_resize_handles.push(column_resize_handle(
                     resize_positions[index],
-                    body_ids[index],
-                    columns[index],
+                    resize_body_id(column),
+                    column,
                     false,
                     callbacks.on_start_resize.clone(),
                     callbacks.on_end_resize.clone(),
@@ -346,6 +366,11 @@ pub(crate) fn render(
             let on_drag_resize = callbacks.on_drag_resize;
             let on_end_resize = callbacks.on_end_resize;
             let on_scroll_to_top = callbacks.on_scroll_to_top;
+            let menu_hidden = props.hidden_columns.to_vec();
+            let on_toggle_column_visibility = callbacks.on_toggle_column_visibility;
+            let on_reset_columns = callbacks.on_reset_columns;
+            let flex_description = raw_column_widths[CommitGraphColumn::Description.index()] <= 0.0
+                && visible_widths_sum(&visible_columns, column_widths) <= available_width + 0.5;
 
             div()
                 .flex_1()
@@ -366,13 +391,40 @@ pub(crate) fn render(
                                 on_scroll_to_top(cx);
                             }
                         })
+                        .context_menu(move |mut menu, _, _| {
+                            use gpui_kit::component::menu::PopupMenuItem;
+                            for column in CommitGraphColumn::DEFAULT_ORDER {
+                                let is_visible = column == CommitGraphColumn::Description
+                                    || !menu_hidden.contains(&column);
+                                let toggle = on_toggle_column_visibility.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(column.label())
+                                        .checked(is_visible)
+                                        .disabled(column == CommitGraphColumn::Description)
+                                        .on_click(move |_, _, cx| {
+                                            toggle(column, cx);
+                                        }),
+                                );
+                            }
+                            let reset = on_reset_columns.clone();
+                            menu.separator().item(
+                                PopupMenuItem::new(crate::t!("graph.reset_columns").to_string())
+                                    .icon(AssetIconName::RotateCcw)
+                                    .on_click(move |_, _, cx| {
+                                        reset(cx);
+                                    }),
+                            )
+                        })
                         .child(column_header(
+                            &visible_columns,
                             column_widths,
-                            raw_column_widths[CommitGraphColumn::Description.index()] <= 0.0
-                                && column_widths.iter().sum::<f32>() <= available_width + 0.5,
+                            flex_description,
                             colors,
                             author_filter,
                             window.rem_size(),
+                            props.column_drag_indicator,
+                            callbacks.on_drag_column_move,
+                            callbacks.on_drop_column,
                         ))
                         .children(header_resize_handles),
                 )
@@ -813,30 +865,20 @@ fn column_resize_handle(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn column_header(
+    visible_columns: &[CommitGraphColumn],
     widths: [f32; 6],
     flex_description: bool,
     colors: ThemeColor,
     author_filter: AnyElement,
     rem_size: gpui_kit::Pixels,
+    column_drag_indicator: Option<(CommitGraphColumn, DragInsertSide)>,
+    on_drag_column_move: GraphColumnDragMoveFn,
+    on_drop_column: GraphColumnDropFn,
 ) -> AnyElement {
-    let labels = [
-        crate::t!("graph.column_refs").to_string(),
-        crate::t!("graph.column_graph").to_string(),
-        crate::t!("graph.column_description").to_string(),
-        crate::t!("graph.column_date").to_string(),
-        crate::t!("graph.column_author").to_string(),
-        crate::t!("graph.column_commit").to_string(),
-    ];
-    let columns = [
-        CommitGraphColumn::Ref,
-        CommitGraphColumn::Graph,
-        CommitGraphColumn::Description,
-        CommitGraphColumn::Date,
-        CommitGraphColumn::Author,
-        CommitGraphColumn::Commit,
-    ];
     let mut author_filter = Some(author_filter);
+    let count = visible_columns.len();
     div()
         .when(flex_description, |this| this.w_full())
         .h(px(28.0))
@@ -847,53 +889,119 @@ fn column_header(
         .bg(colors.background)
         .border_b_1()
         .border_color(colors.border)
-        .children(columns.into_iter().enumerate().map(|(index, column)| {
-            div()
-                .map(|this| {
-                    if flex_description && column == CommitGraphColumn::Description {
-                        this.flex_1()
-                            .min_w(px(CommitGraphColumn::Description.min_width()))
-                    } else {
-                        this.w(px(widths[column.index()])).flex_shrink_0()
-                    }
-                })
-                .h_full()
-                .flex()
-                .items_center()
-                .child({
-                    let label = div()
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(colors.muted_foreground)
-                        .whitespace_nowrap()
-                        .child(labels[index].clone());
-                    match column {
-                        CommitGraphColumn::Ref => label.pl(refs_inset(rem_size)).into_any_element(),
-                        CommitGraphColumn::Commit => label
-                            .id("commit-graph-commit-header-label")
-                            .test_support()
-                            .w(column_text_width(
-                                widths,
-                                CommitGraphColumn::Commit,
-                                rem_size,
-                            ))
-                            .truncate()
-                            .into_any_element(),
-                        CommitGraphColumn::Author => author_filter
-                            .take()
-                            .map(|control| {
-                                div()
-                                    .w_full()
-                                    .h_full()
-                                    .flex()
-                                    .items_center()
-                                    .child(control)
-                                    .into_any_element()
-                            })
-                            .unwrap_or(label.into_any_element()),
-                        _ => label.into_any_element(),
-                    }
-                })
-        }))
+        .children(
+            visible_columns
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(index, column)| {
+                    let label_text = column.label();
+                    let drag_label = label_text.clone();
+                    let on_move = on_drag_column_move.clone();
+                    let on_drop = on_drop_column.clone();
+                    let indicator_side = column_drag_indicator
+                        .filter(|&(target, _)| target == column)
+                        .map(|(_, side)| side);
+                    div()
+                        .id(("commit-graph-col-header", column.index()))
+                        .relative()
+                        .cursor_grab()
+                        .map(|this| {
+                            if flex_description && column == CommitGraphColumn::Description {
+                                this.flex_1()
+                                    .min_w(px(CommitGraphColumn::Description.min_width()))
+                            } else {
+                                this.w(px(widths[column.index()])).flex_shrink_0()
+                            }
+                        })
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .on_drag(DraggedGraphColumn(column), move |_, _, _, cx| {
+                            cx.new(|_| DraggedGraphColumnLabel(drag_label.clone()))
+                        })
+                        .on_drag_move::<DraggedGraphColumn>(
+                            move |event: &DragMoveEvent<DraggedGraphColumn>, _, cx| {
+                                if event.drag(cx).0 == column {
+                                    on_move(None, cx);
+                                    return;
+                                }
+                                let side = if event.event.position.x < event.bounds.center().x {
+                                    DragInsertSide::Before
+                                } else {
+                                    DragInsertSide::After
+                                };
+                                on_move(Some((column, side)), cx);
+                            },
+                        )
+                        .on_drop::<DraggedGraphColumn>(
+                            move |dragged: &DraggedGraphColumn, _, cx| {
+                                on_drop(dragged.0, column, cx);
+                            },
+                        )
+                        .when_some(indicator_side, |this, side| {
+                            let bar = div()
+                                .absolute()
+                                .top_0p5()
+                                .bottom_0p5()
+                                .w(px(2.0))
+                                .rounded_full()
+                                .bg(colors.primary);
+                            let bar = match side {
+                                DragInsertSide::Before => {
+                                    if index > 0 {
+                                        bar.left(px(-COLUMN_GAP / 2.0 - 1.0))
+                                    } else {
+                                        bar.left_0()
+                                    }
+                                }
+                                DragInsertSide::After => {
+                                    if index + 1 < count {
+                                        bar.right(px(-COLUMN_GAP / 2.0 - 1.0))
+                                    } else {
+                                        bar.right_0()
+                                    }
+                                }
+                            };
+                            this.child(bar)
+                        })
+                        .child({
+                            let label = div()
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .text_color(colors.muted_foreground)
+                                .whitespace_nowrap()
+                                .child(label_text);
+                            match column {
+                                CommitGraphColumn::Ref => {
+                                    label.pl(refs_inset(rem_size)).into_any_element()
+                                }
+                                CommitGraphColumn::Commit => label
+                                    .id("commit-graph-commit-header-label")
+                                    .test_support()
+                                    .w(column_text_width(
+                                        widths,
+                                        CommitGraphColumn::Commit,
+                                        rem_size,
+                                    ))
+                                    .truncate()
+                                    .into_any_element(),
+                                CommitGraphColumn::Author => author_filter
+                                    .take()
+                                    .map(|control| {
+                                        div()
+                                            .w_full()
+                                            .h_full()
+                                            .flex()
+                                            .items_center()
+                                            .child(control)
+                                            .into_any_element()
+                                    })
+                                    .unwrap_or(label.into_any_element()),
+                                _ => label.into_any_element(),
+                            }
+                        })
+                }),
+        )
         .into_any_element()
 }
 

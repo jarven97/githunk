@@ -757,6 +757,10 @@ pub(crate) struct AppSettings {
     pub(crate) dock: DockSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) commit_graph_column_widths: Option<[f32; 6]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit_graph_column_order: Option<[crate::CommitGraphColumn; 6]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) commit_graph_hidden_columns: Vec<crate::CommitGraphColumn>,
     #[serde(default)]
     pub(crate) activity: ActivitySettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -791,6 +795,10 @@ struct AppSettingsWire {
     dock: DockSettings,
     #[serde(default)]
     commit_graph_column_widths: Option<[f32; 6]>,
+    #[serde(default)]
+    commit_graph_column_order: Option<Vec<String>>,
+    #[serde(default)]
+    commit_graph_hidden_columns: Vec<String>,
     #[serde(default)]
     activity: ActivitySettings,
     #[serde(default)]
@@ -827,6 +835,8 @@ impl<'de> Deserialize<'de> for AppSettings {
             open_in_app: wire.open_in_app.filter(|id| !id.trim().is_empty()),
             dock: wire.dock.sanitized(),
             commit_graph_column_widths: sanitize_column_widths(wire.commit_graph_column_widths),
+            commit_graph_column_order: sanitize_column_order(wire.commit_graph_column_order),
+            commit_graph_hidden_columns: sanitize_hidden_columns(wire.commit_graph_hidden_columns),
             activity: wire.activity.sanitized(),
             command_palette_mru: wire
                 .command_palette_mru
@@ -854,6 +864,8 @@ impl Default for AppSettings {
             open_in_app: None,
             dock: DockSettings::default(),
             commit_graph_column_widths: None,
+            commit_graph_column_order: None,
+            commit_graph_hidden_columns: Vec::new(),
             activity: ActivitySettings::default(),
             command_palette_mru: Vec::new(),
         }
@@ -1005,6 +1017,44 @@ fn sanitize_column_widths(widths: Option<[f32; 6]>) -> Option<[f32; 6]> {
     }
     widths[crate::CommitGraphColumn::Description.index()] = 0.0;
     Some(widths)
+}
+
+fn sanitize_column_order(order: Option<Vec<String>>) -> Option<[crate::CommitGraphColumn; 6]> {
+    let raw = order?;
+    if raw.is_empty() {
+        return None;
+    }
+    let mut result = Vec::with_capacity(6);
+    for entry in raw {
+        if let Some(column) = crate::CommitGraphColumn::from_wire(&entry)
+            && !result.contains(&column)
+        {
+            result.push(column);
+        }
+    }
+    if result.is_empty() {
+        return None;
+    }
+    for column in crate::CommitGraphColumn::DEFAULT_ORDER {
+        if !result.contains(&column) {
+            result.push(column);
+        }
+    }
+    let array: [crate::CommitGraphColumn; 6] = result.try_into().ok()?;
+    (array != crate::CommitGraphColumn::DEFAULT_ORDER).then_some(array)
+}
+
+fn sanitize_hidden_columns(hidden: Vec<String>) -> Vec<crate::CommitGraphColumn> {
+    let mut result = Vec::new();
+    for entry in hidden {
+        if let Some(column) = crate::CommitGraphColumn::from_wire(&entry)
+            && column != crate::CommitGraphColumn::Description
+            && !result.contains(&column)
+        {
+            result.push(column);
+        }
+    }
+    result
 }
 
 fn serialize_bottom_panel_tab<S>(tab: &BottomPanelTab, serializer: S) -> Result<S::Ok, S::Error>

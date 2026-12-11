@@ -82,16 +82,18 @@ impl CommitGraphHover {
         viewport: Bounds<gpui_kit::Pixels>,
         offset_y: f32,
         row_height: gpui_kit::Pixels,
+        visible_columns: &[CommitGraphColumn],
         column_widths: [f32; 6],
         rem_size: gpui_kit::Pixels,
     ) -> Option<CommitGraphTooltipTarget> {
-        tooltip_target_at_position(
+        tooltip_target_at_position_for(
             commits,
             wip_offset,
             self.position?,
             viewport,
             offset_y,
             row_height,
+            visible_columns,
             column_widths,
             rem_size,
         )
@@ -106,6 +108,7 @@ impl CommitGraphHover {
         viewport: Bounds<gpui_kit::Pixels>,
         offset_y: f32,
         row_height: gpui_kit::Pixels,
+        visible_columns: &[CommitGraphColumn],
         column_widths: [f32; 6],
         rem_size: gpui_kit::Pixels,
     ) -> bool {
@@ -124,6 +127,7 @@ impl CommitGraphHover {
                 viewport,
                 offset_y,
                 row_height,
+                visible_columns,
                 column_widths,
                 rem_size,
             ),
@@ -144,6 +148,7 @@ impl CommitGraphHover {
                 viewport,
                 offset_y,
                 row_height,
+                visible_columns,
                 column_widths,
                 rem_size,
             ),
@@ -260,6 +265,41 @@ pub(super) fn commit_graph_tooltip_overlay(
     .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tooltip_target_bounds_for(
+    viewport: Bounds<gpui_kit::Pixels>,
+    index: usize,
+    row_height: gpui_kit::Pixels,
+    visible_columns: &[CommitGraphColumn],
+    column_widths: [f32; 6],
+    column: CommitGraphTooltipColumn,
+    offset_y: gpui_kit::Pixels,
+    rem_size: gpui_kit::Pixels,
+) -> Option<Bounds<gpui_kit::Pixels>> {
+    let graph_column = match column {
+        CommitGraphTooltipColumn::Ref => CommitGraphColumn::Ref,
+        CommitGraphTooltipColumn::Subject => CommitGraphColumn::Description,
+        CommitGraphTooltipColumn::Date => CommitGraphColumn::Date,
+        CommitGraphTooltipColumn::Author => CommitGraphColumn::Author,
+        CommitGraphTooltipColumn::Commit => CommitGraphColumn::Commit,
+    };
+    let col_left = column_text_left_for(viewport, visible_columns, column_widths, graph_column)?;
+    let text_width = column_text_width(column_widths, graph_column, rem_size);
+    let (left, width) = if column == CommitGraphTooltipColumn::Ref {
+        (
+            col_left + refs_inset(rem_size),
+            text_width + px(TAG_HORIZONTAL_PADDING * 2.0),
+        )
+    } else {
+        (col_left, text_width)
+    };
+    Some(Bounds::new(
+        point(left, viewport.top() + row_height * index as f32 - offset_y),
+        size(width, row_height),
+    ))
+}
+
+#[cfg(test)]
 pub(super) fn tooltip_target_bounds(
     viewport: Bounds<gpui_kit::Pixels>,
     index: usize,
@@ -269,39 +309,28 @@ pub(super) fn tooltip_target_bounds(
     offset_y: gpui_kit::Pixels,
     rem_size: gpui_kit::Pixels,
 ) -> Bounds<gpui_kit::Pixels> {
-    let graph_column = match column {
-        CommitGraphTooltipColumn::Ref => CommitGraphColumn::Ref,
-        CommitGraphTooltipColumn::Subject => CommitGraphColumn::Description,
-        CommitGraphTooltipColumn::Date => CommitGraphColumn::Date,
-        CommitGraphTooltipColumn::Author => CommitGraphColumn::Author,
-        CommitGraphTooltipColumn::Commit => CommitGraphColumn::Commit,
-    };
-    let text_width = column_text_width(column_widths, graph_column, rem_size);
-    let (left, width) = if column == CommitGraphTooltipColumn::Ref {
-        (
-            column_text_left(viewport, column_widths, graph_column) + refs_inset(rem_size),
-            text_width + px(TAG_HORIZONTAL_PADDING * 2.0),
-        )
-    } else {
-        (
-            column_text_left(viewport, column_widths, graph_column),
-            text_width,
-        )
-    };
-    Bounds::new(
-        point(left, viewport.top() + row_height * index as f32 - offset_y),
-        size(width, row_height),
+    tooltip_target_bounds_for(
+        viewport,
+        index,
+        row_height,
+        &CommitGraphColumn::DEFAULT_ORDER,
+        column_widths,
+        column,
+        offset_y,
+        rem_size,
     )
+    .expect("default columns include all tooltip columns")
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn tooltip_target_at_position(
+pub(super) fn tooltip_target_at_position_for(
     commits: &githunk_git_core::CommitHistory,
     wip_offset: usize,
     position: gpui_kit::Point<gpui_kit::Pixels>,
     viewport: Bounds<gpui_kit::Pixels>,
     offset_y: f32,
     row_height: gpui_kit::Pixels,
+    visible_columns: &[CommitGraphColumn],
     column_widths: [f32; 6],
     rem_size: gpui_kit::Pixels,
 ) -> Option<CommitGraphTooltipTarget> {
@@ -326,15 +355,16 @@ pub(super) fn tooltip_target_at_position(
         if column == CommitGraphTooltipColumn::Ref && commit.refs.is_empty() {
             return None;
         }
-        let bounds = tooltip_target_bounds(
+        let bounds = tooltip_target_bounds_for(
             viewport,
             visual_index,
             row_height,
+            visible_columns,
             column_widths,
             column,
             px(offset_y),
             rem_size,
-        );
+        )?;
         (position.x >= bounds.left()
             && position.x < bounds.right()
             && position.y >= bounds.top()
@@ -348,4 +378,29 @@ pub(super) fn tooltip_target_at_position(
             column,
         })
     })
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tooltip_target_at_position(
+    commits: &githunk_git_core::CommitHistory,
+    wip_offset: usize,
+    position: gpui_kit::Point<gpui_kit::Pixels>,
+    viewport: Bounds<gpui_kit::Pixels>,
+    offset_y: f32,
+    row_height: gpui_kit::Pixels,
+    column_widths: [f32; 6],
+    rem_size: gpui_kit::Pixels,
+) -> Option<CommitGraphTooltipTarget> {
+    tooltip_target_at_position_for(
+        commits,
+        wip_offset,
+        position,
+        viewport,
+        offset_y,
+        row_height,
+        &CommitGraphColumn::DEFAULT_ORDER,
+        column_widths,
+        rem_size,
+    )
 }

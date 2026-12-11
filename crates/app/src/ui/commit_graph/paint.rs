@@ -100,8 +100,8 @@ pub(super) fn paint_history(
     offset_y: f32,
     horizontal_scroll: gpui_kit::ScrollHandle,
     row_height: gpui_kit::Pixels,
+    visible_columns: &[CommitGraphColumn],
     column_widths: [f32; 6],
-    graph_viewport_width: gpui_kit::Pixels,
     lane_step: gpui_kit::Pixels,
     text_cache: &CommitTextCacheHandle,
     window: &mut gpui_kit::Window,
@@ -128,19 +128,45 @@ pub(super) fn paint_history(
     // Glyph culling in `ShapedLine::paint` keys off the line box, so a row that
     // is scrolled past the top edge still needs the clip rect it is drawn into.
     let clip_top = window.content_mask().bounds.top();
-    let refs_left = bounds.origin.x + refs_inset(window.rem_size());
-    let ref_width = px(column_widths[CommitGraphColumn::Ref.index()]);
-    let graph_origin_x = bounds.origin.x + ref_width + px(COLUMN_GAP);
-    let (graph_column_left_offset, graph_column_width) =
-        horizontal_scrollbar_track(ref_width, graph_viewport_width);
-    let graph_column_left = bounds.origin.x + graph_column_left_offset;
-    let graph_left = graph_origin_x + offset_x;
-    let details_left = column_text_left(bounds, column_widths, CommitGraphColumn::Description);
-    let date_left = column_text_left(bounds, column_widths, CommitGraphColumn::Date);
-    let author_left = column_text_left(bounds, column_widths, CommitGraphColumn::Author);
-    let table_right = table_right_from_widths(column_widths);
-    let oid_left = column_text_left(bounds, column_widths, CommitGraphColumn::Commit);
-    let table_width = table_right;
+    let ref_col_left = column_text_left_for(
+        bounds,
+        visible_columns,
+        column_widths,
+        CommitGraphColumn::Ref,
+    );
+    let refs_left = ref_col_left.map(|left| left + refs_inset(window.rem_size()));
+    let graph_origin_x = column_text_left_for(
+        bounds,
+        visible_columns,
+        column_widths,
+        CommitGraphColumn::Graph,
+    );
+    let graph_track = graph_scrollbar_track(visible_columns, column_widths);
+    let details_left = column_text_left_for(
+        bounds,
+        visible_columns,
+        column_widths,
+        CommitGraphColumn::Description,
+    );
+    let date_left = column_text_left_for(
+        bounds,
+        visible_columns,
+        column_widths,
+        CommitGraphColumn::Date,
+    );
+    let author_left = column_text_left_for(
+        bounds,
+        visible_columns,
+        column_widths,
+        CommitGraphColumn::Author,
+    );
+    let oid_left = column_text_left_for(
+        bounds,
+        visible_columns,
+        column_widths,
+        CommitGraphColumn::Commit,
+    );
+    let table_width = table_right_from_visible(visible_columns, column_widths);
 
     window.paint_quad(fill(bounds, colors.background));
     let lane_palette = lane_palette(colors);
@@ -149,30 +175,7 @@ pub(super) fn paint_history(
     let mut curves_normal = CurveBuffers::new(layout.color_count);
     let mut curves_dimmed = CurveBuffers::new(layout.color_count);
     let scale_factor = window.scale_factor();
-    // Span cleanly between the Ref/Graph and Graph/Description dividers so
-    // left- and right-clamped nodes sit flush with symmetric margins.
-    let graph_viewport = Bounds::new(
-        point(graph_column_left, bounds.top()),
-        size(graph_column_width, bounds.size.height),
-    );
     let lane_step = px(snap_physical_pixels(f32::from(lane_step), scale_factor));
-    let lane_origin = snapped_lane_origin(graph_left, scale_factor);
-    let lane_x = |lane: LaneIndex| lane_origin + lane_step * f32::from(lane);
-    let edge_padding = graph_metrics.node_radius + px(GRAPH_NODE_EDGE_GAP);
-    let (clamp_min_x, clamp_max_x) = if graph_viewport.size.width <= edge_padding * 2.0 {
-        let center_x = graph_viewport.center().x;
-        (center_x, center_x)
-    } else {
-        (
-            graph_viewport.left() + edge_padding,
-            graph_viewport.right() - edge_padding,
-        )
-    };
-    let lane_in_interior = |lane: LaneIndex| {
-        let x = lane_x(lane);
-        x >= clamp_min_x && x <= clamp_max_x
-    };
-    let clamped_lane_x = |lane: LaneIndex| lane_x(lane).clamp(clamp_min_x, clamp_max_x);
     let head_oid = commits.head;
     let visuals = |index: usize| -> RowVisuals {
         let commit = &commits.commits[index];
@@ -290,74 +293,101 @@ pub(super) fn paint_history(
         search_query,
     );
 
-    // Collect HEAD branch connector lines first so we can leave a clean gap in
-    // the Ref|Graph vertical divider where the connector crosses it.
+    // Collect HEAD branch connector lines when Ref sits immediately to the
+    // left of Graph so we can leave a clean gap in the Ref|Graph divider.
+    let ref_adjacent_before_graph = visible_columns
+        .windows(2)
+        .any(|pair| pair == [CommitGraphColumn::Ref, CommitGraphColumn::Graph]);
+    let graph_geom = graph_origin_x.zip(graph_track).map(
+        |(graph_origin, (graph_column_left_offset, graph_column_width))| {
+            let graph_column_left = bounds.origin.x + graph_column_left_offset;
+            let graph_left = graph_origin + offset_x;
+            let graph_viewport = Bounds::new(
+                point(graph_column_left, bounds.top()),
+                size(graph_column_width, bounds.size.height),
+            );
+            let lane_origin = snapped_lane_origin(graph_left, scale_factor);
+            (
+                graph_column_left,
+                graph_column_width,
+                graph_viewport,
+                lane_origin,
+            )
+        },
+    );
     let mut head_connectors: Vec<(
         gpui_kit::Pixels,
         gpui_kit::Pixels,
         gpui_kit::Pixels,
         gpui_kit::Hsla,
     )> = Vec::new();
-    for (offset, row) in layout.rows[first_row..last_row].iter().enumerate() {
-        let index = first_row + offset;
-        let visuals = visuals(index);
-        if !visuals.is_head {
-            continue;
-        }
-        let row_bounds = history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
-        let row_lane_color =
-            lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
-        let text = text_cache.get_or_fit_synced(
-            commits,
-            ref_metadata,
-            index,
-            column_widths,
-            rem_size,
-            row_lane_color,
-            colors,
-            visuals.is_selected,
-            visuals.is_search_match,
-            visuals.opacity,
-            author_filter_active,
-            visuals.opacity < 1.0,
-            search_query.as_ref(),
-            window,
-        );
-        if let Some(slot) = &text.refs {
-            let slot_width = slot.total_inner_width + px(TAG_HORIZONTAL_PADDING * 2.0);
-            let head_placement = clamped_graph_node_placement(
-                lane_x(row.lane),
-                graph_viewport,
-                graph_metrics.node_radius,
-                lane_step,
+    if ref_adjacent_before_graph
+        && let (Some(refs_left), Some((_, _, graph_viewport, lane_origin))) =
+            (refs_left, graph_geom)
+    {
+        for (offset, row) in layout.rows[first_row..last_row].iter().enumerate() {
+            let index = first_row + offset;
+            let visuals = visuals(index);
+            if !visuals.is_head {
+                continue;
+            }
+            let row_bounds = history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
+            let row_lane_color =
+                lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
+            let text = text_cache.get_or_fit_synced(
+                commits,
+                ref_metadata,
+                index,
+                column_widths,
+                rem_size,
+                row_lane_color,
+                colors,
+                visuals.is_selected,
+                visuals.is_search_match,
+                visuals.opacity,
+                author_filter_active,
+                visuals.opacity < 1.0,
+                search_query.as_ref(),
+                window,
             );
-            let conn_left = refs_left + slot_width;
-            let conn_right =
-                (head_placement.x - graph_metrics.halo_radius).min(graph_viewport.right());
-            if conn_right > conn_left {
-                let (_, center_y, _) = graph_row_geometry(row_bounds, graph_metrics, scale_factor);
-                head_connectors.push((conn_left, conn_right, center_y, row_lane_color));
+            if let Some(slot) = &text.refs {
+                let slot_width = slot.total_inner_width + px(TAG_HORIZONTAL_PADDING * 2.0);
+                let head_placement = clamped_graph_node_placement(
+                    lane_origin + lane_step * f32::from(row.lane),
+                    graph_viewport,
+                    graph_metrics.node_radius,
+                    lane_step,
+                );
+                let conn_left = refs_left + slot_width;
+                let conn_right =
+                    (head_placement.x - graph_metrics.halo_radius).min(graph_viewport.right());
+                if conn_right > conn_left {
+                    let (_, center_y, _) =
+                        graph_row_geometry(row_bounds, graph_metrics, scale_factor);
+                    head_connectors.push((conn_left, conn_right, center_y, row_lane_color));
+                }
             }
         }
     }
 
-    // Paint idle vertical column dividers behind the HEAD branch connector
-    // line and commit graph, breaking the Ref|Graph divider around any
-    // crossing HEAD connector so the horizontal line is never sliced.
-    let ref_divider_x = bounds.origin.x + ref_width;
+    // Paint idle vertical column dividers between adjacent visible columns,
+    // breaking the Ref|Graph divider around any crossing HEAD connector.
+    let ref_divider_x =
+        ref_col_left.map(|left| left + px(column_widths[CommitGraphColumn::Ref.index()]));
     let divider_gap = px(4.0);
-    for divider_x in [
-        ref_divider_x,
-        details_left - px(COLUMN_GAP),
-        date_left - px(COLUMN_GAP),
-        author_left - px(COLUMN_GAP),
-        oid_left - px(COLUMN_GAP),
-    ] {
-        if divider_x == ref_divider_x && !head_connectors.is_empty() {
+    let mut cursor_x = bounds.origin.x;
+    for (idx, column) in visible_columns.iter().enumerate() {
+        cursor_x += px(column_widths[column.index()]);
+        if idx + 1 >= visible_columns.len() {
+            break;
+        }
+        let divider_x = cursor_x;
+        cursor_x += px(COLUMN_GAP);
+        if ref_divider_x == Some(divider_x) && !head_connectors.is_empty() {
             let mut cursor_y = bounds.origin.y;
             let bottom_y = bounds.origin.y + bounds.size.height;
             for &(conn_left, conn_right, center_y, _) in &head_connectors {
-                if conn_left <= ref_divider_x + px(1.0) && conn_right >= ref_divider_x {
+                if conn_left <= divider_x + px(1.0) && conn_right >= divider_x {
                     let gap_top = (center_y - divider_gap).max(cursor_y).min(bottom_y);
                     if gap_top > cursor_y {
                         window.paint_quad(fill(
@@ -399,50 +429,394 @@ pub(super) fn paint_history(
 
     // Paint the entire commit graph (merged vertical lane runs, viewport-clipped
     // bends and horizontal bridges, WIP connector, and nodes) under a single column content mask.
-    window.with_content_mask(
-        Some(graph_column_mask(
-            bounds,
-            graph_column_left,
-            graph_column_width,
-        )),
-        |window| {
-            let line_width = graph_metrics.line_width;
-            let wip_rail_placement = wip_row.map(|wip| {
-                (
-                    wip,
-                    clamped_graph_node_placement(
+    if let Some((graph_column_left, graph_column_width, graph_viewport, lane_origin)) = graph_geom {
+        let lane_x = |lane: LaneIndex| lane_origin + lane_step * f32::from(lane);
+        let edge_padding = graph_metrics.node_radius + px(GRAPH_NODE_EDGE_GAP);
+        let (clamp_min_x, clamp_max_x) = if graph_viewport.size.width <= edge_padding * 2.0 {
+            let center_x = graph_viewport.center().x;
+            (center_x, center_x)
+        } else {
+            (
+                graph_viewport.left() + edge_padding,
+                graph_viewport.right() - edge_padding,
+            )
+        };
+        let lane_in_interior = |lane: LaneIndex| {
+            let x = lane_x(lane);
+            x >= clamp_min_x && x <= clamp_max_x
+        };
+        let clamped_lane_x = |lane: LaneIndex| lane_x(lane).clamp(clamp_min_x, clamp_max_x);
+        window.with_content_mask(
+            Some(graph_column_mask(
+                bounds,
+                graph_column_left,
+                graph_column_width,
+            )),
+            |window| {
+                let line_width = graph_metrics.line_width;
+                let wip_rail_placement = wip_row.map(|wip| {
+                    (
+                        wip,
+                        clamped_graph_node_placement(
+                            lane_x(wip.lane),
+                            graph_viewport,
+                            graph_metrics.node_radius,
+                            lane_step,
+                        ),
+                    )
+                });
+                if let Some((wip, placement)) = wip_rail_placement
+                    && placement.edge.is_none()
+                    && lane_in_interior(wip.lane)
+                {
+                    let wip_lane_color = lane_color(wip.color, &lane_palette);
+                    paint_wip_connector_line(
+                        window,
+                        bounds,
+                        wip,
                         lane_x(wip.lane),
+                        wip_lane_color,
+                        offset_y,
+                        row_height,
+                        wip_offset,
+                        graph_metrics,
+                        scale_factor,
+                    );
+                }
+                if let Some(visible_lanes) =
+                    visible_lane_range(layout.lane_count, lane_origin, lane_step, graph_viewport)
+                {
+                    let min_lane = *visible_lanes.start();
+                    let max_lane = *visible_lanes.end();
+                    let mut runs = LaneRuns::new_window(min_lane, max_lane);
+                    let mut out = |run: LaneRun| {
+                        if run.dashed {
+                            paint_dashed_vertical_line(
+                                window,
+                                run.x,
+                                run.top,
+                                run.bottom,
+                                run.color,
+                                line_width,
+                                graph_metrics.dash,
+                            );
+                        } else {
+                            paint_vertical_line(
+                                window, run.x, run.top, run.bottom, run.color, line_width,
+                            );
+                        }
+                    };
+                    let lane_range = (min_lane as LaneIndex)..=(max_lane as LaneIndex);
+                    layout.for_each_visible_through_lanes_with_colors(
+                        first_row..last_row,
+                        lane_range,
+                        |index, through_lanes| {
+                            let row = &layout.rows[index];
+                            let row_bounds = history_row_bounds(
+                                bounds,
+                                index + wip_offset,
+                                row_height,
+                                offset_y,
+                            );
+                            let (top, center, bottom) =
+                                graph_row_geometry(row_bounds, graph_metrics, scale_factor);
+                            let opacity = visuals(index).opacity;
+                            let palette_color =
+                                |color: usize| lane_color(color, &lane_palette).opacity(opacity);
+                            for &(lane, color) in through_lanes {
+                                if lane_in_interior(lane) {
+                                    runs.push(
+                                        &mut out,
+                                        index,
+                                        lane,
+                                        lane_x(lane),
+                                        palette_color(usize::from(color)),
+                                        top,
+                                        bottom,
+                                        row.dashed_lanes.contains(&lane),
+                                    );
+                                }
+                            }
+                            for &lane in &row.incoming_lanes {
+                                if lane == row.lane && lane_in_interior(lane) {
+                                    runs.push(
+                                        &mut out,
+                                        index,
+                                        lane,
+                                        lane_x(lane),
+                                        palette_color(layout.incoming_lane_color(row, lane)),
+                                        top,
+                                        center,
+                                        row.dashed_incoming_lanes.contains(&lane),
+                                    );
+                                }
+                            }
+                            for &lane in &row.outgoing_lanes {
+                                if lane == row.lane && lane_in_interior(lane) {
+                                    runs.push(
+                                        &mut out,
+                                        index,
+                                        lane,
+                                        lane_x(lane),
+                                        palette_color(layout.outgoing_lane_color(row, lane)),
+                                        center,
+                                        bottom,
+                                        row.dashed_outgoing_lanes.contains(&lane),
+                                    );
+                                }
+                            }
+                            runs.end_row(index, &mut out);
+                        },
+                    );
+                    runs.finish(&mut out);
+                }
+
+                let vis_left = clamp_min_x;
+                let vis_right = clamp_max_x;
+                let mut edge_curves_normal = CurveBuffers::new(lane_palette.len());
+                let mut edge_curves_dimmed = CurveBuffers::new(lane_palette.len());
+                for index in first_row..last_row {
+                    let row = &layout.rows[index];
+                    let row_bounds =
+                        history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
+                    let (row_top, center_y, bottom_y) =
+                        graph_row_geometry(row_bounds, graph_metrics, scale_factor);
+                    let opacity = visuals(index).opacity;
+                    let row_clamped = !lane_in_interior(row.lane);
+                    let to_row_x = clamped_lane_x(row.lane);
+
+                    for &lane in &row.incoming_lanes {
+                        if lane == row.lane {
+                            continue;
+                        }
+                        let color = layout.incoming_lane_color(row, lane);
+                        let dashed = row.dashed_incoming_lanes.contains(&lane);
+                        let from = point(clamped_lane_x(lane), row_top);
+                        let to = point(to_row_x, center_y);
+                        let touches_edge = row_clamped || !lane_in_interior(lane);
+                        let curves = match (touches_edge, opacity < 1.0) {
+                            (true, true) => &mut edge_curves_dimmed,
+                            (true, false) => &mut edge_curves_normal,
+                            (false, true) => &mut curves_dimmed,
+                            (false, false) => &mut curves_normal,
+                        };
+                        match plan_bend_draw(from, to, graph_metrics, true, vis_left, vis_right) {
+                            BendDraw::Skip => {}
+                            BendDraw::HorizontalBridge { left, right, y } => {
+                                let bridge_color =
+                                    lane_color(color, &lane_palette).opacity(opacity);
+                                if dashed {
+                                    paint_dashed_horizontal_line(
+                                        window,
+                                        left,
+                                        right,
+                                        y,
+                                        bridge_color,
+                                        line_width,
+                                        graph_metrics.dash,
+                                    );
+                                } else {
+                                    paint_horizontal_line(
+                                        window,
+                                        left,
+                                        right,
+                                        y,
+                                        bridge_color,
+                                        line_width,
+                                    );
+                                }
+                            }
+                            BendDraw::ClippedPath { from, bend, to } => {
+                                push_planned_bend(
+                                    curves,
+                                    color,
+                                    from,
+                                    bend,
+                                    to,
+                                    graph_metrics,
+                                    dashed,
+                                );
+                            }
+                        }
+                    }
+                    for &lane in &row.outgoing_lanes {
+                        if lane == row.lane {
+                            continue;
+                        }
+                        let color = layout.outgoing_lane_color(row, lane);
+                        let dashed = row.dashed_outgoing_lanes.contains(&lane);
+                        let from = point(to_row_x, center_y);
+                        let to = point(clamped_lane_x(lane), bottom_y);
+                        let touches_edge = row_clamped || !lane_in_interior(lane);
+                        let curves = match (touches_edge, opacity < 1.0) {
+                            (true, true) => &mut edge_curves_dimmed,
+                            (true, false) => &mut edge_curves_normal,
+                            (false, true) => &mut curves_dimmed,
+                            (false, false) => &mut curves_normal,
+                        };
+                        match plan_bend_draw(from, to, graph_metrics, false, vis_left, vis_right) {
+                            BendDraw::Skip => {}
+                            BendDraw::HorizontalBridge { left, right, y } => {
+                                let bridge_color =
+                                    lane_color(color, &lane_palette).opacity(opacity);
+                                if dashed {
+                                    paint_dashed_horizontal_line(
+                                        window,
+                                        left,
+                                        right,
+                                        y,
+                                        bridge_color,
+                                        line_width,
+                                        graph_metrics.dash,
+                                    );
+                                } else {
+                                    paint_horizontal_line(
+                                        window,
+                                        left,
+                                        right,
+                                        y,
+                                        bridge_color,
+                                        line_width,
+                                    );
+                                }
+                            }
+                            BendDraw::ClippedPath { from, bend, to } => {
+                                push_planned_bend(
+                                    curves,
+                                    color,
+                                    from,
+                                    bend,
+                                    to,
+                                    graph_metrics,
+                                    dashed,
+                                );
+                            }
+                        }
+                    }
+                }
+                curves_normal.paint(|color| lane_color(color, &lane_palette), window);
+                curves_dimmed.paint(
+                    |color| lane_color(color, &lane_palette).opacity(0.28),
+                    window,
+                );
+
+                let paint_wip_node =
+                    |node_x: gpui_kit::Pixels,
+                     node_opacity: f32,
+                     force_halo: bool,
+                     window: &mut gpui_kit::Window| {
+                        if let Some(wip) = paint_wip_row {
+                            let wip_bounds = history_row_bounds(bounds, 0, row_height, offset_y);
+                            let (_, wip_center_y, _) =
+                                graph_row_geometry(wip_bounds, graph_metrics, scale_factor);
+                            let wip_color =
+                                lane_color(wip.color, &lane_palette).opacity(node_opacity);
+                            let wip_bg = if working_tree_selected {
+                                colors.accent
+                            } else {
+                                colors.background
+                            };
+                            if force_halo
+                                || halo_fits_viewport(
+                                    point(node_x, wip_center_y),
+                                    graph_metrics.halo_radius,
+                                    graph_viewport,
+                                )
+                            {
+                                paint_circle(
+                                    window,
+                                    node_x,
+                                    wip_center_y,
+                                    graph_metrics.halo_radius,
+                                    wip_bg,
+                                );
+                            }
+                            paint_circle(
+                                window,
+                                node_x,
+                                wip_center_y,
+                                graph_metrics.node_radius,
+                                wip_bg,
+                            );
+                            paint_dashed_circle(
+                                window,
+                                node_x,
+                                wip_center_y,
+                                graph_metrics.node_radius,
+                                wip_color,
+                                px(1.6),
+                            );
+                        }
+                    };
+
+                let mut interior_wip: Option<ClampedNodePlacement> = None;
+                let mut clamped_wip: Option<ClampedNodePlacement> = None;
+                if let Some(wip) = paint_wip_row {
+                    let raw_x = lane_x(wip.lane);
+                    let placement = clamped_graph_node_placement(
+                        raw_x,
                         graph_viewport,
                         graph_metrics.node_radius,
                         lane_step,
-                    ),
-                )
-            });
-            if let Some((wip, placement)) = wip_rail_placement
-                && placement.edge.is_none()
-                && lane_in_interior(wip.lane)
-            {
-                let wip_lane_color = lane_color(wip.color, &lane_palette);
-                paint_wip_connector_line(
-                    window,
-                    bounds,
-                    wip,
-                    lane_x(wip.lane),
-                    wip_lane_color,
-                    offset_y,
-                    row_height,
-                    wip_offset,
-                    graph_metrics,
-                    scale_factor,
-                );
-            }
-            if let Some(visible_lanes) =
-                visible_lane_range(layout.lane_count, lane_origin, lane_step, graph_viewport)
-            {
-                let min_lane = *visible_lanes.start();
-                let max_lane = *visible_lanes.end();
-                let mut runs = LaneRuns::new_window(min_lane, max_lane);
-                let mut out = |run: LaneRun| {
+                    );
+                    if placement.edge.is_some() {
+                        clamped_wip = Some(placement);
+                    } else {
+                        interior_wip = Some(placement);
+                    }
+                }
+
+                let mut interior_nodes: Vec<(usize, ClampedNodePlacement)> = Vec::new();
+                let mut clamped_nodes: Vec<(usize, ClampedNodePlacement)> = Vec::new();
+                for (index, row) in layout
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .take(last_row)
+                    .skip(first_row)
+                {
+                    let raw_x = lane_x(row.lane);
+                    let placement = clamped_graph_node_placement(
+                        raw_x,
+                        graph_viewport,
+                        graph_metrics.node_radius,
+                        lane_step,
+                    );
+                    if placement.edge.is_some() {
+                        clamped_nodes.push((index, placement));
+                    } else {
+                        interior_nodes.push((index, placement));
+                    }
+                }
+
+                let any_lane_can_clamp = layout.lane_count > 0
+                    && (lane_x(0) < graph_viewport.left() + edge_padding
+                        || lane_x((layout.lane_count - 1) as LaneIndex)
+                            > graph_viewport.right() - edge_padding);
+                let (left_rail_runs, right_rail_runs) = if any_lane_can_clamp {
+                    collect_clamped_edge_rails(
+                        layout,
+                        first_row..last_row,
+                        graph_viewport,
+                        graph_metrics,
+                        lane_origin,
+                        lane_step,
+                        |index| {
+                            let row_bounds = history_row_bounds(
+                                bounds,
+                                index + wip_offset,
+                                row_height,
+                                offset_y,
+                            );
+                            graph_row_geometry(row_bounds, graph_metrics, scale_factor)
+                        },
+                        |index| visuals(index).opacity,
+                        &lane_palette,
+                    )
+                } else {
+                    (Vec::new(), Vec::new())
+                };
+                for run in left_rail_runs.into_iter().chain(right_rail_runs) {
                     if run.dashed {
                         paint_dashed_vertical_line(
                             window,
@@ -458,410 +832,116 @@ pub(super) fn paint_history(
                             window, run.x, run.top, run.bottom, run.color, line_width,
                         );
                     }
-                };
-                let lane_range = (min_lane as LaneIndex)..=(max_lane as LaneIndex);
-                layout.for_each_visible_through_lanes_with_colors(
-                    first_row..last_row,
-                    lane_range,
-                    |index, through_lanes| {
-                        let row = &layout.rows[index];
-                        let row_bounds =
-                            history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
-                        let (top, center, bottom) =
-                            graph_row_geometry(row_bounds, graph_metrics, scale_factor);
-                        let opacity = visuals(index).opacity;
-                        let palette_color =
-                            |color: usize| lane_color(color, &lane_palette).opacity(opacity);
-                        for &(lane, color) in through_lanes {
-                            if lane_in_interior(lane) {
-                                runs.push(
-                                    &mut out,
-                                    index,
-                                    lane,
-                                    lane_x(lane),
-                                    palette_color(usize::from(color)),
-                                    top,
-                                    bottom,
-                                    row.dashed_lanes.contains(&lane),
-                                );
-                            }
-                        }
-                        for &lane in &row.incoming_lanes {
-                            if lane == row.lane && lane_in_interior(lane) {
-                                runs.push(
-                                    &mut out,
-                                    index,
-                                    lane,
-                                    lane_x(lane),
-                                    palette_color(layout.incoming_lane_color(row, lane)),
-                                    top,
-                                    center,
-                                    row.dashed_incoming_lanes.contains(&lane),
-                                );
-                            }
-                        }
-                        for &lane in &row.outgoing_lanes {
-                            if lane == row.lane && lane_in_interior(lane) {
-                                runs.push(
-                                    &mut out,
-                                    index,
-                                    lane,
-                                    lane_x(lane),
-                                    palette_color(layout.outgoing_lane_color(row, lane)),
-                                    center,
-                                    bottom,
-                                    row.dashed_outgoing_lanes.contains(&lane),
-                                );
-                            }
-                        }
-                        runs.end_row(index, &mut out);
-                    },
+                }
+                edge_curves_normal.paint(|color| lane_color(color, &lane_palette), window);
+                edge_curves_dimmed.paint(
+                    |color| lane_color(color, &lane_palette).opacity(0.28),
+                    window,
                 );
-                runs.finish(&mut out);
-            }
-
-            let vis_left = clamp_min_x;
-            let vis_right = clamp_max_x;
-            let mut edge_curves_normal = CurveBuffers::new(lane_palette.len());
-            let mut edge_curves_dimmed = CurveBuffers::new(lane_palette.len());
-            for index in first_row..last_row {
-                let row = &layout.rows[index];
-                let row_bounds =
-                    history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
-                let (row_top, center_y, bottom_y) =
-                    graph_row_geometry(row_bounds, graph_metrics, scale_factor);
-                let opacity = visuals(index).opacity;
-                let row_clamped = !lane_in_interior(row.lane);
-                let to_row_x = clamped_lane_x(row.lane);
-
-                for &lane in &row.incoming_lanes {
-                    if lane == row.lane {
-                        continue;
-                    }
-                    let color = layout.incoming_lane_color(row, lane);
-                    let dashed = row.dashed_incoming_lanes.contains(&lane);
-                    let from = point(clamped_lane_x(lane), row_top);
-                    let to = point(to_row_x, center_y);
-                    let touches_edge = row_clamped || !lane_in_interior(lane);
-                    let curves = match (touches_edge, opacity < 1.0) {
-                        (true, true) => &mut edge_curves_dimmed,
-                        (true, false) => &mut edge_curves_normal,
-                        (false, true) => &mut curves_dimmed,
-                        (false, false) => &mut curves_normal,
-                    };
-                    match plan_bend_draw(from, to, graph_metrics, true, vis_left, vis_right) {
-                        BendDraw::Skip => {}
-                        BendDraw::HorizontalBridge { left, right, y } => {
-                            let bridge_color = lane_color(color, &lane_palette).opacity(opacity);
-                            if dashed {
-                                paint_dashed_horizontal_line(
-                                    window,
-                                    left,
-                                    right,
-                                    y,
-                                    bridge_color,
-                                    line_width,
-                                    graph_metrics.dash,
-                                );
-                            } else {
-                                paint_horizontal_line(
-                                    window,
-                                    left,
-                                    right,
-                                    y,
-                                    bridge_color,
-                                    line_width,
-                                );
-                            }
-                        }
-                        BendDraw::ClippedPath { from, bend, to } => {
-                            push_planned_bend(curves, color, from, bend, to, graph_metrics, dashed);
-                        }
-                    }
+                if let Some((wip, placement)) = wip_rail_placement
+                    && placement.edge.is_some()
+                {
+                    let wip_lane_color = lane_color(wip.color, &lane_palette);
+                    paint_wip_connector_line(
+                        window,
+                        bounds,
+                        wip,
+                        placement.x,
+                        wip_lane_color,
+                        offset_y,
+                        row_height,
+                        wip_offset,
+                        graph_metrics,
+                        scale_factor,
+                    );
                 }
-                for &lane in &row.outgoing_lanes {
-                    if lane == row.lane {
-                        continue;
-                    }
-                    let color = layout.outgoing_lane_color(row, lane);
-                    let dashed = row.dashed_outgoing_lanes.contains(&lane);
-                    let from = point(to_row_x, center_y);
-                    let to = point(clamped_lane_x(lane), bottom_y);
-                    let touches_edge = row_clamped || !lane_in_interior(lane);
-                    let curves = match (touches_edge, opacity < 1.0) {
-                        (true, true) => &mut edge_curves_dimmed,
-                        (true, false) => &mut edge_curves_normal,
-                        (false, true) => &mut curves_dimmed,
-                        (false, false) => &mut curves_normal,
-                    };
-                    match plan_bend_draw(from, to, graph_metrics, false, vis_left, vis_right) {
-                        BendDraw::Skip => {}
-                        BendDraw::HorizontalBridge { left, right, y } => {
-                            let bridge_color = lane_color(color, &lane_palette).opacity(opacity);
-                            if dashed {
-                                paint_dashed_horizontal_line(
-                                    window,
-                                    left,
-                                    right,
-                                    y,
-                                    bridge_color,
-                                    line_width,
-                                    graph_metrics.dash,
-                                );
-                            } else {
-                                paint_horizontal_line(
-                                    window,
-                                    left,
-                                    right,
-                                    y,
-                                    bridge_color,
-                                    line_width,
-                                );
-                            }
-                        }
-                        BendDraw::ClippedPath { from, bend, to } => {
-                            push_planned_bend(curves, color, from, bend, to, graph_metrics, dashed);
-                        }
-                    }
+                // Paint all commit nodes (interior and edge-clamped) after every
+                // lane, curve, and horizontal bridge so lines never overlap dots.
+                if let Some(placement) = interior_wip {
+                    paint_wip_node(placement.x, 1.0, false, window);
                 }
-            }
-            curves_normal.paint(|color| lane_color(color, &lane_palette), window);
-            curves_dimmed.paint(
-                |color| lane_color(color, &lane_palette).opacity(0.28),
-                window,
-            );
-
-            let paint_wip_node = |node_x: gpui_kit::Pixels,
-                                  node_opacity: f32,
-                                  force_halo: bool,
-                                  window: &mut gpui_kit::Window| {
-                if let Some(wip) = paint_wip_row {
-                    let wip_bounds = history_row_bounds(bounds, 0, row_height, offset_y);
-                    let (_, wip_center_y, _) =
-                        graph_row_geometry(wip_bounds, graph_metrics, scale_factor);
-                    let wip_color = lane_color(wip.color, &lane_palette).opacity(node_opacity);
-                    let wip_bg = if working_tree_selected {
-                        colors.accent
+                for (index, placement) in interior_nodes {
+                    let row = &layout.rows[index];
+                    let row_bounds =
+                        history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
+                    let (_, center_y, _) =
+                        graph_row_geometry(row_bounds, graph_metrics, scale_factor);
+                    let visuals = visuals(index);
+                    let node_fill =
+                        lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
+                    let author_initial = if row.is_stash {
+                        None
                     } else {
-                        colors.background
-                    };
-                    if force_halo
-                        || halo_fits_viewport(
-                            point(node_x, wip_center_y),
-                            graph_metrics.halo_radius,
-                            graph_viewport,
-                        )
-                    {
-                        paint_circle(
+                        Some(text_cache.get_or_shape_author_initial(
+                            &commits.commits[index].author_name,
+                            node_fill,
+                            colors,
                             window,
-                            node_x,
-                            wip_center_y,
-                            graph_metrics.halo_radius,
-                            wip_bg,
-                        );
-                    }
-                    paint_circle(
-                        window,
-                        node_x,
-                        wip_center_y,
-                        graph_metrics.node_radius,
-                        wip_bg,
-                    );
-                    paint_dashed_circle(
-                        window,
-                        node_x,
-                        wip_center_y,
-                        graph_metrics.node_radius,
-                        wip_color,
-                        px(1.6),
-                    );
-                }
-            };
-
-            let mut interior_wip: Option<ClampedNodePlacement> = None;
-            let mut clamped_wip: Option<ClampedNodePlacement> = None;
-            if let Some(wip) = paint_wip_row {
-                let raw_x = lane_x(wip.lane);
-                let placement = clamped_graph_node_placement(
-                    raw_x,
-                    graph_viewport,
-                    graph_metrics.node_radius,
-                    lane_step,
-                );
-                if placement.edge.is_some() {
-                    clamped_wip = Some(placement);
-                } else {
-                    interior_wip = Some(placement);
-                }
-            }
-
-            let mut interior_nodes: Vec<(usize, ClampedNodePlacement)> = Vec::new();
-            let mut clamped_nodes: Vec<(usize, ClampedNodePlacement)> = Vec::new();
-            for (index, row) in layout
-                .rows
-                .iter()
-                .enumerate()
-                .take(last_row)
-                .skip(first_row)
-            {
-                let raw_x = lane_x(row.lane);
-                let placement = clamped_graph_node_placement(
-                    raw_x,
-                    graph_viewport,
-                    graph_metrics.node_radius,
-                    lane_step,
-                );
-                if placement.edge.is_some() {
-                    clamped_nodes.push((index, placement));
-                } else {
-                    interior_nodes.push((index, placement));
-                }
-            }
-
-            let any_lane_can_clamp = layout.lane_count > 0
-                && (lane_x(0) < graph_viewport.left() + edge_padding
-                    || lane_x((layout.lane_count - 1) as LaneIndex)
-                        > graph_viewport.right() - edge_padding);
-            let (left_rail_runs, right_rail_runs) = if any_lane_can_clamp {
-                collect_clamped_edge_rails(
-                    layout,
-                    first_row..last_row,
-                    graph_viewport,
-                    graph_metrics,
-                    lane_origin,
-                    lane_step,
-                    |index| {
-                        let row_bounds =
-                            history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
-                        graph_row_geometry(row_bounds, graph_metrics, scale_factor)
-                    },
-                    |index| visuals(index).opacity,
-                    &lane_palette,
-                )
-            } else {
-                (Vec::new(), Vec::new())
-            };
-            for run in left_rail_runs.into_iter().chain(right_rail_runs) {
-                if run.dashed {
-                    paint_dashed_vertical_line(
-                        window,
-                        run.x,
-                        run.top,
-                        run.bottom,
-                        run.color,
-                        line_width,
-                        graph_metrics.dash,
-                    );
-                } else {
-                    paint_vertical_line(window, run.x, run.top, run.bottom, run.color, line_width);
-                }
-            }
-            edge_curves_normal.paint(|color| lane_color(color, &lane_palette), window);
-            edge_curves_dimmed.paint(
-                |color| lane_color(color, &lane_palette).opacity(0.28),
-                window,
-            );
-            if let Some((wip, placement)) = wip_rail_placement
-                && placement.edge.is_some()
-            {
-                let wip_lane_color = lane_color(wip.color, &lane_palette);
-                paint_wip_connector_line(
-                    window,
-                    bounds,
-                    wip,
-                    placement.x,
-                    wip_lane_color,
-                    offset_y,
-                    row_height,
-                    wip_offset,
-                    graph_metrics,
-                    scale_factor,
-                );
-            }
-            // Paint all commit nodes (interior and edge-clamped) after every
-            // lane, curve, and horizontal bridge so lines never overlap dots.
-            if let Some(placement) = interior_wip {
-                paint_wip_node(placement.x, 1.0, false, window);
-            }
-            for (index, placement) in interior_nodes {
-                let row = &layout.rows[index];
-                let row_bounds =
-                    history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
-                let (_, center_y, _) = graph_row_geometry(row_bounds, graph_metrics, scale_factor);
-                let visuals = visuals(index);
-                let node_fill =
-                    lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
-                let author_initial = if row.is_stash {
-                    None
-                } else {
-                    Some(text_cache.get_or_shape_author_initial(
-                        &commits.commits[index].author_name,
-                        node_fill,
+                        ))
+                    };
+                    paint_graph_node(
+                        placement.x,
+                        center_y,
+                        graph_viewport,
+                        row,
+                        visuals.highlight,
+                        visuals.is_head,
+                        visuals.opacity,
+                        false,
                         colors,
+                        visuals.background,
+                        &lane_palette,
+                        graph_metrics,
+                        author_initial,
                         window,
-                    ))
-                };
-                paint_graph_node(
-                    placement.x,
-                    center_y,
-                    graph_viewport,
-                    row,
-                    visuals.highlight,
-                    visuals.is_head,
-                    visuals.opacity,
-                    false,
-                    colors,
-                    visuals.background,
-                    &lane_palette,
-                    graph_metrics,
-                    author_initial,
-                    window,
-                    cx,
-                );
-            }
-            if let Some(placement) = clamped_wip {
-                paint_wip_node(placement.x, 1.0, true, window);
-            }
-            for (index, placement) in clamped_nodes {
-                let row = &layout.rows[index];
-                let row_bounds =
-                    history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
-                let (_, center_y, _) = graph_row_geometry(row_bounds, graph_metrics, scale_factor);
-                let visuals = visuals(index);
-                let node_fill =
-                    lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
-                let author_initial = if row.is_stash {
-                    None
-                } else {
-                    Some(text_cache.get_or_shape_author_initial(
-                        &commits.commits[index].author_name,
-                        node_fill,
+                        cx,
+                    );
+                }
+                if let Some(placement) = clamped_wip {
+                    paint_wip_node(placement.x, 1.0, true, window);
+                }
+                for (index, placement) in clamped_nodes {
+                    let row = &layout.rows[index];
+                    let row_bounds =
+                        history_row_bounds(bounds, index + wip_offset, row_height, offset_y);
+                    let (_, center_y, _) =
+                        graph_row_geometry(row_bounds, graph_metrics, scale_factor);
+                    let visuals = visuals(index);
+                    let node_fill =
+                        lane_color(usize::from(row.color), &lane_palette).opacity(visuals.opacity);
+                    let author_initial = if row.is_stash {
+                        None
+                    } else {
+                        Some(text_cache.get_or_shape_author_initial(
+                            &commits.commits[index].author_name,
+                            node_fill,
+                            colors,
+                            window,
+                        ))
+                    };
+                    paint_graph_node(
+                        placement.x,
+                        center_y,
+                        graph_viewport,
+                        row,
+                        visuals.highlight,
+                        visuals.is_head,
+                        visuals.opacity,
+                        true,
                         colors,
+                        visuals.background,
+                        &lane_palette,
+                        graph_metrics,
+                        author_initial,
                         window,
-                    ))
-                };
-                paint_graph_node(
-                    placement.x,
-                    center_y,
-                    graph_viewport,
-                    row,
-                    visuals.highlight,
-                    visuals.is_head,
-                    visuals.opacity,
-                    true,
-                    colors,
-                    visuals.background,
-                    &lane_palette,
-                    graph_metrics,
-                    author_initial,
-                    window,
-                    cx,
-                );
-            }
-        },
-    );
+                        cx,
+                    );
+                }
+            },
+        );
+    }
 
-    if let Some(wip) = paint_wip_row {
+    if let (Some(wip), Some(details_left)) = (paint_wip_row, details_left) {
         let row_bounds = history_row_bounds(bounds, 0, row_height, offset_y);
         let wip_color = lane_color(wip.color, &lane_palette);
         let wip_label = text_cache.get_or_fit_wip_label(
@@ -905,78 +985,88 @@ pub(super) fn paint_history(
             search_query.as_ref(),
             window,
         );
-        if let Some(slot) = &text.refs {
-            let slot_width = slot.total_inner_width + px(TAG_HORIZONTAL_PADDING * 2.0);
-            paint_ref_slot(
-                slot,
-                Bounds::new(
-                    point(refs_left, row_bounds.origin.y),
-                    size(slot_width, row_height),
-                ),
-                row_lane_color,
-                clipped_radius,
-                clip_top,
-                window,
-                cx,
-            );
-        } else if visuals.is_hovered
-            && let Some(tip_index) = text_cache.branch_owners.get(index).copied().flatten()
-            && let Some(ghost_slot) = text_cache.get_or_fit_ghost_ref(
-                commits,
-                tip_index,
-                ref_metadata,
-                column_widths,
-                rem_size,
-                colors,
-                window,
-            )
-        {
-            let ghost_width = ghost_slot.total_inner_width + px(TAG_HORIZONTAL_PADDING * 2.0);
-            paint_ref_slot_ghost(
-                &ghost_slot,
-                Bounds::new(
-                    point(refs_left, row_bounds.origin.y),
-                    size(ghost_width, row_height),
-                ),
-                colors,
-                clipped_radius,
+        if let Some(refs_left) = refs_left {
+            if let Some(slot) = &text.refs {
+                let slot_width = slot.total_inner_width + px(TAG_HORIZONTAL_PADDING * 2.0);
+                paint_ref_slot(
+                    slot,
+                    Bounds::new(
+                        point(refs_left, row_bounds.origin.y),
+                        size(slot_width, row_height),
+                    ),
+                    row_lane_color,
+                    clipped_radius,
+                    clip_top,
+                    window,
+                    cx,
+                );
+            } else if visuals.is_hovered
+                && let Some(tip_index) = text_cache.branch_owners.get(index).copied().flatten()
+                && let Some(ghost_slot) = text_cache.get_or_fit_ghost_ref(
+                    commits,
+                    tip_index,
+                    ref_metadata,
+                    column_widths,
+                    rem_size,
+                    colors,
+                    window,
+                )
+            {
+                let ghost_width = ghost_slot.total_inner_width + px(TAG_HORIZONTAL_PADDING * 2.0);
+                paint_ref_slot_ghost(
+                    &ghost_slot,
+                    Bounds::new(
+                        point(refs_left, row_bounds.origin.y),
+                        size(ghost_width, row_height),
+                    ),
+                    colors,
+                    clipped_radius,
+                    clip_top,
+                    window,
+                    cx,
+                );
+            }
+        }
+        if let Some(details_left) = details_left {
+            paint_text(
+                &text.subject,
+                point(details_left, row_bounds.origin.y),
+                row_height,
                 clip_top,
                 window,
                 cx,
             );
         }
-        paint_text(
-            &text.subject,
-            point(details_left, row_bounds.origin.y),
-            row_height,
-            clip_top,
-            window,
-            cx,
-        );
-        paint_text(
-            &text.date,
-            point(date_left, row_bounds.origin.y),
-            row_height,
-            clip_top,
-            window,
-            cx,
-        );
-        paint_text(
-            &text.author,
-            point(author_left, row_bounds.origin.y),
-            row_height,
-            clip_top,
-            window,
-            cx,
-        );
-        paint_text(
-            &text.commit,
-            point(oid_left, row_bounds.origin.y),
-            row_height,
-            clip_top,
-            window,
-            cx,
-        );
+        if let Some(date_left) = date_left {
+            paint_text(
+                &text.date,
+                point(date_left, row_bounds.origin.y),
+                row_height,
+                clip_top,
+                window,
+                cx,
+            );
+        }
+        if let Some(author_left) = author_left {
+            paint_text(
+                &text.author,
+                point(author_left, row_bounds.origin.y),
+                row_height,
+                clip_top,
+                window,
+                cx,
+            );
+        }
+        if let Some(oid_left) = oid_left {
+            paint_text(
+                &text.commit,
+                point(oid_left, row_bounds.origin.y),
+                row_height,
+                clip_top,
+                window,
+                cx,
+            );
+        }
     }
 }
 

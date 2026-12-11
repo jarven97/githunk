@@ -1,6 +1,13 @@
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DragInsertSide {
+    Before,
+    After,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum CommitGraphColumn {
     Ref,
     Graph,
@@ -11,8 +18,68 @@ pub(crate) enum CommitGraphColumn {
 }
 
 impl CommitGraphColumn {
+    pub(crate) const DEFAULT_ORDER: [Self; 6] = [
+        Self::Ref,
+        Self::Graph,
+        Self::Description,
+        Self::Date,
+        Self::Author,
+        Self::Commit,
+    ];
+
+    pub(crate) fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "ref" => Some(Self::Ref),
+            "graph" => Some(Self::Graph),
+            "description" => Some(Self::Description),
+            "date" => Some(Self::Date),
+            "author" => Some(Self::Author),
+            "commit" => Some(Self::Commit),
+            _ => None,
+        }
+    }
+
     pub(crate) fn index(self) -> usize {
         self as usize
+    }
+
+    pub(crate) fn label(self) -> String {
+        match self {
+            Self::Ref => t!("graph.column_refs").to_string(),
+            Self::Graph => t!("graph.column_graph").to_string(),
+            Self::Description => t!("graph.column_description").to_string(),
+            Self::Date => t!("graph.column_date").to_string(),
+            Self::Author => t!("graph.column_author").to_string(),
+            Self::Commit => t!("graph.column_commit").to_string(),
+        }
+    }
+
+    pub(crate) fn visible_columns(order: [Self; 6], hidden: &[Self]) -> Vec<Self> {
+        order
+            .into_iter()
+            .filter(|column| *column == Self::Description || !hidden.contains(column))
+            .collect()
+    }
+
+    pub(crate) fn reorder(
+        order: [Self; 6],
+        dragged: Self,
+        target: Self,
+        side: DragInsertSide,
+    ) -> [Self; 6] {
+        if dragged == target {
+            return order;
+        }
+        let mut list: Vec<Self> = order.into_iter().filter(|&col| col != dragged).collect();
+        let Some(target_pos) = list.iter().position(|&col| col == target) else {
+            return order;
+        };
+        let insert_at = match side {
+            DragInsertSide::Before => target_pos,
+            DragInsertSide::After => target_pos + 1,
+        };
+        list.insert(insert_at, dragged);
+        list.try_into().unwrap_or(order)
     }
 
     pub(crate) fn min_width(self) -> f32 {

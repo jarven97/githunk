@@ -1,34 +1,58 @@
 use super::*;
 
+pub(super) fn table_right_from_visible(
+    visible_columns: &[CommitGraphColumn],
+    widths: [f32; 6],
+) -> gpui_kit::Pixels {
+    let sum: f32 = visible_columns.iter().map(|col| widths[col.index()]).sum();
+    let gaps = visible_columns.len().saturating_sub(1) as f32 * COLUMN_GAP;
+    px(sum + gaps)
+}
+
+#[cfg(test)]
 pub(super) fn table_right_from_widths(widths: [f32; 6]) -> gpui_kit::Pixels {
-    px(widths.iter().sum::<f32>() + COLUMN_GAP * COLUMN_GAP_COUNT as f32)
+    table_right_from_visible(&CommitGraphColumn::DEFAULT_ORDER, widths)
 }
 
+pub(crate) fn available_table_width_for(viewport_width: f32, visible_count: usize) -> f32 {
+    viewport_width - COLUMN_GAP * visible_count.saturating_sub(1) as f32
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn available_table_width(viewport_width: f32) -> f32 {
-    viewport_width - COLUMN_GAP * COLUMN_GAP_COUNT as f32
+    available_table_width_for(viewport_width, COLUMN_COUNT)
 }
 
-pub(super) fn resolved_column_widths(mut widths: [f32; 6], available_width: f32) -> [f32; 6] {
+pub(super) fn visible_widths_sum(visible_columns: &[CommitGraphColumn], widths: [f32; 6]) -> f32 {
+    visible_columns.iter().map(|col| widths[col.index()]).sum()
+}
+
+pub(super) fn resolved_column_widths_for(
+    mut widths: [f32; 6],
+    visible_columns: &[CommitGraphColumn],
+    available_width: f32,
+) -> [f32; 6] {
     let description_index = CommitGraphColumn::Description.index();
-    let other_width = widths
+    let other_width: f32 = visible_columns
         .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != description_index)
-        .map(|(_, width)| *width)
-        .sum::<f32>();
-    let description_width = if widths[description_index] <= 0.0 {
-        available_width - other_width
-    } else {
-        widths[description_index].min(available_width - other_width)
+        .filter(|&&col| col != CommitGraphColumn::Description)
+        .map(|col| widths[col.index()])
+        .sum();
+    if visible_columns.contains(&CommitGraphColumn::Description) {
+        let description_width = if widths[description_index] <= 0.0 {
+            available_width - other_width
+        } else {
+            widths[description_index].min(available_width - other_width)
+        }
+        .max(CommitGraphColumn::Description.min_width());
+        widths[description_index] = description_width;
     }
-    .max(CommitGraphColumn::Description.min_width());
-    widths[description_index] = description_width;
 
     // When the viewport narrows (for example after expanding a sidebar while
     // Graph was dragged very wide), temporarily shrink wider columns down to
     // their minimum width—starting with Graph since it scrolls horizontally—so
     // trailing columns like Date, Author, and Hash stay visible.
-    let mut overflow = widths.iter().sum::<f32>() - available_width;
+    let mut overflow = visible_widths_sum(visible_columns, widths) - available_width;
     if overflow > 0.0 {
         for column in [
             CommitGraphColumn::Graph,
@@ -40,6 +64,9 @@ pub(super) fn resolved_column_widths(mut widths: [f32; 6], available_width: f32)
             if overflow <= 0.0 {
                 break;
             }
+            if !visible_columns.contains(&column) {
+                continue;
+            }
             let index = column.index();
             let reducible = (widths[index] - column.min_width()).max(0.0);
             let shrink = overflow.min(reducible);
@@ -50,23 +77,38 @@ pub(super) fn resolved_column_widths(mut widths: [f32; 6], available_width: f32)
     widths
 }
 
-pub(crate) fn resize_column_widths(
+#[cfg(test)]
+pub(super) fn resolved_column_widths(widths: [f32; 6], available_width: f32) -> [f32; 6] {
+    resolved_column_widths_for(widths, &CommitGraphColumn::DEFAULT_ORDER, available_width)
+}
+
+fn paired_resize_column(
+    visible_columns: &[CommitGraphColumn],
+    column: CommitGraphColumn,
+) -> Option<CommitGraphColumn> {
+    let pos = visible_columns.iter().position(|&c| c == column)?;
+    if let Some(desc_pos) = visible_columns
+        .iter()
+        .position(|&c| c == CommitGraphColumn::Description)
+        && pos < desc_pos
+    {
+        return Some(CommitGraphColumn::Description);
+    }
+    visible_columns.get(pos + 1).copied()
+}
+
+pub(crate) fn resize_column_widths_for(
     mut widths: [f32; 6],
+    visible_columns: &[CommitGraphColumn],
     column: CommitGraphColumn,
     delta: f32,
     available_width: f32,
 ) -> [f32; 6] {
     let automatic_description = widths[CommitGraphColumn::Description.index()] <= 0.0;
-    widths = resolved_column_widths(widths, available_width);
+    widths = resolved_column_widths_for(widths, visible_columns, available_width);
     let index = column.index();
     let old_width = widths[index];
-    let paired_column = match column {
-        CommitGraphColumn::Ref | CommitGraphColumn::Graph => Some(CommitGraphColumn::Description),
-        CommitGraphColumn::Description => Some(CommitGraphColumn::Date),
-        CommitGraphColumn::Date => Some(CommitGraphColumn::Author),
-        CommitGraphColumn::Author => Some(CommitGraphColumn::Commit),
-        CommitGraphColumn::Commit => None,
-    };
+    let paired_column = paired_resize_column(visible_columns, column);
     let mut minimum_delta = column.min_width() - old_width;
     let mut maximum_delta = column.max_width() - old_width;
     if let Some(paired_column) = paired_column {
@@ -78,12 +120,11 @@ pub(crate) fn resize_column_widths(
         widths[index] = old_width + applied;
         widths[paired_index] = paired_old_width - applied;
     } else {
-        let other_width = widths
+        let other_width: f32 = visible_columns
             .iter()
-            .enumerate()
-            .filter(|(other_index, _)| *other_index != index)
-            .map(|(_, width)| *width)
-            .sum::<f32>();
+            .filter(|&&other| other != column)
+            .map(|other| widths[other.index()])
+            .sum();
         maximum_delta = maximum_delta.min(available_width - other_width - old_width);
         maximum_delta = maximum_delta.max(minimum_delta);
         widths[index] = old_width + delta.clamp(minimum_delta, maximum_delta);
@@ -94,14 +135,31 @@ pub(crate) fn resize_column_widths(
     widths
 }
 
-pub(crate) fn reset_column_widths(
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn resize_column_widths(
     widths: [f32; 6],
+    column: CommitGraphColumn,
+    delta: f32,
+    available_width: f32,
+) -> [f32; 6] {
+    resize_column_widths_for(
+        widths,
+        &CommitGraphColumn::DEFAULT_ORDER,
+        column,
+        delta,
+        available_width,
+    )
+}
+
+pub(crate) fn reset_column_widths_for(
+    widths: [f32; 6],
+    visible_columns: &[CommitGraphColumn],
     column: CommitGraphColumn,
     available_width: f32,
 ) -> [f32; 6] {
     let automatic_description = widths[CommitGraphColumn::Description.index()] <= 0.0;
-    let mut widths = resolved_column_widths(widths, available_width);
-    widths = resize_column_widths(widths, column, 0.0, available_width);
+    let mut widths = resolved_column_widths_for(widths, visible_columns, available_width);
+    widths = resize_column_widths_for(widths, visible_columns, column, 0.0, available_width);
     if column == CommitGraphColumn::Description {
         widths[column.index()] = 0.0;
         return widths;
@@ -110,15 +168,7 @@ pub(crate) fn reset_column_widths(
     let index = column.index();
     let target = DEFAULT_COLUMN_WIDTHS[index];
     let current = widths[index];
-    if column == CommitGraphColumn::Commit {
-        widths = resize_column_widths(widths, column, target - current, available_width);
-    } else {
-        let paired_column = match column {
-            CommitGraphColumn::Ref | CommitGraphColumn::Graph => CommitGraphColumn::Description,
-            CommitGraphColumn::Date => CommitGraphColumn::Author,
-            CommitGraphColumn::Author => CommitGraphColumn::Commit,
-            CommitGraphColumn::Description | CommitGraphColumn::Commit => unreachable!(),
-        };
+    if let Some(paired_column) = paired_resize_column(visible_columns, column) {
         let paired_index = paired_column.index();
         let paired_current = widths[paired_index];
         let delta = target - current;
@@ -129,11 +179,33 @@ pub(crate) fn reset_column_widths(
         let applied = delta.clamp(minimum_delta, maximum_delta);
         widths[index] = current + applied;
         widths[paired_index] = paired_current - applied;
+    } else {
+        widths = resize_column_widths_for(
+            widths,
+            visible_columns,
+            column,
+            target - current,
+            available_width,
+        );
     }
     if automatic_description {
         widths[CommitGraphColumn::Description.index()] = 0.0;
     }
     widths
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn reset_column_widths(
+    widths: [f32; 6],
+    column: CommitGraphColumn,
+    available_width: f32,
+) -> [f32; 6] {
+    reset_column_widths_for(
+        widths,
+        &CommitGraphColumn::DEFAULT_ORDER,
+        column,
+        available_width,
+    )
 }
 
 #[cfg(test)]
@@ -1315,11 +1387,55 @@ pub(super) fn commit_at_position(
     (index < commit_count).then_some(index)
 }
 
+pub(super) fn column_left_offset(
+    visible_columns: &[CommitGraphColumn],
+    column_widths: [f32; 6],
+    column: CommitGraphColumn,
+) -> Option<gpui_kit::Pixels> {
+    let pos = visible_columns.iter().position(|&c| c == column)?;
+    let preceding: f32 = visible_columns[..pos]
+        .iter()
+        .map(|col| column_widths[col.index()])
+        .sum();
+    Some(px(preceding + COLUMN_GAP * pos as f32))
+}
+
+pub(super) fn column_text_left_for(
+    viewport: Bounds<gpui_kit::Pixels>,
+    visible_columns: &[CommitGraphColumn],
+    column_widths: [f32; 6],
+    column: CommitGraphColumn,
+) -> Option<gpui_kit::Pixels> {
+    Some(viewport.left() + column_left_offset(visible_columns, column_widths, column)?)
+}
+
+pub(super) fn graph_scrollbar_track(
+    visible_columns: &[CommitGraphColumn],
+    column_widths: [f32; 6],
+) -> Option<(gpui_kit::Pixels, gpui_kit::Pixels)> {
+    let pos = visible_columns
+        .iter()
+        .position(|&c| c == CommitGraphColumn::Graph)?;
+    let origin = column_left_offset(visible_columns, column_widths, CommitGraphColumn::Graph)?;
+    let width = px(column_widths[CommitGraphColumn::Graph.index()]);
+    if pos > 0 {
+        Some((origin - px(COLUMN_GAP), width + px(COLUMN_GAP)))
+    } else {
+        Some((origin, width))
+    }
+}
+
+#[cfg(test)]
 pub(super) fn column_text_left(
     viewport: Bounds<gpui_kit::Pixels>,
     column_widths: [f32; 6],
     column: CommitGraphColumn,
 ) -> gpui_kit::Pixels {
-    let index = column.index();
-    viewport.left() + px(column_widths[..index].iter().sum::<f32>() + COLUMN_GAP * index as f32)
+    column_text_left_for(
+        viewport,
+        &CommitGraphColumn::DEFAULT_ORDER,
+        column_widths,
+        column,
+    )
+    .unwrap_or(viewport.left())
 }

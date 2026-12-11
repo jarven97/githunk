@@ -199,6 +199,7 @@ pub(super) struct CommitGraphBodyState {
     pub(super) ref_metadata: Arc<RefSlotMetadata>,
     pub(super) working_tree_change_count: usize,
     pub(super) working_tree_selected: bool,
+    pub(super) visible_columns: Vec<CommitGraphColumn>,
     pub(super) raw_column_widths: [f32; 6],
     pub(super) column_widths: [f32; 6],
 }
@@ -218,8 +219,8 @@ impl CommitGraphBodyState {
             && self.ref_metadata.fingerprint == other.ref_metadata.fingerprint
             && self.working_tree_change_count == other.working_tree_change_count
             && self.working_tree_selected == other.working_tree_selected
-            && self.raw_column_widths.map(f32::to_bits)
-                == other.raw_column_widths.map(f32::to_bits)
+            && self.visible_columns == other.visible_columns
+            && self.raw_column_widths.map(f32::to_bits) == other.raw_column_widths.map(f32::to_bits)
             && self.column_widths.map(f32::to_bits) == other.column_widths.map(f32::to_bits)
     }
 }
@@ -366,6 +367,7 @@ pub(super) fn graph_content_width(
 /// centered when it is outside and left alone when it is already visible,
 /// mirroring what the vertical reveal does.
 pub(crate) fn reveal_commit_lane(
+    visible_columns: &[CommitGraphColumn],
     column_widths: [f32; 6],
     scroll_handle: &ScrollHandle,
     horizontal_scroll: &ScrollHandle,
@@ -373,11 +375,15 @@ pub(crate) fn reveal_commit_lane(
     lane: LaneIndex,
     lane_count: usize,
 ) -> bool {
+    let Some(graph_origin) =
+        column_left_offset(visible_columns, column_widths, CommitGraphColumn::Graph)
+    else {
+        return false;
+    };
     let graph_col_width = column_widths[CommitGraphColumn::Graph.index()];
-    let ref_width = column_widths[CommitGraphColumn::Ref.index()];
     let scroll_width = f32::from(scroll_handle.bounds().size.width);
     let visible_graph_width = if scroll_width > 0.0 {
-        graph_col_width.min((scroll_width - ref_width - COLUMN_GAP).max(0.0))
+        graph_col_width.min((scroll_width - f32::from(graph_origin)).max(0.0))
     } else {
         graph_col_width
     };
@@ -447,14 +453,24 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let search_query = state.search_query;
         let author_filter_active = state.author_filter_active;
         let author_filter_matches = state.author_filter_matches;
+        let visible_columns = state.visible_columns;
         let raw_column_widths = state.raw_column_widths;
         let column_widths = state.column_widths;
         let colors = cx.theme().colors;
 
         let row_height = snapped_row_height(window);
         let lane_step = px(snap_physical_pixels(BASE_LANE_STEP, window.scale_factor()));
-        let graph_viewport_width = px(column_widths[CommitGraphColumn::Graph.index()]);
-        let graph_width = graph_content_width(layout.lane_count, lane_step, graph_viewport_width);
+        let graph_visible = visible_columns.contains(&CommitGraphColumn::Graph);
+        let graph_viewport_width = if graph_visible {
+            px(column_widths[CommitGraphColumn::Graph.index()])
+        } else {
+            px(0.0)
+        };
+        let graph_width = if graph_visible {
+            graph_content_width(layout.lane_count, lane_step, graph_viewport_width)
+        } else {
+            px(0.0)
+        };
         let max_horizontal = (graph_width - graph_viewport_width).max(px(0.0));
         let clamped_x = self
             .horizontal_scroll
@@ -467,7 +483,6 @@ impl gpui_kit::Render for CommitGraphBodyView {
         self.last_scroll_offset = self.scroll_handle.offset();
         self.last_horizontal_offset = clamped_x;
 
-        let ref_width = px(column_widths[CommitGraphColumn::Ref.index()]);
         let viewport = self.scroll_handle.bounds();
         let paint_offset_y = f32::from((-self.scroll_handle.offset().y).max(px(0.0)));
         let wip_row = wip_row_for(&commits, &layout, state.working_tree_change_count);
@@ -489,6 +504,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
             viewport,
             paint_offset_y,
             row_height,
+            &visible_columns,
             column_widths,
             window.rem_size(),
         );
@@ -533,18 +549,20 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 window,
             );
             let text = fitted.tooltip_text(target.column)?.to_owned();
+            let bounds = tooltip_target_bounds_for(
+                viewport,
+                target.visual_index,
+                row_height,
+                &visible_columns,
+                column_widths,
+                target.column,
+                px(paint_offset_y),
+                window.rem_size(),
+            )?;
             Some(CommitGraphTooltip {
                 target,
                 text,
-                bounds: tooltip_target_bounds(
-                    viewport,
-                    target.visual_index,
-                    row_height,
-                    column_widths,
-                    target.column,
-                    px(paint_offset_y),
-                    window.rem_size(),
-                ),
+                bounds,
             })
         });
         let text_tooltip =
@@ -559,6 +577,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let paint_ref_metadata = state.ref_metadata.clone();
         let paint_horizontal_scroll = self.horizontal_scroll.clone();
         let paint_text_cache = self.text_cache.clone();
+        let paint_visible_columns = visible_columns.clone();
         let rendered_viewport_width = f32::from(viewport.size.width);
         let history_canvas = div()
             .absolute()
@@ -578,15 +597,14 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     },
                     move |bounds, _, window, cx| {
                         let live_width = f32::from(bounds.size.width);
-                        let (paint_widths, paint_graph_viewport_width) = if live_width > 0.0 {
-                            let widths = resolved_column_widths(
+                        let paint_widths = if live_width > 0.0 {
+                            resolved_column_widths_for(
                                 raw_column_widths,
-                                available_table_width(live_width),
-                            );
-                            let graph_w = px(widths[CommitGraphColumn::Graph.index()]);
-                            (widths, graph_w)
+                                &paint_visible_columns,
+                                available_table_width_for(live_width, paint_visible_columns.len()),
+                            )
                         } else {
-                            (column_widths, graph_viewport_width)
+                            column_widths
                         };
                         window.with_content_mask(
                             Some(gpui_kit::ContentMask { bounds }),
@@ -610,8 +628,8 @@ impl gpui_kit::Render for CommitGraphBodyView {
                                     paint_offset_y,
                                     paint_horizontal_scroll.clone(),
                                     row_height,
+                                    &paint_visible_columns,
                                     paint_widths,
-                                    paint_graph_viewport_width,
                                     lane_step,
                                     &paint_text_cache,
                                     window,
@@ -641,12 +659,15 @@ impl gpui_kit::Render for CommitGraphBodyView {
 
         let click_commits = commits.clone();
         let click_ref_metadata = state.ref_metadata.clone();
+        let click_visible_columns = visible_columns.clone();
         let click_column_widths = column_widths;
         let click_scroll = self.scroll_handle.clone();
         let click_host = host.clone();
         let hover_commits = commits.clone();
+        let hover_visible_columns = visible_columns.clone();
         let hover_rem_size = window.rem_size();
         let move_commits = commits.clone();
+        let move_visible_columns = visible_columns.clone();
         let context_commits = commits.clone();
         let context_host = host.clone();
         let context_tab = tab.clone();
@@ -687,11 +708,18 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 let commit = &click_commits.commits[visual_index - wip_offset];
                 let oid = commit.oid;
                 let modifiers = event.modifiers();
-                let in_ref_column = event.position().x >= viewport.left()
-                    && event.position().x
-                        < viewport.left()
-                            + px(click_column_widths[CommitGraphColumn::Ref.index()])
-                            + px(COLUMN_GAP);
+                let in_ref_column = column_left_offset(
+                    &click_visible_columns,
+                    click_column_widths,
+                    CommitGraphColumn::Ref,
+                )
+                .is_some_and(|ref_left| {
+                    let start = viewport.left() + ref_left;
+                    let end = start
+                        + px(click_column_widths[CommitGraphColumn::Ref.index()])
+                        + px(COLUMN_GAP);
+                    event.position().x >= start && event.position().x < end
+                });
                 if event.click_count() == 2
                     && in_ref_column
                     && !modifiers.secondary(cx)
@@ -731,6 +759,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         viewport,
                         offset_y,
                         row_height,
+                        &move_visible_columns,
                         column_widths,
                         hover_rem_size,
                     ) {
@@ -748,6 +777,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     viewport,
                     offset_y,
                     row_height,
+                    &hover_visible_columns,
                     column_widths,
                     hover_rem_size,
                 ) {
@@ -881,24 +911,27 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     }),
             );
 
-        let (track_left, track_width) = horizontal_scrollbar_track(ref_width, graph_viewport_width);
-        let scrollbar_content_width = track_width + max_horizontal;
-        let horizontal_scrollbar = div()
-            .absolute()
-            .left(track_left)
-            .bottom_0()
-            .w(track_width)
-            .h(Scrollbar::width())
-            .id("commit-graph-horizontal-scroll")
-            .debug_selector(|| "commit-graph-horizontal-scroll".into())
-            .test_support()
-            .child(
-                Scrollbar::horizontal(&self.horizontal_scroll)
-                    .id("commit-graph-horizontal-scrollbar")
-                    .mode(ScrollbarMode::Always)
-                    .scroll_size(size(scrollbar_content_width, px(0.0)))
-                    .viewport_from_layout(),
-            );
+        let horizontal_scrollbar = graph_scrollbar_track(&visible_columns, column_widths).map(
+            |(track_left, track_width)| {
+                let scrollbar_content_width = track_width + max_horizontal;
+                div()
+                    .absolute()
+                    .left(track_left)
+                    .bottom_0()
+                    .w(track_width)
+                    .h(Scrollbar::width())
+                    .id("commit-graph-horizontal-scroll")
+                    .debug_selector(|| "commit-graph-horizontal-scroll".into())
+                    .test_support()
+                    .child(
+                        Scrollbar::horizontal(&self.horizontal_scroll)
+                            .id("commit-graph-horizontal-scrollbar")
+                            .mode(ScrollbarMode::Hover)
+                            .scroll_size(size(scrollbar_content_width, px(0.0)))
+                            .viewport_from_layout(),
+                    )
+            },
+        );
 
         div()
             .relative()
@@ -909,12 +942,15 @@ impl gpui_kit::Render for CommitGraphBodyView {
             .child(history_canvas)
             .when_some(tooltip_trigger, |this, tooltip| this.child(tooltip))
             .when_some(tooltip_overlay, |this, tooltip| this.child(tooltip))
-            .child(horizontal_scrollbar)
+            .when_some(horizontal_scrollbar, |this, scrollbar| {
+                this.child(scrollbar)
+            })
             .vertical_scrollbar(&self.scroll_handle)
             .into_any_element()
     }
 }
 
+#[cfg(test)]
 pub(super) fn horizontal_scrollbar_track(
     ref_width: gpui_kit::Pixels,
     graph_viewport_width: gpui_kit::Pixels,

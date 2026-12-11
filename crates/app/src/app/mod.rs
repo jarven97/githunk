@@ -24,7 +24,7 @@ use gpui_kit::component::button::{
 use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
 use gpui_kit::component::diff::{DiffFile, DiffMode, DiffState};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::toolbar::Toolbar;
@@ -87,12 +87,14 @@ pub(crate) struct TabState {
     pub(crate) tool_return_tabs: HashMap<AppTabId, AppTabId>,
     pub(crate) open_error: Option<String>,
     pub(crate) tab_bar_scroll: ScrollHandle,
+    pub(crate) tab_drag_indicator: Option<(AppTabId, DragInsertSide)>,
     pub(crate) recent_repositories: RecentRepositories,
     pub(crate) recent_repositories_path: Option<PathBuf>,
     pub(crate) shell_environment_path: Option<PathBuf>,
     /// Tabs brought back from the previous session whose repository has not
     /// been read yet. Their snapshot is loaded the first time they are shown.
     pub(crate) restored_tabs: HashSet<u64>,
+    pub(crate) session_restored: bool,
     pub(crate) pending_repositories: HashSet<PathBuf>,
     /// Refs-only snapshots whose working tree has not been read yet, keyed by
     /// tab. They wait here until the tab's first history page is on screen, so
@@ -110,6 +112,7 @@ impl TabState {
             tool_return_tabs: HashMap::new(),
             open_error: None,
             tab_bar_scroll: ScrollHandle::new(),
+            tab_drag_indicator: None,
             recent_repositories: if cfg!(test) {
                 RecentRepositories::default()
             } else {
@@ -118,6 +121,7 @@ impl TabState {
             recent_repositories_path: (!cfg!(test)).then(recent_repositories::default_path),
             shell_environment_path: (!cfg!(test)).then(shell_environment::default_path),
             restored_tabs: HashSet::new(),
+            session_restored: false,
             pending_repositories: HashSet::new(),
             deferred_working_tree: HashMap::new(),
         }
@@ -134,6 +138,9 @@ pub(crate) struct CommitGraphUiState {
     pub(crate) commit_graph_horizontal_scroll: ScrollHandle,
     pub(crate) commit_graph_view: Entity<ui::CommitGraphBodyView>,
     pub(crate) commit_graph_column_widths: [f32; 6],
+    pub(crate) commit_graph_column_order: [CommitGraphColumn; 6],
+    pub(crate) commit_graph_hidden_columns: Vec<CommitGraphColumn>,
+    pub(crate) commit_graph_column_drag_indicator: Option<(CommitGraphColumn, DragInsertSide)>,
     pub(crate) commit_graph_resize_origin: Option<(f32, CommitGraphColumn, [f32; 6])>,
     /// A commit picked from the sidebar that the graph could not center yet
     /// (its row was not in the loaded history): retried once the history
@@ -142,7 +149,7 @@ pub(crate) struct CommitGraphUiState {
 }
 
 impl CommitGraphUiState {
-    fn new(cx: &mut Context<GitHunk>, column_widths: Option<[f32; 6]>) -> Self {
+    fn new(cx: &mut Context<GitHunk>, settings: &AppSettings) -> Self {
         let commit_graph_scroll = ScrollHandle::new();
         let commit_graph_horizontal_scroll = ScrollHandle::new();
         let commit_graph_view = cx.new(|_| {
@@ -158,11 +165,24 @@ impl CommitGraphUiState {
             commit_graph_offset_y: 0.0,
             commit_graph_horizontal_scroll,
             commit_graph_view,
-            commit_graph_column_widths: column_widths
+            commit_graph_column_widths: settings
+                .commit_graph_column_widths
                 .unwrap_or(ui::DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS),
+            commit_graph_column_order: settings
+                .commit_graph_column_order
+                .unwrap_or(CommitGraphColumn::DEFAULT_ORDER),
+            commit_graph_hidden_columns: settings.commit_graph_hidden_columns.clone(),
+            commit_graph_column_drag_indicator: None,
             commit_graph_resize_origin: None,
             pending_reveal: None,
         }
+    }
+
+    pub(crate) fn visible_columns(&self) -> Vec<CommitGraphColumn> {
+        CommitGraphColumn::visible_columns(
+            self.commit_graph_column_order,
+            &self.commit_graph_hidden_columns,
+        )
     }
 }
 
@@ -702,6 +722,21 @@ pub(crate) struct CurrentThemePreference(ThemePreference);
 
 impl Global for CurrentThemePreference {}
 
+fn apply_scrollbar_motion(cx: &mut App) {
+    if cx.has_global::<gpui_kit::base::Theme>() {
+        cx.update_global::<gpui_kit::base::Theme, _>(|theme, _| {
+            let motion = theme
+                .scrollbar
+                .motion()
+                .with_idle(Duration::from_millis(300))
+                .with_enter(Duration::from_millis(120))
+                .with_exit(Duration::from_millis(180))
+                .with_expand(Duration::from_millis(120));
+            theme.scrollbar = theme.scrollbar.clone().with_motion(motion);
+        });
+    }
+}
+
 pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
     cx.set_global(CurrentThemePreference(preference));
     if let Some(spec) = crate::themes::builtin_theme_spec(preference) {
@@ -718,6 +753,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
             theme.focus_ring = false;
             theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
         });
+        apply_scrollbar_motion(cx);
         let _ = window;
         return;
     }
@@ -759,6 +795,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         theme.focus_ring = false;
         theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
     });
+    apply_scrollbar_motion(cx);
 }
 
 #[cfg(test)]
@@ -831,8 +868,7 @@ impl GitHunk {
         let settings_form = SettingsFormState::new(window, cx);
         let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, cx);
         let search_inputs = SearchInputState::new(window, cx);
-        let graph_ui =
-            CommitGraphUiState::new(cx, settings_form.settings.commit_graph_column_widths);
+        let graph_ui = CommitGraphUiState::new(cx, &settings_form.settings);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let _appearance_subscription = window.observe_window_appearance(|window, cx| {
@@ -846,6 +882,7 @@ impl GitHunk {
                     theme.focus_ring = false;
                     theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
                 });
+                apply_scrollbar_motion(cx);
             }
         });
         let sidebar_view = cx.new(|_| ui::sidebar::SidebarView::new());

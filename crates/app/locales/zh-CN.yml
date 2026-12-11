@@ -303,6 +303,12 @@ graph.column_description: 描述
 graph.column_date: 日期
 graph.column_author: 作者
 graph.column_commit: 哈希
+graph.reset_columns: 重置列布局
+tabs.close: 关闭
+tabs.close_others: 关闭其他
+tabs.close_to_right: 关闭右侧
+tabs.close_to_left: 关闭左侧
+tabs.close_all: 关闭全部
 graph.month.jan: "1"
 graph.month.feb: "2"
 graph.month.mar: "3"
@@ -611,7 +617,7 @@ settings.activity.cache_title: 行数统计磁盘缓存
 settings.activity.cache_summary: "已缓存 %{repos} 个仓库 · %{commits} 个提交 · %{size}"
 settings.activity.cache_clear: 清理统计缓存
 activity.tab: 活跃度
-activity.nav.all_repos: 全部仓库
+activity.nav.all_repos: 仓库
 activity.nav.repository: 单仓库
 activity.nav.author: 按作者
 activity.nav.monthly: 报表
@@ -709,6 +715,7 @@ activity.monthly.detail_given: 审阅他人记录
 activity.monthly.large_commits_title: 大提交明细
 activity.monthly.empty: 所选时间范围内暂无提交或 Review 记录。
 activity.monthly.no_reviews: 暂无 Review 记录。
+activity.monthly.no_large_commits: 暂无大提交记录。
 activity.monthly.files_reviewed: "已审 %{done}/%{total} 文件 · +%{ins} / -%{del}"
 activity.review.verdict_approved: 通过
 activity.review.verdict_commented: 已批注

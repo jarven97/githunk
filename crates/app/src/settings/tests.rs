@@ -146,6 +146,8 @@ fn three_theme_and_language_preferences_round_trip() {
                     open_in_app: None,
                     dock: DockSettings::default(),
                     commit_graph_column_widths: None,
+                    commit_graph_column_order: None,
+                    commit_graph_hidden_columns: Vec::new(),
                     activity: ActivitySettings::default(),
                     command_palette_mru: Vec::new(),
                 };
@@ -237,6 +239,8 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         open_in_app: None,
         dock: DockSettings::default(),
         commit_graph_column_widths: None,
+        commit_graph_column_order: None,
+        commit_graph_hidden_columns: Vec::new(),
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
     };
@@ -405,6 +409,8 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         open_in_app: None,
         dock: DockSettings::default(),
         commit_graph_column_widths: None,
+        commit_graph_column_order: None,
+        commit_graph_hidden_columns: Vec::new(),
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
     };
@@ -480,6 +486,55 @@ fn commit_graph_column_widths_round_trip_and_sanitize_invalid_values() {
     )
     .expect("write invalid column widths");
     assert_eq!(AppSettings::load(&path).commit_graph_column_widths, None);
+}
+
+#[test]
+fn commit_graph_column_order_and_hidden_columns_round_trip_and_sanitize() {
+    use crate::CommitGraphColumn;
+
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    let order = [
+        CommitGraphColumn::Graph,
+        CommitGraphColumn::Ref,
+        CommitGraphColumn::Description,
+        CommitGraphColumn::Author,
+        CommitGraphColumn::Date,
+        CommitGraphColumn::Commit,
+    ];
+    let hidden = vec![CommitGraphColumn::Date, CommitGraphColumn::Commit];
+    let settings = AppSettings {
+        commit_graph_column_order: Some(order),
+        commit_graph_hidden_columns: hidden.clone(),
+        ..AppSettings::default()
+    };
+    save(&path, &settings).expect("save column layout");
+    let loaded = AppSettings::load(&path);
+    assert_eq!(loaded.commit_graph_column_order, Some(order));
+    assert_eq!(loaded.commit_graph_hidden_columns, hidden);
+
+    fs::write(
+        &path,
+        br#"{"commit_graph_column_order":["commit","unknown","commit","ref"],"commit_graph_hidden_columns":["description","author","author","invalid"]}"#,
+    )
+    .expect("write partial column layout");
+    let sanitized = AppSettings::load(&path);
+    assert_eq!(
+        sanitized.commit_graph_column_order,
+        Some([
+            CommitGraphColumn::Commit,
+            CommitGraphColumn::Ref,
+            CommitGraphColumn::Graph,
+            CommitGraphColumn::Description,
+            CommitGraphColumn::Date,
+            CommitGraphColumn::Author,
+        ])
+    );
+    assert_eq!(
+        sanitized.commit_graph_hidden_columns,
+        vec![CommitGraphColumn::Author]
+    );
 }
 
 #[test]
