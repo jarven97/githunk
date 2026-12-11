@@ -86,14 +86,14 @@ fn remote_is_split_before_applying_regex_rules() {
 
 #[test]
 fn settings_revision_invalidates_compilation_but_preserves_folder_identity() {
-    let mut rules = BranchGroupingRules::migrated("/");
+    let mut rules = BranchGroupingRules::literal("/");
     let before = rules.cache_key().to_owned();
     let original = local_rows(
         &branches(&["feature/auth/login", "feature/auth/logout", "main"]),
         &before,
         "feature/auth/login",
     );
-    assert!(rules.set_pattern("migrated", "[/]".to_owned()));
+    assert!(rules.set_pattern("default", "[/]".to_owned()));
     let after = rules.cache_key().to_owned();
     assert_ne!(before, after);
 

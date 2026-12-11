@@ -223,9 +223,9 @@ impl BranchGroupingRule {
         }
     }
 
-    fn migrated(separator: &str) -> Self {
+    fn literal(separator: &str) -> Self {
         Self {
-            id: "migrated".to_owned(),
+            id: "default".to_owned(),
             pattern: regex::escape(separator),
         }
     }
@@ -251,8 +251,8 @@ impl BranchGroupingRules {
         settings
     }
 
-    pub(crate) fn migrated(separator: &str) -> Self {
-        Self::from_rules(vec![BranchGroupingRule::migrated(separator)])
+    pub(crate) fn literal(separator: &str) -> Self {
+        Self::from_rules(vec![BranchGroupingRule::literal(separator)])
     }
 
     pub(crate) fn rules(&self) -> &[BranchGroupingRule] {
@@ -327,7 +327,7 @@ impl Eq for BranchGroupingRules {}
 
 impl Default for BranchGroupingRules {
     fn default() -> Self {
-        Self::migrated("/")
+        Self::literal("/")
     }
 }
 
@@ -354,7 +354,6 @@ where
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SidebarPanel {
     #[default]
-    #[serde(alias = "git_refs")]
     Local,
     Remote,
     Stashes,
@@ -823,7 +822,6 @@ struct AppSettingsWire {
     #[serde(default, deserialize_with = "deserialize_language")]
     language: LanguagePreference,
     branch_grouping_rules: Option<Vec<BranchGroupingRule>>,
-    branch_grouping_separator: Option<String>,
     #[serde(default)]
     custom_commands: Vec<CustomCommand>,
     #[serde(default)]
@@ -868,12 +866,10 @@ impl<'de> Deserialize<'de> for AppSettings {
         D: Deserializer<'de>,
     {
         let wire = AppSettingsWire::deserialize(deserializer)?;
-        let branch_grouping_separator =
-            match (wire.branch_grouping_rules, wire.branch_grouping_separator) {
-                (Some(rules), _) => BranchGroupingRules::from_rules(rules),
-                (None, Some(separator)) => BranchGroupingRules::migrated(&separator),
-                (None, None) => BranchGroupingRules::default(),
-            };
+        let branch_grouping_separator = wire
+            .branch_grouping_rules
+            .map(BranchGroupingRules::from_rules)
+            .unwrap_or_default();
         Ok(Self {
             version: wire.version,
             theme: wire.theme,
