@@ -1,0 +1,293 @@
+use std::collections::HashMap;
+
+use anyhow::{Context as _, Result, bail};
+use serde::Deserialize;
+
+use super::download::get_text;
+use super::version::{Version, is_newer, needs_confirmation};
+use super::{CURRENT_VERSION, MAX_ATOM_RELEASES, MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, UpdateError};
+
+#[derive(Clone, Debug)]
+pub(super) struct Source {
+    pub(super) manifest_url: String,
+    pub(super) page_url: String,
+}
+
+pub(super) fn parse_repo(value: &str) -> Option<String> {
+    let value = value.trim().trim_end_matches('/');
+    let value = value.strip_suffix(".git").unwrap_or(value);
+    let path = ["https://github.com/", "http://github.com/", "github.com/"]
+        .iter()
+        .find_map(|prefix| value.strip_prefix(prefix))
+        .unwrap_or(value);
+    let mut parts = path.split('/');
+    let owner = parts.next()?;
+    let repo = parts.next()?;
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .chars()
+                .all(|char| char.is_ascii_alphanumeric() || matches!(char, '-' | '_' | '.'))
+    };
+    (parts.next().is_none() && valid(owner) && valid(repo)).then(|| format!("{owner}/{repo}"))
+}
+
+pub(super) fn configured_repo() -> Option<String> {
+    option_env!("GITHUNK_UPDATE_REPO").and_then(parse_repo)
+}
+
+pub(crate) fn repo_url() -> Option<String> {
+    configured_repo().map(|repo| format!("https://github.com/{repo}"))
+}
+
+pub(super) fn override_source() -> Option<Source> {
+    #[cfg(debug_assertions)]
+    if let Ok(url) = std::env::var("GITHUNK_UPDATE_MANIFEST_URL")
+        && !url.trim().is_empty()
+    {
+        return Some(Source {
+            page_url: repo_url().unwrap_or_else(|| url.clone()),
+            manifest_url: url,
+        });
+    }
+    None
+}
+
+pub(crate) fn is_configured() -> bool {
+    override_source().is_some() || configured_repo().is_some()
+}
+
+pub(super) fn resolve_source() -> Result<Source> {
+    if let Some(source) = override_source() {
+        return Ok(source);
+    }
+    let repo = configured_repo()
+        .ok_or_else(|| UpdateError("Updates are not configured for this build.".to_string()))?;
+    api_source(&repo).or_else(|error| {
+        log::warn!("GitHub release API unavailable, trying Atom: {error:#}");
+        web_source(&repo)
+    })
+}
+
+pub(super) fn api_source(repo: &str) -> Result<Source> {
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=20");
+    let entries: Vec<ReleaseEntry> =
+        serde_json::from_str(&get_text(&url)?).context("Could not read GitHub releases.")?;
+    newest_release(&entries)
+        .ok_or_else(|| UpdateError("No published release contains latest.json.".to_string()).into())
+}
+
+pub(super) fn web_source(repo: &str) -> Result<Source> {
+    let feed = get_text(&format!("https://github.com/{repo}/releases.atom"))?;
+    let tags = atom_tags(&feed);
+    atom_source(repo, &tags, |tag| {
+        get_text(&format!(
+            "https://github.com/{repo}/releases/expanded_assets/{tag}"
+        ))
+    })
+}
+
+pub(super) fn atom_source(
+    repo: &str,
+    tags: &[String],
+    mut fetch: impl FnMut(&str) -> Result<String>,
+) -> Result<Source> {
+    let checked = tags.len().min(MAX_ATOM_RELEASES);
+    if checked == 0 {
+        return Err(
+            UpdateError("No versioned release was found in the Atom feed.".to_string()).into(),
+        );
+    }
+    for tag in tags.iter().take(MAX_ATOM_RELEASES) {
+        let html = match fetch(tag) {
+            Ok(html) => html,
+            Err(error) => {
+                log::warn!("Could not read Atom assets for {tag}: {error:#}");
+                continue;
+            }
+        };
+        if let Some(manifest_url) = expanded_manifest_url(&html, tag) {
+            return Ok(Source {
+                manifest_url,
+                page_url: format!("https://github.com/{repo}/releases/tag/{tag}"),
+            });
+        }
+        log::warn!("Atom release {tag} does not contain latest.json; trying an older release");
+    }
+    Err(UpdateError(format!(
+        "No release among the newest {checked} Atom entries contains latest.json."
+    ))
+    .into())
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct ReleaseEntry {
+    pub(super) tag_name: String,
+    pub(super) html_url: String,
+    #[serde(default)]
+    pub(super) draft: bool,
+    #[serde(default)]
+    pub(super) assets: Vec<EntryAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct EntryAsset {
+    pub(super) name: String,
+    pub(super) browser_download_url: String,
+}
+
+pub(super) fn newest_release(entries: &[ReleaseEntry]) -> Option<Source> {
+    entries
+        .iter()
+        .filter(|entry| !entry.draft && Version::parse(&entry.tag_name).is_some())
+        .filter_map(|entry| {
+            let asset = entry
+                .assets
+                .iter()
+                .find(|asset| asset.name == "latest.json")?;
+            Some((entry, &asset.browser_download_url))
+        })
+        .max_by(|(left, _), (right, _)| {
+            Version::parse(&left.tag_name).cmp(&Version::parse(&right.tag_name))
+        })
+        .map(|(entry, url)| Source {
+            manifest_url: url.clone(),
+            page_url: entry.html_url.clone(),
+        })
+}
+
+pub(super) fn atom_tags(feed: &str) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    let mut rest = feed;
+    while let Some(offset) = rest.find("/releases/tag/") {
+        rest = &rest[offset + "/releases/tag/".len()..];
+        let end = rest.find(['"', '\'']).unwrap_or(rest.len());
+        let tag = &rest[..end];
+        if Version::parse(tag).is_some() && !tags.iter().any(|existing| existing == tag) {
+            tags.push(tag.to_string());
+        }
+        rest = &rest[end..];
+    }
+    tags.sort_by(|left, right| Version::parse(right).cmp(&Version::parse(left)));
+    tags
+}
+
+pub(super) fn expanded_manifest_url(html: &str, tag: &str) -> Option<String> {
+    let needle = format!("/releases/download/{tag}/latest.json");
+    let offset = html.find(&needle)?;
+    let start = html[..offset].rfind(['"', '\''])? + 1;
+    let url = &html[start..offset + needle.len()];
+    if url.starts_with('/') {
+        Some(format!("https://github.com{url}"))
+    } else if url.starts_with("https://github.com/") {
+        Some(url.to_string())
+    } else {
+        None
+    }
+}
+
+pub(super) fn platform_key() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(super) struct Manifest {
+    pub(super) version: String,
+    #[serde(default)]
+    pub(super) notes: String,
+    #[serde(default)]
+    assets: HashMap<String, Asset>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct Asset {
+    pub(super) url: String,
+    pub(super) sha256: String,
+    pub(super) size: u64,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Release {
+    pub(super) version: String,
+    pub(super) notes: String,
+    pub(super) asset: Option<Asset>,
+}
+
+impl Release {
+    pub(crate) fn version(&self) -> &str {
+        &self.version
+    }
+
+    pub(crate) fn notes(&self) -> &str {
+        &self.notes
+    }
+
+    pub(crate) fn asset(&self) -> Option<&Asset> {
+        self.asset.as_ref()
+    }
+
+    pub(crate) fn is_prerelease(&self) -> bool {
+        Version::parse(&self.version).is_some_and(|version| version.prerelease.is_some())
+    }
+
+    pub(crate) fn needs_prerelease_confirmation(&self) -> bool {
+        needs_confirmation(CURRENT_VERSION, &self.version)
+    }
+}
+
+pub(super) fn parse_manifest(text: &str) -> Result<Manifest> {
+    let manifest: Manifest = serde_json::from_str(text).context("Could not read latest.json.")?;
+    if Version::parse(&manifest.version).is_none() {
+        bail!("latest.json contains an invalid version.");
+    }
+    Ok(manifest)
+}
+
+pub(super) fn select_asset(manifest: &Manifest, key: &str) -> Option<Asset> {
+    let asset = manifest.assets.get(key)?;
+    let valid_checksum =
+        asset.sha256.len() == 64 && asset.sha256.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let valid_url = if cfg!(debug_assertions) {
+        asset.url.starts_with("https://") || asset.url.starts_with("http://")
+    } else {
+        asset.url.starts_with("https://")
+    };
+    (valid_checksum && valid_url && asset.size > 0 && asset.size <= MAX_PACKAGE_BYTES)
+        .then(|| asset.clone())
+}
+
+pub(super) fn update_asset(manifest: &Manifest, key: &str) -> Option<Asset> {
+    #[cfg(target_os = "macos")]
+    if let Some(asset) = select_asset(manifest, &format!("{key}-dmg")) {
+        return Some(asset);
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(asset) = select_asset(manifest, &format!("{key}-setup")) {
+        return Some(asset);
+    }
+    select_asset(manifest, key)
+}
+
+pub(super) fn evaluate(manifest: Manifest, current: &str, key: &str) -> Option<Release> {
+    if !is_newer(&manifest.version, current) {
+        return None;
+    }
+    Some(Release {
+        version: manifest.version.trim().trim_start_matches('v').to_string(),
+        notes: truncate_notes(manifest.notes.trim(), MAX_NOTES_CHARS),
+        asset: update_asset(&manifest, key),
+    })
+}
+
+pub(super) fn truncate_notes(notes: &str, max_chars: usize) -> String {
+    match notes.char_indices().nth(max_chars) {
+        Some((end, _)) => format!("{}…", notes[..end].trim_end()),
+        None => notes.to_string(),
+    }
+}
+
+pub(super) fn fetch_manifest(url: &str) -> Result<Manifest> {
+    parse_manifest(&get_text(url)?)
+}
