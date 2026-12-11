@@ -115,34 +115,27 @@ fn count_tracked_changes(cli: &GitCli, dir: &std::path::Path) -> usize {
         .count()
 }
 
-pub(super) fn submodules(
-    cli: &GitCli,
-    dir: &std::path::Path,
-) -> Result<Vec<String>, SnapshotError> {
-    if !dir.join(".gitmodules").is_file() {
+pub(super) fn submodules(dir: &std::path::Path) -> Result<Vec<String>, SnapshotError> {
+    let gitmodules = dir.join(".gitmodules");
+    if !gitmodules.is_file() {
         return Ok(Vec::new());
     }
-    let output = cli.output_unchecked(
-        dir,
-        &[
-            "config",
-            "--file",
-            ".gitmodules",
-            "--get-regexp",
-            r"^submodule\..*\.path$",
-        ],
-        None,
-    )?;
-    if !output.status.success() {
+    let Ok(config) =
+        gix::config::File::from_path_no_includes(gitmodules, gix::config::Source::Local)
+    else {
         return Ok(Vec::new());
+    };
+    let mut paths = Vec::new();
+    if let Some(sections) = config.sections_by_name("submodule") {
+        for section in sections {
+            if let Some(value) = section.value("path") {
+                let path = String::from_utf8_lossy(value.as_ref()).trim().to_owned();
+                if !path.is_empty() {
+                    paths.push(path);
+                }
+            }
+        }
     }
-    let mut paths: Vec<_> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            line.split_once(char::is_whitespace)
-                .map(|(_, path)| path.trim().to_owned())
-        })
-        .collect();
     paths.sort();
     paths.dedup();
     Ok(paths)

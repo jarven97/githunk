@@ -112,6 +112,36 @@ pub fn branch_url_from_remote(remote: &str, branch: &str) -> Option<String> {
     }
 }
 
+/// Resolves the primary browsable remote URL from already-loaded `gix` remotes
+/// without spawning any `git remote` subprocesses.
+///
+/// Follows the same precedence as [`load_remote_url`] (`origin`, `upstream`,
+/// then remaining remotes), preferring each remote's explicit `push_url` when
+/// configured and falling back to `fetch_url`.
+pub fn remote_url_from_remotes(remotes: &[RemoteInfo]) -> Option<String> {
+    let ordered = remotes
+        .iter()
+        .filter(|remote| remote.name == "origin")
+        .chain(remotes.iter().filter(|remote| remote.name == "upstream"))
+        .chain(
+            remotes
+                .iter()
+                .filter(|remote| remote.name != "origin" && remote.name != "upstream"),
+        );
+    for remote in ordered {
+        let candidate = remote
+            .push_url
+            .as_deref()
+            .filter(|url| !url.trim().is_empty())
+            .unwrap_or(remote.fetch_url.as_str())
+            .trim();
+        if !candidate.is_empty() && commit_url_from_remote(candidate, &[0; 20]).is_some() {
+            return Some(candidate.to_owned());
+        }
+    }
+    None
+}
+
 pub fn load_remote_url(context: &RepoContext, cli: &GitCli) -> Result<Option<String>, CliError> {
     let remotes = cli.output(&context.work_dir, &["remote"], None)?;
     let remote_output = String::from_utf8_lossy(&remotes.stdout);
