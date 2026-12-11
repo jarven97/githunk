@@ -36,6 +36,10 @@ impl FileChange {
     pub fn is_unstaged(&self) -> bool {
         self.unstaged.is_some()
     }
+
+    pub fn is_conflict(&self) -> bool {
+        self.staged == Some(ChangeKind::Conflict) || self.unstaged == Some(ChangeKind::Conflict)
+    }
 }
 
 #[derive(Debug, Default)]

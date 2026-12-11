@@ -412,7 +412,10 @@ pub(super) fn render_repo_log_view(
 
 pub(super) fn open_log_directory(dir: &std::path::Path) {
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(dir).spawn();
+    let _ = std::process::Command::new("open")
+        .arg("--")
+        .arg(dir)
+        .spawn();
     #[cfg(target_os = "linux")]
     let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
     #[cfg(target_os = "windows")]
