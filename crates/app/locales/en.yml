@@ -109,6 +109,7 @@ sidebar.show_group: "Show %{title} (%{count})"
 sidebar.search_placeholder: Search branches, tags…
 sidebar.search_no_results: No matching items
 sidebar.more_actions: More actions
+sidebar.empty_group: No items
 sidebar.add_remote: "Add remote…"
 sidebar.add_worktree: "Add worktree…"
 sidebar.add_submodule: "Add submodule…"

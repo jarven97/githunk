@@ -109,6 +109,7 @@ sidebar.show_group: "显示%{title}（%{count}）"
 sidebar.search_placeholder: 搜索分支、标签…
 sidebar.search_no_results: 未找到匹配项
 sidebar.more_actions: 更多操作
+sidebar.empty_group: 暂无内容
 sidebar.add_remote: "添加远程仓库…"
 sidebar.add_worktree: "添加工作树…"
 sidebar.add_submodule: "添加子模块…"

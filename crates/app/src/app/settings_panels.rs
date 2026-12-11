@@ -316,6 +316,22 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn save_commit_box_height(&mut self, height: Pixels) {
+        let height = f32::from(height);
+        if !height.is_finite() || height <= 0.0 {
+            return;
+        }
+        let dock = &mut self.settings_form.settings.dock;
+        if dock
+            .commit_box_height
+            .is_some_and(|prev| (prev - height).abs() < 0.5)
+        {
+            return;
+        }
+        dock.commit_box_height = Some(height);
+        self.save_settings();
+    }
+
     pub(crate) fn commit_sidebar_live_width(
         &mut self,
         width: Option<Pixels>,

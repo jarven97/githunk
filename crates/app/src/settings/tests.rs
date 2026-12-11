@@ -404,13 +404,14 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
             bottom_height: Some(680.0),
             bottom_open: true,
             bottom_tab: BottomPanelTab::Terminal,
+            commit_box_height: Some(220.0),
         },
         ..AppSettings::default()
     };
     save(&path, &settings).expect("save dock settings");
     assert_eq!(AppSettings::load(&path), settings);
 
-    let raw = r#"{"dock":{"left_width":-10,"right_width":0,"bottom_height":520.5,"bottom_open":true,"bottom_tab":"unknown"}}"#;
+    let raw = r#"{"dock":{"left_width":-10,"right_width":0,"bottom_height":520.5,"bottom_open":true,"bottom_tab":"unknown","commit_box_height":-5}}"#;
     fs::write(&path, raw.as_bytes()).expect("write dock settings");
     let loaded = AppSettings::load(&path);
     assert_eq!(loaded.dock.left_width, None);
@@ -418,6 +419,7 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
     assert_eq!(loaded.dock.bottom_height, Some(520.5));
     assert!(loaded.dock.bottom_open);
     assert_eq!(loaded.dock.bottom_tab, BottomPanelTab::RepoLog);
+    assert_eq!(loaded.dock.commit_box_height, None);
 }
 
 #[test]
