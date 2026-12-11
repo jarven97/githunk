@@ -919,6 +919,7 @@ pub struct UpdateState {
     last_check_path: PathBuf,
     last_check: Option<i64>,
     awaiting_prerelease_confirmation: bool,
+    open_window: Option<fn(&mut App)>,
 }
 
 impl Default for UpdateState {
@@ -933,6 +934,7 @@ impl Default for UpdateState {
             last_check_path: default_check_path(),
             last_check: None,
             awaiting_prerelease_confirmation: false,
+            open_window: None,
         }
     }
 }
@@ -1053,8 +1055,15 @@ pub fn schedule_automatic_check(cx: &mut App) {
     .detach();
 }
 
+pub(crate) fn set_open_window_handler(cx: &mut App, handler: fn(&mut App)) {
+    ensure_initialized(cx);
+    cx.global_mut::<UpdateState>().open_window = Some(handler);
+}
+
 fn open_update_window(cx: &mut App) {
-    crate::update_view::open_first(cx);
+    if let Some(open_window) = cx.global::<UpdateState>().open_window {
+        open_window(cx);
+    }
 }
 
 /// Check GitHub releases. Manual checks always open the update window.

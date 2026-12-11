@@ -12,8 +12,6 @@ use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use gpui_kit::{App, Global};
 use tray_icon::menu::MenuEvent;
 
-use crate::tray;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppAction {
     OpenRepository,
@@ -29,12 +27,13 @@ pub enum AppEvent {
 
 impl AppEvent {
     pub fn from_tray_menu_id(id: &str) -> Option<Self> {
-        tray::TrayCommand::from_id(id).map(|command| match command {
-            tray::TrayCommand::OpenRepository => Self::Action(AppAction::OpenRepository),
-            tray::TrayCommand::Refresh => Self::Action(AppAction::Refresh),
-            tray::TrayCommand::CheckUpdates => Self::CheckUpdates,
-            tray::TrayCommand::Quit => Self::TrayMenu("quit".to_string()),
-        })
+        match id {
+            "open-repository" => Some(Self::Action(AppAction::OpenRepository)),
+            "refresh" => Some(Self::Action(AppAction::Refresh)),
+            "check-updates" => Some(Self::CheckUpdates),
+            "quit" => Some(Self::TrayMenu("quit".to_string())),
+            _ => None,
+        }
     }
 }
 
@@ -53,6 +52,18 @@ type ActionCallback = dyn Fn(&AppAction, &mut App) + Send + Sync;
 struct ActionHandler(Arc<ActionCallback>);
 
 impl Global for ActionHandler {}
+
+type TrayMenuCallback = dyn Fn(&str, &mut App) + Send + Sync;
+struct TrayMenuHandler(Arc<TrayMenuCallback>);
+
+impl Global for TrayMenuHandler {}
+
+pub(crate) fn set_tray_menu_handler(
+    cx: &mut App,
+    handler: impl Fn(&str, &mut App) + Send + Sync + 'static,
+) {
+    cx.set_global(TrayMenuHandler(Arc::new(handler)));
+}
 
 /// Install a handler for Open Repository and Refresh during application setup.
 /// The handler runs on the GPUI main thread and should dispatch the app's
@@ -101,8 +112,11 @@ pub fn listen(mut receiver: UnboundedReceiver<AppEvent>, cx: &mut App) {
 pub fn dispatch(event: AppEvent, cx: &mut App) {
     match event {
         AppEvent::TrayMenu(id) => {
-            if tray::TrayCommand::from_id(&id).is_some() {
-                tray::dispatch_menu(&id, cx);
+            if let Some(handler) = cx
+                .try_global::<TrayMenuHandler>()
+                .map(|handler| handler.0.clone())
+            {
+                handler(&id, cx);
             } else {
                 log::debug!("Ignoring unknown tray menu id: {id}");
             }
