@@ -1074,6 +1074,10 @@ history.loading: 正在加载文件历史…
 history.empty: 未找到该文件的提交历史。
 history.failed: "加载文件历史失败：%{error}"
 history.show_patch: 补丁
+history.compare_worktree: 与工作区对比
+history.restore_version: 恢复此版本
+history.restoring: 正在恢复文件版本…
+history.restored_notice: "已将 %{path} 恢复至 %{rev}"
 history.hide_patch: 收起补丁
 history.renamed_from: "当时路径：%{path}"
 rebase.menu_action: "从此提交开始交互式变基…"
