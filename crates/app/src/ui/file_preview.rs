@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -5,14 +7,17 @@ use std::sync::Arc;
 use githunk_file_tree::file_icon_for_path;
 use githunk_git_core::{DiffImageFormat, ImageDiffSide, RepoFilePreview, RepoFilePreviewContent};
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::component::Rope;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Image, ImageFormat, ObjectFit, SharedString, Window, div, img, px,
+    AnyElement, App, ClickEvent, HighlightStyle, Image, ImageFormat, ObjectFit, SharedString,
+    StyledText, Window, div, img, px,
 };
 
 pub(crate) struct FilePreviewProps<'a> {
@@ -91,7 +96,7 @@ pub(crate) fn render_file_preview(
                         )
                         .into_any_element()
                 } else {
-                    render_text_preview(text.as_str(), colors)
+                    render_text_preview(text, props.path, &cx.theme().highlight_theme, colors)
                 }
             }
             RepoFilePreviewContent::Image(side) => render_image_preview(side, colors),
@@ -274,12 +279,195 @@ pub(crate) fn render_file_preview(
         .child(body)
 }
 
-fn render_text_preview(text: &str, colors: ThemeColor) -> AnyElement {
-    let lines: Vec<&str> = if text.is_empty() {
-        vec![""]
-    } else {
-        text.lines().collect()
-    };
+#[derive(Clone)]
+struct HighlightedLine {
+    text: SharedString,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+}
+
+struct HighlightCacheEntry {
+    text_ptr: usize,
+    text_len: usize,
+    language: Option<&'static str>,
+    theme_ptr: usize,
+    lines: Arc<Vec<HighlightedLine>>,
+}
+
+thread_local! {
+    static PREVIEW_HIGHLIGHT_CACHE: RefCell<Option<HighlightCacheEntry>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn language_for_path(path: Option<&Path>) -> Option<&'static str> {
+    let path = path?;
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        match name {
+            "Makefile" | "GNUmakefile" | "makefile" => return Some("make"),
+            "CMakeLists.txt" => return Some("cmake"),
+            "Cargo.lock" => return Some("toml"),
+            _ => {}
+        }
+    }
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "rs" => Some("rust"),
+        "ts" | "mts" | "cts" => Some("typescript"),
+        "tsx" => Some("tsx"),
+        "js" | "mjs" | "cjs" => Some("javascript"),
+        "jsx" => Some("jsx"),
+        "py" | "pyi" => Some("python"),
+        "go" => Some("go"),
+        "c" | "h" => Some("c"),
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" => Some("cpp"),
+        "cs" => Some("csharp"),
+        "java" => Some("java"),
+        "kt" | "kts" => Some("kotlin"),
+        "swift" => Some("swift"),
+        "rb" => Some("ruby"),
+        "php" => Some("php"),
+        "json" | "jsonc" => Some("json"),
+        "yaml" | "yml" => Some("yaml"),
+        "toml" => Some("toml"),
+        "html" | "htm" => Some("html"),
+        "css" | "scss" => Some("css"),
+        "sh" | "bash" | "zsh" => Some("bash"),
+        "sql" => Some("sql"),
+        "md" | "markdown" | "mdx" => Some("markdown"),
+        "lua" => Some("lua"),
+        "zig" => Some("zig"),
+        "scala" | "sc" => Some("scala"),
+        "ex" | "exs" => Some("elixir"),
+        "svelte" => Some("svelte"),
+        "astro" => Some("astro"),
+        "graphql" | "gql" => Some("graphql"),
+        "proto" => Some("proto"),
+        "diff" | "patch" => Some("diff"),
+        "cmake" => Some("cmake"),
+        "ejs" => Some("ejs"),
+        "erb" => Some("erb"),
+        _ => None,
+    }
+}
+
+fn highlight_lines_for_source(
+    source: &str,
+    language: Option<&'static str>,
+    highlight_theme: &HighlightTheme,
+) -> Vec<HighlightedLine> {
+    if source.is_empty() {
+        return vec![HighlightedLine {
+            text: SharedString::from(" "),
+            highlights: Vec::new(),
+        }];
+    }
+
+    let doc_styles: Vec<(Range<usize>, HighlightStyle)> = language
+        .map(|lang| {
+            let rope = Rope::from(source);
+            let mut highlighter = SyntaxHighlighter::new(lang);
+            highlighter.update(None, &rope, None);
+            highlighter
+                .styles(&(0..source.len()), highlight_theme)
+                .into_iter()
+                .filter(|(range, style)| {
+                    !range.is_empty()
+                        && (style.color.is_some()
+                            || style.font_weight.is_some()
+                            || style.font_style.is_some()
+                            || style.underline.is_some())
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut lines = Vec::new();
+    let mut style_cursor = 0usize;
+    let mut offset = 0usize;
+    for raw_line in source.split_inclusive('\n') {
+        let line_len = raw_line
+            .strip_suffix("\r\n")
+            .or_else(|| raw_line.strip_suffix('\n'))
+            .map(str::len)
+            .unwrap_or(raw_line.len());
+        let line_start = offset;
+        let line_end = line_start + line_len;
+        let line_str = &source[line_start..line_end];
+
+        while style_cursor < doc_styles.len() && doc_styles[style_cursor].0.end <= line_start {
+            style_cursor += 1;
+        }
+        let mut line_highlights = Vec::new();
+        let mut idx = style_cursor;
+        while idx < doc_styles.len() && doc_styles[idx].0.start < line_end {
+            let (ref range, style) = doc_styles[idx];
+            let start = range.start.max(line_start) - line_start;
+            let end = range.end.min(line_end) - line_start;
+            if start < end && line_str.is_char_boundary(start) && line_str.is_char_boundary(end) {
+                line_highlights.push((start..end, style));
+            }
+            if range.end <= line_end {
+                idx += 1;
+            } else {
+                break;
+            }
+        }
+
+        let text = if line_str.is_empty() {
+            SharedString::from(" ")
+        } else {
+            SharedString::from(line_str.to_owned())
+        };
+        lines.push(HighlightedLine {
+            text,
+            highlights: line_highlights,
+        });
+        offset += raw_line.len();
+    }
+    lines
+}
+
+fn cached_highlighted_lines(
+    text: &Arc<String>,
+    path: Option<&Path>,
+    highlight_theme: &Arc<HighlightTheme>,
+) -> Arc<Vec<HighlightedLine>> {
+    let text_ptr = Arc::as_ptr(text) as usize;
+    let text_len = text.len();
+    let language = language_for_path(path);
+    let theme_ptr = Arc::as_ptr(highlight_theme) as usize;
+
+    PREVIEW_HIGHLIGHT_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.as_ref()
+            && entry.text_ptr == text_ptr
+            && entry.text_len == text_len
+            && entry.language == language
+            && entry.theme_ptr == theme_ptr
+        {
+            return Arc::clone(&entry.lines);
+        }
+        let lines = Arc::new(highlight_lines_for_source(
+            text.as_str(),
+            language,
+            highlight_theme.as_ref(),
+        ));
+        *cache = Some(HighlightCacheEntry {
+            text_ptr,
+            text_len,
+            language,
+            theme_ptr,
+            lines: Arc::clone(&lines),
+        });
+        lines
+    })
+}
+
+fn render_text_preview(
+    text: &Arc<String>,
+    path: Option<&Path>,
+    highlight_theme: &Arc<HighlightTheme>,
+    colors: ThemeColor,
+) -> AnyElement {
+    let lines = cached_highlighted_lines(text, path, highlight_theme);
     let max_digits = lines.len().max(1).to_string().len();
     let gutter_width = px((max_digits as f32 * 8.0 + 20.0).max(44.0));
 
@@ -293,12 +481,29 @@ fn render_text_preview(text: &str, colors: ThemeColor) -> AnyElement {
         .py_2()
         .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
         .text_xs()
-        .children(lines.into_iter().enumerate().map(|(index, line)| {
+        .children(lines.iter().enumerate().map(|(index, line)| {
             let number = (index + 1).to_string();
-            let content = if line.is_empty() {
-                " ".to_owned()
+            let content = if line.highlights.is_empty() {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr_4()
+                    .text_color(colors.foreground)
+                    .whitespace_nowrap()
+                    .child(line.text.clone())
+                    .into_any_element()
             } else {
-                line.to_owned()
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pr_4()
+                    .text_color(colors.foreground)
+                    .whitespace_nowrap()
+                    .child(
+                        StyledText::new(line.text.clone())
+                            .with_highlights(line.highlights.clone()),
+                    )
+                    .into_any_element()
             };
             div()
                 .flex()
@@ -315,15 +520,7 @@ fn render_text_preview(text: &str, colors: ThemeColor) -> AnyElement {
                         .text_color(colors.muted_foreground.opacity(0.75))
                         .child(number),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .pr_4()
-                        .text_color(colors.foreground)
-                        .whitespace_nowrap()
-                        .child(content),
-                )
+                .child(content)
         }))
         .into_any_element()
 }
@@ -464,5 +661,58 @@ fn format_bytes(bytes: u64) -> String {
         format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
         format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_for_path_maps_common_extensions_and_filenames() {
+        assert_eq!(
+            language_for_path(Some(Path::new("src/main.rs"))),
+            Some("rust")
+        );
+        assert_eq!(language_for_path(Some(Path::new("app.tsx"))), Some("tsx"));
+        assert_eq!(
+            language_for_path(Some(Path::new("script.py"))),
+            Some("python")
+        );
+        assert_eq!(
+            language_for_path(Some(Path::new("Makefile"))),
+            Some("make")
+        );
+        assert_eq!(
+            language_for_path(Some(Path::new("Cargo.lock"))),
+            Some("toml")
+        );
+        assert_eq!(language_for_path(Some(Path::new("notes.unknown"))), None);
+    }
+
+    #[test]
+    fn syntax_highlighter_produces_styles_for_rust_and_typescript() {
+        let theme = HighlightTheme::default_dark();
+        let rust_lines = highlight_lines_for_source(
+            "fn main() {\n    let count: usize = 42;\n}\n",
+            Some("rust"),
+            &theme,
+        );
+        assert_eq!(rust_lines.len(), 3);
+        assert!(
+            rust_lines.iter().any(|line| !line.highlights.is_empty()),
+            "rust source must produce tree-sitter syntax highlights"
+        );
+
+        let ts_lines = highlight_lines_for_source(
+            "export const greet = (name: string): string => `hi ${name}`;\n",
+            Some("typescript"),
+            &theme,
+        );
+        assert_eq!(ts_lines.len(), 1);
+        assert!(
+            !ts_lines[0].highlights.is_empty(),
+            "typescript source must produce tree-sitter syntax highlights"
+        );
     }
 }
