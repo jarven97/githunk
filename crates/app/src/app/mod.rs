@@ -606,8 +606,46 @@ impl GitHunk {
         });
         let sidebar_view = cx.new(|_| ui::sidebar::SidebarView::new());
         let sidebar_expanded_width = rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size());
-        let workspace_dock =
-            ui::WorkspaceDock::new(sidebar_view.clone(), sidebar_expanded_width, window, cx);
+        let app_weak = cx.weak_entity();
+        let workspace_dock = ui::WorkspaceDock::new(
+            sidebar_view.clone(),
+            sidebar_expanded_width,
+            ui::WorkspaceDockCallbacks {
+                render_center: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| app.render_workspace_center(window, cx))
+                            .unwrap_or_else(|_| div().into_any_element())
+                    }
+                }),
+                render_inspector: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| app.render_workspace_inspector(window, cx))
+                            .unwrap_or_else(|_| div().into_any_element())
+                    }
+                }),
+                render_log_panel: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| app.render_workspace_log_panel(window, cx))
+                            .unwrap_or_else(|_| div().into_any_element())
+                    }
+                }),
+                on_bottom_toggled: std::rc::Rc::new(move |is_open, _, cx| {
+                    app_weak
+                        .update(cx, |app, cx| {
+                            if app.bottom_panel.log_panel_open != is_open {
+                                app.bottom_panel.log_panel_open = is_open;
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                }),
+            },
+            window,
+            cx,
+        );
         Self {
             tab_state: TabState::new(),
             graph_ui,

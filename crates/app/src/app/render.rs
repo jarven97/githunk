@@ -1241,7 +1241,44 @@ impl Render for GitHunk {
                     page
                 }
             } else {
-                self.workspace_dock.clone().render(self, window, cx)
+                let sidebar_collapsed = self
+                    .active_tab()
+                    .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
+                let sidebar_view = self.sidebar_view.clone();
+                let dock = self.workspace_dock.clone();
+                let app_weak = cx.weak_entity();
+                let app_weak_rail = app_weak.clone();
+                dock.render(
+                    ui::WorkspaceDockRenderProps {
+                        sidebar_collapsed,
+                        sidebar_expanded_width: self.sidebar_expanded_width,
+                        log_panel_open: self.bottom_panel.log_panel_open,
+                        inspector_collapsed: self.inspector_collapsed,
+                        on_notify: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |cx| {
+                                app.update(cx, |_, cx| cx.notify()).ok();
+                            }
+                        }),
+                        on_commit_sidebar_width: std::rc::Rc::new(move |live, window, cx| {
+                            app_weak
+                                .update(cx, |app, cx| {
+                                    app.commit_sidebar_live_width(live, window, cx);
+                                })
+                                .ok();
+                        }),
+                    },
+                    move |window, cx| {
+                        app_weak_rail
+                            .update(cx, |app, cx| {
+                                ui::sidebar::render_collapsed(&sidebar_view, app, window, cx)
+                                    .into_any_element()
+                            })
+                            .unwrap_or_else(|_| div().into_any_element())
+                    },
+                    window,
+                    cx,
+                )
             })
             .child(
                 div()

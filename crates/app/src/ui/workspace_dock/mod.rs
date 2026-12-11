@@ -22,7 +22,7 @@ use gpui_kit::{
     px, rems,
 };
 
-use crate::{GitHunk, ui};
+use crate::ui;
 
 pub(crate) const INSPECTOR_DEFAULT_WIDTH: f32 = 19.;
 pub(crate) const INSPECTOR_MIN_WIDTH: f32 = 17.;
@@ -31,8 +31,62 @@ pub(crate) const LOG_PANEL_DEFAULT_HEIGHT: f32 = 13.;
 pub(crate) const LOG_PANEL_MIN_HEIGHT: f32 = 6.;
 pub(crate) const LOG_PANEL_MAX_HEIGHT: f32 = 28.;
 
+pub(crate) type DockPanelRenderFn = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+pub(crate) type DockBottomToggleCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub(crate) type DockNotifyCallback = Rc<dyn Fn(&mut App)>;
+pub(crate) type DockSidebarWidthCallback = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)>;
+
+pub(crate) struct WorkspaceDockCallbacks {
+    pub(crate) render_center: DockPanelRenderFn,
+    pub(crate) render_inspector: DockPanelRenderFn,
+    pub(crate) render_log_panel: DockPanelRenderFn,
+    pub(crate) on_bottom_toggled: DockBottomToggleCallback,
+}
+
+pub(crate) struct WorkspaceDockRenderProps {
+    pub(crate) sidebar_collapsed: bool,
+    pub(crate) sidebar_expanded_width: Pixels,
+    pub(crate) log_panel_open: bool,
+    pub(crate) inspector_collapsed: bool,
+    pub(crate) on_notify: DockNotifyCallback,
+    pub(crate) on_commit_sidebar_width: DockSidebarWidthCallback,
+}
+
 use panels::*;
 use renderers::*;
+
+fn clamp_dock_sizes(area: &Entity<DockArea>, window: &mut Window, cx: &mut App) {
+    let rem_size = window.rem_size();
+    let left_min = rems(crate::app::SIDEBAR_MIN_EXPANDED_WIDTH)
+        .to_pixels(rem_size)
+        .max(PANEL_MIN_SIZE);
+    let left_max = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
+    let right_min = rems(INSPECTOR_MIN_WIDTH).to_pixels(rem_size);
+    let right_max = rems(INSPECTOR_MAX_WIDTH).to_pixels(rem_size);
+    let bottom_min = rems(LOG_PANEL_MIN_HEIGHT).to_pixels(rem_size);
+    let bottom_max = rems(LOG_PANEL_MAX_HEIGHT).to_pixels(rem_size);
+
+    area.update(cx, |area, cx| {
+        if let Some(size) = area.dock_size(DockPlacement::Left) {
+            let clamped = size.clamp(left_min, left_max);
+            if (size - clamped).abs() >= px(0.5) {
+                area.set_dock_size(DockPlacement::Left, clamped, window, cx);
+            }
+        }
+        if let Some(size) = area.dock_size(DockPlacement::Right) {
+            let clamped = size.clamp(right_min, right_max);
+            if (size - clamped).abs() >= px(0.5) {
+                area.set_dock_size(DockPlacement::Right, clamped, window, cx);
+            }
+        }
+        if let Some(size) = area.dock_size(DockPlacement::Bottom) {
+            let clamped = size.clamp(bottom_min, bottom_max);
+            if (size - clamped).abs() >= px(0.5) {
+                area.set_dock_size(DockPlacement::Bottom, clamped, window, cx);
+            }
+        }
+    });
+}
 
 #[derive(Clone)]
 pub(crate) struct WorkspaceDock {
@@ -42,13 +96,14 @@ pub(crate) struct WorkspaceDock {
 }
 
 impl WorkspaceDock {
-    pub(crate) fn new(
+    pub(crate) fn new<H: 'static>(
         sidebar_view: Entity<ui::sidebar::SidebarView>,
         initial_sidebar_width: Pixels,
+        callbacks: WorkspaceDockCallbacks,
         window: &mut Window,
-        cx: &mut Context<GitHunk>,
+        cx: &mut Context<H>,
     ) -> Self {
-        let app = cx.entity();
+        let host = cx.entity();
         let drag = Rc::new(RefCell::new(SidebarDragState::default()));
         let renderer_drag = drag.clone();
         let mut skin_slot = None;
@@ -69,10 +124,12 @@ impl WorkspaceDock {
         skin.set_collapsed_tab_bar_visible(false, cx);
         skin.set_split_divider_line_visible(false, cx);
 
-        let sidebar_panel = cx.new(|cx| WorkspaceSidebarPanel::new(&app, sidebar_view, cx));
-        let center_panel = cx.new(|cx| WorkspaceCenterPanel::new(&app, cx));
-        let inspector_panel = cx.new(|cx| WorkspaceInspectorPanel::new(&app, cx));
-        let log_panel = cx.new(|cx| WorkspaceLogPanel::new(&app, cx));
+        let sidebar_panel = cx.new(|cx| WorkspaceSidebarPanel::new(&host, sidebar_view, cx));
+        let center_panel =
+            cx.new(|cx| WorkspaceCenterPanel::new(&host, callbacks.render_center, cx));
+        let inspector_panel =
+            cx.new(|cx| WorkspaceInspectorPanel::new(&host, callbacks.render_inspector, cx));
+        let log_panel = cx.new(|cx| WorkspaceLogPanel::new(&host, callbacks.render_log_panel, cx));
 
         let rem_size = window.rem_size();
         let clamped_left = initial_sidebar_width.clamp(
@@ -129,17 +186,18 @@ impl WorkspaceDock {
             }
         });
 
-        let toggle_sub =
-            cx.subscribe_in(&area, window, |app, _, event: &DockToggleEvent, _, cx| {
-                if event.placement() == DockPlacement::Bottom
-                    && app.bottom_panel.log_panel_open != event.is_open()
-                {
-                    app.bottom_panel.log_panel_open = event.is_open();
-                    cx.notify();
+        let on_bottom_toggled = callbacks.on_bottom_toggled;
+        let toggle_sub = cx.subscribe_in(
+            &area,
+            window,
+            move |_, _, event: &DockToggleEvent, window, cx| {
+                if event.placement() == DockPlacement::Bottom {
+                    on_bottom_toggled(event.is_open(), window, cx);
                 }
-            });
-        let clamp_sub = cx.observe_in(&area, window, |app, area, window, cx| {
-            app.workspace_dock.clamp_dock_sizes(&area, window, cx);
+            },
+        );
+        let clamp_sub = cx.observe_in(&area, window, |_, area, window, cx| {
+            clamp_dock_sizes(&area, window, cx);
         });
 
         Self {
@@ -149,50 +207,7 @@ impl WorkspaceDock {
         }
     }
 
-    pub(crate) fn clamp_dock_sizes(
-        &self,
-        area: &Entity<DockArea>,
-        window: &mut Window,
-        cx: &mut Context<GitHunk>,
-    ) {
-        let rem_size = window.rem_size();
-        let left_min = rems(crate::app::SIDEBAR_MIN_EXPANDED_WIDTH)
-            .to_pixels(rem_size)
-            .max(PANEL_MIN_SIZE);
-        let left_max = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
-        let right_min = rems(INSPECTOR_MIN_WIDTH).to_pixels(rem_size);
-        let right_max = rems(INSPECTOR_MAX_WIDTH).to_pixels(rem_size);
-        let bottom_min = rems(LOG_PANEL_MIN_HEIGHT).to_pixels(rem_size);
-        let bottom_max = rems(LOG_PANEL_MAX_HEIGHT).to_pixels(rem_size);
-
-        area.update(cx, |area, cx| {
-            if let Some(size) = area.dock_size(DockPlacement::Left) {
-                let clamped = size.clamp(left_min, left_max);
-                if (size - clamped).abs() >= px(0.5) {
-                    area.set_dock_size(DockPlacement::Left, clamped, window, cx);
-                }
-            }
-            if let Some(size) = area.dock_size(DockPlacement::Right) {
-                let clamped = size.clamp(right_min, right_max);
-                if (size - clamped).abs() >= px(0.5) {
-                    area.set_dock_size(DockPlacement::Right, clamped, window, cx);
-                }
-            }
-            if let Some(size) = area.dock_size(DockPlacement::Bottom) {
-                let clamped = size.clamp(bottom_min, bottom_max);
-                if (size - clamped).abs() >= px(0.5) {
-                    area.set_dock_size(DockPlacement::Bottom, clamped, window, cx);
-                }
-            }
-        });
-    }
-
-    pub(crate) fn set_bottom_open(
-        &self,
-        open: bool,
-        window: &mut Window,
-        cx: &mut Context<GitHunk>,
-    ) {
+    pub(crate) fn set_bottom_open(&self, open: bool, window: &mut Window, cx: &mut App) {
         self.area.update(cx, |area, cx| {
             if area.is_dock_open(DockPlacement::Bottom) != open {
                 area.toggle_dock(DockPlacement::Bottom, window, cx);
@@ -204,7 +219,7 @@ impl WorkspaceDock {
         &self,
         collapsed: bool,
         window: &mut Window,
-        cx: &mut Context<GitHunk>,
+        cx: &mut App,
     ) {
         self.area.update(cx, |area, cx| {
             if area.is_dock_open(DockPlacement::Right) == collapsed {
@@ -218,7 +233,7 @@ impl WorkspaceDock {
         collapsed: bool,
         expanded_width: Pixels,
         window: &mut Window,
-        cx: &mut Context<GitHunk>,
+        cx: &mut App,
     ) {
         let rem_size = window.rem_size();
         let clamped = expanded_width.clamp(
@@ -243,14 +258,12 @@ impl WorkspaceDock {
 
     pub(crate) fn render(
         &self,
-        app: &mut GitHunk,
+        props: WorkspaceDockRenderProps,
+        render_collapsed_sidebar: impl FnOnce(&mut Window, &mut App) -> AnyElement,
         window: &mut Window,
-        cx: &mut Context<GitHunk>,
+        cx: &mut App,
     ) -> AnyElement {
         let rem_size = window.rem_size();
-        let sidebar_collapsed = app
-            .active_tab()
-            .is_some_and(|tab| tab.read(cx).is_sidebar_collapsed());
         let (drag_active, live_width) = {
             let drag = self.drag.borrow();
             (drag.active, drag.live_width)
@@ -259,26 +272,24 @@ impl WorkspaceDock {
         let sidebar_rail = if drag_active {
             live_width.is_some_and(|width| width < threshold)
         } else {
-            sidebar_collapsed
+            props.sidebar_collapsed
         };
         let target_left_width = if drag_active {
-            live_width.unwrap_or(app.sidebar_expanded_width)
+            live_width.unwrap_or(props.sidebar_expanded_width)
         } else {
-            app.sidebar_expanded_width
+            props.sidebar_expanded_width
         };
         self.set_sidebar_width(sidebar_rail, target_left_width, window, cx);
-        self.set_bottom_open(app.bottom_panel.log_panel_open, window, cx);
-        self.set_inspector_collapsed(app.inspector_collapsed, window, cx);
+        self.set_bottom_open(props.log_panel_open, window, cx);
+        self.set_inspector_collapsed(props.inspector_collapsed, window, cx);
 
         let rail_width = if drag_active && sidebar_rail {
             live_width.unwrap_or_else(|| rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size))
         } else {
             rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size)
         };
-        let sidebar_view = app.sidebar_view.clone();
         let drag_prepaint = self.drag.clone();
         let drag_handle = self.drag.clone();
-        let app_weak = cx.weak_entity();
         let area_weak = self.area.downgrade();
 
         div()
@@ -300,12 +311,7 @@ impl WorkspaceDock {
                         .h_full()
                         .w(rail_width)
                         .debug_selector(|| "workspace-sidebar".into())
-                        .child(ui::sidebar::render_collapsed(
-                            &sidebar_view,
-                            app,
-                            window,
-                            cx,
-                        ))
+                        .child(render_collapsed_sidebar(window, cx))
                         .child(sidebar_resize_handle(
                             "workspace-sidebar-rail-handle",
                             drag_handle,
@@ -321,7 +327,8 @@ impl WorkspaceDock {
                     .child(self.area.clone()),
             )
             .child(SidebarResizeTracker {
-                app: app_weak,
+                on_notify: props.on_notify,
+                on_commit_sidebar_width: props.on_commit_sidebar_width,
                 area: area_weak,
                 drag: self.drag.clone(),
             })
