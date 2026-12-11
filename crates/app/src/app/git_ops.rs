@@ -2125,30 +2125,31 @@ impl GitHunk {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 } else if failed {
-                    if let (Err(error), Some(branch_target)) = (&result, push_branch_target)
+                    if let (Err(error), Some(branch_target)) = (&result, &push_branch_target)
                         && githunk_git_core::is_push_rejected_non_fast_forward(error)
                     {
                         app.pending_push_rejected = Some(PendingPushRejected {
                             tab: current.clone(),
-                            branch_target,
+                            branch_target: branch_target.clone(),
                         });
+                    } else if let (Err(error), Some(None)) = (&result, &push_branch_target) {
+                        app.maybe_queue_remote_branch_prompt(
+                            &current,
+                            error,
+                            RemoteBranchPromptKind::Push,
+                            cx,
+                        );
                     } else if let Err(error) = &result
                         && is_pull_action
-                        && githunk_git_core::is_pull_no_tracking_information(error)
-                        && current
-                            .read(cx)
-                            .snapshot
-                            .as_ref()
-                            .is_some_and(|s| !s.remotes.is_empty())
                     {
-                        current.update(cx, |tab, cx| {
-                            tab.error = None;
-                            cx.notify();
-                        });
-                        app.pending_pull_no_tracking = Some(PendingPullNoTracking {
-                            tab: current.clone(),
-                            mode: githunk_git_core::PullMode::FastForwardIfPossible,
-                        });
+                        app.maybe_queue_remote_branch_prompt(
+                            &current,
+                            error,
+                            RemoteBranchPromptKind::Pull {
+                                mode: githunk_git_core::PullMode::FastForwardIfPossible,
+                            },
+                            cx,
+                        );
                     }
                     app.refresh_tab_after_failure(current, cx);
                 }
@@ -2407,9 +2408,73 @@ impl GitHunk {
         );
     }
 
-    pub(crate) fn open_pull_no_tracking_dialog(
+    pub(crate) fn run_push_with_remote_branch(
         &mut self,
-        pending: PendingPullNoTracking,
+        tab: Entity<RepoTab>,
+        remote: String,
+        local_branch: String,
+        remote_branch: String,
+        cx: &mut Context<Self>,
+    ) {
+        let log_detail = format!("push -u {remote} {local_branch}:{remote_branch}");
+        self.run_toolbar_git_operation_with_kind(
+            tab,
+            Some(state::ActiveToolbarOperation::Push),
+            t!("commit.pushing").to_string(),
+            log_detail,
+            move |cli, context| {
+                githunk_git_core::push_to_remote_branch_and_track(
+                    cli,
+                    context,
+                    &remote,
+                    &local_branch,
+                    &remote_branch,
+                )
+            },
+            Some(t!("commit.push_complete").to_string()),
+            cx,
+        );
+    }
+
+    pub(crate) fn maybe_queue_remote_branch_prompt(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        error: &CliError,
+        kind: RemoteBranchPromptKind,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let matches_error = match kind {
+            RemoteBranchPromptKind::Pull { .. } => {
+                githunk_git_core::is_pull_no_tracking_information(error)
+            }
+            RemoteBranchPromptKind::Push => githunk_git_core::is_push_no_upstream_branch(error),
+        };
+        if !matches_error {
+            return false;
+        }
+        let can_prompt = tab.read(cx).snapshot.as_ref().is_some_and(|s| match kind {
+            RemoteBranchPromptKind::Pull { .. } => !s.remotes.is_empty(),
+            RemoteBranchPromptKind::Push => {
+                !s.remotes.is_empty() && !s.branch.is_empty() && s.branch != "HEAD"
+            }
+        });
+        if !can_prompt {
+            return false;
+        }
+        tab.update(cx, |tab, cx| {
+            tab.error = None;
+            cx.notify();
+        });
+        self.pending_remote_branch_prompt = Some(PendingRemoteBranchPrompt {
+            tab: tab.clone(),
+            kind,
+        });
+        true
+    }
+
+    pub(crate) fn open_remote_branch_tracking_dialog(
+        &mut self,
+        pending: PendingRemoteBranchPrompt,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2417,7 +2482,7 @@ impl GitHunk {
         use gpui_kit::component::input::Input;
 
         let tab = pending.tab;
-        let mode = pending.mode;
+        let kind = pending.kind;
         let (remotes, remote_branches, local_branch, is_local_branch) = {
             let tab_ref = tab.read(cx);
             let Some(snapshot) = tab_ref.snapshot.as_ref() else {
@@ -2434,6 +2499,9 @@ impl GitHunk {
                 is_local_branch,
             )
         };
+        if matches!(kind, RemoteBranchPromptKind::Push) && !is_local_branch {
+            return;
+        }
         let Some(default_remote) = default_pull_remote_name(&remotes) else {
             return;
         };
@@ -2457,9 +2525,49 @@ impl GitHunk {
             .searchable(remote_names.len() > 5)
         });
 
+        let (
+            key_prefix,
+            dialog_selector,
+            branch_input_id,
+            branch_picker_id,
+            submit_id,
+            title,
+            description,
+            submit_label,
+        ) = match kind {
+            RemoteBranchPromptKind::Pull { .. } => (
+                "pull_no_tracking",
+                "pull-no-tracking-dialog",
+                "pull-no-tracking-branch-input",
+                "pull-no-tracking-branch-picker",
+                "pull-no-tracking-submit",
+                t!("pull_no_tracking.title").to_string(),
+                if is_local_branch {
+                    t!("pull_no_tracking.description", local = &local_branch).to_string()
+                } else {
+                    t!("pull_no_tracking.description_detached").to_string()
+                },
+                if is_local_branch {
+                    t!("pull_no_tracking.submit").to_string()
+                } else {
+                    t!("pull_no_tracking.submit_detached").to_string()
+                },
+            ),
+            RemoteBranchPromptKind::Push => (
+                "push_no_upstream",
+                "push-no-upstream-dialog",
+                "push-no-upstream-branch-input",
+                "push-no-upstream-branch-picker",
+                "push-no-upstream-submit",
+                t!("push_no_upstream.title").to_string(),
+                t!("push_no_upstream.description", local = &local_branch).to_string(),
+                t!("push_no_upstream.submit").to_string(),
+            ),
+        };
+
         let branch_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(t!("pull_no_tracking.branch_placeholder").to_string())
+                .placeholder(t!(format!("{key_prefix}.branch_placeholder")).to_string())
         });
         if is_local_branch {
             branch_input.update(cx, |input, cx| {
@@ -2530,22 +2638,11 @@ impl GitHunk {
 
         let validation_error: Entity<Option<String>> = cx.new(|_| None);
         let app = cx.weak_entity();
-        let title = t!("pull_no_tracking.title").to_string();
-        let description = if is_local_branch {
-            t!("pull_no_tracking.description", local = &local_branch).to_string()
-        } else {
-            t!("pull_no_tracking.description_detached").to_string()
-        };
-        let remote_label = t!("pull_no_tracking.remote_label").to_string();
-        let branch_label = t!("pull_no_tracking.branch_label").to_string();
-        let existing_branches_tooltip = t!("pull_no_tracking.existing_branches").to_string();
-        let submit_label = if is_local_branch {
-            t!("pull_no_tracking.submit").to_string()
-        } else {
-            t!("pull_no_tracking.submit_detached").to_string()
-        };
+        let remote_label = t!(format!("{key_prefix}.remote_label")).to_string();
+        let branch_label = t!(format!("{key_prefix}.branch_label")).to_string();
+        let existing_branches_tooltip = t!(format!("{key_prefix}.existing_branches")).to_string();
         let cancel_label = t!("common.cancel").to_string();
-        let branch_required = t!("pull_no_tracking.branch_required").to_string();
+        let branch_required = t!(format!("{key_prefix}.branch_required")).to_string();
 
         window.defer(cx, move |window, cx| {
             let focus_target = branch_input.clone();
@@ -2576,7 +2673,7 @@ impl GitHunk {
                     .title(title.clone())
                     .child(
                         div()
-                            .debug_selector(|| "pull-no-tracking-dialog".into())
+                            .debug_selector(move || dialog_selector.into())
                             .w(rems(26.).to_pixels(window.rem_size()))
                             .max_w_full()
                             .flex()
@@ -2619,7 +2716,7 @@ impl GitHunk {
                                             .gap_1p5()
                                             .child(
                                                 Input::new(&branch_input)
-                                                    .id("pull-no-tracking-branch-input")
+                                                    .id(branch_input_id)
                                                     .aria_label(branch_label.clone())
                                                     .prefix(Icon::new(AssetIconName::GitBranch))
                                                     .cleanable(true)
@@ -2638,31 +2735,32 @@ impl GitHunk {
                                                                 .to_string(),
                                                         )
                                                         .render_trigger(move |_, _, _| {
-                                                            Button::new(
-                                                                "pull-no-tracking-branch-picker",
-                                                            )
-                                                            .outline()
-                                                            .icon(Icon::new(
-                                                                AssetIconName::GitBranch,
-                                                            ))
-                                                            .dropdown_caret(true)
-                                                            .tooltip(tooltip.clone())
-                                                            .accessibility_label(tooltip.clone())
-                                                            .on_click(|_, _, _| {})
-                                                            .into_any_element()
+                                                            Button::new(branch_picker_id)
+                                                                .outline()
+                                                                .icon(Icon::new(
+                                                                    AssetIconName::GitBranch,
+                                                                ))
+                                                                .dropdown_caret(true)
+                                                                .tooltip(tooltip.clone())
+                                                                .accessibility_label(
+                                                                    tooltip.clone(),
+                                                                )
+                                                                .on_click(|_, _, _| {})
+                                                                .into_any_element()
                                                         }),
                                                 )
                                             }),
                                     ),
                             )
                             .when(is_local_branch && !current_branch.is_empty(), |container| {
+                                let hint_key = format!("{key_prefix}.tracking_hint");
                                 container.child(
                                     div()
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
                                         .child(
                                             t!(
-                                                "pull_no_tracking.tracking_hint",
+                                                hint_key,
                                                 remote = &current_remote,
                                                 branch = &current_branch,
                                                 local = &local_branch
@@ -2687,10 +2785,10 @@ impl GitHunk {
                             }))
                             .child(
                                 DialogAction::new().child(
-                                    Button::new("pull-no-tracking-submit")
+                                    Button::new(submit_id)
                                         .primary()
                                         .label(submit_label.clone())
-                                        .debug_selector(|| "pull-no-tracking-submit".into()),
+                                        .debug_selector(move || submit_id.into()),
                                 ),
                             ),
                     )
@@ -2707,15 +2805,26 @@ impl GitHunk {
                         }
                         let remote = submit_remote.read(cx).clone();
                         submit_app
-                            .update(cx, |app, cx| {
-                                app.run_pull_with_remote_branch(
-                                    submit_tab.clone(),
-                                    mode,
-                                    remote,
-                                    branch,
-                                    is_local_branch.then(|| submit_local.clone()),
-                                    cx,
-                                );
+                            .update(cx, |app, cx| match kind {
+                                RemoteBranchPromptKind::Pull { mode } => {
+                                    app.run_pull_with_remote_branch(
+                                        submit_tab.clone(),
+                                        mode,
+                                        remote,
+                                        branch,
+                                        is_local_branch.then(|| submit_local.clone()),
+                                        cx,
+                                    );
+                                }
+                                RemoteBranchPromptKind::Push => {
+                                    app.run_push_with_remote_branch(
+                                        submit_tab.clone(),
+                                        remote,
+                                        submit_local.clone(),
+                                        branch,
+                                        cx,
+                                    );
+                                }
                             })
                             .is_ok()
                     })
@@ -2940,30 +3049,29 @@ impl GitHunk {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 } else if failed {
-                    if let Err(error) = &result
-                        && log_detail == "push"
-                        && githunk_git_core::is_push_rejected_non_fast_forward(error)
-                    {
-                        app.pending_push_rejected = Some(PendingPushRejected {
-                            tab: current.clone(),
-                            branch_target: None,
-                        });
-                    } else if let (Err(error), Some(mode)) = (&result, pull_mode)
-                        && githunk_git_core::is_pull_no_tracking_information(error)
-                        && current
-                            .read(cx)
-                            .snapshot
-                            .as_ref()
-                            .is_some_and(|s| !s.remotes.is_empty())
-                    {
-                        current.update(cx, |tab, cx| {
-                            tab.error = None;
-                            cx.notify();
-                        });
-                        app.pending_pull_no_tracking = Some(PendingPullNoTracking {
-                            tab: current.clone(),
-                            mode,
-                        });
+                    if let Err(error) = &result {
+                        if log_detail == "push"
+                            && githunk_git_core::is_push_rejected_non_fast_forward(error)
+                        {
+                            app.pending_push_rejected = Some(PendingPushRejected {
+                                tab: current.clone(),
+                                branch_target: None,
+                            });
+                        } else if log_detail == "push" {
+                            app.maybe_queue_remote_branch_prompt(
+                                &current,
+                                error,
+                                RemoteBranchPromptKind::Push,
+                                cx,
+                            );
+                        } else if let Some(mode) = pull_mode {
+                            app.maybe_queue_remote_branch_prompt(
+                                &current,
+                                error,
+                                RemoteBranchPromptKind::Pull { mode },
+                                cx,
+                            );
+                        }
                     }
                     app.refresh_tab_after_failure(current, cx);
                 }

@@ -319,6 +319,15 @@ pull_no_tracking.tracking_hint: "Will pull from '%{remote}/%{branch}' and set it
 pull_no_tracking.branch_required: Enter a remote branch name.
 pull_no_tracking.submit: Pull & Set Upstream
 pull_no_tracking.submit_detached: Pull
+push_no_upstream.title: Set Upstream & Push
+push_no_upstream.description: "Local branch '%{local}' has no upstream branch. Choose the remote and target branch to push to and set as upstream."
+push_no_upstream.remote_label: Remote
+push_no_upstream.branch_label: Remote branch
+push_no_upstream.branch_placeholder: e.g. main or feature/my-branch
+push_no_upstream.existing_branches: Choose existing remote branch
+push_no_upstream.tracking_hint: "Will push '%{local}' to '%{remote}/%{branch}' and set it as upstream."
+push_no_upstream.branch_required: Enter a remote branch name.
+push_no_upstream.submit: Push & Set Upstream
 submodule_dialog.add_title: Add submodule
 submodule_dialog.url_label: Repository URL
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"

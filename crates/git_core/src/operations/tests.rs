@@ -1549,3 +1549,74 @@ fn pull_from_remote_branch_and_track_pulls_and_sets_upstream() {
     let _ = std::fs::remove_dir_all(&clone);
     let _ = std::fs::remove_dir_all(&remote);
 }
+
+#[test]
+fn detects_push_no_upstream_branch_error() {
+    use std::process::ExitStatus;
+    #[cfg(unix)]
+    let status = {
+        use std::os::unix::process::ExitStatusExt;
+        ExitStatus::from_raw(128 << 8)
+    };
+    #[cfg(windows)]
+    let status = {
+        use std::os::windows::process::ExitStatusExt;
+        ExitStatus::from_raw(128)
+    };
+
+    let err = CliError::Failed {
+        program: "git push --progress".to_owned(),
+        status,
+        stderr: "fatal: The current branch dev has no upstream branch.\nTo push the current branch and set the remote as upstream, use\n\n    git push --set-upstream origin dev\n".to_owned(),
+    };
+    assert!(is_push_no_upstream_branch(&err));
+
+    let unrelated = CliError::Failed {
+        program: "git push".to_owned(),
+        status,
+        stderr: "fatal: could not read from remote repository.\n".to_owned(),
+    };
+    assert!(!is_push_no_upstream_branch(&unrelated));
+}
+
+#[test]
+fn push_to_remote_branch_and_track_pushes_and_sets_upstream() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&repo);
+    let remote = add_bare_remote(&repo, "push-no-upstream");
+    cli.run(&repo.0, &["push", "-q", "-u", "origin", "main"])
+        .unwrap();
+
+    // Create local branch `dev` without upstream and verify plain `push` fails with no upstream branch.
+    cli.run(&repo.0, &["switch", "-q", "-c", "dev"]).unwrap();
+    std::fs::write(repo.0.join("dev.txt"), "local dev\n").unwrap();
+    cli.run(&repo.0, &["add", "dev.txt"]).unwrap();
+    cli.run(&repo.0, &["commit", "-qm", "local dev commit"])
+        .unwrap();
+    let err = push(&cli, &ctx).unwrap_err();
+    assert!(is_push_no_upstream_branch(&err));
+
+    // Push `dev` to `origin/dev` and set upstream.
+    push_to_remote_branch_and_track(&cli, &ctx, "origin", "dev", "dev").unwrap();
+
+    let snap = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(
+        snap.branch_upstreams
+            .iter()
+            .any(|(b, u)| b == "dev" && u == "origin/dev")
+    );
+    assert!(
+        snap.remote_branches
+            .contains(&"origin/dev".to_owned())
+    );
+
+    // Subsequent plain `push` succeeds without error.
+    std::fs::write(repo.0.join("dev2.txt"), "second\n").unwrap();
+    cli.run(&repo.0, &["add", "dev2.txt"]).unwrap();
+    cli.run(&repo.0, &["commit", "-qm", "second dev commit"])
+        .unwrap();
+    push(&cli, &ctx).unwrap();
+
+    let _ = std::fs::remove_dir_all(&remote);
+}
