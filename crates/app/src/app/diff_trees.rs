@@ -358,6 +358,7 @@ impl GitHunk {
                             } else {
                                 let state =
                                     cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
+                                cx.observe(&state, |_, _, cx| cx.notify()).detach();
                                 app.file_tree_diff
                                     .comparison_diff_states
                                     .put(diff_key.clone(), state.clone());
@@ -791,6 +792,7 @@ impl GitHunk {
         }
         let mode = self.file_tree_diff.diff_mode;
         let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
         self.file_tree_diff.diff_states.put(key, state.clone());
         state
     }
@@ -812,6 +814,7 @@ impl GitHunk {
         }
         let mode = self.file_tree_diff.diff_mode;
         let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
         self.file_tree_diff
             .comparison_diff_states
             .put(key, state.clone());
@@ -928,6 +931,170 @@ impl GitHunk {
             s.update(cx, |s, cx| s.set_inline_unit(unit, cx));
         }
         cx.notify();
+    }
+
+    pub(crate) fn active_diff_state(&mut self, cx: &mut Context<Self>) -> Option<Entity<DiffState>> {
+        let tab = self.active_tab()?;
+        if tab.read(cx).center_view() != CenterView::Diff {
+            return None;
+        }
+        let target = tab.read(cx).active_diff_target()?;
+        match target {
+            ActiveDiff::Comparison { comparison, path } => {
+                Some(self.comparison_diff_state(&tab, comparison, &path, cx))
+            }
+            _ => Some(self.diff_state(&tab, cx)),
+        }
+    }
+
+    pub(crate) fn is_showing_text_diff(&self, cx: &App) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let tab = tab.read(cx);
+        if tab.center_view() != CenterView::Diff {
+            return false;
+        }
+        let diff = match tab.active_diff_target() {
+            Some(ActiveDiff::Comparison { .. }) => tab.comparison_diff(),
+            _ => tab.diff(),
+        };
+        let Some(diff) = diff else {
+            return false;
+        };
+        let has_markdown = diff.markdown_preview.is_some() || diff.markdown_before.is_some();
+        let has_image = diff.image.is_some();
+        diff.submodule.is_none()
+            && !(has_markdown && self.file_tree_diff.diff_markdown_preview)
+            && !(has_image && self.file_tree_diff.diff_visual_mode)
+    }
+
+    pub(crate) fn open_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_showing_text_diff(cx) {
+            return;
+        }
+        self.search_inputs.diff_search.open = true;
+        if let Some(state) = self.active_diff_state(cx) {
+            let selected = state.read(cx).selected_text(cx);
+            if let Some(term) = ui::normalize_selection_term(&selected) {
+                let term = term.to_owned();
+                self.search_inputs.diff_search.query = term.clone();
+                self.search_inputs.diff_search_input.update(cx, |input, cx| {
+                    input.set_value(term, window, cx);
+                });
+            }
+            let files = state.read(cx).files().to_vec();
+            let fp = ui::files_fingerprint(&files);
+            self.search_inputs.diff_search.reset_for_files(fp, &files);
+            self.search_inputs.diff_search.recompute_search(&files);
+            if let Some(pos) = self.search_inputs.diff_search.active_match_position() {
+                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+            }
+        }
+        self.search_inputs
+            .diff_search_input
+            .read(cx)
+            .focus_handle(cx)
+            .focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_inputs.diff_search.open {
+            self.close_diff_search(window, cx);
+        } else {
+            self.open_diff_search(window, cx);
+        }
+    }
+
+    pub(crate) fn close_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.search_inputs.diff_search.open {
+            return;
+        }
+        self.search_inputs.diff_search.open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_diff_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if self.search_inputs.diff_search.query == query {
+            return;
+        }
+        self.search_inputs.diff_search.query = query;
+        self.search_inputs.diff_search.active_index = None;
+        if let Some(state) = self.active_diff_state(cx) {
+            let files = state.read(cx).files().to_vec();
+            self.search_inputs.diff_search.recompute_search(&files);
+            if let Some(pos) = self.search_inputs.diff_search.active_match_position() {
+                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_diff_search_case(&mut self, cx: &mut Context<Self>) {
+        self.search_inputs.diff_search.options.case_sensitive =
+            !self.search_inputs.diff_search.options.case_sensitive;
+        self.recompute_and_scroll_diff_search(cx);
+    }
+
+    pub(crate) fn toggle_diff_search_word(&mut self, cx: &mut Context<Self>) {
+        self.search_inputs.diff_search.options.whole_word =
+            !self.search_inputs.diff_search.options.whole_word;
+        self.recompute_and_scroll_diff_search(cx);
+    }
+
+    pub(crate) fn toggle_diff_search_regex(&mut self, cx: &mut Context<Self>) {
+        self.search_inputs.diff_search.options.regex =
+            !self.search_inputs.diff_search.options.regex;
+        self.recompute_and_scroll_diff_search(cx);
+    }
+
+    fn recompute_and_scroll_diff_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(state) = self.active_diff_state(cx) {
+            let files = state.read(cx).files().to_vec();
+            self.search_inputs.diff_search.recompute_search(&files);
+            if let Some(pos) = self.search_inputs.diff_search.active_match_position() {
+                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn step_diff_search(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(pos) = self.search_inputs.diff_search.step_search(forward) {
+            if let Some(state) = self.active_diff_state(cx) {
+                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn diff_select_next_occurrence(&mut self, cx: &mut Context<Self>) {
+        if !self.is_showing_text_diff(cx) {
+            return;
+        }
+        let Some(state) = self.active_diff_state(cx) else {
+            return;
+        };
+        let selected = state.read(cx).selected_text(cx);
+        let files = state.read(cx).files().to_vec();
+        let fp = ui::files_fingerprint(&files);
+        self.search_inputs.diff_search.reset_for_files(fp, &files);
+        if let Some(pos) = self
+            .search_inputs
+            .diff_search
+            .select_next_occurrence(&selected, &files)
+        {
+            state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn clear_diff_multi_selection(&mut self, cx: &mut Context<Self>) {
+        if self.search_inputs.diff_search.clear_multi_selection() {
+            cx.notify();
+        }
     }
 
     pub(crate) fn select_sidebar_panel(

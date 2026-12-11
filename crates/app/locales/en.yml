@@ -120,6 +120,19 @@ diff.image_before: Before
 diff.image_after: After
 diff.image_deleted: Image deleted
 diff.not_present: Not present
+diff.search: Find in diff
+diff.search_placeholder: Find…
+diff.search_match_case: Match Case
+diff.search_whole_word: Match Whole Word
+diff.search_regex: Use Regular Expression
+diff.search_no_results: No results
+diff.search_previous: Previous Match (Shift+Enter)
+diff.search_next: Next Match (Enter)
+diff.search_close: Close (Esc)
+diff.selection_match_count: "%{total} matches"
+diff.selection_multi_count: "%{selected} / %{total} selected"
+diff.select_next_match: Add Next Occurrence (Cmd/Ctrl+D)
+diff.clear_selection_matches: Clear Selection Matches (Esc)
 preview.loading: Loading file…
 preview.load_failed: "Could not load file: %{error}"
 preview.close: Close preview

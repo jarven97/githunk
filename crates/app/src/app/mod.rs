@@ -58,8 +58,9 @@ use crate::state::repo_tab::{
 use githunk_review_model::layout_graph_with_head_and_colors;
 
 use crate::{
-    ClearCommitSearch, ClearSidebarSearch, CloseDiff, CommitActive, FocusCommitSearch,
-    NextCommitSearchMatch, OpenRepository, PreviousCommitSearchMatch, Refresh, app_log,
+    ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CommitActive,
+    DiffSelectNextMatch, FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch,
+    OpenRepository, PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh, app_log,
     custom_commands, i18n, recent_repositories, settings, shell_environment, state, tray, ui,
 };
 
@@ -338,6 +339,8 @@ pub(crate) struct SearchInputState {
     pub(crate) sidebar_search_input_scope: Option<(u64, PathBuf)>,
     pub(crate) repo_files_search_input: Entity<InputState>,
     pub(crate) repo_files_search_query: String,
+    pub(crate) diff_search_input: Entity<InputState>,
+    pub(crate) diff_search: ui::DiffSearchState,
     pub(crate) commit_author_filter_comboboxes:
         HashMap<(u64, PathBuf), Entity<ui::AuthorFilterComboboxState>>,
     pub(crate) commit_author_filter_subscriptions: HashMap<(u64, PathBuf), Subscription>,
@@ -351,6 +354,7 @@ pub(crate) struct SearchInputState {
     pub(crate) _commit_search_subscription: Subscription,
     pub(crate) _sidebar_search_subscription: Subscription,
     pub(crate) _repo_files_search_subscription: Subscription,
+    pub(crate) _diff_search_subscription: Subscription,
 }
 
 impl SearchInputState {
@@ -430,6 +434,16 @@ impl SearchInputState {
                     app.set_repo_files_search_query(query, cx);
                 }
             });
+        let diff_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("diff.search_placeholder").to_string())
+        });
+        let _diff_search_subscription =
+            cx.subscribe(&diff_search_input, |app, input, event, cx| {
+                if let InputEvent::Change = event {
+                    let query = input.read(cx).value().to_string();
+                    app.set_diff_search_query(query, cx);
+                }
+            });
         Self {
             commit_summary_input,
             commit_input,
@@ -442,6 +456,8 @@ impl SearchInputState {
             sidebar_search_input_scope: None,
             repo_files_search_input,
             repo_files_search_query: String::new(),
+            diff_search_input,
+            diff_search: ui::DiffSearchState::default(),
             commit_author_filter_comboboxes: HashMap::new(),
             commit_author_filter_subscriptions: HashMap::new(),
             commit_author_filter_authors: HashMap::new(),
@@ -453,6 +469,7 @@ impl SearchInputState {
             _commit_search_subscription,
             _sidebar_search_subscription,
             _repo_files_search_subscription,
+            _diff_search_subscription,
         }
     }
 }
@@ -683,17 +700,22 @@ impl GitHunk {
                 Some("CommitSearch"),
             ),
             KeyBinding::new("escape", ClearCommitSearch, Some("CommitSearch")),
+            KeyBinding::new("enter", NextDiffSearchMatch, Some("DiffSearch")),
+            KeyBinding::new("shift-enter", PreviousDiffSearchMatch, Some("DiffSearch")),
+            KeyBinding::new("escape", CloseDiffSearch, Some("DiffSearch")),
             KeyBinding::new("escape", ClearSidebarSearch, Some("SidebarSearch")),
             KeyBinding::new("escape", CloseDiff, Some("GitHunk")),
         ]);
         #[cfg(target_os = "macos")]
-        cx.bind_keys([KeyBinding::new("cmd-f", FocusCommitSearch, Some("GitHunk"))]);
+        cx.bind_keys([
+            KeyBinding::new("cmd-f", FocusCommitSearch, Some("GitHunk")),
+            KeyBinding::new("cmd-d", DiffSelectNextMatch, Some("GitHunk")),
+        ]);
         #[cfg(not(target_os = "macos"))]
-        cx.bind_keys([KeyBinding::new(
-            "ctrl-f",
-            FocusCommitSearch,
-            Some("GitHunk"),
-        )]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-f", FocusCommitSearch, Some("GitHunk")),
+            KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
+        ]);
 
         let settings_form = SettingsFormState::new(window, cx);
         let file_tree_diff = FileTreeDiffState::new(settings_form.settings.diff_mode, cx);

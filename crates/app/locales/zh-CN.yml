@@ -120,6 +120,19 @@ diff.image_before: 修改前
 diff.image_after: 修改后
 diff.image_deleted: 图片已删除
 diff.not_present: 此版本不存在
+diff.search: 在差异中搜索
+diff.search_placeholder: 查找…
+diff.search_match_case: 区分大小写
+diff.search_whole_word: 全字匹配
+diff.search_regex: 使用正则表达式
+diff.search_no_results: 无结果
+diff.search_previous: 上一个匹配项（Shift+Enter）
+diff.search_next: 下一个匹配项（Enter）
+diff.search_close: 关闭（Esc）
+diff.selection_match_count: "%{total} 处匹配"
+diff.selection_multi_count: "已选 %{selected} / %{total}"
+diff.select_next_match: 选中下一个匹配项（Cmd/Ctrl+D）
+diff.clear_selection_matches: 清除多选匹配（Esc）
 preview.loading: 正在加载文件…
 preview.load_failed: "无法加载文件：%{error}"
 preview.close: 关闭预览
