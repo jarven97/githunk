@@ -475,7 +475,9 @@ fn render_text_preview(
         .flex_1()
         .min_h_0()
         .min_w_0()
-        .overflow_y_scrollbar()
+        .flex()
+        .flex_col()
+        .overflow_scrollbar()
         .bg(colors.background)
         .py_2()
         .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
@@ -484,8 +486,7 @@ fn render_text_preview(
             let number = (index + 1).to_string();
             let content = if line.highlights.is_empty() {
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .flex_shrink_0()
                     .pr_4()
                     .text_color(colors.foreground)
                     .whitespace_nowrap()
@@ -493,8 +494,7 @@ fn render_text_preview(
                     .into_any_element()
             } else {
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .flex_shrink_0()
                     .pr_4()
                     .text_color(colors.foreground)
                     .whitespace_nowrap()
@@ -507,8 +507,7 @@ fn render_text_preview(
             div()
                 .flex()
                 .flex_row()
-                .w_full()
-                .min_w_0()
+                .min_w_full()
                 .hover(|row| row.bg(colors.accent.opacity(0.25)))
                 .child(
                     div()
