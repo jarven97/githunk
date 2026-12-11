@@ -254,6 +254,7 @@ pub fn format_entry_detail(entry: &OpLogEntry) -> String {
 pub fn enable(directory: impl AsRef<Path>) -> io::Result<()> {
     let directory = directory.as_ref().to_path_buf();
     std::fs::create_dir_all(&directory)?;
+    hydrate_from_disk(&directory);
     let date = today();
     let file = open(&directory, &date)?;
     let slot = SINK.get_or_init(|| Mutex::new(None));
@@ -295,7 +296,10 @@ pub fn repo_action(directory: &Path, name: &str, detail: &str) {
             detail: detail.to_owned(),
         },
     );
-    write_with_timestamp(&timestamp, format_args!("[action] {name} {detail}"));
+    write_with_timestamp(
+        &timestamp,
+        format_args!("[action] {} {name} {detail}", display(directory)),
+    );
 }
 
 /// Appends one pre-formatted application log line to the daily log file without
@@ -666,6 +670,154 @@ fn open(directory: &Path, date: &str) -> io::Result<File> {
         .open(directory.join(format!("githunk-{date}.log")))
 }
 
+
+/// Loads recent historical entries from existing `githunk-YYYY-MM-DD.log` files
+/// into both `oplog` and `app_log` memory buffers so users can scroll back
+/// past the current app launch while still defaulting to the newest entries.
+fn hydrate_from_disk(directory: &Path) {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("githunk-") && name.ends_with(".log"))
+        })
+        .collect();
+    if files.is_empty() {
+        return;
+    }
+    files.sort();
+    // Read at most the most recent 7 daily log files so startup stays instant.
+    let start = files.len().saturating_sub(7);
+    let mut all_lines = Vec::new();
+    for path in &files[start..] {
+        if let Ok(content) = std::fs::read_to_string(path) {
+            for line in content.lines() {
+                if !line.trim().is_empty() {
+                    all_lines.push(line.to_owned());
+                }
+            }
+        }
+    }
+    // Keep only the trailing window that can fit in memory buffers.
+    let max_lines = MEMORY_LIMIT * 2;
+    let slice_start = all_lines.len().saturating_sub(max_lines);
+    for line in &all_lines[slice_start..] {
+        hydrate_disk_line(line);
+    }
+}
+
+fn split_timestamp_prefix(line: &str) -> Option<(String, &str)> {
+    // Timestamp format: "YYYY-MM-DD HH:MM:SS.mmm +ZZZZ " (29 chars + space)
+    if line.len() < 31 {
+        return None;
+    }
+    let bytes = line.as_bytes();
+    if bytes[4] == b'-' && bytes[7] == b'-' && bytes[10] == b' ' && bytes[29] == b' ' {
+        return Some((line[..29].to_owned(), &line[30..]));
+    }
+    None
+}
+
+fn hydrate_disk_line(line: &str) {
+    let Some((timestamp, rest)) = split_timestamp_prefix(line) else {
+        return;
+    };
+    if rest.starts_with("[app][") {
+        crate::app_log::hydrate_from_disk_line(timestamp, rest);
+        return;
+    }
+    if let Some(after_action) = rest.strip_prefix("[action] ") {
+        let (directory, body) = if let Some(after_dir) = after_action.strip_prefix("dir=") {
+            match after_dir.split_once(' ') {
+                Some((dir_str, b)) => (Some(PathBuf::from(dir_str)), b),
+                None => (None, after_action),
+            }
+        } else {
+            (None, after_action)
+        };
+        let (name, detail) = match body.split_once(' ') {
+            Some((n, d)) => (n.to_owned(), d.to_owned()),
+            None => (body.to_owned(), String::new()),
+        };
+        push_memory_entry(
+            timestamp,
+            directory.as_deref(),
+            OpLogKind::Action { name, detail },
+        );
+        return;
+    }
+    if let Some(after_git) = rest.strip_prefix("[git] ")
+        && let Some((directory, kind)) = parse_git_disk_line(after_git)
+    {
+        push_memory_entry(timestamp, Some(&directory), kind);
+    }
+}
+
+fn parse_git_disk_line(rest: &str) -> Option<(PathBuf, OpLogKind)> {
+    // Format: `<outcome> <elapsed>ms dir=<dir> <program> <arguments>[ stdout=<N>B][ out=...][ stderr=...]`
+    let (succeeded, exit_code, after_outcome) = if let Some(r) = rest.strip_prefix("ok ") {
+        (true, Some(0), r)
+    } else if let Some(r) = rest.strip_prefix("spawn-failed ") {
+        (false, None, r)
+    } else {
+        let r = rest.strip_prefix("exit ")?;
+        let (code_str, r) = r.split_once(' ')?;
+        (false, code_str.parse::<i32>().ok(), r)
+    };
+
+    let (elapsed_str, after_elapsed) = after_outcome.split_once("ms ")?;
+    let duration_ms = elapsed_str.parse::<u128>().ok()?;
+
+    let after_dir = after_elapsed.strip_prefix("dir=")?;
+    let (dir_str, mut cmd_and_tail) = after_dir.split_once(' ')?;
+    let directory = PathBuf::from(dir_str);
+
+    // Strip optional trailing ` stderr=...`, ` out=...`, ` stdout=<N>B`
+    let mut stderr = String::new();
+    if let Some((before, err_part)) = cmd_and_tail.rsplit_once(" stderr=") {
+        stderr = err_part.replace("\\n", "\n");
+        cmd_and_tail = before;
+    }
+    let mut stdout = String::new();
+    if let Some((before, out_part)) = cmd_and_tail.rsplit_once(" out=") {
+        stdout = out_part.replace("\\n", "\n");
+        cmd_and_tail = before;
+    }
+    let mut stdout_len = stdout.len();
+    if let Some((before, len_part)) = cmd_and_tail.rsplit_once(" stdout=")
+        && let Some(num_str) = len_part.strip_suffix('B')
+        && let Ok(parsed_len) = num_str.parse::<usize>()
+    {
+        stdout_len = parsed_len;
+        cmd_and_tail = before;
+    }
+
+    let (program, arguments) = match cmd_and_tail.split_once(' ') {
+        Some((p, a)) => (p.to_owned(), a.to_owned()),
+        None => (cmd_and_tail.to_owned(), String::new()),
+    };
+
+    Some((
+        directory,
+        OpLogKind::Command {
+            program,
+            arguments,
+            duration_ms,
+            exit_code,
+            running: false,
+            succeeded,
+            stdout_len,
+            stdout,
+            stderr,
+        },
+    ))
+}
+
 /// Keeps the directory from growing without bound, dropping the oldest days.
 fn prune() {
     let Some(directory) = SINK
@@ -912,5 +1064,36 @@ mod tests {
 
         let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
         assert_eq!(format_captured_output(png), "<binary output: 16 bytes>");
+    }
+
+    #[test]
+    fn hydrates_previous_session_logs_from_daily_log_files() {
+        let root = temp_dir("hydrate");
+        let repo_dir = temp_dir("hydrate-repo");
+        let log_file = root.join(format!("githunk-{}.log", today()));
+        let sample = format!(
+            "2026-12-04 10:00:00.000 +0800 [app][INFO][repo] open-repo (12ms) {repo}\n2026-12-04 10:00:01.000 +0800 [action] dir={repo} git-op refresh-fetch-all\n2026-12-04 10:00:02.000 +0800 [git] ok 350ms dir={repo} git fetch --all --prune stdout=42B stderr=From origin\\nmain -> origin/main\n",
+            repo = repo_dir.display()
+        );
+        std::fs::write(&log_file, sample).unwrap();
+
+        hydrate_from_disk(&root);
+
+        let repo_entries = entries_for_directories(std::slice::from_ref(&repo_dir));
+        assert!(repo_entries.iter().any(|e| matches!(
+            &e.kind,
+            OpLogKind::Action { name, detail } if name == "git-op" && detail == "refresh-fetch-all"
+        )));
+        assert!(repo_entries.iter().any(|e| matches!(
+            &e.kind,
+            OpLogKind::Command { program, arguments, duration_ms: 350, succeeded: true, stdout_len: 42, stderr, .. }
+                if program == "git" && arguments == "fetch --all --prune" && stderr.contains("From origin\nmain -> origin/main")
+        )));
+        let app_entries = crate::app_log::entries();
+        assert!(app_entries.iter().any(|e| e.action == "open-repo" && e.duration_ms == Some(12)));
+
+        clear_for_directories(std::slice::from_ref(&repo_dir));
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(repo_dir).unwrap();
     }
 }

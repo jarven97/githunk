@@ -148,6 +148,82 @@ pub fn record(
     crate::oplog::append_line(&disk_line);
 }
 
+
+fn intern_category(cat: &str) -> &'static str {
+    match cat {
+        "app" => "app",
+        "repo" => "repo",
+        "git" => "git",
+        "history" => "history",
+        "diff" => "diff",
+        "update" => "update",
+        "terminal" => "terminal",
+        "settings" => "settings",
+        "env" => "env",
+        "watcher" => "watcher",
+        "command" => "command",
+        "activity" => "activity",
+        _ => "app",
+    }
+}
+
+/// Parses a persisted `[app][LEVEL][category] action (123ms) detail` line from
+/// a daily log file and appends it to the in-memory ring buffer so logs from
+/// before app startup can be scrolled back in the App Log tab.
+pub(crate) fn hydrate_from_disk_line(timestamp: String, rest: &str) -> bool {
+    let Some(after_app) = rest.strip_prefix("[app][") else {
+        return false;
+    };
+    let Some((level_str, after_level)) = after_app.split_once("][") else {
+        return false;
+    };
+    let Some((cat_str, body)) = after_level.split_once("] ") else {
+        return false;
+    };
+    let level = match level_str {
+        "WARN" => AppLogLevel::Warn,
+        "ERROR" => AppLogLevel::Error,
+        _ => AppLogLevel::Info,
+    };
+    let category = intern_category(cat_str);
+
+    // Format: `<action> (<ms>ms) <detail>` or `<action> <detail>` or `<action>`
+    let (action, remainder) = match body.split_once(' ') {
+        Some((a, r)) => (a.to_owned(), r),
+        None => (body.to_owned(), ""),
+    };
+    let (duration_ms, detail) = if let Some(after_paren) = remainder.strip_prefix('(') {
+        if let Some((ms_str, rest_detail)) = after_paren.split_once("ms)") {
+            if let Ok(ms) = ms_str.parse::<u128>() {
+                (Some(ms), rest_detail.trim_start().replace("\\n", "\n"))
+            } else {
+                (None, remainder.replace("\\n", "\n"))
+            }
+        } else {
+            (None, remainder.replace("\\n", "\n"))
+        }
+    } else {
+        (None, remainder.replace("\\n", "\n"))
+    };
+
+    let entry = AppLogEntry {
+        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        timestamp,
+        level,
+        category,
+        action,
+        detail,
+        duration_ms,
+    };
+    let mut guard = lock(memory_buffer());
+    if guard.len() >= MEMORY_LIMIT {
+        guard.pop_front();
+    }
+    guard.push_back(entry);
+    REVISION.fetch_add(1, Ordering::Release);
+    true
+}
+
 pub fn info(category: &'static str, action: impl Into<String>, detail: impl Into<String>) {
     record(AppLogLevel::Info, category, action, detail, None);
 }
