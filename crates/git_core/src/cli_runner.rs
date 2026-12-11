@@ -289,21 +289,33 @@ fn collect_descendant_pids(root_pid: u32) -> Vec<u32> {
     result
 }
 
+enum ChildWaitOutcome {
+    Exited(std::process::ExitStatus),
+    TimedOut(std::process::ExitStatus),
+    Cancelled,
+}
+
 fn wait_child_with_liveness_timeout(
     child: &mut Child,
     liveness: &LivenessClock,
     timeout: Duration,
     own_process_group: bool,
-) -> io::Result<(std::process::ExitStatus, bool)> {
+    cancel: Option<&crate::CancellationToken>,
+) -> io::Result<ChildWaitOutcome> {
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok((status, false));
+            return Ok(ChildWaitOutcome::Exited(status));
+        }
+        if cancel.is_some_and(crate::CancellationToken::is_cancelled) {
+            terminate_child_tree(child, own_process_group);
+            let _ = child.wait();
+            return Ok(ChildWaitOutcome::Cancelled);
         }
         if liveness.idle() >= timeout {
             terminate_child_tree(child, own_process_group);
             let status = child.wait()?;
-            return Ok((status, true));
+            return Ok(ChildWaitOutcome::TimedOut(status));
         }
         let elapsed = started.elapsed();
         let poll = if elapsed < Duration::from_millis(5) {
@@ -414,7 +426,17 @@ impl GitCli {
         args: &[impl AsRef<OsStr>],
         input: Option<&[u8]>,
     ) -> Result<Output, CliError> {
-        let output = self.output_unchecked(dir, args, input)?;
+        self.output_with_cancel(dir, args, input, None)
+    }
+
+    pub fn output_with_cancel(
+        &self,
+        dir: &Path,
+        args: &[impl AsRef<OsStr>],
+        input: Option<&[u8]>,
+        cancel: Option<&crate::CancellationToken>,
+    ) -> Result<Output, CliError> {
+        let output = self.output_unchecked_with_cancel(dir, args, input, cancel)?;
         if !output.status.success() {
             return Err(CliError::Failed {
                 program: format!("git {}", display_args(args)),
@@ -431,8 +453,23 @@ impl GitCli {
         args: &[impl AsRef<OsStr>],
         input: Option<&[u8]>,
     ) -> Result<Output, CliError> {
-        let started = std::time::Instant::now();
+        self.output_unchecked_with_cancel(dir, args, input, None)
+    }
+
+    pub fn output_unchecked_with_cancel(
+        &self,
+        dir: &Path,
+        args: &[impl AsRef<OsStr>],
+        input: Option<&[u8]>,
+        cancel: Option<&crate::CancellationToken>,
+    ) -> Result<Output, CliError> {
         let rendered_args = display_args(args);
+        if cancel.is_some_and(crate::CancellationToken::is_cancelled) {
+            return Err(CliError::Cancelled {
+                program: format!("git {rendered_args}"),
+            });
+        }
+        let started = std::time::Instant::now();
         let stream_live_output = should_stream_live_output(args);
         let may_require_auth = command_may_require_auth(args);
         let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
@@ -488,7 +525,7 @@ impl GitCli {
                     let _ = io::copy(&mut &bytes[..], &mut pipe);
                 })
             });
-            let output = if stream_live_output || may_require_auth {
+            let output: Result<Output, CliError> = if stream_live_output || may_require_auth || cancel.is_some() {
                 let liveness = LivenessClock::new();
                 let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
                 let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
@@ -529,27 +566,38 @@ impl GitCli {
                     &liveness,
                     timeout,
                     own_process_group,
+                    cancel,
                 );
                 let stdout = stdout_reader.join().unwrap_or_default();
                 let mut stderr = stderr_reader.join().unwrap_or_default();
-                wait_result.map(|(status, timed_out)| {
-                    if let Some(prompts) = askpass.as_ref().and_then(AskpassGuard::observed_prompts)
-                        && !status.success()
-                    {
-                        let existing = String::from_utf8_lossy(&stderr);
-                        if !existing.contains(&prompts) {
-                            if !stderr.is_empty() && !stderr.ends_with(b"\n") {
-                                stderr.push(b'\n');
+                match wait_result {
+                    Ok(ChildWaitOutcome::Cancelled) => Err(CliError::Cancelled {
+                        program: format!("git {rendered_args}"),
+                    }),
+                    Ok(ChildWaitOutcome::Exited(status)) => {
+                        if let Some(prompts) = askpass.as_ref().and_then(AskpassGuard::observed_prompts)
+                            && !status.success()
+                        {
+                            let existing = String::from_utf8_lossy(&stderr);
+                            if !existing.contains(&prompts) {
+                                if !stderr.is_empty() && !stderr.ends_with(b"\n") {
+                                    stderr.push(b'\n');
+                                }
+                                stderr.extend_from_slice(
+                                    format!(
+                                        "Authentication prompt required (non-interactive mode):\n{prompts}\n"
+                                    )
+                                    .as_bytes(),
+                                );
                             }
-                            stderr.extend_from_slice(
-                                format!(
-                                    "Authentication prompt required (non-interactive mode):\n{prompts}\n"
-                                )
-                                .as_bytes(),
-                            );
                         }
+                        Ok(Output {
+                            status,
+                            stdout,
+                            stderr,
+                        })
                     }
-                    if timed_out {
+                    Ok(ChildWaitOutcome::TimedOut(status)) => {
                         if !stderr.is_empty() && !stderr.ends_with(b"\n") {
                             stderr.push(b'\n');
                         }
@@ -560,24 +608,28 @@ impl GitCli {
                             )
                             .as_bytes(),
                         );
+                        Ok(Output {
+                            status,
+                            stdout,
+                            stderr,
+                        })
                     }
-                    Output {
-                        status,
-                        stdout,
-                        stderr,
-                    }
-                })
+                    Err(source) => Err(CliError::Output {
+                        program: "git".into(),
+                        source,
+                    }),
+                }
             } else {
-                child.wait_with_output()
+                child.wait_with_output().map_err(|source| CliError::Output {
+                    program: "git".into(),
+                    source,
+                })
             };
             if let Some(task) = stdin {
                 let _ = task.join();
             }
             crate::oplog::clear_command_pid(log_id);
-            output.map_err(|source| CliError::Output {
-                program: "git".into(),
-                source,
-            })
+            output
         });
         match &output {
             Ok(output) => crate::oplog::finish_command(
@@ -1275,6 +1327,51 @@ mod tests {
         let cli = GitCli::default();
         let output = cli.output(&root, &["--version"], None).unwrap();
         assert!(String::from_utf8_lossy(&output.stdout).contains("git version"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancellation_token_short_circuits_before_spawn() {
+        let root = temp_dir("cancel-pre");
+        let token = crate::CancellationToken::new();
+        token.cancel();
+        let err = GitCli::default()
+            .output_with_cancel(&root, &["--version"], None, Some(&token))
+            .unwrap_err();
+        assert!(matches!(err, CliError::Cancelled { .. }));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn cancellation_token_terminates_running_subprocess_promptly() {
+        let root = temp_dir("cancel-running");
+        let token = crate::CancellationToken::new();
+        let canceller = token.clone();
+        let started = Instant::now();
+        let handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(60));
+            canceller.cancel();
+        });
+        // `git hash-object --stdin` blocks waiting for stdin until killed.
+        let mut command = Command::new("sleep");
+        command.arg("10").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = spawn_command(command).expect("spawn sleep");
+        let liveness = LivenessClock::new();
+        let outcome = wait_child_with_liveness_timeout(
+            &mut child,
+            &liveness,
+            Duration::from_secs(10),
+            false,
+            Some(&token),
+        )
+        .expect("wait outcome");
+        handle.join().unwrap();
+        assert!(matches!(outcome, ChildWaitOutcome::Cancelled));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "expected prompt cancellation, took {:?}",
+            started.elapsed()
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

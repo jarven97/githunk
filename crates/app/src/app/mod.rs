@@ -112,6 +112,9 @@ pub(crate) struct TabState {
     pub(crate) tab_activation_seq: u64,
     /// Maximum number of inactive repositories kept warm in memory.
     pub(crate) warm_inactive_repo_budget: usize,
+    /// Cooperative cancellation token per repository tab, cancelled whenever
+    /// the tab is closed, parked, switched to another worktree, or refreshed.
+    pub(crate) tab_cancel_tokens: HashMap<u64, githunk_git_core::CancellationToken>,
 }
 
 impl TabState {
@@ -138,6 +141,7 @@ impl TabState {
             deferred_working_tree: HashMap::new(),
             tab_activation_seq: 0,
             warm_inactive_repo_budget: WARM_INACTIVE_REPO_BUDGET,
+            tab_cancel_tokens: HashMap::new(),
         }
     }
 }

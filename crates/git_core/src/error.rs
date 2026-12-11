@@ -24,6 +24,8 @@ pub enum CliError {
         status: ExitStatus,
         stderr: String,
     },
+    #[error("{program} cancelled")]
+    Cancelled { program: String },
 }
 
 #[derive(Debug, Error)]

@@ -1104,6 +1104,36 @@ impl GitHunk {
         self.git_slots.refresh_snapshot.remove(&tab_id);
     }
 
+    /// Returns the active cooperative cancellation token for `tab_id`.
+    pub(crate) fn tab_cancel_token(&mut self, tab_id: u64) -> githunk_git_core::CancellationToken {
+        self.tab_state
+            .tab_cancel_tokens
+            .entry(tab_id)
+            .or_default()
+            .clone()
+    }
+
+    /// Cancels any in-flight background scans for `tab_id` and installs a fresh
+    /// token for upcoming work.
+    pub(crate) fn reset_tab_cancel_token(
+        &mut self,
+        tab_id: u64,
+    ) -> githunk_git_core::CancellationToken {
+        if let Some(previous) = self.tab_state.tab_cancel_tokens.remove(&tab_id) {
+            previous.cancel();
+        }
+        let next = githunk_git_core::CancellationToken::new();
+        self.tab_state.tab_cancel_tokens.insert(tab_id, next.clone());
+        next
+    }
+
+    /// Cancels and removes the cancellation token for `tab_id`.
+    pub(crate) fn cancel_tab_token(&mut self, tab_id: u64) {
+        if let Some(token) = self.tab_state.tab_cancel_tokens.remove(&tab_id) {
+            token.cancel();
+        }
+    }
+
     /// Parks a single idle inactive repository tab, releasing its snapshot and
     /// caches while marking it for transparent lazy reload on next activation.
     pub(crate) fn park_repository_tab(&mut self, tab_id: u64, cx: &mut Context<Self>) -> bool {
@@ -1117,6 +1147,7 @@ impl GitHunk {
             }
             state.active_worktree.clone()
         };
+        self.cancel_tab_token(tab_id);
         tab.update(cx, |tab, cx| {
             tab.park();
             cx.notify();
@@ -1177,6 +1208,7 @@ impl GitHunk {
                 (tab.id, tab.active_worktree.clone())
             };
             app_log::info("repo", "close-tab", closed_path.display().to_string());
+            self.cancel_tab_token(tab_id);
             // A tab that is closed before its working-tree scan started would
             // otherwise keep its path in `pending_repositories` forever, and
             // reopening that repository would be ignored as "already loading".
@@ -1298,6 +1330,7 @@ impl GitHunk {
         }) {
             return;
         }
+        self.reset_tab_cancel_token(tab_id);
         let action = if parent_stack.is_empty() {
             "switch-worktree"
         } else {
