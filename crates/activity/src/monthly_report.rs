@@ -2,7 +2,10 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict};
+use githunk_review_ledger::{
+    ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict, format_review_markdown,
+    suggested_review_markdown_filename,
+};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::{
     ElementExt as _, HandleEdge, InteractiveElementExt as _, ResizeHandleRenderer,
@@ -939,7 +942,18 @@ fn render_review_list(
             };
             let counts = record.issue_counts();
             let rec_for_open = record.clone();
+            let rec_for_copy = record.clone();
+            let rec_for_export = record.clone();
             let on_open = callbacks.on_open_review_target.clone();
+            let on_toast = callbacks.on_notify_toast.clone();
+            let on_export = callbacks.on_export_file.clone();
+            let copy_tip = labels.monthly_copy_markdown.clone();
+            let export_tip = labels.monthly_export_markdown.clone();
+            let copied_msg = labels.monthly_copied.to_string();
+            let copy_btn_id =
+                ElementId::Name(format!("monthly-review-copy-md:{}", record.id).into());
+            let export_btn_id =
+                ElementId::Name(format!("monthly-review-export-md:{}", record.id).into());
             let first_path = record.comments.first().map(|c| PathBuf::from(&c.path));
 
             v_flex()
@@ -992,7 +1006,37 @@ fn render_review_list(
                                     counts.blockers as u32,
                                     counts.majors as u32,
                                     counts.suggestions as u32,
-                                )),
+                                ))
+                                .child(
+                                    Button::new(copy_btn_id)
+                                        .icon(Icon::new(AssetIconName::Copy).size_3())
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip(copy_tip)
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            let md = format_review_markdown(&rec_for_copy);
+                                            cx.write_to_clipboard(
+                                                gpui_kit::ClipboardItem::new_string(md),
+                                            );
+                                            on_toast(copied_msg.clone(), window, cx);
+                                        }),
+                                )
+                                .child(
+                                    Button::new(export_btn_id)
+                                        .icon(Icon::new(AssetIconName::Download).size_3())
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip(export_tip)
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            let md = format_review_markdown(&rec_for_export);
+                                            let filename = suggested_review_markdown_filename(
+                                                &rec_for_export,
+                                            );
+                                            on_export(filename, md.into_bytes(), window, cx);
+                                        }),
+                                ),
                         ),
                 )
                 .when(!record.summary.trim().is_empty(), |col| {
@@ -1002,7 +1046,7 @@ fn render_review_list(
                     col.child(
                         v_flex()
                             .gap_0p5()
-                            .children(record.comments.iter().take(3).map(|comment| {
+                            .children(record.comments.iter().map(|comment| {
                                 let sev_label = match comment.severity {
                                     ReviewSeverity::Blocker => labels.severity_blocker.clone(),
                                     ReviewSeverity::Major => labels.severity_major.clone(),
