@@ -1,0 +1,649 @@
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static NEXT_REPO: AtomicU64 = AtomicU64::new(0);
+
+struct TempRepo(PathBuf);
+
+impl TempRepo {
+    fn new(label: &str) -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after the Unix epoch")
+            .as_nanos();
+        let id = NEXT_REPO.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "githunk-{label}-{}-{nonce}-{id}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&path).expect("create test directory");
+        Self(path)
+    }
+}
+
+impl Drop for TempRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn initialized_repo(label: &str) -> (TempRepo, GitCli) {
+    let temp = TempRepo::new(label);
+    let cli = GitCli::default();
+    cli.run(&temp.0, &["init", "-q", "-b", "main"])
+        .expect("initialize test repository");
+    cli.run(&temp.0, &["config", "user.name", "GitHunk Tests"])
+        .expect("configure test user");
+    cli.run(
+        &temp.0,
+        &["config", "user.email", "githunk@example.invalid"],
+    )
+    .expect("configure test email");
+    std::fs::write(temp.0.join("tracked.txt"), "one\n").expect("write tracked file");
+    cli.run(&temp.0, &["add", "."]).expect("stage tracked file");
+    cli.run(&temp.0, &["commit", "-qm", "initial"])
+        .expect("create initial commit");
+    (temp, cli)
+}
+
+#[test]
+fn loads_local_remote_tags_and_stashes_for_the_sidebar() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock is after the Unix epoch")
+        .as_nanos();
+    let temp = TempRepo(
+        std::env::temp_dir().join(format!("githunk-sidebar-{}-{nonce}", std::process::id())),
+    );
+    std::fs::create_dir(&temp.0).expect("create test repository");
+    let cli = GitCli::default();
+    cli.run(&temp.0, &["init", "-b", "main"])
+        .expect("initialize test repository");
+    cli.run(&temp.0, &["config", "user.name", "GitHunk Tests"])
+        .expect("configure test user");
+    cli.run(
+        &temp.0,
+        &["config", "user.email", "githunk@example.invalid"],
+    )
+    .expect("configure test email");
+    std::fs::write(temp.0.join("notes.txt"), "one\n").expect("write notes");
+    cli.run(&temp.0, &["add", "."]).expect("stage notes");
+    cli.run(&temp.0, &["commit", "-m", "Initial commit"])
+        .expect("create initial commit");
+    cli.run(&temp.0, &["branch", "feature/review"])
+        .expect("create local branch");
+    cli.run(&temp.0, &["tag", "v1.0.0"]).expect("create tag");
+    cli.run(&temp.0, &["tag", "-a", "v1.1.0", "-m", "released"])
+        .expect("create annotated tag");
+    cli.run(&temp.0, &["update-ref", "refs/remotes/origin/main", "HEAD"])
+        .expect("create remote branch");
+    cli.run(
+        &temp.0,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    )
+    .expect("create symbolic remote HEAD");
+    std::fs::write(temp.0.join("notes.txt"), "one\ntwo\n").expect("modify notes");
+    cli.run(&temp.0, &["stash", "push", "-m", "WIP sidebar refs"])
+        .expect("create stash");
+
+    let snapshot = load_snapshot(&temp.0, &cli).expect("load test snapshot");
+    assert_eq!(snapshot.branches, ["feature/review", "main"]);
+    assert_eq!(snapshot.remote_branches, ["origin/main"]);
+    assert_eq!(snapshot.tags, ["v1.0.0", "v1.1.0"]);
+    let head = snapshot.head.expect("test repository has HEAD");
+    assert_eq!(
+        snapshot.branch_tips,
+        [
+            ("feature/review".to_owned(), head),
+            ("main".to_owned(), head),
+            ("origin/main".to_owned(), head),
+        ],
+        "every branch row resolves to the commit it points at"
+    );
+    assert_eq!(
+        snapshot.tag_tips,
+        [("v1.0.0".to_owned(), head), ("v1.1.0".to_owned(), head)],
+        "annotated tags resolve to the commit they peel to"
+    );
+    assert_eq!(snapshot.ref_tip("main"), Some(head));
+    assert_eq!(snapshot.ref_tip("origin/main"), Some(head));
+    assert_eq!(snapshot.ref_tip("v1.1.0"), Some(head));
+    assert_eq!(snapshot.stashes.len(), 1);
+    assert_eq!(snapshot.stashes[0].reference, "stash@{0}");
+    assert_eq!(snapshot.stashes[0].subject, "On main: WIP sidebar refs");
+
+    let linked = TempRepo(std::env::temp_dir().join(format!("githunk-sidebar-linked-{nonce}")));
+    let linked_path = linked.0.to_str().expect("temporary path is UTF-8");
+    cli.run(
+        &temp.0,
+        &["worktree", "add", "-b", "feature/linked", linked_path],
+    )
+    .expect("create linked worktree");
+    cli.run(&linked.0, &["config", "user.name", "GitHunk Tests"])
+        .expect("configure linked worktree user");
+    cli.run(
+        &linked.0,
+        &["config", "user.email", "githunk@example.invalid"],
+    )
+    .expect("configure linked worktree email");
+    std::fs::write(linked.0.join("notes.txt"), "linked\n").expect("modify linked notes");
+    let linked_snapshot = load_snapshot(&linked.0, &cli).expect("load linked snapshot");
+    assert_eq!(linked_snapshot.branch, "feature/linked");
+    assert_eq!(linked_snapshot.worktrees.len(), 2);
+    assert!(linked_snapshot.worktrees.iter().any(|worktree| {
+        worktree.path == std::fs::canonicalize(&linked.0).unwrap()
+            && worktree.branch.as_deref() == Some("feature/linked")
+            && worktree.is_current
+    }));
+    assert!(!linked_snapshot.worktrees.iter().any(|worktree| {
+        worktree.path == std::fs::canonicalize(&temp.0).unwrap() && worktree.is_current
+    }));
+
+    cli.run(&temp.0, &["checkout", "--detach"])
+        .expect("detach main worktree");
+    let detached = load_snapshot(&temp.0, &cli).expect("load detached snapshot");
+    assert_eq!(detached.branch, "HEAD");
+    assert!(detached.worktrees.iter().any(|worktree| {
+        worktree.path == std::fs::canonicalize(&temp.0).unwrap()
+            && worktree.branch.is_none()
+            && worktree.is_current
+    }));
+}
+
+#[test]
+fn loads_a_dangling_symbolic_remote_head_without_panicking() {
+    let (temp, cli) = initialized_repo("dangling-remote-head");
+    cli.run(
+        &temp.0,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/missing",
+        ],
+    )
+    .expect("create dangling symbolic remote HEAD");
+
+    let snapshot = load_snapshot(&temp.0, &cli).expect("load snapshot");
+    assert!(snapshot.head.is_some());
+    assert!(snapshot.remote_branches.is_empty());
+    assert_eq!(snapshot.branch, "main");
+}
+
+#[test]
+fn loads_an_unborn_branch_without_a_head() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock is after the Unix epoch")
+        .as_nanos();
+    let temp = TempRepo(
+        std::env::temp_dir().join(format!("githunk-unborn-{}-{nonce}", std::process::id())),
+    );
+    std::fs::create_dir(&temp.0).expect("create test repository");
+    let cli = GitCli::default();
+    cli.run(&temp.0, &["init", "-b", "main"])
+        .expect("initialize test repository");
+
+    let snapshot = load_snapshot(&temp.0, &cli).expect("load unborn snapshot");
+    assert_eq!(snapshot.branch, "main");
+    assert_eq!(snapshot.head, None);
+    assert_eq!(snapshot.branches, ["main"]);
+    assert!(snapshot.stashes.is_empty());
+    assert!(snapshot.submodules.is_empty());
+}
+
+#[test]
+fn refs_fingerprint_tracks_targets_but_not_ref_storage_or_head() {
+    let (temp, cli) = initialized_repo("refs-fingerprint");
+    cli.run(&temp.0, &["branch", "feature/review"])
+        .expect("create feature branch");
+    cli.run(&temp.0, &["tag", "v1.0.0"]).expect("create tag");
+
+    let initial = load_snapshot(&temp.0, &cli).expect("load initial snapshot");
+    let repeated = load_snapshot(&temp.0, &cli).expect("reload initial snapshot");
+    assert_eq!(initial.refs_fingerprint, repeated.refs_fingerprint);
+    assert_eq!(initial.sidebar_fingerprint, repeated.sidebar_fingerprint);
+    assert_eq!(initial.head, repeated.head);
+
+    cli.run(&temp.0, &["pack-refs", "--all", "--prune"])
+        .expect("pack references");
+    let packed = load_snapshot(&temp.0, &cli).expect("load packed snapshot");
+    assert_eq!(initial.refs_fingerprint, packed.refs_fingerprint);
+    assert_eq!(initial.sidebar_fingerprint, packed.sidebar_fingerprint);
+    assert_eq!(initial.head, packed.head);
+
+    cli.run(&temp.0, &["checkout", "-q", "feature/review"])
+        .expect("check out feature branch");
+    cli.run(
+        &temp.0,
+        &["commit", "--allow-empty", "-qm", "advance feature"],
+    )
+    .expect("advance feature branch");
+    cli.run(&temp.0, &["checkout", "-q", "main"])
+        .expect("return to main");
+    let branch_changed = load_snapshot(&temp.0, &cli).expect("load branch-target change");
+    assert_eq!(initial.head, branch_changed.head);
+    assert_eq!(initial.branches, branch_changed.branches);
+    assert_eq!(initial.tags, branch_changed.tags);
+    assert_ne!(initial.refs_fingerprint, branch_changed.refs_fingerprint);
+    assert_ne!(
+        initial.sidebar_fingerprint,
+        branch_changed.sidebar_fingerprint
+    );
+
+    cli.run(&temp.0, &["tag", "-f", "v1.0.0", "feature/review"])
+        .expect("move tag to feature commit");
+    let tag_changed = load_snapshot(&temp.0, &cli).expect("load tag-target change");
+    assert_eq!(initial.head, tag_changed.head);
+    assert_eq!(branch_changed.tags, tag_changed.tags);
+    assert_ne!(
+        branch_changed.refs_fingerprint,
+        tag_changed.refs_fingerprint
+    );
+    assert_ne!(
+        branch_changed.sidebar_fingerprint,
+        tag_changed.sidebar_fingerprint
+    );
+}
+
+#[test]
+fn sidebar_fingerprint_tracks_current_branch_at_the_same_head() {
+    let (temp, cli) = initialized_repo("sidebar-current-branch");
+    cli.run(&temp.0, &["branch", "feature/review"])
+        .expect("create feature branch");
+
+    let main = load_snapshot(&temp.0, &cli).expect("load main snapshot");
+    cli.run(&temp.0, &["checkout", "-q", "feature/review"])
+        .expect("check out feature branch");
+    let feature = load_snapshot(&temp.0, &cli).expect("load feature snapshot");
+
+    assert_eq!(main.branch, "main");
+    assert_eq!(feature.branch, "feature/review");
+    assert_eq!(main.head, feature.head);
+    assert_eq!(main.refs_fingerprint, feature.refs_fingerprint);
+    assert_ne!(main.sidebar_fingerprint, feature.sidebar_fingerprint);
+}
+
+#[test]
+fn refs_and_sidebar_fingerprints_track_stash_lifecycle() {
+    let (temp, cli) = initialized_repo("sidebar-stash");
+    let initial = load_snapshot(&temp.0, &cli).expect("load initial snapshot");
+    std::fs::write(temp.0.join("tracked.txt"), "stashed\n").expect("modify tracked file");
+    cli.run(&temp.0, &["stash", "push", "-qm", "sidebar"])
+        .expect("create stash");
+
+    let fast_stashed = load_snapshot_fast(&temp.0).expect("load fast stash snapshot");
+    let stashed = load_snapshot(&temp.0, &cli).expect("load stash snapshot");
+    assert_eq!(stashed.stashes.len(), 1);
+    assert_eq!(fast_stashed.refs_fingerprint, stashed.refs_fingerprint);
+    assert_ne!(initial.refs_fingerprint, stashed.refs_fingerprint);
+    assert_ne!(initial.sidebar_fingerprint, stashed.sidebar_fingerprint);
+
+    cli.run(&temp.0, &["stash", "apply", "--", "stash@{0}"])
+        .expect("apply stash");
+    let applied = load_snapshot(&temp.0, &cli).expect("load applied snapshot");
+    assert_eq!(applied.stashes.len(), 1);
+    assert_eq!(stashed.refs_fingerprint, applied.refs_fingerprint);
+    assert_eq!(stashed.sidebar_fingerprint, applied.sidebar_fingerprint);
+
+    cli.run(&temp.0, &["checkout", "--", "tracked.txt"])
+        .expect("clean applied tracked file");
+    cli.run(&temp.0, &["stash", "pop", "--", "stash@{0}"])
+        .expect("pop stash");
+    let popped = load_snapshot(&temp.0, &cli).expect("load popped snapshot");
+    assert!(popped.stashes.is_empty());
+    assert_ne!(stashed.refs_fingerprint, popped.refs_fingerprint);
+    assert_ne!(stashed.sidebar_fingerprint, popped.sidebar_fingerprint);
+}
+
+#[test]
+fn refs_fingerprint_tracks_dropping_older_stash_entries() {
+    let (temp, cli) = initialized_repo("drop-older-stash");
+    std::fs::write(temp.0.join("tracked.txt"), "first\n").expect("write first");
+    cli.run(&temp.0, &["stash", "push", "-qm", "first"])
+        .expect("push first stash");
+    std::fs::write(temp.0.join("tracked.txt"), "second\n").expect("write second");
+    cli.run(&temp.0, &["stash", "push", "-qm", "second"])
+        .expect("push second stash");
+
+    let two_stashes = load_snapshot(&temp.0, &cli).expect("load two stashes");
+    let two_fast = load_snapshot_fast(&temp.0).expect("load fast two stashes");
+    assert_eq!(two_stashes.stashes.len(), 2);
+    assert_eq!(two_stashes.refs_fingerprint, two_fast.refs_fingerprint);
+
+    cli.run(&temp.0, &["stash", "drop", "--", "stash@{1}"])
+        .expect("drop older stash");
+    let one_stash = load_snapshot(&temp.0, &cli).expect("load one stash");
+    let one_fast = load_snapshot_fast(&temp.0).expect("load fast one stash");
+    assert_eq!(one_stash.stashes.len(), 1);
+    assert_eq!(one_stash.refs_fingerprint, one_fast.refs_fingerprint);
+    assert_ne!(two_stashes.refs_fingerprint, one_stash.refs_fingerprint);
+    assert_ne!(
+        two_stashes.sidebar_fingerprint,
+        one_stash.sidebar_fingerprint
+    );
+}
+
+#[test]
+fn sidebar_fingerprint_tracks_worktrees() {
+    let (temp, cli) = initialized_repo("sidebar-worktree");
+    let initial = load_snapshot(&temp.0, &cli).expect("load initial snapshot");
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock is after the Unix epoch")
+        .as_nanos();
+    let linked = TempRepo(std::env::temp_dir().join(format!(
+        "githunk-sidebar-worktree-linked-{}-{nonce}-{}",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    )));
+    let linked_path = linked.0.to_str().expect("temporary path is UTF-8");
+    cli.run(
+        &temp.0,
+        &["worktree", "add", "-q", "--detach", linked_path, "HEAD"],
+    )
+    .expect("create linked worktree");
+
+    let with_worktree = load_snapshot(&temp.0, &cli).expect("load worktree snapshot");
+    assert_eq!(with_worktree.worktrees.len(), 2);
+    assert_eq!(initial.refs_fingerprint, with_worktree.refs_fingerprint);
+    assert_ne!(
+        initial.sidebar_fingerprint,
+        with_worktree.sidebar_fingerprint
+    );
+}
+
+#[test]
+fn sidebar_fingerprint_tracks_submodules() {
+    let (temp, cli) = initialized_repo("sidebar-submodule");
+    let initial = load_snapshot(&temp.0, &cli).expect("load initial snapshot");
+    std::fs::write(
+        temp.0.join(".gitmodules"),
+        "[submodule \"child\"]\n\tpath = modules/child\n\turl = https://example.invalid/child.git\n",
+    )
+    .expect("write gitmodules");
+
+    let with_submodule = load_snapshot(&temp.0, &cli).expect("load submodule snapshot");
+    assert_eq!(with_submodule.submodules, ["modules/child"]);
+    assert_eq!(initial.refs_fingerprint, with_submodule.refs_fingerprint);
+    assert_ne!(
+        initial.sidebar_fingerprint,
+        with_submodule.sidebar_fingerprint
+    );
+}
+
+#[test]
+fn sidebar_fingerprint_ignores_ordinary_changes() {
+    let (temp, cli) = initialized_repo("sidebar-changes");
+    let initial = load_snapshot(&temp.0, &cli).expect("load initial snapshot");
+    std::fs::write(temp.0.join("tracked.txt"), "changed\n").expect("modify tracked file");
+    std::fs::write(temp.0.join("untracked.txt"), "new\n").expect("write untracked file");
+
+    let changed = load_snapshot(&temp.0, &cli).expect("load changed snapshot");
+    assert!(!changed.changes.is_empty());
+    assert_eq!(initial.refs_fingerprint, changed.refs_fingerprint);
+    assert_eq!(initial.sidebar_fingerprint, changed.sidebar_fingerprint);
+
+    cli.run(&temp.0, &["add", "."]).expect("stage changes");
+    let staged = load_snapshot(&temp.0, &cli).expect("load staged snapshot");
+    assert!(staged.changes.iter().all(|change| change.is_staged()));
+    assert_eq!(initial.refs_fingerprint, staged.refs_fingerprint);
+    assert_eq!(initial.sidebar_fingerprint, staged.sidebar_fingerprint);
+}
+
+#[test]
+fn loads_multiple_stashes_newest_first() {
+    let (temp, cli) = initialized_repo("stash-order");
+    std::fs::write(temp.0.join("tracked.txt"), "first\n").expect("write first stash");
+    cli.run(&temp.0, &["stash", "push", "-qm", "first"])
+        .expect("create first stash");
+    std::fs::write(temp.0.join("tracked.txt"), "second\n").expect("write second stash");
+    cli.run(&temp.0, &["stash", "push", "-qm", "second"])
+        .expect("create second stash");
+
+    let snapshot = load_snapshot(&temp.0, &cli).expect("load stash snapshot");
+    assert_eq!(
+        snapshot
+            .stashes
+            .iter()
+            .map(|stash| stash.reference.as_str())
+            .collect::<Vec<_>>(),
+        ["stash@{0}", "stash@{1}"]
+    );
+    assert_eq!(
+        snapshot
+            .stashes
+            .iter()
+            .map(|stash| stash.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["On main: second", "On main: first"]
+    );
+}
+
+#[test]
+fn sorts_and_deduplicates_submodule_paths() {
+    let (temp, cli) = initialized_repo("submodule-paths");
+    std::fs::write(
+        temp.0.join(".gitmodules"),
+        r#"[submodule "zeta"]
+path = vendor/zeta
+url = https://example.invalid/zeta.git
+[submodule "alpha"]
+path = modules/alpha
+url = https://example.invalid/alpha.git
+[submodule "alpha-copy"]
+path = modules/alpha
+url = https://example.invalid/alpha-copy.git
+[submodule "space"]
+path = modules/with space
+url = https://example.invalid/space.git
+"#,
+    )
+    .expect("write gitmodules");
+
+    let snapshot = load_snapshot(&temp.0, &cli).expect("load submodule snapshot");
+    assert_eq!(
+        snapshot.submodules,
+        ["modules/alpha", "modules/with space", "vendor/zeta"]
+    );
+}
+
+#[test]
+fn loads_configured_remotes_including_empty_ones_and_branch_upstreams() {
+    let (temp, cli) = initialized_repo("remotes-upstreams");
+    let bare = TempRepo::new("remotes-upstreams-bare");
+    cli.run(&bare.0, &["init", "-q", "--bare"])
+        .expect("init bare remote");
+    let bare_url = bare.0.to_str().unwrap();
+
+    cli.run(&temp.0, &["remote", "add", "origin", bare_url])
+        .expect("add origin");
+    cli.run(&temp.0, &["push", "-u", "origin", "main"])
+        .expect("push main with upstream");
+    cli.run(
+        &temp.0,
+        &[
+            "remote",
+            "add",
+            "upstream",
+            "https://example.invalid/org/upstream.git",
+        ],
+    )
+    .expect("add empty upstream remote");
+    cli.run(
+        &temp.0,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "upstream",
+            "git@example.invalid:org/upstream.git",
+        ],
+    )
+    .expect("set push url");
+
+    let snapshot = load_snapshot(&temp.0, &cli).expect("load snapshot");
+    assert_eq!(
+        snapshot.remotes,
+        [
+            RemoteInfo {
+                name: "origin".into(),
+                fetch_url: bare_url.to_owned(),
+                push_url: None,
+            },
+            RemoteInfo {
+                name: "upstream".into(),
+                fetch_url: "https://example.invalid/org/upstream.git".into(),
+                push_url: Some("git@example.invalid:org/upstream.git".into()),
+            },
+        ]
+    );
+    assert_eq!(
+        snapshot.branch_upstreams,
+        [("main".to_owned(), "origin/main".to_owned())]
+    );
+}
+
+#[test]
+fn loads_stash_oids_and_worktree_main_dirty_and_ahead_behind_counts() {
+    let (temp, cli) = initialized_repo("worktree-meta");
+    let bare = TempRepo::new("worktree-meta-bare");
+    cli.run(&bare.0, &["init", "-q", "--bare"])
+        .expect("init bare remote");
+    let bare_url = bare.0.to_str().unwrap();
+
+    cli.run(&temp.0, &["remote", "add", "origin", bare_url])
+        .expect("add origin");
+    cli.run(&temp.0, &["push", "-u", "origin", "main"])
+        .expect("push main");
+
+    // Create a remote-only commit behind local main, plus one local ahead commit on main.
+    cli.run(&temp.0, &["checkout", "-q", "-b", "seed", "origin/main"])
+        .expect("create seed branch");
+    std::fs::write(temp.0.join("tracked.txt"), "remote\n").expect("write remote commit");
+    cli.run(&temp.0, &["commit", "-qam", "remote ahead"])
+        .expect("commit remote change");
+    cli.run(&temp.0, &["push", "origin", "seed:main"])
+        .expect("advance origin/main");
+    cli.run(&temp.0, &["fetch", "origin"])
+        .expect("fetch origin");
+    cli.run(&temp.0, &["checkout", "-q", "main"])
+        .expect("switch back to main");
+    cli.run(&temp.0, &["branch", "-D", "seed"])
+        .expect("delete seed branch");
+    std::fs::write(temp.0.join("local.txt"), "ahead\n").expect("write local ahead commit");
+    cli.run(&temp.0, &["add", "local.txt"])
+        .expect("stage ahead");
+    cli.run(&temp.0, &["commit", "-qm", "local ahead"])
+        .expect("commit local ahead");
+
+    // Add a stash and verify its OID matches rev-parse.
+    std::fs::write(temp.0.join("tracked.txt"), "stashed edit\n").expect("modify for stash");
+    cli.run(&temp.0, &["stash", "push", "-qm", "meta stash"])
+        .expect("create stash");
+    let stash_rev = cli
+        .output(&temp.0, &["rev-parse", "stash@{0}"], None)
+        .expect("rev-parse stash");
+    let expected_stash_oid =
+        parse_oid_hex(String::from_utf8_lossy(&stash_rev.stdout).trim()).unwrap();
+
+    // Add a linked worktree with uncommitted changes.
+    let linked = TempRepo::new("worktree-meta-linked");
+    std::fs::remove_dir_all(&linked.0).expect("remove empty linked placeholder");
+    cli.run(
+        &temp.0,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature/wt",
+            linked.0.to_str().unwrap(),
+            "HEAD",
+        ],
+    )
+    .expect("create linked worktree");
+    std::fs::write(temp.0.join("dirty-main.txt"), "dirty\n").expect("dirty main worktree");
+    std::fs::write(linked.0.join("dirty-linked-1.txt"), "1\n").expect("dirty linked 1");
+    std::fs::write(linked.0.join("dirty-linked-2.txt"), "2\n").expect("dirty linked 2");
+    // A tracked edit is what a worktree that is not on screen is badged
+    // with; its untracked files are not walked, because that walk is the
+    // expensive part of a status scan.
+    std::fs::write(linked.0.join("tracked.txt"), "edited\n").expect("edit linked worktree");
+
+    let snapshot = load_snapshot(&temp.0, &cli).expect("load snapshot");
+    assert_eq!(snapshot.stashes.len(), 1);
+    assert_eq!(snapshot.stashes[0].oid, expected_stash_oid);
+
+    let main_canon = std::fs::canonicalize(&temp.0).unwrap();
+    let linked_canon = std::fs::canonicalize(&linked.0).unwrap();
+    let main_wt = snapshot
+        .worktrees
+        .iter()
+        .find(|wt| wt.path == main_canon)
+        .expect("main worktree present");
+    let linked_wt = snapshot
+        .worktrees
+        .iter()
+        .find(|wt| wt.path == linked_canon)
+        .expect("linked worktree present");
+
+    assert!(main_wt.is_main);
+    assert!(main_wt.is_current);
+    assert_eq!(main_wt.uncommitted_changes, 1);
+    assert_eq!(main_wt.ahead, 1);
+    assert_eq!(main_wt.behind, 1);
+
+    assert!(!linked_wt.is_main);
+    assert!(!linked_wt.is_current);
+    assert_eq!(linked_wt.branch.as_deref(), Some("feature/wt"));
+    assert_eq!(linked_wt.uncommitted_changes, 1);
+    assert_eq!(linked_wt.ahead, 0);
+    assert_eq!(linked_wt.behind, 0);
+}
+
+#[test]
+fn untracked_files_are_left_out_of_the_count_for_other_worktrees() {
+    let (temp, cli) = initialized_repo("worktree-counts");
+    let linked = TempRepo::new("worktree-counts-linked");
+    std::fs::remove_dir_all(&linked.0).expect("remove empty linked placeholder");
+    cli.run(
+        &temp.0,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature/counts",
+            linked.0.to_str().unwrap(),
+            "HEAD",
+        ],
+    )
+    .expect("create linked worktree");
+    std::fs::write(linked.0.join("untracked-only.txt"), "1\n").expect("untracked file");
+
+    let snapshot = load_snapshot(&temp.0, &cli).expect("load snapshot");
+    let linked_canon = std::fs::canonicalize(&linked.0).unwrap();
+    let linked_wt = snapshot
+        .worktrees
+        .iter()
+        .find(|wt| wt.path == linked_canon)
+        .expect("linked worktree present");
+    assert_eq!(linked_wt.uncommitted_changes, 0);
+
+    // The worktree on screen still reports its untracked files.
+    let main_canon = std::fs::canonicalize(&temp.0).unwrap();
+    std::fs::write(temp.0.join("untracked-main.txt"), "1\n").expect("untracked file");
+    let snapshot = load_snapshot(&temp.0, &cli).expect("reload snapshot");
+    let main_wt = snapshot
+        .worktrees
+        .iter()
+        .find(|wt| wt.path == main_canon)
+        .expect("main worktree present");
+    assert_eq!(main_wt.uncommitted_changes, 1);
+    assert!(main_wt.is_current);
+}
