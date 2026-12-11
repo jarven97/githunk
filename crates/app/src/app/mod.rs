@@ -348,6 +348,7 @@ pub(crate) struct SearchInputState {
     pub(crate) diff_search_left_input: Entity<InputState>,
     pub(crate) diff_search_right_input: Entity<InputState>,
     pub(crate) diff_search: ui::DiffSearchState,
+    pub(crate) pointer_in_left_sidebar: bool,
     pub(crate) commit_author_filter_comboboxes:
         HashMap<(u64, PathBuf), Entity<ui::AuthorFilterComboboxState>>,
     pub(crate) commit_author_filter_subscriptions: HashMap<(u64, PathBuf), Subscription>,
@@ -477,6 +478,7 @@ impl SearchInputState {
             diff_search_left_input,
             diff_search_right_input,
             diff_search: ui::DiffSearchState::default(),
+            pointer_in_left_sidebar: false,
             commit_author_filter_comboboxes: HashMap::new(),
             commit_author_filter_subscriptions: HashMap::new(),
             commit_author_filter_authors: HashMap::new(),
