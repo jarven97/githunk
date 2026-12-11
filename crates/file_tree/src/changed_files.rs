@@ -157,9 +157,9 @@ pub fn render_changed_files(
         .flex_col()
         .child(
             div()
-                .h_9()
                 .flex_shrink_0()
                 .px_3()
+                .py_1p5()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -169,7 +169,7 @@ pub fn render_changed_files(
                     div().flex_1().min_w_0().child(
                         Skeleton::new()
                             .w(px(96.0))
-                            .h(px(9.0))
+                            .h(px(12.0))
                             .rounded_sm()
                             .secondary(),
                     )
@@ -178,21 +178,18 @@ pub fn render_changed_files(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(labels.changed_count.clone())
                 })
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(labels.reviewed.clone()),
                 )
                 .child(
                     Button::new("refresh-changed-files")
                         .icon(Icon::new(AssetIconName::RefreshCw))
-                        .xsmall()
                         .ghost()
                         .disabled(busy)
                         .accessibility_label(labels.refresh.clone())
@@ -202,9 +199,9 @@ pub fn render_changed_files(
         )
         .child(
             div()
-                .h_8()
                 .flex_shrink_0()
                 .px_2()
+                .py_1()
                 .flex()
                 .items_center()
                 .border_b_1()
@@ -217,7 +214,6 @@ pub fn render_changed_files(
                         .child(
                             Button::new("toggle-changed-files-view")
                                 .icon(Icon::new(view_icon))
-                                .xsmall()
                                 .ghost()
                                 .accessibility_label(view_label.clone())
                                 .tooltip(view_label)
@@ -226,7 +222,6 @@ pub fn render_changed_files(
                         .child(
                             Button::new("toggle-all-file-items")
                                 .icon(Icon::new(expansion_icon))
-                                .xsmall()
                                 .ghost()
                                 .disabled(busy || total == 0)
                                 .accessibility_label(expansion_label.clone())
@@ -236,7 +231,6 @@ pub fn render_changed_files(
                         .child(
                             Button::new("discard-all-changes")
                                 .icon(Icon::new(AssetIconName::RotateCcw))
-                                .xsmall()
                                 .ghost()
                                 .disabled(busy || total == 0)
                                 .accessibility_label(labels.discard_all.clone())
@@ -302,7 +296,7 @@ pub fn render_changed_files(
                                     actions = actions.child(
                                         Button::new(action_id)
                                             .icon(Icon::new(action_icon))
-                                            .xsmall()
+                                            .small()
                                             .ghost()
                                             .disabled(busy)
                                             .accessibility_label(action_label.clone())
@@ -318,7 +312,6 @@ pub fn render_changed_files(
                                 }
                                 return ListItem::new(id)
                                     .accessibility_label(format!("{label} ({count})"))
-                                    .h_6()
                                     .pl(padding)
                                     .pr_2()
                                     .child(
@@ -327,7 +320,6 @@ pub fn render_changed_files(
                                             .flex()
                                             .items_center()
                                             .gap_1()
-                                            .text_xs()
                                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                             .child(disclosure)
                                             .child(div().flex_1().min_w_0().truncate().child(label))
@@ -385,7 +377,6 @@ pub fn render_changed_files(
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_xs()
                                         .text_color(icon_color)
                                         .child(item.label.clone()),
                                 );
@@ -412,7 +403,7 @@ pub fn render_changed_files(
                                                 } else {
                                                     IconName::Plus
                                                 }))
-                                                .xsmall()
+                                                .small()
                                                 .ghost()
                                                 .disabled(busy)
                                                 .accessibility_label(action_label.clone())
@@ -429,13 +420,12 @@ pub fn render_changed_files(
                                     section.unwrap_or(ChangeSection::Unstaged),
                                 );
                                 let mut trailing = div()
-                                    .w_10()
+                                    .w_12()
                                     .flex_shrink_0()
                                     .flex()
                                     .items_center()
                                     .justify_end()
                                     .gap_1()
-                                    .text_xs()
                                     .text_color(status_color(status, colors))
                                     .child(status.label());
                                 if viewed.contains(path.as_path()) {
@@ -450,7 +440,6 @@ pub fn render_changed_files(
                                 contents = contents.child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_xs()
                                         .text_color(colors.muted_foreground)
                                         .child(count.to_string()),
                                 );
@@ -462,7 +451,6 @@ pub fn render_changed_files(
                             };
                             ListItem::new(id.clone())
                                 .accessibility_label(accessibility)
-                                .h_6()
                                 .pl(padding)
                                 .pr_2()
                                 .when(file_path.is_some(), |item| {
@@ -669,25 +657,25 @@ fn file_list_skeleton() -> impl IntoElement {
         .p_2()
         .child(
             div()
-                .h_6()
+                .h_8()
                 .flex()
                 .items_center()
                 .gap_2()
                 .child(
                     Skeleton::new()
-                        .w(px(10.0))
-                        .h(px(10.0))
+                        .w(px(12.0))
+                        .h(px(12.0))
                         .rounded_sm()
                         .secondary(),
                 )
-                .child(Skeleton::new().w(px(72.0)).h(px(9.0)).rounded_sm()),
+                .child(Skeleton::new().w(px(72.0)).h(px(12.0)).rounded_sm()),
         )
         .children((0..12).map(|row| {
             let width = 0.40 + ((row * 5) % 5) as f32 * 0.08;
-            div().h_6().pl(px(20.0)).pr_2().flex().items_center().child(
+            div().h_8().pl(px(20.0)).pr_2().flex().items_center().child(
                 Skeleton::new()
                     .w(relative(width))
-                    .h(px(9.0))
+                    .h(px(12.0))
                     .rounded_sm()
                     .secondary(),
             )
