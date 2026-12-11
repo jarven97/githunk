@@ -6,6 +6,8 @@ pub(super) struct CommitFilesSection<'a> {
     pub(super) loading: bool,
     pub(super) view: FileTreeView,
     pub(super) all_expanded: bool,
+    pub(super) collapsed: bool,
+    pub(super) on_toggle_collapsed: CommitActionCallback,
     pub(super) on_set_view: CommitFileTreeViewCallback,
     pub(super) on_set_all_expanded: CommitBoolCallback,
 }
@@ -21,6 +23,8 @@ pub(super) fn file_tree_section(
         loading,
         view,
         all_expanded,
+        collapsed,
+        on_toggle_collapsed,
         on_set_view,
         on_set_all_expanded,
     } = section;
@@ -58,22 +62,38 @@ pub(super) fn file_tree_section(
     };
     let next_view = view.toggled();
 
-    div()
-        .size_full()
-        .min_h_0()
-        .min_w_0()
+    let header = div()
+        .id("commit-files-header")
+        .debug_selector(|| "commit-files-header".into())
+        .py_1p5()
+        .flex_shrink_0()
+        .px_3()
         .flex()
-        .flex_col()
+        .items_center()
+        .gap_2()
+        .cursor_pointer()
+        .hover(|style| style.bg(colors.list_hover.opacity(0.4)))
+        .on_click(move |_, _, cx| on_toggle_collapsed(cx))
+        .when(!collapsed, |el| {
+            el.border_b_1().border_color(colors.sidebar_border)
+        })
         .child(
             div()
-                .py_1p5()
-                .flex_shrink_0()
-                .px_3()
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .items_center()
-                .gap_2()
-                .border_b_1()
-                .border_color(colors.sidebar_border)
+                .gap_1p5()
+                .child(
+                    Icon::new(if collapsed {
+                        AssetIconName::ChevronRight
+                    } else {
+                        AssetIconName::ChevronDown
+                    })
+                    .size_3p5()
+                    .flex_shrink_0()
+                    .text_color(colors.muted_foreground),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -81,25 +101,31 @@ pub(super) fn file_tree_section(
                         .truncate()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(crate::t!("commit_detail.changed_files").to_string()),
-                )
+                ),
+        )
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_1()
                 .child(
                     div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_color(colors.muted_foreground)
-                                .child(files.len().to_string()),
-                        )
+                        .text_color(colors.muted_foreground)
+                        .child(files.len().to_string()),
+                )
+                .when(!collapsed, |actions| {
+                    actions
                         .child(
                             Button::new("toggle-commit-files-view")
                                 .icon(Icon::new(view_icon))
                                 .ghost()
                                 .accessibility_label(view_label.clone())
                                 .tooltip(view_label)
-                                .on_click(move |_, _, cx| on_set_view(next_view, cx)),
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    on_set_view(next_view, cx);
+                                }),
                         )
                         .child(
                             Button::new("toggle-all-commit-file-items")
@@ -108,10 +134,34 @@ pub(super) fn file_tree_section(
                                 .disabled(files.is_empty())
                                 .accessibility_label(expansion_label.clone())
                                 .tooltip(expansion_label)
-                                .on_click(move |_, _, cx| on_set_all_expanded(!all_expanded, cx)),
-                        ),
-                ),
-        )
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    on_set_all_expanded(!all_expanded, cx);
+                                }),
+                        )
+                }),
+        );
+
+    if collapsed {
+        return div()
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(colors.sidebar_border)
+            .child(header)
+            .into_any_element();
+    }
+
+    div()
+        .w_full()
+        .flex_1()
+        .min_h(px(180.0))
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(header)
         .child(if loading && files.is_empty() {
             centered_message(&crate::t!("commit_detail.loading_files"), colors)
         } else if files.is_empty() {
@@ -119,7 +169,7 @@ pub(super) fn file_tree_section(
         } else {
             div()
                 .flex_1()
-                .min_h_0()
+                .min_h(px(140.0))
                 .min_w_0()
                 .child(Tree::new(&tree.clone(), {
                     let on_file_click = on_file_click.clone();

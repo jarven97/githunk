@@ -10,7 +10,7 @@ use githunk_review_ledger::{
     ReviewDraft, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
     draft_key_for_commit, draft_key_for_range, format_review_markdown, new_ledger_id,
 };
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, Subscription, Window};
 
@@ -53,9 +53,10 @@ pub(crate) struct BranchReviewContext {
 
 /// Snapshot the inspector review bar renders from.
 pub(crate) struct ReviewPanelState {
+    pub(crate) collapsed: bool,
     pub(crate) verdict: ReviewVerdict,
-    pub(crate) summary_input: Entity<InputState>,
-    pub(crate) comment_input: Entity<InputState>,
+    pub(crate) summary_input: Entity<TextareaState>,
+    pub(crate) comment_input: Entity<TextareaState>,
     pub(crate) pending_label: Option<String>,
     pub(crate) pending_severity: ReviewSeverity,
     pub(crate) pending_category: ReviewCategory,
@@ -75,8 +76,8 @@ pub(crate) struct ReviewPanelState {
 pub(crate) struct ReviewWorkspace {
     pub(crate) store: LocalReviewStore,
     pub(crate) drafts: HashMap<String, ReviewDraft>,
-    pub(crate) summary_input: Option<Entity<InputState>>,
-    pub(crate) comment_input: Option<Entity<InputState>>,
+    pub(crate) summary_input: Option<Entity<TextareaState>>,
+    pub(crate) comment_input: Option<Entity<TextareaState>>,
     pub(crate) summary_subscription: Option<Subscription>,
     pub(crate) active_summary_key: Option<String>,
     pub(crate) pending: Option<CommentSelection>,
@@ -84,6 +85,7 @@ pub(crate) struct ReviewWorkspace {
     pub(crate) pending_category: ReviewCategory,
     pub(crate) bookmark_advance: bool,
     pub(crate) branch_context: Option<BranchReviewContext>,
+    pub(crate) panel_collapsed: bool,
 }
 
 impl ReviewWorkspace {
@@ -100,6 +102,7 @@ impl ReviewWorkspace {
             pending_category: ReviewCategory::General,
             bookmark_advance: true,
             branch_context: None,
+            panel_collapsed: false,
         }
     }
 }
@@ -240,6 +243,7 @@ impl GitHunk {
             }
         });
         Some(ReviewPanelState {
+            collapsed: self.review.panel_collapsed,
             verdict: draft
                 .and_then(|draft| draft.verdict)
                 .unwrap_or(ReviewVerdict::Commented),
@@ -310,11 +314,17 @@ impl GitHunk {
         (true, Some(label))
     }
 
+    pub(crate) fn toggle_review_panel_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.review.panel_collapsed = !self.review.panel_collapsed;
+        cx.notify();
+    }
+
     fn ensure_review_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.review.summary_input.is_none() {
             let input = cx.new(|cx| {
-                InputState::new(window, cx)
+                TextareaState::new(window, cx)
                     .placeholder(crate::t!("review.summary_placeholder").to_string())
+                    .soft_wrap(true)
             });
             let subscription = cx.subscribe(&input, |app, input, event, cx| {
                 if let InputEvent::Change = event {
@@ -326,8 +336,9 @@ impl GitHunk {
         }
         if self.review.comment_input.is_none() {
             let input = cx.new(|cx| {
-                InputState::new(window, cx)
+                TextareaState::new(window, cx)
                     .placeholder(crate::t!("review.comment_placeholder").to_string())
+                    .soft_wrap(true)
             });
             self.review.comment_input = Some(input);
         }

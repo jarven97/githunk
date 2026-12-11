@@ -53,6 +53,7 @@ pub(crate) use geometry::{
     available_table_width_for, reset_column_widths_for, resize_column_widths_for,
 };
 use ref_badges::*;
+pub(crate) use ref_badges::{RefSlotMetadata, build_ref_slot_badges};
 pub(crate) use text_cache::format_date;
 use text_cache::*;
 use tooltip::*;

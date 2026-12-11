@@ -1037,6 +1037,8 @@ impl GitHunk {
                 comparison_file_tree: self.file_tree_diff.comparison_file_tree.clone(),
                 file_tree_view: self.file_tree_diff.commit_file_tree_view,
                 expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
+                commit_message_expanded: &self.file_tree_diff.commit_message_expanded,
+                files_collapsed: self.file_tree_diff.commit_files_collapsed,
                 review_bar: self.render_review_bar(cx),
             },
             ui::CommitDetailCallbacks {
@@ -1072,6 +1074,29 @@ impl GitHunk {
                     move |expanded, cx| {
                         app.update(cx, |app, cx| {
                             app.set_all_commit_file_items_expanded(expanded, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_toggle_commit_message: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |oid, cx| {
+                        app.update(cx, |app, cx| {
+                            if !app.file_tree_diff.commit_message_expanded.remove(&oid) {
+                                app.file_tree_diff.commit_message_expanded.insert(oid);
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                }),
+                on_toggle_files_collapsed: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| {
+                            app.file_tree_diff.commit_files_collapsed =
+                                !app.file_tree_diff.commit_files_collapsed;
+                            cx.notify();
                         })
                         .ok();
                     }
@@ -1205,7 +1230,15 @@ impl GitHunk {
                 app.update(cx, |app, cx| app.save_review(window, cx)).ok();
             }
         });
+        let on_toggle_collapsed: ui::ReviewActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |cx| {
+                app.update(cx, |app, cx| app.toggle_review_panel_collapsed(cx))
+                    .ok();
+            }
+        });
         let props = ui::ReviewBarProps {
+            collapsed: state.collapsed,
             verdict: state.verdict,
             summary_input: state.summary_input,
             comment_input: state.comment_input,
@@ -1227,6 +1260,7 @@ impl GitHunk {
         Some(ui::render_review_bar(
             props,
             ui::ReviewBarCallbacks {
+                on_toggle_collapsed,
                 on_set_verdict,
                 on_set_severity,
                 on_set_category,
