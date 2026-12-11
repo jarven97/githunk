@@ -245,11 +245,11 @@ pub fn reset_branch_to_remote(
 /// Fast-forward only: a branch the user did not ask to merge must never grow a
 /// merge commit behind their back.
 pub fn pull(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["pull", "--ff-only"])
+    cli.run(&context.work_dir, &["pull", "--ff-only", "--progress"])
 }
 
 pub fn push(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["push"])
+    cli.run(&context.work_dir, &["push", "--progress"])
 }
 
 pub fn set_upstream(

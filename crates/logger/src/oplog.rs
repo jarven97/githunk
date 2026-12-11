@@ -6,7 +6,7 @@
 //! caused it. The log is off until the application enables it, which keeps test
 //! runs from writing to the user's home directory.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -16,7 +16,6 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 const OUTPUT_LIMIT: usize = 1200;
-const MEMORY_OUTPUT_LIMIT: usize = 4000;
 const KEEP_FILES: usize = 30;
 const MEMORY_LIMIT: usize = 2000;
 
@@ -55,11 +54,16 @@ struct Sink {
 
 static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
 static MEMORY: OnceLock<Mutex<VecDeque<OpLogEntry>>> = OnceLock::new();
+static RUNNING_PIDS: OnceLock<Mutex<HashMap<u64, u32>>> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
 fn memory_buffer() -> &'static Mutex<VecDeque<OpLogEntry>> {
     MEMORY.get_or_init(|| Mutex::new(VecDeque::with_capacity(256)))
+}
+
+fn running_pids() -> &'static Mutex<HashMap<u64, u32>> {
+    RUNNING_PIDS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn normalize_dir(path: &Path) -> PathBuf {
@@ -319,9 +323,84 @@ pub fn begin_command(directory: &Path, program: &str, arguments: &str) -> u64 {
     )
 }
 
+/// Registers the OS process ID of a running command so the UI can cancel it.
+pub fn set_command_pid(id: u64, pid: u32) {
+    lock(running_pids()).insert(id, pid);
+}
+
+/// Unregisters the OS process ID once the command has exited.
+pub fn clear_command_pid(id: u64) {
+    lock(running_pids()).remove(&id);
+}
+
+/// Terminates a running command (and its process group on Unix) by log entry ID.
+pub fn cancel_command(id: u64) -> bool {
+    let pid = lock(running_pids()).get(&id).copied();
+    let Some(pid) = pid else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        let pgid = format!("-{pid}");
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &pgid])
+            .status();
+        true
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .status();
+        true
+    }
+}
+
+/// Streams live stdout/stderr chunks into a running command's in-memory entry,
+/// collapsing carriage-return progress updates on the current line.
+pub fn append_command_output(id: u64, is_stderr: bool, chunk: &[u8]) {
+    if chunk.is_empty() {
+        return;
+    }
+    let text = String::from_utf8_lossy(chunk);
+    let mut guard = lock(memory_buffer());
+    let Some(entry) = guard.iter_mut().find(|entry| entry.id == id) else {
+        return;
+    };
+    if let OpLogKind::Command {
+        stdout_len,
+        stdout,
+        stderr,
+        ..
+    } = &mut entry.kind
+    {
+        if is_stderr {
+            append_live_text(stderr, &text);
+        } else {
+            *stdout_len = stdout_len.saturating_add(chunk.len());
+            append_live_text(stdout, &text);
+        }
+        REVISION.fetch_add(1, Ordering::Release);
+    }
+}
+
+fn append_live_text(target: &mut String, chunk: &str) {
+    for ch in chunk.chars() {
+        if ch == '\r' {
+            if let Some(pos) = target.rfind('\n') {
+                target.truncate(pos + 1);
+            } else {
+                target.clear();
+            }
+        } else {
+            target.push(ch);
+        }
+    }
+}
+
 /// Finalizes a command entry created by [`begin_command`], updating it in place
-/// in memory with its exit status, duration, stderr, and (when requested or on
-/// failure) stdout, and appending the completed record to the daily disk log.
+/// in memory with its exit status, duration, full stderr, and (when requested or on
+/// failure) full stdout, and appending the completed record to the daily disk log.
 #[allow(clippy::too_many_arguments)]
 pub fn finish_command(
     id: u64,
@@ -340,11 +419,11 @@ pub fn finish_command(
     let exit_code = status.and_then(|status| status.code());
     let stdout_len = stdout.len();
     let stored_stdout = if (capture_stdout || !succeeded) && !stdout.is_empty() {
-        clip_multiline(&String::from_utf8_lossy(stdout), MEMORY_OUTPUT_LIMIT)
+        normalize_multiline(&String::from_utf8_lossy(stdout))
     } else {
         String::new()
     };
-    let stored_stderr = clip_multiline(&String::from_utf8_lossy(stderr), MEMORY_OUTPUT_LIMIT);
+    let stored_stderr = normalize_multiline(&String::from_utf8_lossy(stderr));
     let disk_stderr = clip(&String::from_utf8_lossy(stderr));
     let disk_stdout = if !succeeded && !stdout.is_empty() {
         clip(&String::from_utf8_lossy(stdout))
@@ -406,7 +485,7 @@ pub fn command(
     let elapsed = started.elapsed().as_millis();
     let succeeded = status.is_some_and(|status| status.success());
     let exit_code = status.and_then(|status| status.code());
-    let stored_stderr = clip_multiline(&String::from_utf8_lossy(stderr), MEMORY_OUTPUT_LIMIT);
+    let stored_stderr = normalize_multiline(&String::from_utf8_lossy(stderr));
     let disk_stderr = clip(&String::from_utf8_lossy(stderr));
     push_memory_entry(
         timestamp.clone(),
@@ -563,15 +642,13 @@ fn clip(text: &str) -> String {
     format!("{clipped}…")
 }
 
-/// Preserves line breaks for the expandable detail drawer in Repo Log.
-fn clip_multiline(text: &str, limit: usize) -> String {
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    let trimmed = normalized.trim();
-    if trimmed.chars().count() <= limit {
-        return trimmed.to_string();
-    }
-    let clipped = trimmed.chars().take(limit).collect::<String>();
-    format!("{clipped}…")
+/// Preserves full multi-line output (collapsing `\r` progress overwrites) for
+/// the expandable detail drawer in Repo Log without truncating characters.
+fn normalize_multiline(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let normalized = text.replace("\r\n", "\n");
+    append_live_text(&mut out, &normalized);
+    out.trim().to_string()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
