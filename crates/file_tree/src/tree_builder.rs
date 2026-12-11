@@ -132,6 +132,12 @@ pub fn file_path_from_tree_id(id: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+pub fn folder_path_from_tree_id(id: &str) -> Option<PathBuf> {
+    id.strip_prefix("dir:")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn change_expansion_ids(changes: &[FileChange]) -> HashSet<SharedString> {
     let mut ids = ChangeSection::ALL
         .into_iter()

@@ -882,3 +882,40 @@ fn extracts_image_and_markdown_metadata_in_diff_contents() {
         Some("# New\n\nBody")
     );
 }
+
+#[test]
+fn load_repo_file_content_handles_text_markdown_binary_missing_and_traversal() {
+    let repo = TestRepo::new("repo-file-preview");
+    std::fs::write(repo.path.join("README.md"), "# Title\n\nHello\n").unwrap();
+    std::fs::write(repo.path.join("data.bin"), b"\x00\x01\x02\x03").unwrap();
+    let context = repo.context();
+
+    let txt = load_repo_file_content(&context, Path::new("tracked.txt")).unwrap();
+    assert_eq!(
+        txt.content,
+        RepoFilePreviewContent::Text {
+            text: Arc::new("one\ntwo\n".to_owned()),
+            line_count: 2,
+            is_markdown: false,
+        }
+    );
+
+    let md = load_repo_file_content(&context, Path::new("README.md")).unwrap();
+    assert_eq!(
+        md.content,
+        RepoFilePreviewContent::Text {
+            text: Arc::new("# Title\n\nHello\n".to_owned()),
+            line_count: 3,
+            is_markdown: true,
+        }
+    );
+
+    let bin = load_repo_file_content(&context, Path::new("data.bin")).unwrap();
+    assert_eq!(bin.content, RepoFilePreviewContent::Binary { size_bytes: 4 });
+
+    let missing = load_repo_file_content(&context, Path::new("does-not-exist.txt")).unwrap();
+    assert_eq!(missing.content, RepoFilePreviewContent::Missing);
+
+    let escaped = load_repo_file_content(&context, Path::new("../outside.txt"));
+    assert!(escaped.is_err(), "parent traversal must be rejected");
+}

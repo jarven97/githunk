@@ -612,6 +612,55 @@ impl GitHunk {
                 )
                 .into_any_element()
             }
+            CenterView::FilePreview => {
+                let Some(tab) = self.active_tab() else {
+                    return div().into_any_element();
+                };
+                let tab_ref = tab.read(cx);
+                let path = tab_ref.file_preview_path();
+                let preview = tab_ref.file_preview();
+                let error = tab_ref.error.as_deref();
+                let markdown_rendered = self.file_tree_diff.diff_markdown_preview;
+                let app_weak = cx.weak_entity();
+                ui::render_file_preview(
+                    ui::FilePreviewProps {
+                        path,
+                        preview,
+                        error,
+                        markdown_rendered,
+                    },
+                    ui::FilePreviewCallbacks {
+                        on_toggle_markdown_rendered: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |_, _, cx| {
+                                app.update(cx, |app, cx| app.toggle_diff_markdown_preview(cx))
+                                    .ok();
+                            }
+                        }),
+                        on_copy_path: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |path, _, cx| {
+                                app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_open_default: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |path, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.open_worktree_path_default(path, false, cx)
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_close: std::rc::Rc::new(move |_, _, cx| {
+                            app_weak.update(cx, |app, cx| app.show_graph(cx)).ok();
+                        }),
+                    },
+                    cx,
+                )
+                .into_any_element()
+            }
         }
     }
 
@@ -1834,7 +1883,10 @@ impl Render for GitHunk {
                 }
                 if let Some(tab) = app.active_tab() {
                     let tab_ref = tab.read(cx);
-                    if tab_ref.center_view() == CenterView::Diff {
+                    if matches!(
+                        tab_ref.center_view(),
+                        CenterView::Diff | CenterView::FilePreview
+                    ) {
                         app.show_graph(cx);
                     } else if tab_ref.selected_commit().is_some()
                         || tab_ref.comparison_target().is_some()
@@ -2014,6 +2066,14 @@ impl Render for GitHunk {
                 } else {
                     Arc::from([])
                 };
+                let repo_changes = if show_repo_files {
+                    active_tab
+                        .as_ref()
+                        .map(|t| t.read(cx).changes().to_vec())
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
                 let repo_tree = self.file_tree_diff.repo_file_tree.clone();
                 let repo_search_input = self.search_inputs.repo_files_search_input.clone();
                 let repo_view = self.file_tree_diff.repo_file_tree_view;
@@ -2069,6 +2129,7 @@ impl Render for GitHunk {
                             githunk_file_tree::render_repo_files(
                                 githunk_file_tree::RepoFilesProps {
                                     files: &repo_files,
+                                    changes: &repo_changes,
                                     tree: repo_tree.clone(),
                                     search_input: repo_search_input.clone(),
                                     view: repo_view,

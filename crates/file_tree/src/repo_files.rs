@@ -1,19 +1,22 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use githunk_git_core::{ChangeKind, FileChange};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tree::{Tree, TreeState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, SharedString, div, px};
+use gpui_kit::{App, Entity, Hsla, SharedString, div, px};
 
 use crate::language_icons::file_icon_for_path;
-use crate::tree_builder::{FileTreeView, file_path_from_tree_id, repo_items_all_expanded};
+use crate::tree_builder::{
+    FileTreeView, file_path_from_tree_id, folder_path_from_tree_id, repo_items_all_expanded,
+};
 
 pub type RepoFilesActionCallback = Rc<dyn Fn(&mut App)>;
 pub type RepoFilesViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
@@ -36,6 +39,7 @@ pub struct RepoFilesLabels {
 
 pub struct RepoFilesProps<'a> {
     pub files: &'a [PathBuf],
+    pub changes: &'a [FileChange],
     pub tree: Entity<TreeState>,
     pub search_input: Entity<InputState>,
     pub view: FileTreeView,
@@ -54,6 +58,73 @@ pub struct RepoFilesCallbacks {
     pub on_copy_path: RepoFilesPathCallback,
 }
 
+/// Resolves the VS Code-style effective Git status for a changed file.
+pub fn effective_change_kind(change: &FileChange) -> Option<ChangeKind> {
+    if change.unstaged == Some(ChangeKind::Conflict) || change.staged == Some(ChangeKind::Conflict)
+    {
+        return Some(ChangeKind::Conflict);
+    }
+    change.unstaged.or(change.staged)
+}
+
+/// Returns the single-letter VS Code Git status badge for a change kind.
+pub const fn change_status_letter(kind: ChangeKind) -> &'static str {
+    match kind {
+        ChangeKind::Conflict => "!",
+        ChangeKind::Untracked => "U",
+        ChangeKind::Added => "A",
+        ChangeKind::Deleted => "D",
+        ChangeKind::Modified => "M",
+        ChangeKind::TypeChanged => "T",
+    }
+}
+
+fn change_status_priority(kind: ChangeKind) -> u8 {
+    match kind {
+        ChangeKind::Conflict => 5,
+        ChangeKind::Deleted => 4,
+        ChangeKind::Modified | ChangeKind::TypeChanged => 3,
+        ChangeKind::Added => 2,
+        ChangeKind::Untracked => 1,
+    }
+}
+
+fn change_status_color(kind: ChangeKind, colors: ThemeColor) -> Hsla {
+    match kind {
+        ChangeKind::Conflict | ChangeKind::Deleted => colors.danger,
+        ChangeKind::Added | ChangeKind::Untracked => colors.success,
+        ChangeKind::Modified | ChangeKind::TypeChanged => colors.warning,
+    }
+}
+
+struct ChangeStatusMaps {
+    files: HashMap<PathBuf, ChangeKind>,
+    folders: HashMap<PathBuf, ChangeKind>,
+}
+
+fn build_change_status_maps(changes: &[FileChange]) -> ChangeStatusMaps {
+    let mut files = HashMap::with_capacity(changes.len());
+    let mut folders: HashMap<PathBuf, ChangeKind> = HashMap::new();
+    for change in changes {
+        let Some(kind) = effective_change_kind(change) else {
+            continue;
+        };
+        files.insert(change.path.clone(), kind);
+        let mut parent = change.path.parent();
+        while let Some(dir) = parent {
+            if dir.as_os_str().is_empty() {
+                break;
+            }
+            let entry = folders.entry(dir.to_path_buf()).or_insert(kind);
+            if change_status_priority(kind) > change_status_priority(*entry) {
+                *entry = kind;
+            }
+            parent = dir.parent();
+        }
+    }
+    ChangeStatusMaps { files, folders }
+}
+
 pub fn render_repo_files(
     props: RepoFilesProps<'_>,
     callbacks: RepoFilesCallbacks,
@@ -64,6 +135,7 @@ pub fn render_repo_files(
     let view = props.view;
     let all_expanded = repo_items_all_expanded(props.files, props.expanded_items);
     let labels = Rc::new(props.labels);
+    let status_maps = Rc::new(build_change_status_maps(props.changes));
     let (view_icon, view_label) = match view {
         FileTreeView::Tree => (AssetIconName::FolderTree, labels.list_view.clone()),
         FileTreeView::List => (AssetIconName::List, labels.tree_view.clone()),
@@ -206,6 +278,16 @@ pub fn render_repo_files(
                             div().size_3().into_any_element()
                         };
                         let file_path = file_path_from_tree_id(&id).filter(|_| !is_folder);
+                        let folder_path = is_folder
+                            .then(|| folder_path_from_tree_id(&id))
+                            .flatten();
+                        let file_status = file_path
+                            .as_ref()
+                            .and_then(|path| status_maps.files.get(path).copied());
+                        let folder_status = folder_path
+                            .as_ref()
+                            .and_then(|path| status_maps.folders.get(path).copied());
+
                         let type_icon = if is_folder {
                             Icon::new(if entry.is_expanded() {
                                 IconName::FolderOpen
@@ -228,6 +310,11 @@ pub fn render_repo_files(
                                 .into_any_element()
                         };
 
+                        let label_color = file_status
+                            .or(folder_status)
+                            .map(|kind| change_status_color(kind, colors))
+                            .unwrap_or(colors.foreground);
+
                         let mut contents = div()
                             .flex()
                             .flex_row()
@@ -243,23 +330,41 @@ pub fn render_repo_files(
                                     .min_w_0()
                                     .truncate()
                                     .text_xs()
-                                    .text_color(colors.foreground)
+                                    .text_color(label_color)
                                     .child(item.label.clone()),
                             );
-                        if let Some(path) = &file_path {
-                            let spec = file_icon_for_path(path);
-                            if let Some(badge) = spec.badge {
-                                contents = contents.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px_1()
-                                        .rounded_sm()
-                                        .text_color(spec.accent.color(colors))
-                                        .text_size(px(10.0))
-                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                        .child(badge),
-                                );
-                            }
+                        if let Some(kind) = file_status {
+                            let letter = change_status_letter(kind);
+                            let status_id = file_path
+                                .as_ref()
+                                .map(|path| format!("repo-file-status:{}", path.display()))
+                                .unwrap_or_default();
+                            contents = contents.child(
+                                div()
+                                    .debug_selector(move || status_id.clone())
+                                    .flex_shrink_0()
+                                    .w_3p5()
+                                    .text_right()
+                                    .text_color(change_status_color(kind, colors))
+                                    .text_size(px(11.0))
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .child(letter),
+                            );
+                        } else if let Some(kind) = folder_status {
+                            contents = contents.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w_3p5()
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .child(
+                                        div()
+                                            .size_1p5()
+                                            .rounded_full()
+                                            .bg(change_status_color(kind, colors)),
+                                    ),
+                            );
                         }
 
                         ListItem::new(id.clone())
@@ -327,4 +432,68 @@ pub fn render_repo_files(
                 )
                 .into_any_element()
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn change(path: &str, staged: Option<ChangeKind>, unstaged: Option<ChangeKind>) -> FileChange {
+        FileChange {
+            path: PathBuf::from(path),
+            old_path: None,
+            staged,
+            unstaged,
+        }
+    }
+
+    #[test]
+    fn effective_change_kind_prefers_conflict_then_unstaged_then_staged() {
+        assert_eq!(
+            effective_change_kind(&change("a.rs", Some(ChangeKind::Added), Some(ChangeKind::Conflict))),
+            Some(ChangeKind::Conflict)
+        );
+        assert_eq!(
+            effective_change_kind(&change("a.rs", Some(ChangeKind::Added), Some(ChangeKind::Modified))),
+            Some(ChangeKind::Modified)
+        );
+        assert_eq!(
+            effective_change_kind(&change("a.rs", Some(ChangeKind::Added), None)),
+            Some(ChangeKind::Added)
+        );
+        assert_eq!(
+            effective_change_kind(&change("a.rs", None, Some(ChangeKind::Untracked))),
+            Some(ChangeKind::Untracked)
+        );
+    }
+
+    #[test]
+    fn status_maps_propagate_highest_priority_to_ancestor_folders() {
+        let maps = build_change_status_maps(&[
+            change("src/ui/button.rs", None, Some(ChangeKind::Untracked)),
+            change("src/ui/panel.rs", None, Some(ChangeKind::Modified)),
+        ]);
+        assert_eq!(
+            maps.files.get(Path::new("src/ui/button.rs")),
+            Some(&ChangeKind::Untracked)
+        );
+        assert_eq!(
+            maps.folders.get(Path::new("src/ui")),
+            Some(&ChangeKind::Modified)
+        );
+        assert_eq!(
+            maps.folders.get(Path::new("src")),
+            Some(&ChangeKind::Modified)
+        );
+    }
+
+    #[test]
+    fn change_status_letters_match_vscode_conventions() {
+        assert_eq!(change_status_letter(ChangeKind::Modified), "M");
+        assert_eq!(change_status_letter(ChangeKind::Untracked), "U");
+        assert_eq!(change_status_letter(ChangeKind::Added), "A");
+        assert_eq!(change_status_letter(ChangeKind::Deleted), "D");
+        assert_eq!(change_status_letter(ChangeKind::Conflict), "!");
+    }
 }

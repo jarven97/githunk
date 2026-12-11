@@ -119,6 +119,16 @@ diff.submodule_open: 打开子模块
 diff.image_before: 修改前
 diff.image_after: 修改后
 diff.image_deleted: 图片已删除
+preview.loading: 正在加载文件…
+preview.load_failed: "无法加载文件：%{error}"
+preview.close: 关闭预览
+preview.source: 源码
+preview.lines: "%{count} 行"
+preview.binary_title: 二进制文件
+preview.binary_description: "二进制文件（%{size}）无法以文本形式预览。"
+preview.too_large_title: 文件过大，无法内联预览
+preview.too_large_description: "当前文件大小为 %{size}，已超出内联预览上限。"
+preview.missing: 工作树中未找到该文件。
 commit_detail.title: 提交详情
 commit_detail.one_selected: 已选择 1 个提交
 commit_detail.two_selected: 已选择 2 个提交

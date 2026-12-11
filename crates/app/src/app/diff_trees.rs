@@ -1075,60 +1075,50 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let existing_change = {
-            let tab = tab.read(cx);
-            tab.changes().iter().find(|c| c.path == path).cloned()
-        };
-        if let Some(change) = existing_change {
-            let staged = change.is_staged() && !change.is_unstaged();
-            self.select_path(path, staged, cx);
-            return;
-        }
-        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, _| {
-            let context = tab.snapshot.as_ref()?.context.clone();
-            Some((tab.id, context, tab.active_worktree.clone(), tab.generation))
-        }) else {
-            return;
-        };
-        let target = ActiveDiff::Worktree { path: path.clone() };
-        let Some(diff_generation) =
+        let Some((id, context, worktree, generation, preview_generation)) =
             tab.update(cx, |tab, cx| {
-                tab.select(path.clone());
+                let context = tab.snapshot.as_ref()?.context.clone();
+                let preview_generation = tab.open_file_preview(path.clone());
+                tab.error = None;
                 cx.notify();
-                tab.begin_diff_load(target.clone())
+                Some((
+                    tab.id,
+                    context,
+                    tab.active_worktree.clone(),
+                    tab.generation,
+                    preview_generation,
+                ))
             })
         else {
             return;
         };
+        cx.notify();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    let diff = githunk_git_core::load_repo_file_preview(&context, &path)?;
-                    let files = if diff.patch.trim().is_empty() {
-                        Vec::new()
-                    } else {
-                        DiffFile::parse(&diff.patch).unwrap_or_default()
-                    };
-                    Ok::<_, githunk_git_core::DiffError>((diff, files))
-                })
+                .spawn(async move { githunk_git_core::load_repo_file_content(&context, &path) })
                 .await
                 .map_err(|err| err.to_string());
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                app.finish_diff_load_timed(
-                    current,
-                    target,
-                    generation,
-                    worktree,
-                    diff_generation,
-                    result,
-                    None,
-                    cx,
-                );
+                current.update(cx, |tab, cx| {
+                    if tab.generation != generation || tab.active_worktree != worktree {
+                        return;
+                    }
+                    match result {
+                        Ok(preview) => {
+                            tab.apply_file_preview(preview_generation, preview);
+                        }
+                        Err(error) => {
+                            tab.error = Some(error);
+                        }
+                    }
+                    cx.notify();
+                });
+                cx.notify();
             });
         })
         .detach();

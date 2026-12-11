@@ -74,6 +74,34 @@ pub struct FileDiff {
     pub markdown_before: Option<Arc<String>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RepoFilePreviewContent {
+    Text {
+        text: Arc<String>,
+        line_count: usize,
+        is_markdown: bool,
+    },
+    Image(ImageDiffSide),
+    Binary {
+        size_bytes: u64,
+    },
+    TooLarge {
+        size_bytes: u64,
+    },
+    Submodule {
+        oid: Option<String>,
+        dirty: bool,
+    },
+    Missing,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoFilePreview {
+    pub path: PathBuf,
+    pub size_bytes: u64,
+    pub content: RepoFilePreviewContent,
+}
+
 enum BlobSource {
     Missing,
     Content { content: Vec<u8>, mode: u32 },
@@ -244,6 +272,64 @@ pub fn load_repo_file_preview(
         return Ok(skipped_diff(path, size, &BlobSource::Missing, &after));
     }
     diff_sources(path, &BlobSource::Missing, &after)
+}
+
+/// Loads a worktree file for pure read-only preview (no diff calculation).
+/// Enforces worktree containment via [`crate::resolve_worktree_path`].
+pub fn load_repo_file_content(
+    context: &RepoContext,
+    path: &Path,
+) -> Result<RepoFilePreview, DiffError> {
+    let source = read_worktree(&context.work_dir, path)?;
+    let (size_bytes, content) = match source {
+        BlobSource::Missing => (0, RepoFilePreviewContent::Missing),
+        BlobSource::TooLarge { size, .. } => {
+            (size, RepoFilePreviewContent::TooLarge { size_bytes: size })
+        }
+        BlobSource::Gitlink { id, dirty } => (
+            0,
+            RepoFilePreviewContent::Submodule {
+                oid: id.map(|oid| oid.to_string()),
+                dirty,
+            },
+        ),
+        BlobSource::Content { content, .. } => {
+            let size_bytes = content.len() as u64;
+            if let Some(format) = DiffImageFormat::from_path(path) {
+                (
+                    size_bytes,
+                    RepoFilePreviewContent::Image(ImageDiffSide {
+                        format,
+                        bytes: Arc::new(content),
+                        size_bytes,
+                    }),
+                )
+            } else if content.contains(&0) {
+                (size_bytes, RepoFilePreviewContent::Binary { size_bytes })
+            } else {
+                match String::from_utf8(content) {
+                    Ok(text) => {
+                        let line_count = text.lines().count();
+                        let is_markdown = is_markdown_path(path);
+                        (
+                            size_bytes,
+                            RepoFilePreviewContent::Text {
+                                text: Arc::new(text),
+                                line_count,
+                                is_markdown,
+                            },
+                        )
+                    }
+                    Err(_) => (size_bytes, RepoFilePreviewContent::Binary { size_bytes }),
+                }
+            }
+        }
+    };
+    Ok(RepoFilePreview {
+        path: path.to_path_buf(),
+        size_bytes,
+        content,
+    })
 }
 
 fn read_tree_blob(
