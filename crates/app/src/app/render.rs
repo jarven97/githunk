@@ -2966,6 +2966,9 @@ impl Render for GitHunk {
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_hub(cx))),
             )
             .child(div().h_3p5().w_px().ml_1().flex_shrink_0().bg(colors.border));
+        let selected_open_in_app = open_in::resolve_selected_app_nonblocking(
+            self.settings_form.settings.open_in_app.as_deref(),
+        );
         let tab_bar = div()
             .debug_selector(|| "app-tab-bar".into())
             .flex()
@@ -3034,9 +3037,6 @@ impl Render for GitHunk {
                         let total_tabs = scrollable_tabs.len();
                         let tab_drag_indicator = self.tab_state.tab_drag_indicator;
                         let tab_max_w = rems(15.).to_pixels(window.rem_size());
-                        let selected_open_in_app = open_in::resolve_selected_app(
-                            self.settings_form.settings.open_in_app.as_deref(),
-                        );
                         let open_in_app_id = selected_open_in_app.id;
                         let open_in_app_label = open_in::display_label(&selected_open_in_app);
                         let menu_app = cx.weak_entity();
@@ -4019,11 +4019,9 @@ impl Render for GitHunk {
                         ),
                     )
                     .child(pill_group().child({
-                        let selected_app = open_in::resolve_selected_app(
-                            self.settings_form.settings.open_in_app.as_deref(),
-                        );
+                        let selected_app = &selected_open_in_app;
                         let selected_id = selected_app.id;
-                        let selected_label = open_in::display_label(&selected_app);
+                        let selected_label = open_in::display_label(selected_app);
                         let tooltip = t!("open_in.tooltip", app = selected_label).to_string();
                         DropdownButton::new("toolbar-open-in")
                             .ghost()

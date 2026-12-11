@@ -2,7 +2,8 @@ use std::path::Path;
 
 pub(crate) use githunk_external_apps::{
     DetectedExternalApp, ExternalAppKind, installed_apps, open_directory_in_app,
-    resolve_selected_app, warm_icon_cache_sync,
+    resolve_selected_app, resolve_selected_app_nonblocking, try_installed_apps,
+    warm_icon_cache_sync,
 };
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::Icon;
