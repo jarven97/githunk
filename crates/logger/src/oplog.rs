@@ -1240,9 +1240,9 @@ mod tests {
         let long_err = "e".repeat(5000);
         let log_file = root.join(format!("githunk-{}.log", today()));
         let sample = format!(
-            "2026-12-04 10:00:00.000 +0800 [app][INFO][repo] open-repo (12ms) {repo}\n\
-             2026-12-04 10:00:01.000 +0800 [action] dir={repo} git-op refresh-fetch-all\n\
-             2026-12-04 10:00:02.000 +0800 [git] exit 1 350ms dir={repo} git fetch --all --prune stdout=42B stderr={long_err}\n",
+            "2026-12-06 10:00:00.000 +0800 [app][INFO][repo] open-repo (12ms) {repo}\n\
+             2026-12-06 10:00:01.000 +0800 [action] dir={repo} git-op refresh-fetch-all\n\
+             2026-12-06 10:00:02.000 +0800 [git] exit 1 350ms dir={repo} git fetch --all --prune stdout=42B stderr={long_err}\n",
             repo = repo_dir.display()
         );
         std::fs::write(&log_file, sample).unwrap();

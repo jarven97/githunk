@@ -1009,7 +1009,7 @@ mod tests {
         repo.commit_as(
             "Alice",
             "alice@example.com",
-            "2026-11-10T10:00:00+00:00",
+            "2026-12-06T10:00:00+00:00",
             "init",
             "README.md",
             "hello\n",
@@ -1065,7 +1065,7 @@ mod tests {
         repo.commit_as(
             "Alice Old",
             "alice@old.dev",
-            "2026-11-01T10:00:00+00:00",
+            "2026-12-06T10:00:00+00:00",
             "root",
             "a.txt",
             "one\ntwo\n",
@@ -1080,7 +1080,7 @@ mod tests {
         let feat_oid = repo.commit_as(
             "Bob",
             "bob@example.com",
-            "2026-11-02T12:00:00+00:00",
+            "2026-12-06T12:00:00+00:00",
             "feat",
             "b.txt",
             "x\ny\nz\n",
@@ -1118,7 +1118,7 @@ mod tests {
         let root_oid = repo.commit_as(
             "Alice",
             "alice@example.com",
-            "2026-11-01T09:00:00+00:00",
+            "2026-12-06T09:00:00+00:00",
             "root",
             "file.txt",
             "a\nb\nc\n",
@@ -1148,7 +1148,7 @@ mod tests {
         let feat_oid = repo.commit_as(
             "Bob",
             "bob@example.com",
-            "2026-11-02T11:00:00+00:00",
+            "2026-12-06T11:00:00+00:00",
             "feat change",
             "feat.txt",
             "1\n2\n3\n4\n",

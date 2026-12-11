@@ -206,13 +206,13 @@ mod tests {
 
     #[test]
     fn computes_streaks_and_quantizes_levels() {
-        let start = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
-        let end = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
-        let today = NaiveDate::from_ymd_opt(2026, 11, 20).unwrap();
+        let start = NaiveDate::from_ymd_opt(2026, 12, 6).unwrap();
+        let end = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        let today = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
 
         let mut dates = BTreeSet::new();
         for d in [10, 11, 12, 13, 18, 19] {
-            dates.insert(NaiveDate::from_ymd_opt(2026, 11, d).unwrap());
+            dates.insert(NaiveDate::from_ymd_opt(2026, 12, d).unwrap());
         }
         // Today (20) has 0 commits, yesterday (19) + 18 gives current streak of 2
         let s = compute_streaks(&dates, start, end, today);
@@ -259,22 +259,22 @@ mod tests {
                 ActivityCommitRecord {
                     oid: oid(10),
                     author_ix: 0,
-                    authored_ts: ts_at(2026, 11, 5, 11),
-                    committed_ts: ts_at(2026, 11, 5, 11),
+                    authored_ts: ts_at(2026, 12, 6, 11),
+                    committed_ts: ts_at(2026, 12, 6, 11),
                     is_merge: false,
                 },
                 ActivityCommitRecord {
                     oid: oid(11),
                     author_ix: 1,
-                    authored_ts: ts_at(2026, 11, 12, 16),
-                    committed_ts: ts_at(2026, 11, 12, 16),
+                    authored_ts: ts_at(2026, 12, 12, 16),
+                    committed_ts: ts_at(2026, 12, 12, 16),
                     is_merge: false,
                 },
                 ActivityCommitRecord {
                     oid: oid(12),
                     author_ix: 0,
-                    authored_ts: ts_at(2026, 11, 12, 17),
-                    committed_ts: ts_at(2026, 11, 12, 17),
+                    authored_ts: ts_at(2026, 12, 12, 17),
+                    committed_ts: ts_at(2026, 12, 12, 17),
                     is_merge: true, // excluded by default
                 },
             ],
@@ -337,15 +337,15 @@ mod tests {
                 code_excerpt: None,
                 target_author: None,
                 resolved: false,
-                created_at: ts_at(2026, 11, 13, 10),
+                created_at: ts_at(2026, 12, 13, 10),
             }],
             reviewed_files: 3,
             total_files: 3,
             covered_commits: 2,
             covered_insertions: 480,
             covered_deletions: 130,
-            created_at: ts_at(2026, 11, 13, 10),
-            updated_at: ts_at(2026, 11, 13, 10),
+            created_at: ts_at(2026, 12, 13, 10),
+            updated_at: ts_at(2026, 12, 13, 10),
         };
 
         let report = build_monthly_report(
@@ -353,8 +353,8 @@ mod tests {
             &[review],
             &resolver,
             &MonthlyReportFilter {
-                start_date: NaiveDate::from_ymd_opt(2026, 11, 1).unwrap(),
-                end_date: NaiveDate::from_ymd_opt(2026, 11, 30).unwrap(),
+                start_date: NaiveDate::from_ymd_opt(2026, 12, 6).unwrap(),
+                end_date: NaiveDate::from_ymd_opt(2026, 12, 31).unwrap(),
                 include_merges: false,
                 date_basis: ActivityDateBasis::AuthorDate,
                 large_commit_threshold: 500,
@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(bob.reviews_given_lines, 610);
 
         let md = format_monthly_report_markdown(&report, "全部仓库");
-        assert!(md.contains("# 产出与 Code Review 报表（2026-11-01 ~ 2026-11-30）"));
+        assert!(md.contains("# 产出与 Code Review 报表（2026-12-06 ~ 2026-12-31）"));
         assert!(md.contains("| Alice | 2 | +480 / -130 | 2 | 1 | 1 | 0% | 1 / 0 / 0 | 0 |"));
         assert!(md.contains("## 阻断 / 一般问题摘录"));
 

@@ -304,7 +304,7 @@ fn parses_nul_safe_git_log_record() {
     let oid = "a".repeat(40);
     let parent = "b".repeat(40);
     let record = format!(
-        "{oid}\x1f{parent}\x1fAda\x1fada@example.com\x1f2026-11-28T10:00:00+08:00\x1fFix graph\x1fBody line 1\nBody line 2\x1fHEAD -> main, origin/main\x1e"
+        "{oid}\x1f{parent}\x1fAda\x1fada@example.com\x1f2026-12-06T10:00:00+08:00\x1fFix graph\x1fBody line 1\nBody line 2\x1fHEAD -> main, origin/main\x1e"
     );
     let commit = parse_commit(&record).unwrap();
     assert_eq!(commit.short_oid(), "aaaaaaa");
@@ -325,7 +325,7 @@ fn log_record(oid: char, parent: Option<char>, subject: &str, refs: &str) -> Str
         .map(|parent| parent.to_string().repeat(40))
         .unwrap_or_default();
     format!(
-        "{}\x1f{parents}\x1fAda\x1fada@example.com\x1f2026-11-28T10:00:00+08:00\x1f{subject}\x1f\x1f{refs}\x1e",
+        "{}\x1f{parents}\x1fAda\x1fada@example.com\x1f2026-12-06T10:00:00+08:00\x1f{subject}\x1f\x1f{refs}\x1e",
         oid.to_string().repeat(40)
     )
 }
@@ -413,7 +413,7 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
                 parents: SmallVec::new(),
                 author_name: "Ada Lovelace".into(),
                 author_email: "ada@example.com".into(),
-                authored_at: "2026-11-29T00:00:00Z".into(),
+                authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Fix graph scrolling".into(),
                 body: String::new(),
                 refs: vec!["HEAD -> main".into(), "tag: v1.2.0".into()],
@@ -423,7 +423,7 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
                 parents: SmallVec::new(),
                 author_name: "Grace Hopper".into(),
                 author_email: "grace@example.com".into(),
-                authored_at: "2026-11-29T00:00:00Z".into(),
+                authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Add command palette".into(),
                 body: String::new(),
                 refs: vec!["origin/feat/login".into()],
@@ -464,7 +464,7 @@ fn parses_commit_file_status_records() {
 fn rejects_malformed_commit_records() {
     let oid = "a".repeat(40);
     let valid = format!(
-        "{oid}\x1f\x1fAda\x1fada@example.com\x1f2026-11-29T00:00:00Z\x1fSubject\x1fBody\x1f\x1e"
+        "{oid}\x1f\x1fAda\x1fada@example.com\x1f2026-12-06T00:00:00Z\x1fSubject\x1fBody\x1f\x1e"
     );
     assert!(parse_commit(&valid).is_ok());
     for record in [
@@ -501,7 +501,7 @@ fn rejects_malformed_commit_file_records() {
 fn parses_root_commits_and_uppercase_oids() {
     let oid = "ABCDEF0123456789ABCDEF0123456789ABCDEF01";
     let record = format!(
-        "{oid}\x1f\x1f李雷\x1fli@example.com\x1f2026-11-29T00:00:00+08:00\x1f修复 Graph\x1f\x1f\x1e"
+        "{oid}\x1f\x1f李雷\x1fli@example.com\x1f2026-12-06T00:00:00+08:00\x1f修复 Graph\x1f\x1f\x1e"
     );
     let commit = parse_commit(&record).unwrap();
     assert!(commit.parents.is_empty());
@@ -716,7 +716,7 @@ fn supports_structured_graph_filters() {
                 parents: SmallVec::from_slice(&[[2; 20], [3; 20]]),
                 author_name: "Ada Lovelace".into(),
                 author_email: "ada@example.com".into(),
-                authored_at: "2026-12-01T10:00:00Z".into(),
+                authored_at: "2026-12-20T10:00:00Z".into(),
                 subject: "Merge branch 'feat/auth'".into(),
                 body: String::new(),
                 refs: vec!["HEAD -> main".into()],
@@ -726,7 +726,7 @@ fn supports_structured_graph_filters() {
                 parents: SmallVec::from_slice(&[[3; 20]]),
                 author_name: "Grace Hopper".into(),
                 author_email: "grace@example.com".into(),
-                authored_at: "2026-11-15T08:00:00Z".into(),
+                authored_at: "2026-12-12T08:00:00Z".into(),
                 subject: "feat: add OAuth login".into(),
                 body: String::new(),
                 refs: vec!["feat/auth".into()],
@@ -736,7 +736,7 @@ fn supports_structured_graph_filters() {
                 parents: SmallVec::new(),
                 author_name: "Ada Lovelace".into(),
                 author_email: "ada@example.com".into(),
-                authored_at: "2026-10-01T08:00:00Z".into(),
+                authored_at: "2026-12-06T08:00:00Z".into(),
                 subject: "chore: initial repo".into(),
                 body: String::new(),
                 refs: vec!["tag: v0.1.0".into()],
@@ -749,15 +749,15 @@ fn supports_structured_graph_filters() {
     assert_eq!(matching_commit_indexes(&history, "no-merges"), [1, 2]);
     assert_eq!(matching_commit_indexes(&history, "-merge"), [1, 2]);
     assert_eq!(
-        matching_commit_indexes(&history, "since:2026-11-01"),
+        matching_commit_indexes(&history, "since:2026-12-10"),
         [0, 1]
     );
     assert_eq!(
-        matching_commit_indexes(&history, "until:2026-11-20"),
+        matching_commit_indexes(&history, "until:2026-12-15"),
         [1, 2]
     );
     assert_eq!(
-        matching_commit_indexes(&history, "after:2026-10-15 before:2026-11-30"),
+        matching_commit_indexes(&history, "after:2026-12-08 before:2026-12-18"),
         [1]
     );
     assert_eq!(matching_commit_indexes(&history, "author:grace"), [1]);
@@ -768,7 +768,7 @@ fn supports_structured_graph_filters() {
     assert_eq!(matching_commit_indexes(&history, "ref:v0.1"), [2]);
     assert_eq!(matching_commit_indexes(&history, "branch:feat/auth"), [1]);
     assert_eq!(
-        matching_commit_indexes(&history, "no-merges since:2026-11-01 oauth"),
+        matching_commit_indexes(&history, "no-merges since:2026-12-10 oauth"),
         [1]
     );
 }
