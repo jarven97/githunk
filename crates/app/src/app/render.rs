@@ -1538,19 +1538,15 @@ impl GitHunk {
                 on_select_terminal: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |index, window, cx| {
-                        app.update(cx, |app, cx| {
-                            app.select_terminal_session(index, window, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.select_terminal_session(index, window, cx))
+                            .ok();
                     }
                 }),
                 on_close_terminal: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |index, window, cx| {
-                        app.update(cx, |app, cx| {
-                            app.close_terminal_session(index, window, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.close_terminal_session(index, window, cx))
+                            .ok();
                     }
                 }),
                 on_set_repo_log_errors_only: std::rc::Rc::new({
@@ -2294,6 +2290,18 @@ impl Render for GitHunk {
                 actions.pr(rems(10.5).to_pixels(window.rem_size()))
             })
             .child(
+                Button::new("titlebar-command-palette")
+                    .icon(Icon::new(AssetIconName::Search))
+                    .ghost()
+                    .p_0()
+                    .tooltip(t!("command_palette.tooltip").to_string())
+                    .accessibility_label(t!("command_palette.title").to_string())
+                    .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
+                        app.open_command_palette(window, cx);
+                    })),
+            )
+            .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
+            .child(
                 Button::new("titlebar-add-repository")
                     .icon(Icon::new(AssetIconName::Plus))
                     .ghost()
@@ -2556,90 +2564,80 @@ impl Render for GitHunk {
                                 })),
                         ),
                     )
-                    .child(
-                        pill_group().child({
-                            let selected_app = open_in::resolve_selected_app(
-                                self.settings_form.settings.open_in_app.as_deref(),
-                            );
-                            let selected_id = selected_app.id;
-                            let selected_label = open_in::display_label(&selected_app);
-                            let tooltip = t!("open_in.tooltip", app = selected_label).to_string();
-                            DropdownButton::new("toolbar-open-in")
-                                .ghost()
-                                .button(
-                                    Button::new("open")
-                                        .ghost()
-                                        .px_1p5()
-                                        .rounded_sm()
-                                        .tooltip(tooltip.clone())
-                                        .accessibility_label(tooltip)
-                                        .child(open_in::render_app_icon(&selected_app, px(16.0)))
-                                        .on_click(cx.listener(
-                                            move |app, _: &ClickEvent, _, cx| {
-                                                app.open_active_repo_in_app(selected_id, cx);
-                                            },
-                                        )),
-                                )
-                                .menu_accessibility_label(t!("open_in.menu_label").to_string())
-                                .dropdown_menu({
-                                    let app = cx.weak_entity();
-                                    move |menu, _, menu_cx| {
-                                        let current_id = app
-                                            .update(menu_cx, |app, _| {
-                                                open_in::resolve_selected_app(
-                                                    app.settings_form
-                                                        .settings
-                                                        .open_in_app
-                                                        .as_deref(),
-                                                )
-                                                .id
+                    .child(pill_group().child({
+                        let selected_app = open_in::resolve_selected_app(
+                            self.settings_form.settings.open_in_app.as_deref(),
+                        );
+                        let selected_id = selected_app.id;
+                        let selected_label = open_in::display_label(&selected_app);
+                        let tooltip = t!("open_in.tooltip", app = selected_label).to_string();
+                        DropdownButton::new("toolbar-open-in")
+                            .ghost()
+                            .button(
+                                Button::new("open")
+                                    .ghost()
+                                    .px_1p5()
+                                    .rounded_sm()
+                                    .tooltip(tooltip.clone())
+                                    .accessibility_label(tooltip)
+                                    .child(open_in::render_app_icon(&selected_app, px(16.0)))
+                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                        app.open_active_repo_in_app(selected_id, cx);
+                                    })),
+                            )
+                            .menu_accessibility_label(t!("open_in.menu_label").to_string())
+                            .dropdown_menu({
+                                let app = cx.weak_entity();
+                                move |menu, _, menu_cx| {
+                                    let current_id = app
+                                        .update(menu_cx, |app, _| {
+                                            open_in::resolve_selected_app(
+                                                app.settings_form.settings.open_in_app.as_deref(),
+                                            )
+                                            .id
+                                        })
+                                        .unwrap_or(selected_id);
+                                    let mut menu = menu
+                                        .check_side(gpui_kit::component::Side::Right)
+                                        .min_w(px(176.0));
+                                    for candidate in open_in::installed_apps() {
+                                        let app = app.clone();
+                                        let candidate_id = candidate.id;
+                                        let label = open_in::display_label(candidate);
+                                        let is_selected = candidate_id == current_id;
+                                        let icon_app = candidate.clone();
+                                        let item_label = label.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::element(move |_, _| {
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_2p5()
+                                                    .pr_3()
+                                                    .py_0p5()
+                                                    .child(open_in::render_app_icon(
+                                                        &icon_app,
+                                                        px(18.0),
+                                                    ))
+                                                    .child(
+                                                        div().text_sm().child(item_label.clone()),
+                                                    )
                                             })
-                                            .unwrap_or(selected_id);
-                                        let mut menu = menu
-                                            .check_side(gpui_kit::component::Side::Right)
-                                            .min_w(px(176.0));
-                                        for candidate in open_in::installed_apps() {
-                                            let app = app.clone();
-                                            let candidate_id = candidate.id;
-                                            let label = open_in::display_label(candidate);
-                                            let is_selected = candidate_id == current_id;
-                                            let icon_app = candidate.clone();
-                                            let item_label = label.clone();
-                                            menu = menu.item(
-                                                PopupMenuItem::element(move |_, _| {
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .gap_2p5()
-                                                        .pr_3()
-                                                        .py_0p5()
-                                                        .child(open_in::render_app_icon(
-                                                            &icon_app,
-                                                            px(18.0),
-                                                        ))
-                                                        .child(
-                                                            div().text_sm().child(item_label.clone()),
-                                                        )
+                                            .accessibility_label(label)
+                                            .checked(is_selected)
+                                            .on_click(move |_, _, cx| {
+                                                app.update(cx, |app, cx| {
+                                                    app.select_and_open_in_app(candidate_id, cx);
                                                 })
-                                                .accessibility_label(label)
-                                                .checked(is_selected)
-                                                .on_click(move |_, _, cx| {
-                                                    app.update(cx, |app, cx| {
-                                                        app.select_and_open_in_app(
-                                                            candidate_id,
-                                                            cx,
-                                                        );
-                                                    })
-                                                    .ok();
-                                                }),
-                                            );
-                                        }
-                                        menu
+                                                .ok();
+                                            }),
+                                        );
                                     }
-                                })
-                                .disabled(!has_active_tab)
-                        }),
-                    ),
+                                    menu
+                                }
+                            })
+                            .disabled(!has_active_tab)
+                    })),
             );
 
         let status = self.active_tab().and_then(|tab| {
@@ -2647,8 +2645,16 @@ impl Render for GitHunk {
             tab.error
                 .clone()
                 .map(|error| (error, colors.danger, true))
-                .or_else(|| tab.notice.clone().map(|notice| (notice, colors.success, true)))
-                .or_else(|| tab.busy.clone().map(|busy| (busy, colors.muted_foreground, false)))
+                .or_else(|| {
+                    tab.notice
+                        .clone()
+                        .map(|notice| (notice, colors.success, true))
+                })
+                .or_else(|| {
+                    tab.busy
+                        .clone()
+                        .map(|busy| (busy, colors.muted_foreground, false))
+                })
         });
         let has_repository_tab = self.active_tab().is_some();
         let has_commit_selection = self.active_tab().is_some_and(|tab| {
@@ -2691,6 +2697,9 @@ impl Render for GitHunk {
                     app.open_activity(None, window, cx)
                 }),
             )
+            .on_action(cx.listener(|app, _: &OpenCommandPalette, window, cx| {
+                app.open_command_palette(window, cx)
+            }))
             .on_action(cx.listener(|app, _: &Refresh, _, cx| {
                 if let Some(tab) = app.active_tab() {
                     app.refresh_tab_with_fetch(tab, cx);

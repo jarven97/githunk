@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use chrono::{Local, TimeZone};
+use chrono::{Local, NaiveDate, TimeZone};
 use githunk_git_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
     ActivityRepoStatus, CommitLineStats, GitCli, RepoActivityHeaderScan, RepoContext,
@@ -12,7 +12,7 @@ use githunk_git_core::{
 use githunk_review_ledger::{LocalReviewStore, ReviewQuery, ReviewRecord, ReviewRecordSource};
 
 use crate::cache::{load_line_stats_cache, save_line_stats_cache};
-use crate::model::{DayCommitRef, month_bounds};
+use crate::model::DayCommitRef;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScanPhase {
@@ -329,21 +329,25 @@ pub fn load_day_commit_details(
         .collect()
 }
 
-pub fn load_monthly_reviews(reviews_dir: &Path, year: i32, month: u32) -> Vec<ReviewRecord> {
+pub fn load_reviews_in_range(
+    reviews_dir: &Path,
+    start_date: NaiveDate,
+    end_date: NaiveDate,
+) -> Vec<ReviewRecord> {
     let store = LocalReviewStore::new(reviews_dir.to_path_buf());
-    let (since_ts, until_ts) = if let Some((start, end)) = month_bounds(year, month) {
-        let since = Local
-            .from_local_datetime(&start.and_hms_opt(0, 0, 0).expect("valid midnight"))
-            .earliest()
-            .map(|dt| dt.timestamp());
-        let until = Local
-            .from_local_datetime(&end.and_hms_opt(23, 59, 59).expect("valid end of day"))
-            .latest()
-            .map(|dt| dt.timestamp());
-        (since, until)
+    let (start, end) = if start_date <= end_date {
+        (start_date, end_date)
     } else {
-        (None, None)
+        (end_date, start_date)
     };
+    let since_ts = Local
+        .from_local_datetime(&start.and_hms_opt(0, 0, 0).expect("valid midnight"))
+        .earliest()
+        .map(|dt| dt.timestamp());
+    let until_ts = Local
+        .from_local_datetime(&end.and_hms_opt(23, 59, 59).expect("valid end of day"))
+        .latest()
+        .map(|dt| dt.timestamp());
 
     match store.query_records(&ReviewQuery {
         since_ts,

@@ -1,24 +1,57 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use githunk_git_core::{ActivityRepoEntry, ActivityRepoStatus};
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::{ElementExt as _, HandleEdge};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::resizable::resize_handle;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, Entity, Window, div, rems};
+use gpui_kit::{
+    AnyElement, App, Axis, Bounds, Context, Element, ElementId, Empty, Entity, GlobalElementId,
+    InspectorElementId, LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, Render, Style, Window, div,
+    px, rems,
+};
 
 use crate::model::{ActivityDimension, CanonicalAuthorInfo};
 use crate::types::ActivityLabels;
 
+pub const ACTIVITY_SIDEBAR_DEFAULT_WIDTH: f32 = 17.0;
+pub const ACTIVITY_SIDEBAR_RAIL_WIDTH: f32 = 2.25;
+pub const ACTIVITY_SIDEBAR_COLLAPSE_SLACK: f32 = 0.5;
+pub const ACTIVITY_SIDEBAR_MAX_WIDTH: f32 = 24.0;
+pub const ACTIVITY_SIDEBAR_COLLAPSE_THRESHOLD: f32 =
+    ACTIVITY_SIDEBAR_RAIL_WIDTH + ACTIVITY_SIDEBAR_COLLAPSE_SLACK;
+
+#[derive(Clone, Default)]
+pub struct ActivitySidebarDragState {
+    pub active: bool,
+    pub origin_x: Pixels,
+    pub live_width: Option<Pixels>,
+}
+
+#[derive(Clone)]
+struct ActivitySidebarResizeDrag;
+
+impl Render for ActivitySidebarResizeDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
 pub struct SidebarProps<'a> {
     pub dimension: ActivityDimension,
+    pub sidebar_collapsed: bool,
+    pub sidebar_expanded_width: Pixels,
+    pub drag: Rc<RefCell<ActivitySidebarDragState>>,
     pub loading: bool,
     pub repos: &'a [ActivityRepoEntry],
     pub open_common_dirs: &'a HashSet<PathBuf>,
@@ -39,9 +72,13 @@ pub type SelectAllReposFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type ActivateRepoFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type ToggleAuthorFn = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
 pub type SidebarActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type SidebarNotifyFn = Rc<dyn Fn(&mut App)>;
+pub type CommitSidebarWidthFn = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)>;
 
 pub struct SidebarCallbacks {
     pub on_select_dimension: SelectDimensionFn,
+    pub on_notify: SidebarNotifyFn,
+    pub on_commit_sidebar_width: CommitSidebarWidthFn,
     pub on_toggle_repo: ToggleRepoFn,
     pub on_select_all_repos: SelectAllReposFn,
     pub on_activate_repo: ActivateRepoFn,
@@ -54,114 +91,358 @@ pub struct SidebarCallbacks {
 pub fn render_sidebar(
     props: SidebarProps<'_>,
     callbacks: SidebarCallbacks,
+    window: &mut Window,
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
-    let query = props.search_query.trim().to_lowercase();
+    let rem_size = window.rem_size();
+    let rail_min = rems(ACTIVITY_SIDEBAR_RAIL_WIDTH).to_pixels(rem_size);
+    let max_width = rems(ACTIVITY_SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
+    let threshold = rems(ACTIVITY_SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
+    let (drag_active, live_width) = {
+        let drag = props.drag.borrow();
+        (drag.active, drag.live_width)
+    };
+    let sidebar_rail = if drag_active {
+        live_width.is_some_and(|width| width < threshold)
+    } else {
+        props.sidebar_collapsed
+    };
+    let sidebar_width = if drag_active {
+        live_width
+            .unwrap_or(if sidebar_rail {
+                rail_min
+            } else {
+                props.sidebar_expanded_width
+            })
+            .clamp(rail_min, max_width)
+    } else if sidebar_rail {
+        rail_min
+    } else {
+        props.sidebar_expanded_width.clamp(threshold, max_width)
+    };
 
-    let nav_items = [
+    let activity_bar = render_activity_bar(
+        props.dimension,
+        sidebar_rail,
+        props.labels,
+        callbacks.on_select_dimension.clone(),
+        cx,
+    );
+
+    let drag_prepaint = props.drag.clone();
+    let drag_handle = props.drag.clone();
+
+    let sidebar_slot = if sidebar_rail {
+        div()
+            .id("activity-sidebar-rail-slot")
+            .relative()
+            .flex_none()
+            .h_full()
+            .w_0()
+            .on_prepaint(move |bounds, _, _| {
+                drag_prepaint.borrow_mut().origin_x = bounds.left();
+            })
+            .child(activity_sidebar_resize_handle(
+                "activity-sidebar-rail-handle",
+                drag_handle,
+            ))
+    } else {
+        let query = props.search_query.trim().to_lowercase();
+        let panel_title = match props.dimension {
+            ActivityDimension::AllRepositories => props.labels.nav_all_repos.clone(),
+            ActivityDimension::Repository => props.labels.nav_repository.clone(),
+            ActivityDimension::Author => props.labels.nav_author.clone(),
+            ActivityDimension::MonthlyReport => props.labels.nav_monthly.clone(),
+        };
+        let search_placeholder = match props.dimension {
+            ActivityDimension::Author => props.labels.search_authors.clone(),
+            _ => props.labels.search_repos.clone(),
+        };
+
+        let filter_section: AnyElement = if props.loading && props.repos.is_empty() {
+            v_flex()
+                .id("activity-sidebar-skeleton")
+                .flex_1()
+                .min_h_0()
+                .px_2p5()
+                .gap_2()
+                .pt_1()
+                .children((0..6).map(|_| {
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .px_1p5()
+                        .py_1()
+                        .child(
+                            Skeleton::new()
+                                .w(rems(9.5))
+                                .h_3p5()
+                                .rounded_sm()
+                                .secondary(),
+                        )
+                        .child(Skeleton::new().w(rems(2.0)).h_3().rounded_sm().secondary())
+                }))
+                .into_any_element()
+        } else {
+            match props.dimension {
+                ActivityDimension::AllRepositories | ActivityDimension::MonthlyReport => {
+                    render_repo_multi_list(&props, &callbacks, &query, cx)
+                }
+                ActivityDimension::Repository => {
+                    render_repo_single_list(&props, &callbacks, &query, cx)
+                }
+                ActivityDimension::Author => {
+                    render_author_multi_list(&props, &callbacks, &query, cx)
+                }
+            }
+        };
+
+        div()
+            .id("activity-sidebar-slot")
+            .relative()
+            .flex_none()
+            .h_full()
+            .w(sidebar_width)
+            .overflow_hidden()
+            .on_prepaint(move |bounds, _, _| {
+                drag_prepaint.borrow_mut().origin_x = bounds.left();
+            })
+            .child(
+                v_flex()
+                    .id("activity-sidebar")
+                    .size_full()
+                    .min_h_0()
+                    .bg(colors.sidebar)
+                    .border_r_1()
+                    .border_color(colors.border)
+                    .py_2p5()
+                    .gap_2()
+                    .child(
+                        div()
+                            .px_3p5()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(colors.muted_foreground)
+                            .truncate()
+                            .child(panel_title),
+                    )
+                    .child(
+                        div().px_2p5().child(
+                            Input::new(props.search_input)
+                                .id("activity-sidebar-search")
+                                .small()
+                                .aria_label(search_placeholder)
+                                .w_full(),
+                        ),
+                    )
+                    .child(filter_section),
+            )
+            .child(activity_sidebar_resize_handle(
+                "activity-sidebar-resize-handle",
+                drag_handle,
+            ))
+    };
+
+    h_flex()
+        .id("activity-sidebar-shell")
+        .flex_none()
+        .h_full()
+        .min_h_0()
+        .child(activity_bar)
+        .child(sidebar_slot)
+        .child(ActivitySidebarResizeTracker {
+            on_notify: callbacks.on_notify,
+            on_commit_sidebar_width: callbacks.on_commit_sidebar_width,
+            drag: props.drag,
+        })
+        .into_any_element()
+}
+
+fn render_activity_bar(
+    active_dimension: ActivityDimension,
+    collapsed: bool,
+    labels: &ActivityLabels,
+    on_select: SelectDimensionFn,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let items = [
         (
             "activity-nav-all",
             ActivityDimension::AllRepositories,
             AssetIconName::Layers,
-            props.labels.nav_all_repos.clone(),
+            labels.nav_all_repos.clone(),
         ),
         (
             "activity-nav-repo",
             ActivityDimension::Repository,
             AssetIconName::FolderGit2,
-            props.labels.nav_repository.clone(),
+            labels.nav_repository.clone(),
         ),
         (
             "activity-nav-author",
             ActivityDimension::Author,
             AssetIconName::Users,
-            props.labels.nav_author.clone(),
+            labels.nav_author.clone(),
         ),
         (
             "activity-nav-monthly",
             ActivityDimension::MonthlyReport,
-            AssetIconName::Calendar,
-            props.labels.nav_monthly.clone(),
+            AssetIconName::FileText,
+            labels.nav_monthly.clone(),
         ),
     ];
 
-    let search_placeholder = match props.dimension {
-        ActivityDimension::Author => props.labels.search_authors.clone(),
-        _ => props.labels.search_repos.clone(),
-    };
-
-    let filter_section: AnyElement = if props.loading && props.repos.is_empty() {
-        v_flex()
-            .id("activity-sidebar-skeleton")
-            .flex_1()
-            .min_h_0()
-            .px_2p5()
-            .gap_2()
-            .pt_1()
-            .children((0..6).map(|_| {
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .px_1p5()
-                    .py_1()
-                    .child(Skeleton::new().w(rems(9.5)).h_3p5().rounded_sm().secondary())
-                    .child(Skeleton::new().w(rems(2.0)).h_3().rounded_sm().secondary())
-            }))
-            .into_any_element()
-    } else {
-        match props.dimension {
-            ActivityDimension::AllRepositories | ActivityDimension::MonthlyReport => {
-                render_repo_multi_list(&props, &callbacks, &query, cx)
-            }
-            ActivityDimension::Repository => render_repo_single_list(&props, &callbacks, &query, cx),
-            ActivityDimension::Author => render_author_multi_list(&props, &callbacks, &query, cx),
-        }
-    };
-
-    v_flex()
-        .id("activity-sidebar")
-        .w_full()
+    let mut bar = div()
+        .id("activity-dimension-bar")
+        .flex_none()
+        .w(rems(2.5))
         .h_full()
-        .min_h_0()
         .bg(colors.sidebar)
         .border_r_1()
-        .border_color(colors.border)
-        .py_2p5()
-        .gap_2p5()
-        .child(
-            v_flex()
-                .px_2p5()
-                .gap_1()
-                .children(nav_items.into_iter().map(|(id, dim, icon, label)| {
-                    let selected = props.dimension == dim;
-                    let on_select = callbacks.on_select_dimension.clone();
+        .border_color(colors.sidebar_border)
+        .flex()
+        .flex_col()
+        .items_center()
+        .py_1()
+        .gap_1();
+
+    for (id, dim, icon, tooltip) in items {
+        let is_active = !collapsed && active_dimension == dim;
+        let on_select = on_select.clone();
+        bar = bar.child(
+            div()
+                .relative()
+                .w_full()
+                .h_9()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(is_active, |slot| {
+                    slot.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_1p5()
+                            .bottom_1p5()
+                            .w(px(2.0))
+                            .bg(colors.primary),
+                    )
+                })
+                .child(
                     Button::new(id)
                         .icon(Icon::new(icon).size_4())
-                        .label(label)
-                        .small()
-                        .w_full()
-                        .justify_start()
-                        .when(selected, |b| b.secondary())
-                        .when(!selected, |b| b.ghost())
-                        .selected(selected)
-                        .toggled(selected)
-                        .on_click(move |_, window, cx| on_select(dim, window, cx))
-                })),
-        )
-        .child(div().mx_2p5().h_px().bg(colors.border))
-        .child(
-            div().px_2p5().child(
-                Input::new(props.search_input)
-                    .id("activity-sidebar-search")
-                    .small()
-                    .aria_label(search_placeholder)
-                    .w_full(),
-            ),
-        )
-        .child(filter_section)
-        .into_any_element()
+                        .ghost()
+                        .tooltip(tooltip.clone())
+                        .accessibility_label(tooltip)
+                        .text_color(if is_active {
+                            colors.foreground
+                        } else {
+                            colors.muted_foreground
+                        })
+                        .on_click(move |_, window, cx| on_select(dim, window, cx)),
+                ),
+        );
+    }
+
+    bar.into_any_element()
+}
+
+fn activity_sidebar_resize_handle(
+    id: &'static str,
+    drag: Rc<RefCell<ActivitySidebarDragState>>,
+) -> impl IntoElement {
+    resize_handle(id, Axis::Horizontal)
+        .inside(HandleEdge::Trailing)
+        .on_drag(ActivitySidebarResizeDrag, move |value, _, _, cx| {
+            cx.stop_propagation();
+            drag.borrow_mut().active = true;
+            cx.new(|_| value.clone())
+        })
+}
+
+struct ActivitySidebarResizeTracker {
+    on_notify: SidebarNotifyFn,
+    on_commit_sidebar_width: CommitSidebarWidthFn,
+    drag: Rc<RefCell<ActivitySidebarDragState>>,
+}
+
+impl Element for ActivitySidebarResizeTracker {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        (window.request_layout(Style::default(), None, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Self::PrepaintState {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        let drag = self.drag.clone();
+        let on_notify = self.on_notify.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if !phase.bubble() || !drag.borrow().active {
+                return;
+            }
+            let rem_size = window.rem_size();
+            let min_width = rems(ACTIVITY_SIDEBAR_RAIL_WIDTH).to_pixels(rem_size);
+            let max_width = rems(ACTIVITY_SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
+            {
+                let mut state = drag.borrow_mut();
+                let live = (event.position.x - state.origin_x).clamp(min_width, max_width);
+                state.live_width = Some(live);
+            }
+            on_notify(cx);
+        });
+
+        let drag = self.drag.clone();
+        let on_commit_sidebar_width = self.on_commit_sidebar_width.clone();
+        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+            if !phase.bubble() || !drag.borrow().active {
+                return;
+            }
+            let live = {
+                let mut state = drag.borrow_mut();
+                state.active = false;
+                state.live_width.take()
+            };
+            on_commit_sidebar_width(live, window, cx);
+        });
+    }
 }
 
 fn render_repo_multi_list(

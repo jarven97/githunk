@@ -27,6 +27,7 @@ use githunk_git_core::{
 };
 
 mod bottom_panel;
+mod command_palette;
 mod commit_graph;
 mod diff_and_commit;
 mod sidebar;
@@ -347,8 +348,6 @@ fn sidebar_repo() -> TestRepo {
     repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload sidebar snapshot");
     repo
 }
-
-
 
 fn submodule_repo() -> TestRepo {
     let mut repo = test_repo();
@@ -696,8 +695,6 @@ fn width(cx: &mut gpui_kit::VisualTestContext, selector: &'static str) -> f32 {
 fn with_app<R>(cx: &mut gpui_kit::VisualTestContext, read: impl FnOnce(&gpui_kit::App) -> R) -> R {
     cx.update(|_, cx| read(cx))
 }
-
-
 
 fn element_exists(cx: &mut gpui_kit::VisualTestContext, id: gpui_kit::ElementId) -> bool {
     cx.update(|window, _| window.try_find(id).is_some())

@@ -6,8 +6,9 @@ pub fn format_monthly_report_markdown(report: &MonthlyReport, scope_label: &str)
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "# 研发月度产出与 Code Review 报表（{:04}-{:02}）",
-        report.year, report.month
+        "# 产出与 Code Review 报表（{} ~ {}）",
+        report.start_date.format("%Y-%m-%d"),
+        report.end_date.format("%Y-%m-%d")
     );
     let _ = writeln!(out);
     let _ = writeln!(out, "- 统计范围：{scope_label}");
@@ -91,7 +92,7 @@ pub fn format_monthly_report_markdown(report: &MonthlyReport, scope_label: &str)
     }
     if !highlights.is_empty() {
         let _ = writeln!(out);
-        let _ = writeln!(out, "## 当月阻断 / 一般问题摘录");
+        let _ = writeln!(out, "## 阻断 / 一般问题摘录");
         for item in highlights {
             let _ = writeln!(out, "{item}");
         }

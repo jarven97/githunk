@@ -595,7 +595,7 @@ welcome.activity: 活跃度与 Review 统计
 commit_menu.view_author_activity: 查看作者活跃度
 settings.activity.title: 活跃度统计
 settings.activity.defaults_title: 默认统计口径
-settings.activity.defaults_description: 配置活跃度统计的默认分支范围、周起始日与月报大提交阈值。
+settings.activity.defaults_description: 配置活跃度统计的默认分支范围、周起始日与报表大提交阈值。
 settings.activity.large_commit_threshold: 大提交告警阈值
 settings.activity.threshold_lines: "> %{count} 行"
 settings.activity.aliases_title: 自定义邮箱别名分组
@@ -614,7 +614,7 @@ activity.tab: 活跃度
 activity.nav.all_repos: 全部仓库
 activity.nav.repository: 单仓库
 activity.nav.author: 按作者
-activity.nav.monthly: 月度研发报表
+activity.nav.monthly: 报表
 activity.search_repos: 搜索仓库…
 activity.search_authors: 搜索作者…
 activity.select_all: 全选
@@ -683,13 +683,13 @@ activity.weekday.thu: 周四
 activity.weekday.fri: 周五
 activity.weekday.sat: 周六
 activity.weekday.sun: 周日
-activity.monthly.title: 月度产出与 Code Review 报表
+activity.monthly.title: 产出与 Code Review 报表
 activity.monthly.local_source_hint: "数据源：本地 Review（远程平台留占位）"
 activity.monthly.export: 导出报表
 activity.monthly.copy_markdown: 复制 Markdown 摘要
 activity.monthly.export_markdown: 导出 Markdown (.md)
 activity.monthly.export_csv: 导出 CSV (.csv)
-activity.monthly.copied: 已复制月度报表 Markdown
+activity.monthly.copied: 已复制报表 Markdown
 activity.monthly.kpi_members: 参与人员
 activity.monthly.kpi_output: 团队代码产出
 activity.monthly.kpi_reviews: 完成 Review
@@ -707,7 +707,7 @@ activity.monthly.detail_output: 产出分解
 activity.monthly.detail_received: 被 Review 记录
 activity.monthly.detail_given: 审阅他人记录
 activity.monthly.large_commits_title: 大提交明细
-activity.monthly.empty: 本月暂无提交或 Review 记录。
+activity.monthly.empty: 所选时间范围内暂无提交或 Review 记录。
 activity.monthly.no_reviews: 暂无 Review 记录。
 activity.monthly.files_reviewed: "已审 %{done}/%{total} 文件 · +%{ins} / -%{del}"
 activity.review.verdict_approved: 通过
@@ -762,3 +762,24 @@ review.bookmark.rebased_fallback: "分支历史已重写，已回退为基于 %{
 review.no_base_branch: 未找到可用的基准分支
 review.branch_missing: "分支 %{branch} 已不存在"
 review.nothing_to_review: 该分支自上次审阅后暂无新提交
+command_palette.title: 快捷操作面板
+command_palette.tooltip: "快捷操作面板（Cmd/Ctrl+K）"
+command_palette.placeholder: "输入命令、分支或仓库名…"
+command_palette.empty: 没有匹配的命令
+command_palette.count: "%{count} 项命令"
+command_palette.hints: "↑↓ 选择 · ↵ 执行 · Esc 关闭"
+command_palette.group.git: Git 操作
+command_palette.group.branches: 切换分支
+command_palette.group.worktrees: 切换工作树
+command_palette.group.navigation: 导航与搜索
+command_palette.group.view: 视图与面板
+command_palette.action.refresh: 刷新仓库
+command_palette.action.commit: 提交已暂存改动
+command_palette.action.stash: Stash 当前改动
+command_palette.action.pop_stash: 恢复最新 Stash
+command_palette.action.switch_branch: "切换到分支 %{branch}"
+command_palette.action.search_sidebar: 搜索侧边栏
+command_palette.action.diff_split: 切换为并排差异视图
+command_palette.action.diff_unified: 切换为统一差异视图
+command_palette.action.show_graph: 返回提交图谱
+command_palette.action.theme: "主题：%{name}"

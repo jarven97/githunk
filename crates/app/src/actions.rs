@@ -3,6 +3,7 @@ gpui_kit::actions!(
     [
         OpenRepository,
         OpenActivity,
+        OpenCommandPalette,
         Refresh,
         CommitActive,
         FocusCommitSearch,
