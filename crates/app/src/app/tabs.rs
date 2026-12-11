@@ -554,75 +554,83 @@ impl GitHunk {
     /// the welcome page when there are none) and refreshes the login shell
     /// environment behind it.
     pub(crate) fn start_session(&mut self, cx: &mut Context<Self>) {
-        let shell = std::env::var_os("SHELL")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/bin/sh"));
-        // Reading the login shell costs a whole shell startup. A cached copy
-        // makes the difference between showing the loading tab right away and
-        // keeping the window empty until the shell answers.
-        let cached = self
-            .tab_state
-            .shell_environment_path
-            .as_ref()
-            .and_then(|path| shell_environment::load(path, &shell));
-        let reused = cached.is_some();
-        if let Some(environment) = cached {
-            self.cli = GitCli::with_environment(environment);
-        }
-
-        let started = Instant::now();
-        let app = cx.entity();
-        let cache_path = self.tab_state.shell_environment_path.clone();
-        cx.spawn(async move |_, cx| {
-            let environment = cx
-                .background_executor()
-                .spawn({
-                    let shell = shell.clone();
-                    async move { capture_login_shell_environment(&shell) }
-                })
-                .await;
-            match environment {
-                Ok(environment) => {
-                    app_log::timed(
-                        "env",
-                        "shell-env-capture",
-                        format!("{} (cached_before={reused})", shell.display()),
-                        started,
-                    );
-                    if let Some(path) = cache_path.as_deref()
-                        && let Err(error) = shell_environment::save(path, &shell, &environment)
-                    {
-                        log::warn!(
-                            "Could not cache the login shell environment in {}: {error}",
-                            path.display()
-                        );
-                    }
-                    app.update(cx, |app, cx| {
-                        app.cli = GitCli::with_environment(environment);
-                        cx.notify();
-                    });
-                }
-                Err(error) => {
-                    app_log::timed_level(
-                        app_log::AppLogLevel::Warn,
-                        "env",
-                        "shell-env-capture",
-                        format!("{}: {error}", shell.display()),
-                        started,
-                    );
-                    log::warn!("Could not capture login shell environment: {error}");
-                }
-            }
-            // Without a cache the repositories had to wait for the environment,
-            // because git itself is found through it.
-            if !reused {
-                app.update(cx, |app, cx| app.finish_startup(cx));
-            }
-        })
-        .detach();
-
-        if reused {
+        #[cfg(windows)]
+        {
             self.finish_startup(cx);
+            return;
+        }
+        #[cfg(not(windows))]
+        {
+            let shell = std::env::var_os("SHELL")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("/bin/sh"));
+            // Reading the login shell costs a whole shell startup. A cached copy
+            // makes the difference between showing the loading tab right away and
+            // keeping the window empty until the shell answers.
+            let cached = self
+                .tab_state
+                .shell_environment_path
+                .as_ref()
+                .and_then(|path| shell_environment::load(path, &shell));
+            let reused = cached.is_some();
+            if let Some(environment) = cached {
+                self.cli = GitCli::with_environment(environment);
+            }
+
+            let started = Instant::now();
+            let app = cx.entity();
+            let cache_path = self.tab_state.shell_environment_path.clone();
+            cx.spawn(async move |_, cx| {
+                let environment = cx
+                    .background_executor()
+                    .spawn({
+                        let shell = shell.clone();
+                        async move { capture_login_shell_environment(&shell) }
+                    })
+                    .await;
+                match environment {
+                    Ok(environment) => {
+                        app_log::timed(
+                            "env",
+                            "shell-env-capture",
+                            format!("{} (cached_before={reused})", shell.display()),
+                            started,
+                        );
+                        if let Some(path) = cache_path.as_deref()
+                            && let Err(error) = shell_environment::save(path, &shell, &environment)
+                        {
+                            log::warn!(
+                                "Could not cache the login shell environment in {}: {error}",
+                                path.display()
+                            );
+                        }
+                        app.update(cx, |app, cx| {
+                            app.cli = GitCli::with_environment(environment);
+                            cx.notify();
+                        });
+                    }
+                    Err(error) => {
+                        app_log::timed_level(
+                            app_log::AppLogLevel::Warn,
+                            "env",
+                            "shell-env-capture",
+                            format!("{}: {error}", shell.display()),
+                            started,
+                        );
+                        log::warn!("Could not capture login shell environment: {error}");
+                    }
+                }
+                // Without a cache the repositories had to wait for the environment,
+                // because git itself is found through it.
+                if !reused {
+                    app.update(cx, |app, cx| app.finish_startup(cx));
+                }
+            })
+            .detach();
+
+            if reused {
+                self.finish_startup(cx);
+            }
         }
     }
 

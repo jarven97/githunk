@@ -14,6 +14,8 @@ const STREAM_BUFFER_BYTES: usize = 64 * 1024;
 const GIT_COMMAND_TIMEOUT_ENV: &str = "GITHUNK_GIT_COMMAND_TIMEOUT_SECS";
 const DEFAULT_SILENCE_TIMEOUT_SECS: u64 = 60;
 const ASKPASS_PROMPT_LOG_ENV: &str = "GITHUNK_ASKPASS_PROMPT_LOG";
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(unix)]
 const UNIX_ASKPASS_SCRIPT: &[u8] = br#"#!/bin/sh
@@ -21,6 +23,24 @@ if [ -n "${GITHUNK_ASKPASS_PROMPT_LOG:-}" ]; then
   printf '%s\n' "$1" >> "${GITHUNK_ASKPASS_PROMPT_LOG}"
 fi
 printf '\n'
+"#;
+
+#[cfg(windows)]
+const WINDOWS_ASKPASS_SCRIPT: &[u8] = br#"@echo off
+setlocal EnableDelayedExpansion
+set "cmdcmdline="
+set "prompt=!cmdcmdline:*githunk-askpass.cmd =!"
+set "prompt=!prompt:*" "=!"
+set "prompt=!prompt:"=!"
+:trim_prompt
+if "!prompt:~-1!"==" " (
+  set "prompt=!prompt:~0,-1!"
+  goto trim_prompt
+)
+if not "!GITHUNK_ASKPASS_PROMPT_LOG!"=="" (
+  >>"!GITHUNK_ASKPASS_PROMPT_LOG!" echo(!prompt!
+)
+echo(
 "#;
 
 const REPOSITORY_ENVIRONMENT_VARIABLES: &[&str] = &[
@@ -33,14 +53,36 @@ const REPOSITORY_ENVIRONMENT_VARIABLES: &[&str] = &[
     "GIT_NAMESPACE",
 ];
 
+const SHELL_SESSION_ENVIRONMENT_VARIABLES: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_"];
+
+const LOGIN_SHELL_ALLOWED_VARIABLES: &[&str] = &["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE"];
+
 fn is_repository_environment_variable(name: &str) -> bool {
     REPOSITORY_ENVIRONMENT_VARIABLES
         .iter()
         .any(|blocked| name.eq_ignore_ascii_case(blocked))
 }
 
+fn is_shell_session_environment_variable(name: &str) -> bool {
+    SHELL_SESSION_ENVIRONMENT_VARIABLES
+        .iter()
+        .any(|blocked| name.eq_ignore_ascii_case(blocked))
+}
+
 fn is_askpass_environment_variable(name: &str) -> bool {
     name.eq_ignore_ascii_case("GIT_ASKPASS") || name.eq_ignore_ascii_case("SSH_ASKPASS")
+}
+
+fn configure_background_command(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = command;
+    }
 }
 
 #[derive(Clone)]
@@ -99,7 +141,10 @@ impl AskpassGuard {
             let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
         }
 
-        let script_path = dir.join("askpass.sh");
+        #[cfg(windows)]
+        let script_path = dir.join("githunk-askpass.cmd");
+        #[cfg(not(windows))]
+        let script_path = dir.join("githunk-askpass.sh");
         let prompt_log_path = dir.join("prompt.log");
         #[cfg(unix)]
         {
@@ -107,7 +152,11 @@ impl AskpassGuard {
             std::fs::write(&script_path, UNIX_ASKPASS_SCRIPT)?;
             std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700))?;
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            std::fs::write(&script_path, WINDOWS_ASKPASS_SCRIPT)?;
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             std::fs::write(&script_path, b"")?;
         }
@@ -190,6 +239,17 @@ fn terminate_child_tree(child: &mut Child) {
         }
         let _ = Command::new("kill")
             .args(["-KILL", "--", &pgid])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(windows)]
+    {
+        let mut taskkill = Command::new("taskkill");
+        configure_background_command(&mut taskkill);
+        let _ = taskkill
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -589,13 +649,21 @@ impl GitCli {
         args: &[impl AsRef<OsStr>],
     ) -> Command {
         let mut command = Command::new(program);
+        configure_background_command(&mut command);
         command.current_dir(dir);
-        if program == "git" && command_may_require_auth(args) {
-            command.args(["-c", "credential.interactive=false"]);
+        command.env_remove("PWD");
+        if program == "git" {
+            command.args([
+                "-c",
+                "protocol.ext.allow=never",
+                "-c",
+                "maintenance.auto=false",
+            ]);
         }
         command.args(args).envs(
             self.environment.0.iter().filter(|(name, _)| {
                 !is_repository_environment_variable(name)
+                    && !is_shell_session_environment_variable(name)
                     && !(program == "git" && is_askpass_environment_variable(name))
             }),
         );
@@ -603,14 +671,12 @@ impl GitCli {
             command.env_remove(name);
         }
         if program == "git" {
-            // Never block background GUI commands waiting for interactive
-            // `/dev/tty` credential or inherited IDE askpass prompts. For
-            // commands that may authenticate, `AskpassGuard` installs our own
-            // non-blocking askpass helper with `SSH_ASKPASS_REQUIRE=force`.
+            // Match GitComet: disable `/dev/tty` prompts and inherited IDE
+            // askpass helpers without overriding `credential.interactive` or
+            // `GCM_INTERACTIVE` on user-initiated foreground operations.
             command.env_remove("GIT_ASKPASS");
             command.env_remove("SSH_ASKPASS");
             command.env("GIT_TERMINAL_PROMPT", "0");
-            command.env("GCM_INTERACTIVE", "never");
         }
         command
     }
@@ -698,7 +764,9 @@ fn should_capture_stdout(args: &[impl AsRef<OsStr>]) -> bool {
 }
 
 pub fn capture_login_shell_environment(shell: &Path) -> Result<ShellEnvironment, CliError> {
-    let output = Command::new(shell)
+    let mut cmd = Command::new(shell);
+    configure_background_command(&mut cmd);
+    let output = cmd
         .args(["-l", "-c", "env -0"])
         .output()
         .map_err(|source| CliError::Spawn {
@@ -712,9 +780,15 @@ pub fn capture_login_shell_environment(shell: &Path) -> Result<ShellEnvironment,
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         });
     }
-    Ok(ShellEnvironment(Arc::new(parse_environment(
-        &output.stdout,
-    ))))
+    let filtered = parse_environment(&output.stdout)
+        .into_iter()
+        .filter(|(key, _)| {
+            LOGIN_SHELL_ALLOWED_VARIABLES
+                .iter()
+                .any(|allowed| key.eq_ignore_ascii_case(allowed))
+        })
+        .collect();
+    Ok(ShellEnvironment(Arc::new(filtered)))
 }
 
 fn parse_environment(output: &[u8]) -> HashMap<String, String> {
