@@ -28,25 +28,218 @@ use gpui_kit::{
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
 
 pub(crate) const DIFF_BOTTOM_SPACER_ID: &str = "diff-bottom-spacer";
-pub(crate) const DIFF_BOTTOM_SCROLL_SPACE: f32 = 320.0;
+pub(crate) const DIFF_BOTTOM_SCROLL_SPACE_FALLBACK: f32 = 320.0;
+const BLAME_BOTTOM_SPACER_ROWS_FALLBACK: usize = 12;
 
-pub(crate) fn bottom_spacer_annotation(files: &[DiffFile]) -> Option<DiffAnnotation> {
-    let last_file = files.last()?;
-    if let Some((pos, _)) = last_file.source_lines().last() {
-        Some(DiffAnnotation::line(DIFF_BOTTOM_SPACER_ID, pos))
-    } else {
-        Some(DiffAnnotation::file(
-            DIFF_BOTTOM_SPACER_ID,
-            last_file.path().clone(),
-        ))
+#[derive(Clone, Copy)]
+struct ViewportMetrics {
+    height: Pixels,
+    row_height: Pixels,
+}
+
+struct CachedBottomSpacer {
+    files_ptr: usize,
+    files_len: usize,
+    last_path: SharedString,
+    last_additions: usize,
+    last_deletions: usize,
+    annotation: Option<DiffAnnotation>,
+}
+
+thread_local! {
+    static BOTTOM_SPACER_CACHE: RefCell<Option<CachedBottomSpacer>> = const { RefCell::new(None) };
+    static VIEWPORT_METRICS: RefCell<HashMap<&'static str, ViewportMetrics>> = RefCell::new(HashMap::new());
+}
+
+/// Matches `gpui-component`'s Diff row height calculation (`font_size * 1.6`).
+pub(crate) fn diff_row_height(window: &Window, cx: &App) -> Pixels {
+    let rem = window.rem_size();
+    let font_size = rem * (f32::from(cx.theme().mono_font_size) / 16.0);
+    font_size * 1.6
+}
+
+/// VS Code `editor.scrollBeyondLastLine` spacing: viewport height minus one row.
+pub(crate) fn compute_bottom_spacer_height(viewport_height: Pixels, row_height: Pixels) -> Pixels {
+    (viewport_height - row_height).max(px(0.0))
+}
+
+/// VS Code-style blank trailing row count for uniform-height lists (Blame view).
+pub(crate) fn compute_bottom_spacer_rows(viewport_height: Pixels, row_height: Pixels) -> usize {
+    if row_height <= px(0.0) || viewport_height <= row_height {
+        return 0;
+    }
+    ((f32::from(viewport_height) / f32::from(row_height)).floor() as usize).saturating_sub(1)
+}
+
+fn record_viewport_metrics(key: &'static str, height: Pixels, row_height: Pixels, window: &mut Window) {
+    if height <= px(0.0) {
+        return;
+    }
+    let changed = VIEWPORT_METRICS.with(|map| {
+        let mut map = map.borrow_mut();
+        let prev = map.get(key).copied();
+        if prev.is_some_and(|p| {
+            (p.height - height).abs() <= px(1.0) && (p.row_height - row_height).abs() <= px(0.5)
+        }) {
+            false
+        } else {
+            map.insert(key, ViewportMetrics { height, row_height });
+            true
+        }
+    });
+    if changed {
+        window.refresh();
     }
 }
 
-pub(crate) fn render_bottom_spacer() -> AnyElement {
+pub(crate) fn bottom_spacer_height_for(key: &'static str) -> Pixels {
+    VIEWPORT_METRICS.with(|map| {
+        map.borrow()
+            .get(key)
+            .map(|m| compute_bottom_spacer_height(m.height, m.row_height))
+            .unwrap_or_else(|| px(DIFF_BOTTOM_SCROLL_SPACE_FALLBACK))
+    })
+}
+
+fn bottom_spacer_rows_for(key: &'static str) -> usize {
+    VIEWPORT_METRICS.with(|map| {
+        map.borrow()
+            .get(key)
+            .map(|m| compute_bottom_spacer_rows(m.height, m.row_height))
+            .unwrap_or(BLAME_BOTTOM_SPACER_ROWS_FALLBACK)
+    })
+}
+
+/// Non-interactive observer that tracks a container's viewport height for
+/// dynamic `viewport_height - row_height` bottom scroll space.
+pub(crate) fn render_viewport_height_observer(key: &'static str) -> AnyElement {
+    gpui_kit::canvas(|_, _, _| {}, move |bounds, _, window, cx| {
+        let row_height = diff_row_height(window, cx);
+        record_viewport_metrics(key, bounds.size.height, row_height, window);
+    })
+    .absolute()
+    .size_full()
+    .into_any_element()
+}
+
+pub(crate) fn bottom_spacer_annotation(files: &[DiffFile]) -> Option<DiffAnnotation> {
+    let last_file = files.last()?;
+    let files_ptr = files.as_ptr() as usize;
+    let files_len = files.len();
+    let last_path = last_file.path();
+    let last_additions = last_file.additions();
+    let last_deletions = last_file.deletions();
+
+    BOTTOM_SPACER_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.as_ref()
+            && entry.files_ptr == files_ptr
+            && entry.files_len == files_len
+            && &entry.last_path == last_path
+            && entry.last_additions == last_additions
+            && entry.last_deletions == last_deletions
+        {
+            return entry.annotation.clone();
+        }
+        let annotation = if let Some((pos, _)) = last_file.source_lines().last() {
+            Some(DiffAnnotation::line(DIFF_BOTTOM_SPACER_ID, pos))
+        } else {
+            Some(DiffAnnotation::file(
+                DIFF_BOTTOM_SPACER_ID,
+                last_path.clone(),
+            ))
+        };
+        *cache = Some(CachedBottomSpacer {
+            files_ptr,
+            files_len,
+            last_path: last_path.clone(),
+            last_additions,
+            last_deletions,
+            annotation: annotation.clone(),
+        });
+        annotation
+    })
+}
+
+pub(crate) type BottomSpacerBounds = Rc<std::cell::Cell<Option<Bounds<Pixels>>>>;
+
+pub(crate) fn new_bottom_spacer_bounds() -> BottomSpacerBounds {
+    Rc::new(std::cell::Cell::new(None))
+}
+
+pub(crate) fn render_bottom_spacer(
+    surface_key: &'static str,
+    background: gpui_kit::Hsla,
+    bounds_slot: BottomSpacerBounds,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let pad = gpui_kit::rems(0.75).to_pixels(window.rem_size());
+    let v_bleed = pad + px(1.0);
+    let row_height = diff_row_height(window, cx);
+    let spacer_height = VIEWPORT_METRICS.with(|map| {
+        map.borrow()
+            .get(surface_key)
+            .map(|m| compute_bottom_spacer_height(m.height, row_height))
+            .unwrap_or_else(|| px(DIFF_BOTTOM_SCROLL_SPACE_FALLBACK))
+    });
     div()
-        .h(px(DIFF_BOTTOM_SCROLL_SPACE))
-        .w_full()
+        .relative()
+        .ml(-pad)
+        .mr(-pad)
+        .mt(-v_bleed)
+        .mb(-v_bleed)
+        .h(spacer_height)
+        .bg(background)
+        .child(
+            gpui_kit::canvas(|_, _, _| {}, move |bounds, _, _, _| {
+                bounds_slot.set(Some(bounds));
+            })
+            .absolute()
+            .size_full(),
+        )
         .into_any_element()
+}
+
+/// Covers the 1px top and bottom borders painted by `gpui-component`'s
+/// `DiffAnnotation` wrapper after its children, keeping `Diff`'s outer 1px
+/// frame and split divider intact, while also measuring the inner viewport
+/// height for VS Code-style `viewport_height - row_height` scroll space.
+pub(crate) fn render_bottom_spacer_border_mask(
+    surface_key: &'static str,
+    bounds_slot: BottomSpacerBounds,
+    background: gpui_kit::Hsla,
+) -> AnyElement {
+    gpui_kit::canvas(|_, _, _| {}, move |clip_bounds, _, window, cx| {
+        let row_height = diff_row_height(window, cx);
+        record_viewport_metrics(surface_key, clip_bounds.size.height, row_height, window);
+        let Some(spacer) = bounds_slot.get() else {
+            return;
+        };
+        let left = spacer.left().max(clip_bounds.left());
+        let right = spacer.right().min(clip_bounds.right());
+        if right <= left {
+            return;
+        }
+        let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
+            let top = y_start.max(clip_bounds.top());
+            let bottom = y_end.min(clip_bounds.bottom());
+            if bottom > top {
+                window.paint_quad(gpui_kit::fill(
+                    Bounds::new(point(left, top), size(right - left, bottom - top)),
+                    background,
+                ));
+            }
+        };
+        paint_strip(spacer.top(), spacer.top() + px(2.0), window);
+        paint_strip(spacer.bottom() - px(2.0), spacer.bottom(), window);
+    })
+    .absolute()
+    .top_px()
+    .bottom_px()
+    .left_px()
+    .right_px()
+    .into_any_element()
 }
 
 pub(crate) struct DiffViewerProps {
@@ -648,14 +841,11 @@ pub(crate) fn render_diff(
             .as_deref()
             .or(patch.as_deref())
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
-        let files_snapshot = diff_state.read(cx).files().to_vec();
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
             .span_highlights(span_highlights);
-        let spacer = bottom_spacer_annotation(&files_snapshot);
-        let spacer_id = ElementId::Name(DIFF_BOTTOM_SPACER_ID.into());
 
         let mut annotations = Vec::new();
         let mut annotation_meta: HashMap<ElementId, ReviewAnnotationData> = HashMap::new();
@@ -676,16 +866,25 @@ pub(crate) fn render_diff(
                 on_add(range, window, cx);
             });
         }
-        diff_element = diff_element.decorations(decorations);
-        if let Some(spacer) = spacer {
+        if let Some(spacer) = bottom_spacer_annotation(diff_state.read(cx).files()) {
             annotations.push(spacer);
         }
+        diff_element = diff_element.decorations(decorations);
 
+        let spacer_bounds = new_bottom_spacer_bounds();
         if !annotations.is_empty() {
+            let spacer_id = ElementId::Name(DIFF_BOTTOM_SPACER_ID.into());
+            let spacer_bounds_for_ann = spacer_bounds.clone();
             diff_element = diff_element.annotations(annotations).render_annotation(
-                move |annotation, _, cx| {
+                move |annotation, window, cx| {
                     if annotation.id() == &spacer_id {
-                        return render_bottom_spacer();
+                        return render_bottom_spacer(
+                            "diff",
+                            cx.theme().colors.background,
+                            spacer_bounds_for_ann.clone(),
+                            window,
+                            cx,
+                        );
                     }
                     if let (Some(on_delete), Some(on_toggle_visible)) =
                         (review_delete.as_ref(), review_toggle_visible.as_ref())
@@ -722,6 +921,11 @@ pub(crate) fn render_diff(
                         on_line_click(pos, window, cx);
                     }),
             )
+            .child(render_bottom_spacer_border_mask(
+                "diff",
+                spacer_bounds,
+                colors.background,
+            ))
             .children(overview_strip)
             .child(selection_auto_scroll(mode == DiffMode::Split, split_ratio))
             .when(mode == DiffMode::Split, |container| {
@@ -1304,7 +1508,7 @@ fn render_hunk_action_bar(
     cx: &App,
 ) -> Option<AnyElement> {
     let patch_str = patch?;
-    let parsed = githunk_git_core::parse_single_file_patch(patch_str)?;
+    let parsed = cached_parsed_single_file_patch(patch_str)?;
     let total_hunks = parsed.hunks.len();
     if total_hunks == 0 {
         return None;
@@ -2009,6 +2213,12 @@ pub(crate) fn clear_blame_render_cache() {
 
 pub(crate) fn clear_diff_viewer_caches() {
     clear_blame_render_cache();
+    BOTTOM_SPACER_CACHE.with(|cache| {
+        *cache.borrow_mut() = None;
+    });
+    PARSED_PATCH_CACHE.with(|cache| {
+        *cache.borrow_mut() = None;
+    });
     DIFF_OVERVIEW_CACHE.with(|cache| {
         *cache.borrow_mut() = None;
     });
@@ -2291,10 +2501,11 @@ pub(crate) fn render_idea_blame_view(
                         .border_r_1()
                         .border_color(colors.border),
                 )
+                .child(render_viewport_height_observer("blame"))
                 .child(
                     gpui_kit::uniform_list(
                         "idea-blame-rows",
-                        line_count,
+                        line_count + bottom_spacer_rows_for("blame"),
                         move |range, window, cx| {
                             let theme = cx.theme();
                             let colors = theme.colors;
@@ -2308,6 +2519,13 @@ pub(crate) fn render_idea_blame_view(
                             let hl_theme = theme.highlight_theme.as_ref();
                             range
                                 .map(|ix| {
+                                    if ix >= line_count {
+                                        return div()
+                                            .id(("idea-blame-spacer", ix))
+                                            .h(row_height)
+                                            .w_full()
+                                            .into_any_element();
+                                    }
                                     let entry = &lines_arc.lines[ix];
                                     let row = &prepared_rows[ix];
                                     let is_selected = expanded_line_no == Some(entry.line);
@@ -2823,13 +3041,54 @@ fn extract_diff_overview_markers(
     (total_rows, markers)
 }
 
-fn cached_diff_overview(patch: &str, files: &[DiffFile]) -> (usize, Arc<Vec<DiffOverviewMarker>>) {
+struct CachedParsedPatch {
+    ptr: usize,
+    len: usize,
+    sample_hash: u64,
+    parsed: Option<Arc<githunk_git_core::ParsedPatch>>,
+}
+
+thread_local! {
+    static PARSED_PATCH_CACHE: RefCell<Option<CachedParsedPatch>> = const { RefCell::new(None) };
+}
+
+fn patch_sample_hash(patch: &str) -> u64 {
     use std::hash::{Hash, Hasher};
+    let bytes = patch.as_bytes();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    patch.hash(&mut hasher);
-    files.len().hash(&mut hasher);
-    let patch_hash = hasher.finish();
+    bytes.len().hash(&mut hasher);
+    bytes[..bytes.len().min(64)].hash(&mut hasher);
+    bytes[bytes.len().saturating_sub(64)..].hash(&mut hasher);
+    hasher.finish()
+}
+
+fn cached_parsed_single_file_patch(patch: &str) -> Option<Arc<githunk_git_core::ParsedPatch>> {
+    let ptr = patch.as_ptr() as usize;
+    let len = patch.len();
+    let sample_hash = patch_sample_hash(patch);
+    PARSED_PATCH_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.as_ref()
+            && entry.ptr == ptr
+            && entry.len == len
+            && entry.sample_hash == sample_hash
+        {
+            return entry.parsed.clone();
+        }
+        let parsed = githunk_git_core::parse_single_file_patch(patch).map(Arc::new);
+        *cache = Some(CachedParsedPatch {
+            ptr,
+            len,
+            sample_hash,
+            parsed: parsed.clone(),
+        });
+        parsed
+    })
+}
+
+fn cached_diff_overview(patch: &str, files: &[DiffFile]) -> (usize, Arc<Vec<DiffOverviewMarker>>) {
     let patch_len = patch.len();
+    let patch_hash = patch_sample_hash(patch) ^ (files.len() as u64).rotate_left(17);
 
     DIFF_OVERVIEW_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -3360,12 +3619,14 @@ fn render_markdown_preview(
 
     div()
         .debug_selector(|| "diff-markdown-preview".into())
+        .relative()
         .flex_1()
         .min_h_0()
         .min_w_0()
         .flex()
         .flex_col()
         .bg(colors.background)
+        .child(render_viewport_height_observer("diff-markdown"))
         .child(if rows.is_empty() {
             div()
                 .flex_1()
@@ -3450,7 +3711,7 @@ fn render_markdown_preview(
                                 .child(right),
                         )
                 }))
-                .child(div().h(px(DIFF_BOTTOM_SCROLL_SPACE)).flex_shrink_0())
+                .child(div().h(bottom_spacer_height_for("diff-markdown")).flex_shrink_0())
                 .into_any_element()
         })
         .into_any_element()
@@ -4653,5 +4914,22 @@ mod tests {
 
         let opened = vcx.read_entity(&view, |h, _| h.opened_commit);
         assert_eq!(opened, Some(oid));
+    }
+
+    #[test]
+    fn bottom_spacer_matches_vscode_viewport_minus_one_row() {
+        use gpui_kit::px;
+        assert_eq!(
+            super::compute_bottom_spacer_height(px(600.0), px(20.0)),
+            px(580.0)
+        );
+        assert_eq!(
+            super::compute_bottom_spacer_height(px(16.0), px(20.0)),
+            px(0.0)
+        );
+        assert_eq!(super::compute_bottom_spacer_rows(px(600.0), px(20.0)), 29);
+        assert_eq!(super::compute_bottom_spacer_rows(px(615.0), px(20.0)), 29);
+        assert_eq!(super::compute_bottom_spacer_rows(px(20.0), px(20.0)), 0);
+        assert_eq!(super::compute_bottom_spacer_rows(px(10.0), px(20.0)), 0);
     }
 }
