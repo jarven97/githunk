@@ -2029,7 +2029,6 @@ impl Render for GitHunk {
                         ui::render_settings(
                             ui::SettingsProps {
                                 current_theme: self.settings_form.settings.theme,
-                                current_font_size: self.settings_form.settings.font_size,
                                 current_language: self.settings_form.settings.language,
                                 branch_grouping_rules,
                                 custom_commands,
@@ -2039,12 +2038,6 @@ impl Render for GitHunk {
                                     let app = app_entity.clone();
                                     move |pref, cx| {
                                         app.update(cx, |app, cx| app.set_theme(pref, cx)).ok();
-                                    }
-                                }),
-                                on_set_font_size: std::rc::Rc::new({
-                                    let app = app_entity.clone();
-                                    move |pref, cx| {
-                                        app.update(cx, |app, cx| app.set_font_size(pref, cx)).ok();
                                     }
                                 }),
                                 on_set_language: std::rc::Rc::new({

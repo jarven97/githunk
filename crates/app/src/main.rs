@@ -97,7 +97,6 @@ fn main() {
             #[cfg(target_os = "macos")]
             register_system_fonts(cx);
             apply_theme(startup_settings.theme, None, cx);
-            apply_font_size(startup_settings.font_size, cx);
             events::set_action_handler(cx, |action, cx| match action {
                 events::AppAction::OpenRepository => cx.dispatch_action(&OpenRepository),
                 events::AppAction::Refresh => cx.dispatch_action(&Refresh),
