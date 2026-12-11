@@ -4,14 +4,20 @@
 //! `app_log` captures application lifecycle events, async operation timings
 //! (snapshot, history, diff, shell environment, refreshes, user commands),
 //! and Rust `log` records across the whole application.
+//!
+//! When disk logging is enabled via [`crate::oplog::enable`], entries are
+//! written directly to the daily log file without keeping an in-memory history
+//! cache and are streamed back on demand via [`entries`].
 
 use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-const MEMORY_LIMIT: usize = 2000;
-const DETAIL_LIMIT: usize = 1200;
+const FALLBACK_MEMORY_LIMIT: usize = 2000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppLogLevel {
@@ -45,12 +51,17 @@ pub struct AppLogEntry {
     pub duration_ms: Option<u128>,
 }
 
-static MEMORY: OnceLock<Mutex<VecDeque<AppLogEntry>>> = OnceLock::new();
+static FALLBACK_MEMORY: OnceLock<Mutex<VecDeque<AppLogEntry>>> = OnceLock::new();
+static CLEARED_BEFORE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
-fn memory_buffer() -> &'static Mutex<VecDeque<AppLogEntry>> {
-    MEMORY.get_or_init(|| Mutex::new(VecDeque::with_capacity(256)))
+fn fallback_buffer() -> &'static Mutex<VecDeque<AppLogEntry>> {
+    FALLBACK_MEMORY.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn cleared_before() -> &'static Mutex<Option<String>> {
+    CLEARED_BEFORE.get_or_init(|| Mutex::new(None))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -63,30 +74,50 @@ fn now() -> String {
         .to_string()
 }
 
-fn clip(text: &str) -> String {
-    let single_line = text.replace('\r', "").replace('\n', "\\n");
-    let trimmed = single_line.trim();
-    if trimmed.chars().count() <= DETAIL_LIMIT {
-        return trimmed.to_owned();
-    }
-    let clipped = trimmed.chars().take(DETAIL_LIMIT).collect::<String>();
-    format!("{clipped}…")
+fn escape_single_line(text: &str) -> String {
+    text.replace('\r', "")
+        .replace('\n', "\\n")
+        .trim()
+        .to_owned()
 }
 
 pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
 }
 
-pub fn entries() -> Vec<AppLogEntry> {
-    lock(memory_buffer()).iter().cloned().collect()
+pub(crate) fn bump_revision() {
+    REVISION.fetch_add(1, Ordering::Release);
 }
 
-pub fn clear() {
-    let mut guard = lock(memory_buffer());
-    if !guard.is_empty() {
-        guard.clear();
-        REVISION.fetch_add(1, Ordering::Release);
+/// Streams application log entries directly from disk when disk logging is
+/// enabled, or returns the in-memory fallback buffer in test environments.
+pub fn entries() -> Vec<AppLogEntry> {
+    if let Some(directory) = crate::oplog::log_directory() {
+        return stream_entries_from_disk(&directory);
     }
+    lock(fallback_buffer()).iter().cloned().collect()
+}
+
+/// Clears the current App Log view. When disk logging is enabled, records a
+/// watermark timestamp so older on-disk entries are hidden from the Console
+/// while remaining preserved on disk until cleared in Settings.
+pub fn clear() {
+    {
+        let mut guard = lock(fallback_buffer());
+        guard.clear();
+    }
+    if crate::oplog::log_directory().is_some() {
+        *lock(cleared_before()) = Some(now());
+    }
+    REVISION.fetch_add(1, Ordering::Release);
+}
+
+/// Releases any fallback in-memory buffer and resets the view watermark when
+/// disk logs are deleted.
+pub(crate) fn reset_after_disk_clear() {
+    lock(fallback_buffer()).clear();
+    *lock(cleared_before()) = None;
+    REVISION.fetch_add(1, Ordering::Release);
 }
 
 pub fn format_entry(entry: &AppLogEntry) -> String {
@@ -114,40 +145,42 @@ pub fn record(
     detail: impl Into<String>,
     duration_ms: Option<u128>,
 ) {
-    let action = clip(&action.into());
-    let detail = clip(&detail.into());
-    let timestamp = now();
-    let entry = AppLogEntry {
-        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-        timestamp,
-        level,
-        category,
-        action,
-        detail,
-        duration_ms,
-    };
+    let action_raw = action.into();
+    let detail_raw = detail.into();
+    let action_escaped = escape_single_line(&action_raw);
+    let detail_escaped = escape_single_line(&detail_raw);
     let disk_line = {
-        let mut line = format!("[app][{}][{}] {}", level.as_str(), category, entry.action);
-        if let Some(ms) = entry.duration_ms {
+        let mut line = format!("[app][{}][{}] {}", level.as_str(), category, action_escaped);
+        if let Some(ms) = duration_ms {
             line.push_str(&format!(" ({ms}ms)"));
         }
-        if !entry.detail.is_empty() {
+        if !detail_escaped.is_empty() {
             line.push(' ');
-            line.push_str(&entry.detail);
+            line.push_str(&detail_escaped);
         }
         line
     };
-    {
-        let mut guard = lock(memory_buffer());
-        if guard.len() >= MEMORY_LIMIT {
-            guard.pop_front();
-        }
-        guard.push_back(entry);
+    if crate::oplog::append_line(&disk_line) {
         REVISION.fetch_add(1, Ordering::Release);
+        return;
     }
-    crate::oplog::append_line(&disk_line);
-}
 
+    let entry = AppLogEntry {
+        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        timestamp: now(),
+        level,
+        category,
+        action: action_escaped,
+        detail: detail_escaped.replace("\\n", "\n"),
+        duration_ms,
+    };
+    let mut guard = lock(fallback_buffer());
+    if guard.len() >= FALLBACK_MEMORY_LIMIT {
+        guard.pop_front();
+    }
+    guard.push_back(entry);
+    REVISION.fetch_add(1, Ordering::Release);
+}
 
 fn intern_category(cat: &str) -> &'static str {
     match cat {
@@ -163,23 +196,48 @@ fn intern_category(cat: &str) -> &'static str {
         "watcher" => "watcher",
         "command" => "command",
         "activity" => "activity",
+        "ui" => "ui",
         _ => "app",
     }
 }
 
-/// Parses a persisted `[app][LEVEL][category] action (123ms) detail` line from
-/// a daily log file and appends it to the in-memory ring buffer so logs from
-/// before app startup can be scrolled back in the App Log tab.
-pub(crate) fn hydrate_from_disk_line(timestamp: String, rest: &str) -> bool {
-    let Some(after_app) = rest.strip_prefix("[app][") else {
-        return false;
-    };
-    let Some((level_str, after_level)) = after_app.split_once("][") else {
-        return false;
-    };
-    let Some((cat_str, body)) = after_level.split_once("] ") else {
-        return false;
-    };
+fn stream_entries_from_disk(directory: &Path) -> Vec<AppLogEntry> {
+    let files = crate::oplog::sorted_log_files(directory);
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let watermark = lock(cleared_before()).clone();
+    let mut results = Vec::new();
+    for (file_idx, path) in files.iter().enumerate() {
+        let Ok(file) = File::open(path) else {
+            continue;
+        };
+        let reader = BufReader::new(file);
+        for (line_idx, line) in reader.lines().enumerate() {
+            let Ok(line) = line else {
+                continue;
+            };
+            let Some((timestamp, rest)) = crate::oplog::split_timestamp_prefix(&line) else {
+                continue;
+            };
+            if let Some(ref wm) = watermark
+                && timestamp.as_str() <= wm.as_str()
+            {
+                continue;
+            }
+            let id = ((file_idx as u64 + 1) << 32) | (line_idx as u64 + 1);
+            if let Some(entry) = parse_disk_line(id, timestamp, rest) {
+                results.push(entry);
+            }
+        }
+    }
+    results
+}
+
+pub(crate) fn parse_disk_line(id: u64, timestamp: String, rest: &str) -> Option<AppLogEntry> {
+    let after_app = rest.strip_prefix("[app][")?;
+    let (level_str, after_level) = after_app.split_once("][")?;
+    let (cat_str, body) = after_level.split_once("] ")?;
     let level = match level_str {
         "WARN" => AppLogLevel::Warn,
         "ERROR" => AppLogLevel::Error,
@@ -206,22 +264,15 @@ pub(crate) fn hydrate_from_disk_line(timestamp: String, rest: &str) -> bool {
         (None, remainder.replace("\\n", "\n"))
     };
 
-    let entry = AppLogEntry {
-        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+    Some(AppLogEntry {
+        id,
         timestamp,
         level,
         category,
         action,
         detail,
         duration_ms,
-    };
-    let mut guard = lock(memory_buffer());
-    if guard.len() >= MEMORY_LIMIT {
-        guard.pop_front();
-    }
-    guard.push_back(entry);
-    REVISION.fetch_add(1, Ordering::Release);
-    true
+    })
 }
 
 pub fn info(category: &'static str, action: impl Into<String>, detail: impl Into<String>) {

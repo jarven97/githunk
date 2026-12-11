@@ -16,6 +16,16 @@ settings.reset.description: 将主题、语言、分支分组规则、自定义�
 settings.reset.action: 恢复默认设置
 settings.reset.confirm_title: 确认恢复默认设置？
 settings.reset.confirm_body: 所有自定义偏好、分支分组规则、自定义命令和布局配置都将重置为默认值。
+settings.logs.title: 日志存储
+settings.logs.description: 日志不设长度上限直接落盘，打开控制台时按需从文件流式读取。
+settings.logs.summary: "%{files} 个日志文件 · %{size}"
+settings.logs.retention_label: 保留时长
+settings.logs.retention_7: 7 天
+settings.logs.retention_30: 30 天
+settings.logs.retention_90: 90 天
+settings.logs.retention_forever: 永久保留
+settings.logs.clear: 清理日志文件
+settings.logs.open_folder: 打开日志目录
 settings.appearance: 外观
 settings.appearance.description: 选择 GitHunk 的外观。
 settings.theme.system: 跟随系统

@@ -620,8 +620,44 @@ impl GitHunk {
         self.sync_activity_view_preferences(cx);
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
+        githunk_git_core::oplog::set_retention_days(defaults.log_retention_days);
         self.save_settings();
         cx.notify();
+    }
+
+    pub(crate) fn set_log_retention_days(&mut self, days: Option<u32>, cx: &mut Context<Self>) {
+        let normalized = days.filter(|&d| d > 0);
+        if self.settings_form.settings.log_retention_days != normalized {
+            self.settings_form.settings.log_retention_days = normalized;
+            self.save_settings();
+        }
+        githunk_git_core::oplog::set_retention_days(normalized);
+        cx.notify();
+    }
+
+    pub(crate) fn clear_disk_logs(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = githunk_git_core::oplog::clear_disk_logs() {
+            log::warn!("Failed to clear disk logs: {error}");
+        }
+        self.bottom_panel.log_panel_expanded_entry = None;
+        self.bottom_panel.log_panel_last_revision = 0;
+        self.bottom_panel.app_log_last_revision = 0;
+        cx.notify();
+    }
+
+    pub(crate) fn open_log_directory(&self) {
+        let Some(dir) = githunk_git_core::oplog::log_directory() else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open")
+            .arg("--")
+            .arg(&dir)
+            .spawn();
+        #[cfg(target_os = "linux")]
+        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+        #[cfg(target_os = "windows")]
+        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
     }
 
     pub(crate) fn commit_sidebar_live_width(
@@ -675,6 +711,9 @@ impl GitHunk {
         self.close_all_terminal_sessions();
         self.bottom_panel.log_panel_open = false;
         self.bottom_panel.log_panel_minimized = false;
+        self.bottom_panel.log_panel_expanded_entry = None;
+        self.bottom_panel.log_panel_last_revision = 0;
+        self.bottom_panel.app_log_last_revision = 0;
         let dock = &mut self.settings_form.settings.dock;
         let mut save = false;
         if dock.bottom_open {

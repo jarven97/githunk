@@ -96,17 +96,23 @@ fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
         Some(CommandPaletteAction::OpenTerminal)
     );
     let labels = empty.group_labels();
-    assert_eq!(labels.first().and_then(|s| s.as_deref()), Some("Recently Used"));
-    assert_eq!(labels.last().and_then(|s| s.as_deref()), Some("Unavailable"));
+    assert_eq!(
+        labels.first().and_then(|s| s.as_deref()),
+        Some("Recently Used")
+    );
+    assert_eq!(
+        labels.last().and_then(|s| s.as_deref()),
+        Some("Unavailable")
+    );
     assert_eq!(empty.action_at(IndexPath::new(99).section(99)), None);
 
     // Multi-token search matches "close tab" and puts enabled results before disabled ones.
     let close_tab = catalog.filter("close tab");
     let actions = close_tab.all_actions();
     assert!(
-        actions
-            .iter()
-            .any(|(action, disabled)| *action == CommandPaletteAction::CloseCurrentTab && !disabled)
+        actions.iter().any(
+            |(action, disabled)| *action == CommandPaletteAction::CloseCurrentTab && !disabled
+        )
     );
     assert!(
         actions
@@ -173,10 +179,9 @@ fn command_palette_matches_english_open_close_keywords_in_zh_cn_locale() {
 
     let close_sidebar = catalog.filter("close sidebar");
     assert!(
-        close_sidebar
-            .all_actions()
-            .iter()
-            .any(|(a, disabled)| *a == CommandPaletteAction::SetSidebarCollapsed(true) && !disabled)
+        close_sidebar.all_actions().iter().any(|(a, disabled)| *a
+            == CommandPaletteAction::SetSidebarCollapsed(true)
+            && !disabled)
     );
 }
 
@@ -223,7 +228,11 @@ fn command_palette_opens_filters_and_executes_action_via_keyboard() {
         let active_tab_id = with_app(cx, |cx| app.read(cx).active_app_tab().map(|tab| tab.id));
         assert_eq!(active_tab_id, Some(AppTabId::Settings));
         let mru = with_app(cx, |cx| {
-            app.read(cx).settings_form.settings.command_palette_mru.clone()
+            app.read(cx)
+                .settings_form
+                .settings
+                .command_palette_mru
+                .clone()
         });
         assert_eq!(mru.first().map(String::as_str), Some("settings.open"));
     });

@@ -769,6 +769,8 @@ pub(crate) struct AppSettings {
     pub(crate) activity: ActivitySettings,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) command_palette_mru: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) log_retention_days: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -807,6 +809,8 @@ struct AppSettingsWire {
     activity: ActivitySettings,
     #[serde(default)]
     command_palette_mru: Vec<String>,
+    #[serde(default)]
+    log_retention_days: Option<u32>,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -848,6 +852,7 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .filter(|key| !key.trim().is_empty())
                 .take(12)
                 .collect(),
+            log_retention_days: wire.log_retention_days.filter(|&days| days > 0),
         })
     }
 }
@@ -872,6 +877,7 @@ impl Default for AppSettings {
             commit_graph_hidden_columns: Vec::new(),
             activity: ActivitySettings::default(),
             command_palette_mru: Vec::new(),
+            log_retention_days: None,
         }
     }
 }

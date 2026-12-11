@@ -1,24 +1,36 @@
 //! Append-only record of what GitHunk asked Git to do.
 //!
 //! Every command that goes through `GitCli` lands here with its
-//! working directory, argument vector, exit status, duration and error output,
+//! working directory, argument vector, exit status, duration and output,
 //! so a state change in a repository can be traced back to the action that
-//! caused it. The log is off until the application enables it, which keeps test
-//! runs from writing to the user's home directory.
+//! caused it.
+//!
+//! When disk logging is enabled via [`enable`] or [`enable_with_retention`],
+//! completed entries are appended directly to `<directory>/githunk-YYYY-MM-DD.log`
+//! with no output truncation and no in-memory history cache; only currently
+//! running commands stay in memory until they finish. Readers stream entries
+//! directly from the log files on demand via [`entries_for_directories`].
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-const OUTPUT_LIMIT: usize = 1200;
-const MEMORY_OUTPUT_LIMIT: usize = 64 * 1024;
-const KEEP_FILES: usize = 30;
-const MEMORY_LIMIT: usize = 500;
+use chrono::NaiveDate;
+
+const LIVE_COMMAND_OUTPUT_LIMIT: usize = 64 * 1024;
+const FALLBACK_MEMORY_LIMIT: usize = 500;
+const ACTIVE_ID_FLAG: u64 = 1 << 63;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LogStorageSummary {
+    pub files: usize,
+    pub total_bytes: u64,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpLogKind {
@@ -51,22 +63,33 @@ struct Sink {
     directory: PathBuf,
     date: String,
     file: File,
+    retention_days: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug)] 
+#[derive(Clone, Copy, Debug)]
 struct RunningProcess {
     pid: u32,
     own_process_group: bool,
 }
 
 static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
-static MEMORY: OnceLock<Mutex<VecDeque<OpLogEntry>>> = OnceLock::new();
+static ACTIVE_COMMANDS: OnceLock<Mutex<HashMap<u64, OpLogEntry>>> = OnceLock::new();
+static FALLBACK_MEMORY: OnceLock<Mutex<VecDeque<OpLogEntry>>> = OnceLock::new();
+static CLEARED_BEFORE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
 static RUNNING_PIDS: OnceLock<Mutex<HashMap<u64, RunningProcess>>> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
-fn memory_buffer() -> &'static Mutex<VecDeque<OpLogEntry>> {
-    MEMORY.get_or_init(|| Mutex::new(VecDeque::with_capacity(256)))
+fn active_commands() -> &'static Mutex<HashMap<u64, OpLogEntry>> {
+    ACTIVE_COMMANDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn fallback_buffer() -> &'static Mutex<VecDeque<OpLogEntry>> {
+    FALLBACK_MEMORY.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn cleared_before() -> &'static Mutex<HashMap<PathBuf, String>> {
+    CLEARED_BEFORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn running_pids() -> &'static Mutex<HashMap<u64, RunningProcess>> {
@@ -77,7 +100,7 @@ fn normalize_dir(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn push_memory_entry(timestamp: String, directory: Option<&Path>, kind: OpLogKind) -> u64 {
+fn push_fallback_entry(timestamp: String, directory: Option<&Path>, kind: OpLogKind) -> u64 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let entry = OpLogEntry {
         id,
@@ -85,8 +108,8 @@ fn push_memory_entry(timestamp: String, directory: Option<&Path>, kind: OpLogKin
         directory: directory.map(normalize_dir),
         kind,
     };
-    let mut guard = lock(memory_buffer());
-    if guard.len() >= MEMORY_LIMIT {
+    let mut guard = lock(fallback_buffer());
+    if guard.len() >= FALLBACK_MEMORY_LIMIT {
         guard.pop_front();
     }
     guard.push_back(entry);
@@ -94,7 +117,7 @@ fn push_memory_entry(timestamp: String, directory: Option<&Path>, kind: OpLogKin
     id
 }
 
-/// Monotonic revision counter bumped whenever entries are added or cleared.
+/// Monotonic revision counter bumped whenever entries are added, updated, or cleared.
 pub fn revision() -> u64 {
     REVISION.load(Ordering::Acquire)
 }
@@ -104,6 +127,82 @@ pub fn log_directory() -> Option<PathBuf> {
     SINK.get()
         .and_then(|slot| slot.lock().ok())
         .and_then(|sink| sink.as_ref().map(|sink| sink.directory.clone()))
+}
+
+/// Returns the file count and total size in bytes of persisted `githunk-*.log` files.
+pub fn storage_summary() -> LogStorageSummary {
+    let Some(directory) = log_directory() else {
+        return LogStorageSummary::default();
+    };
+    storage_summary_in(&directory)
+}
+
+/// Returns the file count and total size in bytes of `githunk-*.log` files in `directory`.
+pub fn storage_summary_in(directory: &Path) -> LogStorageSummary {
+    let files = sorted_log_files(directory);
+    let mut total_bytes = 0_u64;
+    for path in &files {
+        if let Ok(meta) = std::fs::metadata(path) {
+            total_bytes = total_bytes.saturating_add(meta.len());
+        }
+    }
+    LogStorageSummary {
+        files: files.len(),
+        total_bytes,
+    }
+}
+
+/// Updates the retention policy (in days; `None` keeps logs indefinitely) and
+/// immediately prunes expired daily log files.
+pub fn set_retention_days(retention_days: Option<u32>) {
+    let Some(slot) = SINK.get() else {
+        return;
+    };
+    let directory = {
+        let mut guard = lock(slot);
+        let Some(sink) = guard.as_mut() else {
+            return;
+        };
+        sink.retention_days = retention_days;
+        sink.directory.clone()
+    };
+    if prune_directory(&directory, retention_days) {
+        REVISION.fetch_add(1, Ordering::Release);
+        crate::app_log::bump_revision();
+    }
+}
+
+/// Deletes all persisted `githunk-*.log` files in the active log directory,
+/// reopens today's empty log file, and resets view watermarks.
+pub fn clear_disk_logs() -> io::Result<()> {
+    let Some(slot) = SINK.get() else {
+        lock(fallback_buffer()).clear();
+        crate::app_log::reset_after_disk_clear();
+        REVISION.fetch_add(1, Ordering::Release);
+        return Ok(());
+    };
+    let mut guard = lock(slot);
+    let Some(sink) = guard.as_mut() else {
+        lock(fallback_buffer()).clear();
+        crate::app_log::reset_after_disk_clear();
+        REVISION.fetch_add(1, Ordering::Release);
+        return Ok(());
+    };
+    let directory = sink.directory.clone();
+    let files = sorted_log_files(&directory);
+    for path in files {
+        let _ = std::fs::remove_file(path);
+    }
+    let date = today();
+    sink.file = open(&directory, &date)?;
+    sink.date = date;
+    drop(guard);
+
+    lock(fallback_buffer()).clear();
+    lock(cleared_before()).clear();
+    crate::app_log::reset_after_disk_clear();
+    REVISION.fetch_add(1, Ordering::Release);
+    Ok(())
 }
 
 fn normalized_targets(directories: &[PathBuf]) -> Vec<PathBuf> {
@@ -120,33 +219,72 @@ fn normalized_targets(directories: &[PathBuf]) -> Vec<PathBuf> {
     normalized
 }
 
-/// Returns chronological operation log entries whose working directory matches
-/// any directory in `directories`.
+fn path_matches_targets(dir: &Path, targets: &[PathBuf]) -> bool {
+    if targets.iter().any(|target| target == dir) {
+        return true;
+    }
+    let canonical = normalize_dir(dir);
+    targets.iter().any(|target| target == &canonical)
+}
+
+/// Streams chronological operation log entries whose working directory matches
+/// any directory in `directories` directly from disk, appending any currently
+/// running commands.
 pub fn entries_for_directories(directories: &[PathBuf]) -> Vec<OpLogEntry> {
     if directories.is_empty() {
         return Vec::new();
     }
     let targets = normalized_targets(directories);
-    let guard = lock(memory_buffer());
-    guard
-        .iter()
+    let mut results = if let Some(directory) = log_directory() {
+        stream_entries_from_disk(&directory, &targets)
+    } else {
+        let guard = lock(fallback_buffer());
+        guard
+            .iter()
+            .filter(|entry| {
+                entry
+                    .directory
+                    .as_ref()
+                    .is_some_and(|dir| path_matches_targets(dir, &targets))
+            })
+            .cloned()
+            .collect()
+    };
+
+    let mut running: Vec<OpLogEntry> = lock(active_commands())
+        .values()
         .filter(|entry| {
             entry
                 .directory
                 .as_ref()
-                .is_some_and(|dir| targets.contains(dir))
+                .is_some_and(|dir| path_matches_targets(dir, &targets))
         })
         .cloned()
-        .collect()
+        .collect();
+    running.sort_by_key(|entry| entry.id);
+    results.extend(running);
+    results
 }
 
-/// Removes in-memory log entries associated with any directory in `directories`.
+/// Clears the visible Repo Log entries associated with any directory in
+/// `directories`. When disk logging is enabled, records a per-directory
+/// watermark timestamp so older on-disk entries are hidden from the Console
+/// while remaining intact on disk until cleared in Settings.
 pub fn clear_for_directories(directories: &[PathBuf]) {
     if directories.is_empty() {
         return;
     }
     let targets = normalized_targets(directories);
-    let mut guard = lock(memory_buffer());
+    if log_directory().is_some() {
+        let watermark = now();
+        let mut map = lock(cleared_before());
+        for target in targets {
+            map.insert(target, watermark.clone());
+        }
+        REVISION.fetch_add(1, Ordering::Release);
+        return;
+    }
+    let mut guard = lock(fallback_buffer());
     let before = guard.len();
     guard.retain(|entry| {
         !entry
@@ -193,10 +331,10 @@ pub fn format_entry(entry: &OpLogEntry) -> String {
                 line.push_str(&format!(" stdout={stdout_len}B"));
             }
             if !stdout.is_empty() {
-                line.push_str(&format!(" out={}", clip(stdout)));
+                line.push_str(&format!(" out={}", escape_single_line(stdout)));
             }
             if !stderr.is_empty() {
-                line.push_str(&format!(" stderr={}", clip(stderr)));
+                line.push_str(&format!(" stderr={}", escape_single_line(stderr)));
             }
             line
         }
@@ -250,77 +388,108 @@ pub fn format_entry_detail(entry: &OpLogEntry) -> String {
     }
 }
 
-/// Starts writing to `<directory>/githunk-YYYY-MM-DD.log`. A new file is opened
-/// when the date changes, so a long-running window still gets daily files.
+/// Starts writing to `<directory>/githunk-YYYY-MM-DD.log` without deleting old
+/// log files.
 pub fn enable(directory: impl AsRef<Path>) -> io::Result<()> {
+    enable_with_retention(directory, None)
+}
+
+/// Starts writing to `<directory>/githunk-YYYY-MM-DD.log` with an optional
+/// retention window in days (`None` keeps all daily log files indefinitely).
+pub fn enable_with_retention(
+    directory: impl AsRef<Path>,
+    retention_days: Option<u32>,
+) -> io::Result<()> {
     let directory = directory.as_ref().to_path_buf();
     std::fs::create_dir_all(&directory)?;
-    hydrate_from_disk(&directory);
     let date = today();
     let file = open(&directory, &date)?;
     let slot = SINK.get_or_init(|| Mutex::new(None));
     let mut sink = lock(slot);
     *sink = Some(Sink {
-        directory,
+        directory: directory.clone(),
         date,
         file,
+        retention_days,
     });
     drop(sink);
-    prune();
+    prune_directory(&directory, retention_days);
+    REVISION.fetch_add(1, Ordering::Release);
+    crate::app_log::bump_revision();
     Ok(())
 }
 
-/// Records a user-level action before its commands run, which is what makes the
-/// command lines below answerable to "why did this happen".
+/// Records a user-level action before its commands run.
 pub fn action(name: &str, detail: &str) {
     let timestamp = now();
-    push_memory_entry(
-        timestamp.clone(),
-        None,
-        OpLogKind::Action {
-            name: name.to_owned(),
-            detail: detail.to_owned(),
-        },
-    );
-    write_with_timestamp(&timestamp, format_args!("[action] {name} {detail}"));
+    if is_enabled() {
+        write_with_timestamp(
+            &timestamp,
+            format_args!(
+                "[action] {} {}",
+                escape_single_line(name),
+                escape_single_line(detail)
+            ),
+        );
+        REVISION.fetch_add(1, Ordering::Release);
+    } else {
+        push_fallback_entry(
+            timestamp,
+            None,
+            OpLogKind::Action {
+                name: name.to_owned(),
+                detail: detail.to_owned(),
+            },
+        );
+    }
 }
 
-/// Records a repository-scoped user action into both the in-memory ring buffer
-/// and the daily disk log.
+/// Records a repository-scoped user action.
 pub fn repo_action(directory: &Path, name: &str, detail: &str) {
     let timestamp = now();
-    push_memory_entry(
-        timestamp.clone(),
-        Some(directory),
-        OpLogKind::Action {
-            name: name.to_owned(),
-            detail: detail.to_owned(),
-        },
-    );
-    write_with_timestamp(
-        &timestamp,
-        format_args!("[action] {} {name} {detail}", display(directory)),
-    );
+    if is_enabled() {
+        write_with_timestamp(
+            &timestamp,
+            format_args!(
+                "[action] {} {} {}",
+                display(directory),
+                escape_single_line(name),
+                escape_single_line(detail)
+            ),
+        );
+        REVISION.fetch_add(1, Ordering::Release);
+    } else {
+        push_fallback_entry(
+            timestamp,
+            Some(directory),
+            OpLogKind::Action {
+                name: name.to_owned(),
+                detail: detail.to_owned(),
+            },
+        );
+    }
 }
 
-/// Appends one pre-formatted application log line to the daily log file without
-/// adding it to the per-repository operation memory buffer.
-pub fn append_line(line: &str) {
+/// Appends one pre-formatted application log line to the daily log file.
+/// Returns `true` when written to disk, or `false` if disk logging is disabled.
+pub(crate) fn append_line(line: &str) -> bool {
     if !is_enabled() {
-        return;
+        return false;
     }
     let timestamp = now();
-    write_with_timestamp(&timestamp, format_args!("{}", clip(line)));
+    write_with_timestamp(&timestamp, format_args!("{}", escape_single_line(line)));
+    true
 }
 
 /// Records a command immediately when spawned so long-running operations
-/// (like `git pull`/`push`/`fetch`) show as running in the Repo Log.
+/// (like `git pull`/`push`/`fetch`) show as running in the Console.
 pub fn begin_command(directory: &Path, program: &str, arguments: &str) -> u64 {
-    let timestamp = now();
-    push_memory_entry(
-        timestamp,
-        Some(directory),
-        OpLogKind::Command {
+    let id = ACTIVE_ID_FLAG | NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let entry = OpLogEntry {
+        id,
+        timestamp: now(),
+        directory: Some(normalize_dir(directory)),
+        kind: OpLogKind::Command {
             program: program.to_owned(),
             arguments: arguments.to_owned(),
             duration_ms: 0,
@@ -331,7 +500,10 @@ pub fn begin_command(directory: &Path, program: &str, arguments: &str) -> u64 {
             stdout: String::new(),
             stderr: String::new(),
         },
-    )
+    };
+    lock(active_commands()).insert(id, entry);
+    REVISION.fetch_add(1, Ordering::Release);
+    id
 }
 
 /// Registers the OS process ID of a running command so the UI can cancel it.
@@ -441,15 +613,15 @@ pub fn cancel_command(id: u64) -> bool {
     }
 }
 
-/// Streams live stdout/stderr chunks into a running command's in-memory entry,
+/// Streams live stdout/stderr chunks into a running command's active entry,
 /// collapsing carriage-return progress updates on the current line.
 pub fn append_command_output(id: u64, is_stderr: bool, chunk: &[u8]) {
     if chunk.is_empty() {
         return;
     }
     let text = String::from_utf8_lossy(chunk);
-    let mut guard = lock(memory_buffer());
-    let Some(entry) = guard.iter_mut().find(|entry| entry.id == id) else {
+    let mut guard = lock(active_commands());
+    let Some(entry) = guard.get_mut(&id) else {
         return;
     };
     if let OpLogKind::Command {
@@ -477,15 +649,14 @@ fn append_live_text(target: &mut String, chunk: &str) {
             } else {
                 target.clear();
             }
-        } else if target.len() < MEMORY_OUTPUT_LIMIT {
+        } else if target.len() < LIVE_COMMAND_OUTPUT_LIMIT {
             target.push(ch);
         }
     }
 }
 
-/// Finalizes a command entry created by [`begin_command`], updating it in place
-/// in memory with its exit status, duration, full stderr, and (when requested or on
-/// failure) full stdout, and appending the completed record to the daily disk log.
+/// Finalizes a command entry created by [`begin_command`], removing it from
+/// active memory and appending the complete record to the daily disk log.
 #[allow(clippy::too_many_arguments)]
 pub fn finish_command(
     id: u64,
@@ -513,7 +684,7 @@ pub fn finish_command(
 }
 
 /// Like [`finish_command`], but allows callers that stream stdout to pass a
-/// bounded preview slice while preserving the true total `stdout_len`.
+/// slice while preserving the true total `stdout_len`.
 #[allow(clippy::too_many_arguments)]
 pub fn finish_command_with_stdout_len(
     id: u64,
@@ -527,6 +698,7 @@ pub fn finish_command_with_stdout_len(
     stderr: &[u8],
     capture_stdout: bool,
 ) {
+    lock(active_commands()).remove(&id);
     let timestamp = now();
     let elapsed = started.elapsed().as_millis();
     let succeeded = status.is_some_and(|status| status.success());
@@ -537,52 +709,39 @@ pub fn finish_command_with_stdout_len(
         String::new()
     };
     let stored_stderr = format_captured_output(stderr);
-    let disk_stderr = clip(&String::from_utf8_lossy(stderr));
-    let disk_stdout = if !succeeded && !stdout.is_empty() {
-        clip(&String::from_utf8_lossy(stdout))
+
+    if is_enabled() {
+        let disk_stdout = escape_single_line(&stored_stdout);
+        let disk_stderr = escape_single_line(&stored_stderr);
+        write_command_to_disk(
+            &timestamp,
+            directory,
+            program,
+            arguments,
+            elapsed,
+            status,
+            stdout_len,
+            &disk_stdout,
+            &disk_stderr,
+        );
+        REVISION.fetch_add(1, Ordering::Release);
     } else {
-        String::new()
-    };
-    let next_kind = OpLogKind::Command {
-        program: program.to_owned(),
-        arguments: arguments.to_owned(),
-        duration_ms: elapsed,
-        exit_code,
-        running: false,
-        succeeded,
-        stdout_len,
-        stdout: stored_stdout,
-        stderr: stored_stderr,
-    };
-    {
-        let mut guard = lock(memory_buffer());
-        if let Some(existing) = guard.iter_mut().find(|entry| entry.id == id) {
-            existing.kind = next_kind;
-            REVISION.fetch_add(1, Ordering::Release);
-        } else {
-            if guard.len() >= MEMORY_LIMIT {
-                guard.pop_front();
-            }
-            guard.push_back(OpLogEntry {
-                id,
-                timestamp: timestamp.clone(),
-                directory: Some(normalize_dir(directory)),
-                kind: next_kind,
-            });
-            REVISION.fetch_add(1, Ordering::Release);
-        }
+        push_fallback_entry(
+            timestamp,
+            Some(directory),
+            OpLogKind::Command {
+                program: program.to_owned(),
+                arguments: arguments.to_owned(),
+                duration_ms: elapsed,
+                exit_code,
+                running: false,
+                succeeded,
+                stdout_len,
+                stdout: stored_stdout,
+                stderr: stored_stderr,
+            },
+        );
     }
-    write_command_to_disk(
-        &timestamp,
-        directory,
-        program,
-        arguments,
-        elapsed,
-        status,
-        stdout_len,
-        &disk_stdout,
-        &disk_stderr,
-    );
 }
 
 pub fn command(
@@ -598,34 +757,39 @@ pub fn command(
     let elapsed = started.elapsed().as_millis();
     let succeeded = status.is_some_and(|status| status.success());
     let exit_code = status.and_then(|status| status.code());
-    let stored_stderr = normalize_multiline(&String::from_utf8_lossy(stderr));
-    let disk_stderr = clip(&String::from_utf8_lossy(stderr));
-    push_memory_entry(
-        timestamp.clone(),
-        Some(directory),
-        OpLogKind::Command {
-            program: program.to_owned(),
-            arguments: arguments.to_owned(),
-            duration_ms: elapsed,
-            exit_code,
-            running: false,
-            succeeded,
+    let stored_stderr = format_captured_output(stderr);
+
+    if is_enabled() {
+        let disk_stderr = escape_single_line(&stored_stderr);
+        write_command_to_disk(
+            &timestamp,
+            directory,
+            program,
+            arguments,
+            elapsed,
+            status,
             stdout_len,
-            stdout: String::new(),
-            stderr: stored_stderr,
-        },
-    );
-    write_command_to_disk(
-        &timestamp,
-        directory,
-        program,
-        arguments,
-        elapsed,
-        status,
-        stdout_len,
-        "",
-        &disk_stderr,
-    );
+            "",
+            &disk_stderr,
+        );
+        REVISION.fetch_add(1, Ordering::Release);
+    } else {
+        push_fallback_entry(
+            timestamp,
+            Some(directory),
+            OpLogKind::Command {
+                program: program.to_owned(),
+                arguments: arguments.to_owned(),
+                duration_ms: elapsed,
+                exit_code,
+                running: false,
+                succeeded,
+                stdout_len,
+                stdout: String::new(),
+                stderr: stored_stderr,
+            },
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -681,15 +845,24 @@ fn write_with_timestamp(timestamp: &str, arguments: std::fmt::Arguments<'_>) {
         return;
     };
     let date = today();
-    if date != sink.date {
+    let rolled_over = date != sink.date;
+    let prune_target = if rolled_over {
         let Ok(file) = open(&sink.directory, &date) else {
             return;
         };
         sink.file = file;
         sink.date = date;
-    }
+        Some((sink.directory.clone(), sink.retention_days))
+    } else {
+        None
+    };
     let _ = writeln!(sink.file, "{timestamp} {arguments}");
     let _ = sink.file.flush();
+    drop(guard);
+
+    if let Some((directory, retention_days)) = prune_target {
+        prune_directory(&directory, retention_days);
+    }
 }
 
 fn open(directory: &Path, date: &str) -> io::Result<File> {
@@ -699,13 +872,9 @@ fn open(directory: &Path, date: &str) -> io::Result<File> {
         .open(directory.join(format!("githunk-{date}.log")))
 }
 
-
-/// Loads recent historical entries from existing `githunk-YYYY-MM-DD.log` files
-/// into both `oplog` and `app_log` memory buffers so users can scroll back
-/// past the current app launch while still defaulting to the newest entries.
-fn hydrate_from_disk(directory: &Path) {
+pub(crate) fn sorted_log_files(directory: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
+        return Vec::new();
     };
     let mut files: Vec<PathBuf> = entries
         .flatten()
@@ -716,31 +885,56 @@ fn hydrate_from_disk(directory: &Path) {
                 .is_some_and(|name| name.starts_with("githunk-") && name.ends_with(".log"))
         })
         .collect();
-    if files.is_empty() {
-        return;
-    }
     files.sort();
-    // Read at most the most recent 7 daily log files so startup stays instant.
-    let start = files.len().saturating_sub(7);
-    let mut all_lines = Vec::new();
-    for path in &files[start..] {
-        if let Ok(content) = std::fs::read_to_string(path) {
-            for line in content.lines() {
-                if !line.trim().is_empty() {
-                    all_lines.push(line.to_owned());
-                }
+    files
+}
+
+fn stream_entries_from_disk(directory: &Path, targets: &[PathBuf]) -> Vec<OpLogEntry> {
+    let files = sorted_log_files(directory);
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let watermark = {
+        let map = lock(cleared_before());
+        targets
+            .iter()
+            .filter_map(|target| map.get(target))
+            .max()
+            .cloned()
+    };
+    let mut results = Vec::new();
+    for (file_idx, path) in files.iter().enumerate() {
+        let Ok(file) = File::open(path) else {
+            continue;
+        };
+        let reader = BufReader::new(file);
+        for (line_idx, line) in reader.lines().enumerate() {
+            let Ok(line) = line else {
+                continue;
+            };
+            let Some((timestamp, rest)) = split_timestamp_prefix(&line) else {
+                continue;
+            };
+            if let Some(ref wm) = watermark
+                && timestamp.as_str() <= wm.as_str()
+            {
+                continue;
+            }
+            let id = ((file_idx as u64 + 1) << 32) | (line_idx as u64 + 1);
+            if let Some(entry) = parse_repo_disk_line(id, timestamp, rest)
+                && entry
+                    .directory
+                    .as_deref()
+                    .is_some_and(|dir| path_matches_targets(dir, targets))
+            {
+                results.push(entry);
             }
         }
     }
-    // Keep only the trailing window that can fit in memory buffers.
-    let max_lines = MEMORY_LIMIT * 2;
-    let slice_start = all_lines.len().saturating_sub(max_lines);
-    for line in &all_lines[slice_start..] {
-        hydrate_disk_line(line);
-    }
+    results
 }
 
-fn split_timestamp_prefix(line: &str) -> Option<(String, &str)> {
+pub(crate) fn split_timestamp_prefix(line: &str) -> Option<(String, &str)> {
     // Timestamp format: "YYYY-MM-DD HH:MM:SS.mmm +ZZZZ " (29 chars + space)
     if line.len() < 31 {
         return None;
@@ -752,14 +946,7 @@ fn split_timestamp_prefix(line: &str) -> Option<(String, &str)> {
     None
 }
 
-fn hydrate_disk_line(line: &str) {
-    let Some((timestamp, rest)) = split_timestamp_prefix(line) else {
-        return;
-    };
-    if rest.starts_with("[app][") {
-        crate::app_log::hydrate_from_disk_line(timestamp, rest);
-        return;
-    }
+fn parse_repo_disk_line(id: u64, timestamp: String, rest: &str) -> Option<OpLogEntry> {
     if let Some(after_action) = rest.strip_prefix("[action] ") {
         let (directory, body) = if let Some(after_dir) = after_action.strip_prefix("dir=") {
             match after_dir.split_once(' ') {
@@ -770,21 +957,27 @@ fn hydrate_disk_line(line: &str) {
             (None, after_action)
         };
         let (name, detail) = match body.split_once(' ') {
-            Some((n, d)) => (n.to_owned(), d.to_owned()),
+            Some((n, d)) => (n.to_owned(), d.replace("\\n", "\n")),
             None => (body.to_owned(), String::new()),
         };
-        push_memory_entry(
+        return Some(OpLogEntry {
+            id,
             timestamp,
-            directory.as_deref(),
-            OpLogKind::Action { name, detail },
-        );
-        return;
+            directory,
+            kind: OpLogKind::Action { name, detail },
+        });
     }
     if let Some(after_git) = rest.strip_prefix("[git] ")
         && let Some((directory, kind)) = parse_git_disk_line(after_git)
     {
-        push_memory_entry(timestamp, Some(&directory), kind);
+        return Some(OpLogEntry {
+            id,
+            timestamp,
+            directory: Some(directory),
+            kind,
+        });
     }
+    None
 }
 
 fn parse_git_disk_line(rest: &str) -> Option<(PathBuf, OpLogKind)> {
@@ -847,34 +1040,33 @@ fn parse_git_disk_line(rest: &str) -> Option<(PathBuf, OpLogKind)> {
     ))
 }
 
-/// Keeps the directory from growing without bound, dropping the oldest days.
-fn prune() {
-    let Some(directory) = SINK
-        .get()
-        .and_then(|slot| slot.lock().ok())
-        .and_then(|sink| sink.as_ref().map(|sink| sink.directory.clone()))
-    else {
-        return;
+/// Removes daily log files older than `retention_days` (measured by the date
+/// embedded in `githunk-YYYY-MM-DD.log`). Returns `true` if any file was removed.
+pub fn prune_directory(directory: &Path, retention_days: Option<u32>) -> bool {
+    let Some(days) = retention_days else {
+        return false;
     };
-    let Ok(entries) = std::fs::read_dir(&directory) else {
-        return;
-    };
-    let mut files = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("githunk-") && name.ends_with(".log"))
-        })
-        .collect::<Vec<_>>();
-    if files.len() <= KEEP_FILES {
-        return;
+    let days = i64::from(days.max(1));
+    let today_date = chrono::Local::now().date_naive();
+    let mut removed = false;
+    for path in sorted_log_files(directory) {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(date_str) = name
+            .strip_prefix("githunk-")
+            .and_then(|rest| rest.strip_suffix(".log"))
+        else {
+            continue;
+        };
+        let Ok(file_date) = NaiveDate::parse_from_str(date_str, "%Y-%m-%d") else {
+            continue;
+        };
+        if (today_date - file_date).num_days() >= days && std::fs::remove_file(&path).is_ok() {
+            removed = true;
+        }
     }
-    files.sort();
-    for path in &files[..files.len() - KEEP_FILES] {
-        let _ = std::fs::remove_file(path);
-    }
+    removed
 }
 
 fn now() -> String {
@@ -888,34 +1080,41 @@ fn today() -> String {
 }
 
 fn display(path: &Path) -> String {
-    format!("dir={}", clip(&path.to_string_lossy()))
+    format!("dir={}", escape_single_line(&path.to_string_lossy()))
 }
 
-/// One line per entry: newlines inside Git's stderr would break grep, so they
-/// become visible escapes instead.
-fn clip(text: &str) -> String {
-    let escaped = text.replace('\r', "").replace('\n', "\\n");
-    let escaped = escaped.trim();
-    if escaped.chars().count() <= OUTPUT_LIMIT {
-        return escaped.to_string();
-    }
-    let clipped = escaped.chars().take(OUTPUT_LIMIT).collect::<String>();
-    format!("{clipped}…")
+/// Escapes newlines so every log record stays on a single streamable line
+/// without truncating any content.
+fn escape_single_line(text: &str) -> String {
+    text.replace('\r', "")
+        .replace('\n', "\\n")
+        .trim()
+        .to_owned()
 }
 
-/// Preserves full multi-line output (collapsing `\r` progress overwrites) for
-/// the expandable detail drawer in Repo Log without truncating characters.
+/// Preserves full multi-line output (collapsing `\r` progress overwrites)
+/// without truncating characters.
 fn normalize_multiline(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
     let normalized = text.replace("\r\n", "\n");
-    append_live_text(&mut out, &normalized);
+    let mut out = String::with_capacity(normalized.len());
+    for ch in normalized.chars() {
+        if ch == '\r' {
+            if let Some(pos) = out.rfind('\n') {
+                out.truncate(pos + 1);
+            } else {
+                out.clear();
+            }
+        } else {
+            out.push(ch);
+        }
+    }
     out.trim().to_string()
 }
 
-/// Formats captured command output for Repo Log display & clipboard copy.
+/// Formats captured command output for disk persistence and Console display.
 ///
 /// Detects raw binary blobs (e.g. image/archive data from `git show` or
-/// `git cat-file`) so the UI never tries to shape megabytes of binary bytes,
+/// `git cat-file`) so the log file and UI never store raw binary bytes,
 /// while rendering Git's machine-readable text delimiters (`\x1e`, `\x1f`,
 /// `\0`) as readable line/column separators instead of control-char boxes.
 fn format_captured_output(bytes: &[u8]) -> String {
@@ -930,12 +1129,7 @@ fn format_captured_output_with_total(bytes: &[u8], total_len: usize) -> String {
     if looks_like_binary(bytes) {
         return format!("<binary output: {total} bytes>");
     }
-    let slice = if bytes.len() > MEMORY_OUTPUT_LIMIT {
-        &bytes[..MEMORY_OUTPUT_LIMIT]
-    } else {
-        bytes
-    };
-    let text = String::from_utf8_lossy(slice);
+    let text = String::from_utf8_lossy(bytes);
     let mut readable = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -944,15 +1138,7 @@ fn format_captured_output_with_total(bytes: &[u8], total_len: usize) -> String {
             _ => readable.push(ch),
         }
     }
-    let mut formatted = normalize_multiline(&readable);
-    if total > slice.len() {
-        let omitted = total - slice.len();
-        if !formatted.is_empty() {
-            formatted.push('\n');
-        }
-        formatted.push_str(&format!("… <truncated {omitted} bytes>"));
-    }
-    formatted
+    normalize_multiline(&readable)
 }
 
 fn looks_like_binary(bytes: &[u8]) -> bool {
@@ -1001,101 +1187,65 @@ mod tests {
     }
 
     #[test]
-    fn writes_actions_and_commands_to_the_daily_file() {
-        let root = temp_dir("write");
-        enable(&root).unwrap();
-        action("delete-branch", "feature/x");
-        command(
-            Path::new("/tmp/repo"),
-            "git",
-            "branch -D -- feature/x",
-            Instant::now(),
-            None,
-            b"error: branch 'feature/x' not found\n",
-            0,
+    fn writes_untruncated_output_and_streams_back_from_disk() {
+        let root = temp_dir("stream");
+        let repo_dir = temp_dir("stream-repo");
+        let long_err = "e".repeat(5000);
+        let log_file = root.join(format!("githunk-{}.log", today()));
+        let sample = format!(
+            "2026-12-04 10:00:00.000 +0800 [app][INFO][repo] open-repo (12ms) {repo}\n\
+             2026-12-04 10:00:01.000 +0800 [action] dir={repo} git-op refresh-fetch-all\n\
+             2026-12-04 10:00:02.000 +0800 [git] exit 1 350ms dir={repo} git fetch --all --prune stdout=42B stderr={long_err}\n",
+            repo = repo_dir.display()
         );
-        let contents =
-            std::fs::read_to_string(root.join(format!("githunk-{}.log", today()))).unwrap();
-        assert!(contents.contains("[action] delete-branch feature/x"));
-        assert!(contents.contains("[git] spawn-failed"));
-        assert!(contents.contains("dir=/tmp/repo"));
-        assert!(contents.contains("stderr=error: branch 'feature/x' not found"));
-        assert!(!contents.contains('\n') || contents.lines().count() == 2);
+        std::fs::write(&log_file, sample).unwrap();
+
+        let targets = normalized_targets(std::slice::from_ref(&repo_dir));
+        let repo_entries = stream_entries_from_disk(&root, &targets);
+        assert_eq!(repo_entries.len(), 2);
+        assert!(matches!(
+            &repo_entries[1].kind,
+            OpLogKind::Command { stderr, .. } if stderr.len() == 5000
+        ));
+
+        let summary = storage_summary_in(&root);
+        assert_eq!(summary.files, 1);
+        assert!(summary.total_bytes > 5000);
+
         std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(repo_dir).unwrap();
     }
 
     #[test]
-    fn clamps_long_output_to_one_greppable_line() {
-        let long = "x".repeat(OUTPUT_LIMIT * 2);
-        let clipped = clip(&long);
-        assert_eq!(clipped.chars().count(), OUTPUT_LIMIT + 1);
-        assert!(clipped.ends_with('…'));
-        assert_eq!(clip("a\nb\r\nc"), "a\\nb\\nc");
+    fn escapes_newlines_without_truncating_long_lines() {
+        let long = "x".repeat(4000);
+        let escaped = escape_single_line(&long);
+        assert_eq!(escaped.len(), 4000);
+        assert_eq!(escape_single_line("a\nb\r\nc"), "a\\nb\\nc");
     }
 
     #[test]
-    fn prunes_the_oldest_days_beyond_the_keep_limit() {
-        let root = temp_dir("prune");
-        for day in 1..=(KEEP_FILES + 3) {
-            std::fs::write(root.join(format!("githunk-2026-01-{day:02}.log")), "").unwrap();
-        }
-        enable(&root).unwrap();
-        let mut remaining = std::fs::read_dir(&root)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        remaining.sort();
-        assert!(remaining.len() <= KEEP_FILES + 1);
-        assert!(!remaining.contains(&"githunk-2026-01-01.log".to_string()));
+    fn prunes_only_files_older_than_configured_retention_days() {
+        let root = temp_dir("retention");
+        let today_date = chrono::Local::now().date_naive();
+        let old_date = today_date - chrono::Duration::days(15);
+        let recent_date = today_date - chrono::Duration::days(2);
+        let old_file = root.join(format!("githunk-{}.log", old_date.format("%Y-%m-%d")));
+        let recent_file = root.join(format!("githunk-{}.log", recent_date.format("%Y-%m-%d")));
+        std::fs::write(&old_file, "old\n").unwrap();
+        std::fs::write(&recent_file, "recent\n").unwrap();
+
+        // None keeps all files indefinitely.
+        assert!(!prune_directory(&root, None));
+        assert!(old_file.exists());
+        assert!(recent_file.exists());
+
+        // 7-day retention removes the 15-day-old file and preserves the 2-day-old file.
+        assert!(prune_directory(&root, Some(7)));
+        assert!(!old_file.exists());
+        assert!(recent_file.exists());
+
         std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn memory_buffer_filters_and_clears_by_directory() {
-        let dir_a = temp_dir("mem-a");
-        let dir_b = temp_dir("mem-b");
-        let start_rev = revision();
-        repo_action(&dir_a, "checkout", "main");
-        command(
-            &dir_b,
-            "git",
-            "status --porcelain",
-            Instant::now(),
-            None,
-            b"fatal: test error\n",
-            0,
-        );
-        assert!(revision() > start_rev);
-
-        let entries_a = entries_for_directories(std::slice::from_ref(&dir_a));
-        assert!(entries_a.iter().any(|entry| matches!(
-            &entry.kind,
-            OpLogKind::Action { name, detail } if name == "checkout" && detail == "main"
-        )));
-        assert!(!entries_a.iter().any(|entry| matches!(
-            &entry.kind,
-            OpLogKind::Command { arguments, .. } if arguments == "status --porcelain"
-        )));
-
-        let entries_b = entries_for_directories(std::slice::from_ref(&dir_b));
-        assert!(entries_b.iter().any(|entry| matches!(
-            &entry.kind,
-            OpLogKind::Command {
-                arguments,
-                succeeded: false,
-                stderr,
-                ..
-            } if arguments == "status --porcelain" && stderr.contains("fatal: test error")
-        )));
-
-        clear_for_directories(std::slice::from_ref(&dir_a));
-        assert!(entries_for_directories(std::slice::from_ref(&dir_a)).is_empty());
-        assert!(!entries_for_directories(std::slice::from_ref(&dir_b)).is_empty());
-
-        clear_for_directories(std::slice::from_ref(&dir_b));
-        std::fs::remove_dir_all(dir_a).unwrap();
-        std::fs::remove_dir_all(dir_b).unwrap();
     }
 
     #[test]
@@ -1111,36 +1261,5 @@ mod tests {
 
         let png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
         assert_eq!(format_captured_output(png), "<binary output: 16 bytes>");
-    }
-
-    #[test]
-    fn hydrates_previous_session_logs_from_daily_log_files() {
-        let root = temp_dir("hydrate");
-        let repo_dir = temp_dir("hydrate-repo");
-        let log_file = root.join(format!("githunk-{}.log", today()));
-        let sample = format!(
-            "2026-12-04 10:00:00.000 +0800 [app][INFO][repo] open-repo (12ms) {repo}\n2026-12-04 10:00:01.000 +0800 [action] dir={repo} git-op refresh-fetch-all\n2026-12-04 10:00:02.000 +0800 [git] ok 350ms dir={repo} git fetch --all --prune stdout=42B stderr=From origin\\nmain -> origin/main\n",
-            repo = repo_dir.display()
-        );
-        std::fs::write(&log_file, sample).unwrap();
-
-        hydrate_from_disk(&root);
-
-        let repo_entries = entries_for_directories(std::slice::from_ref(&repo_dir));
-        assert!(repo_entries.iter().any(|e| matches!(
-            &e.kind,
-            OpLogKind::Action { name, detail } if name == "git-op" && detail == "refresh-fetch-all"
-        )));
-        assert!(repo_entries.iter().any(|e| matches!(
-            &e.kind,
-            OpLogKind::Command { program, arguments, duration_ms: 350, succeeded: true, stdout_len: 42, stderr, .. }
-                if program == "git" && arguments == "fetch --all --prune" && stderr.contains("From origin\nmain -> origin/main")
-        )));
-        let app_entries = crate::app_log::entries();
-        assert!(app_entries.iter().any(|e| e.action == "open-repo" && e.duration_ms == Some(12)));
-
-        clear_for_directories(std::slice::from_ref(&repo_dir));
-        std::fs::remove_dir_all(root).unwrap();
-        std::fs::remove_dir_all(repo_dir).unwrap();
     }
 }
