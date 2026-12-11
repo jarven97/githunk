@@ -810,6 +810,7 @@ pub(crate) fn render_diff(
     {
         crate::ui::render_conflict_workspace(
             crate::ui::ConflictWorkspaceProps {
+                path: selected_path.as_deref(),
                 mode: layer.mode,
                 show_base: layer.show_base,
                 busy,
@@ -822,6 +823,7 @@ pub(crate) fn render_diff(
                 on_sync_result_from_choices: layer.on_sync_result_from_choices.clone(),
             },
             colors,
+            cx,
         )
     } else if showing_blame_view && let Some(blame_layer) = blame.as_ref() {
         render_idea_blame_container(

@@ -1,14 +1,20 @@
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
+use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use githunk_git_core::ConflictStages;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{Disableable, Icon, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, Entity, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
 
 use crate::settings::ConflictViewMode;
 
@@ -508,6 +514,7 @@ pub(crate) type ConflictHunkChoiceCallback =
 pub(crate) type ConflictActionCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
 
 pub(crate) struct ConflictWorkspaceProps<'a> {
+    pub(crate) path: Option<&'a Path>,
     pub(crate) mode: ConflictViewMode,
     pub(crate) show_base: bool,
     pub(crate) busy: bool,
@@ -521,12 +528,142 @@ pub(crate) struct ConflictWorkspaceCallbacks {
     pub(crate) on_sync_result_from_choices: ConflictActionCallback,
 }
 
+struct CachedSideHighlighter {
+    key: (String, u8, usize, u64),
+    highlighter: Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    line_ranges: HashMap<usize, Range<usize>>,
+}
+
+thread_local! {
+    static CONFLICT_HL_CACHE: RefCell<Vec<CachedSideHighlighter>> = const { RefCell::new(Vec::new()) };
+}
+
+fn detect_conflict_language(path: &Path) -> Option<String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())?
+        .to_ascii_lowercase();
+    if ext == "vue" {
+        return Some("vue".to_owned());
+    }
+    if ext == "scss" || ext == "sass" {
+        return Some("scss".to_owned());
+    }
+    let lang = gpui_kit::component::highlighter::Language::from_str(&ext);
+    let name = lang.name();
+    if name == "plain" || name == "text" || name == "unknown" {
+        None
+    } else {
+        Some(name.to_owned())
+    }
+}
+
+fn side_highlighter_for(
+    path: Option<&Path>,
+    side: ConflictSide,
+    model: &ThreeWayConflictModel,
+) -> (
+    Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    HashMap<usize, Range<usize>>,
+    usize,
+) {
+    let mut full_text = String::new();
+    let mut line_ranges = HashMap::new();
+    let mut max_line_no = 1usize;
+    let mut line_count = 0usize;
+    for seg in &model.segments {
+        match seg {
+            ConflictSegment::Common {
+                lines,
+                current_start_line,
+                incoming_start_line,
+            } => {
+                let start_no = match side {
+                    ConflictSide::Current => *current_start_line,
+                    ConflictSide::Incoming => *incoming_start_line,
+                };
+                for (offset, line) in lines.iter().enumerate() {
+                    let line_no = start_no + offset;
+                    max_line_no = max_line_no.max(line_no);
+                    let start = full_text.len();
+                    full_text.push_str(line);
+                    let end = full_text.len();
+                    full_text.push('\n');
+                    line_ranges.insert(line_no, start..end);
+                    line_count += 1;
+                }
+            }
+            ConflictSegment::Conflict(hunk) => {
+                let (lines, start_no) = match side {
+                    ConflictSide::Current => (&hunk.current_lines, hunk.current_start_line),
+                    ConflictSide::Incoming => (&hunk.incoming_lines, hunk.incoming_start_line),
+                };
+                for (offset, line) in lines.iter().enumerate() {
+                    let line_no = start_no + offset;
+                    max_line_no = max_line_no.max(line_no);
+                    let start = full_text.len();
+                    full_text.push_str(line);
+                    let end = full_text.len();
+                    full_text.push('\n');
+                    line_ranges.insert(line_no, start..end);
+                    line_count += 1;
+                }
+            }
+        }
+    }
+    let Some(path) = path else {
+        return (None, line_ranges, max_line_no);
+    };
+    let Some(lang) = detect_conflict_language(path) else {
+        return (None, line_ranges, max_line_no);
+    };
+    let side_id: u8 = match side {
+        ConflictSide::Current => 0,
+        ConflictSide::Incoming => 1,
+    };
+    let mut hasher = DefaultHasher::new();
+    full_text.hash(&mut hasher);
+    let key = (path.display().to_string(), side_id, line_count, hasher.finish());
+    let (hl, cached_ranges) = CONFLICT_HL_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.iter().find(|e| e.key == key) {
+            return (entry.highlighter.clone(), entry.line_ranges.clone());
+        }
+        let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
+        let rope = gpui_kit::component::Rope::from_str(&full_text);
+        hl.update(None, &rope, None);
+        let hl = Some(Arc::new(hl));
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push(CachedSideHighlighter {
+            key,
+            highlighter: hl.clone(),
+            line_ranges: line_ranges.clone(),
+        });
+        (hl, line_ranges)
+    });
+    (hl, cached_ranges, max_line_no)
+}
+
+struct CodeLineStyle<'a> {
+    font_family: SharedString,
+    font_size: Pixels,
+    row_height: Pixels,
+    line_number_width: Pixels,
+    highlighter: Option<&'a gpui_kit::component::highlighter::SyntaxHighlighter>,
+    highlight_theme: &'a gpui_kit::component::highlighter::HighlightTheme,
+    colors: ThemeColor,
+}
+
 pub(crate) fn render_conflict_workspace(
     props: ConflictWorkspaceProps<'_>,
     callbacks: ConflictWorkspaceCallbacks,
     colors: ThemeColor,
+    cx: &App,
 ) -> AnyElement {
     let current_pane = render_side_pane(
+        props.path,
         ConflictSide::Current,
         props.mode,
         props.show_base,
@@ -534,8 +671,10 @@ pub(crate) fn render_conflict_workspace(
         props.model,
         &callbacks,
         colors,
+        cx,
     );
     let incoming_pane = render_side_pane(
+        props.path,
         ConflictSide::Incoming,
         props.mode,
         props.show_base,
@@ -543,6 +682,7 @@ pub(crate) fn render_conflict_workspace(
         props.model,
         &callbacks,
         colors,
+        cx,
     );
     let result_pane = render_result_pane(
         props.busy,
@@ -550,6 +690,7 @@ pub(crate) fn render_conflict_workspace(
         props.result_textarea,
         &callbacks,
         colors,
+        cx,
     );
 
     match props.mode {
@@ -558,31 +699,33 @@ pub(crate) fn render_conflict_workspace(
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .h_full()
-            .flex()
-            .flex_col()
+            .size_full()
+            .overflow_hidden()
             .bg(colors.background)
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .child(current_pane)
-                    .child(div().w_px().flex_shrink_0().bg(colors.border))
-                    .child(incoming_pane),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(result_pane),
+                v_resizable("conflict-2plus1-v")
+                    .child(
+                        resizable_panel()
+                            .size_range(px(120.0)..px(4000.0))
+                            .child(
+                                h_resizable("conflict-2plus1-top-h")
+                                    .child(
+                                        resizable_panel()
+                                            .size_range(px(160.0)..px(4000.0))
+                                            .child(current_pane),
+                                    )
+                                    .child(
+                                        resizable_panel()
+                                            .size_range(px(160.0)..px(4000.0))
+                                            .child(incoming_pane),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size_range(px(120.0)..px(4000.0))
+                            .child(result_pane),
+                    ),
             )
             .into_any_element(),
         ConflictViewMode::ThreeColumn => div()
@@ -590,29 +733,35 @@ pub(crate) fn render_conflict_workspace(
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .h_full()
-            .flex()
-            .flex_row()
+            .size_full()
+            .overflow_hidden()
             .bg(colors.background)
-            .child(current_pane)
-            .child(div().w_px().flex_shrink_0().bg(colors.border))
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(result_pane),
+                h_resizable("conflict-3col-h")
+                    .child(
+                        resizable_panel()
+                            .size_range(px(160.0)..px(4000.0))
+                            .child(current_pane),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size_range(px(180.0)..px(4000.0))
+                            .child(result_pane),
+                    )
+                    .child(
+                        resizable_panel()
+                            .size_range(px(160.0)..px(4000.0))
+                            .child(incoming_pane),
+                    ),
             )
-            .child(div().w_px().flex_shrink_0().bg(colors.border))
-            .child(incoming_pane)
             .into_any_element(),
         ConflictViewMode::Inline => div().into_any_element(),
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_side_pane(
+    path: Option<&Path>,
     side: ConflictSide,
     mode: ConflictViewMode,
     show_base: bool,
@@ -620,6 +769,7 @@ fn render_side_pane(
     model: &ThreeWayConflictModel,
     callbacks: &ConflictWorkspaceCallbacks,
     colors: ThemeColor,
+    cx: &App,
 ) -> AnyElement {
     let (pane_id, title, accent) = match side {
         ConflictSide::Current => (
@@ -632,6 +782,21 @@ fn render_side_pane(
             crate::t!("conflict.pane_incoming").to_string(),
             colors.success,
         ),
+    };
+    let theme = cx.theme();
+    let font_size = theme.mono_font_size;
+    let row_height = font_size * 1.6;
+    let (highlighter, line_ranges, max_line_no) = side_highlighter_for(path, side, model);
+    let line_digits = max_line_no.max(1).ilog10() as usize + 1;
+    let line_number_width = font_size * 0.72 * line_digits as f32 + px(16.0);
+    let line_style = CodeLineStyle {
+        font_family: theme.mono_font_family.clone(),
+        font_size,
+        row_height,
+        line_number_width,
+        highlighter: highlighter.as_deref(),
+        highlight_theme: theme.highlight_theme.as_ref(),
+        colors,
     };
 
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -647,12 +812,14 @@ fn render_side_pane(
                     ConflictSide::Incoming => *incoming_start_line,
                 };
                 for (offset, line) in lines.iter().enumerate() {
+                    let line_no = start_no + offset;
                     rows.push(render_code_line(
-                        start_no + offset,
+                        line_no,
                         line,
+                        line_ranges.get(&line_no).cloned(),
                         None,
                         None,
-                        colors,
+                        &line_style,
                     ));
                 }
             }
@@ -850,8 +1017,9 @@ fn render_side_pane(
                                             b_ix + 1,
                                             b_line,
                                             None,
+                                            None,
                                             Some(colors.muted_foreground),
-                                            colors,
+                                            &line_style,
                                         )
                                     })
                                     .collect()
@@ -870,6 +1038,7 @@ fn render_side_pane(
                     );
                 } else {
                     for (l_ix, line) in hunk_lines.iter().enumerate() {
+                        let line_no = start_no + l_ix;
                         let changed = base_diff
                             .as_ref()
                             .and_then(|flags| flags.get(l_ix).copied())
@@ -881,11 +1050,12 @@ fn render_side_pane(
                         };
                         let marker = if changed { Some(accent) } else { None };
                         hunk_box = hunk_box.child(render_code_line(
-                            start_no + l_ix,
+                            line_no,
                             line,
+                            line_ranges.get(&line_no).cloned(),
                             line_bg,
                             marker,
-                            colors,
+                            &line_style,
                         ));
                     }
                 }
@@ -894,12 +1064,19 @@ fn render_side_pane(
             }
         }
     }
+    rows.push(
+        div()
+            .h(crate::ui::diff_viewer::bottom_spacer_height_for("conflict-side"))
+            .flex_shrink_0()
+            .into_any_element(),
+    );
 
     div()
         .debug_selector(move || pane_id.into())
-        .flex_1()
+        .size_full()
         .min_w_0()
         .min_h_0()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .child(
@@ -921,15 +1098,33 @@ fn render_side_pane(
         )
         .child(
             div()
-                .id(format!("{pane_id}-scroll"))
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
-                .overflow_y_scrollbar()
-                .py_1()
+                .overflow_hidden()
                 .flex()
                 .flex_col()
-                .children(rows),
+                .child(crate::ui::diff_viewer::render_viewport_height_observer(
+                    "conflict-side",
+                ))
+                .child(
+                    div()
+                        .id(format!("{pane_id}-scroll"))
+                        .flex_1()
+                        .size_full()
+                        .min_h_0()
+                        .min_w_0()
+                        .overflow_scrollbar()
+                        .child(
+                            div()
+                                .min_w_full()
+                                .py_1()
+                                .flex()
+                                .flex_col()
+                                .children(rows),
+                        ),
+                ),
         )
         .into_any_element()
 }
@@ -940,6 +1135,7 @@ fn render_result_pane(
     result_textarea: &Entity<TextareaState>,
     callbacks: &ConflictWorkspaceCallbacks,
     colors: ThemeColor,
+    cx: &App,
 ) -> AnyElement {
     let ready = model.is_ready_to_save();
     let is_manual = model.manual_override.is_some();
@@ -1010,11 +1206,14 @@ fn render_result_pane(
                     )
                 }),
         )
-        .child(
+        .child({
+            let theme = cx.theme();
             div()
                 .flex_1()
+                .size_full()
                 .min_h_0()
                 .min_w_0()
+                .overflow_hidden()
                 .p_1p5()
                 .flex()
                 .flex_col()
@@ -1024,59 +1223,77 @@ fn render_result_pane(
                         .h_full()
                         .w_full()
                         .flex_1()
-                        .font_family(
-                            crate::ui::MONO_FONT_FAMILY,
-                        )
-                        .text_xs(),
-                ),
-        )
+                        .font_family(theme.mono_font_family.clone())
+                        .text_size(theme.mono_font_size),
+                )
+        })
         .into_any_element()
 }
 
 fn render_code_line(
     line_no: usize,
     text: &str,
+    byte_range: Option<Range<usize>>,
     bg: Option<gpui_kit::Hsla>,
     accent_bar: Option<gpui_kit::Hsla>,
-    colors: ThemeColor,
+    style: &CodeLineStyle<'_>,
 ) -> AnyElement {
+    let code_el: AnyElement = if text.is_empty() {
+        " ".into_any_element()
+    } else if let (Some(hl), Some(range)) = (style.highlighter, byte_range) {
+        let highlights: Vec<_> = hl
+            .styles(&range, style.highlight_theme)
+            .into_iter()
+            .filter(|(r, _)| {
+                r.start < r.end
+                    && r.end <= text.len()
+                    && text.is_char_boundary(r.start)
+                    && text.is_char_boundary(r.end)
+            })
+            .collect();
+        if highlights.is_empty() {
+            text.to_owned().into_any_element()
+        } else {
+            gpui_kit::StyledText::new(text.to_owned())
+                .with_highlights(highlights)
+                .into_any_element()
+        }
+    } else {
+        text.to_owned().into_any_element()
+    };
+
     div()
-        .w_full()
-        .min_h(px(19.0))
+        .min_w_full()
+        .h(style.row_height)
+        .flex_shrink_0()
         .flex()
         .items_center()
         .when_some(bg, |row, bg| row.bg(bg))
-        .font_family(crate::ui::MONO_FONT_FAMILY)
-        .text_xs()
+        .font_family(style.font_family.clone())
+        .text_size(style.font_size)
         .child(
             div()
                 .w(px(3.0))
-                .h_full()
+                .h(style.row_height)
                 .flex_shrink_0()
                 .when_some(accent_bar, |bar, color| bar.bg(color)),
         )
         .child(
             div()
-                .w(px(36.0))
+                .w(style.line_number_width)
                 .flex_shrink_0()
                 .pr_2()
                 .text_right()
-                .text_color(colors.muted_foreground.opacity(0.75))
+                .text_color(style.colors.muted_foreground.opacity(0.75))
                 .child(line_no.to_string()),
         )
         .child(
             div()
                 .flex_1()
-                .min_w_0()
                 .px_1p5()
-                .overflow_hidden()
                 .whitespace_nowrap()
-                .text_color(colors.foreground)
-                .child(if text.is_empty() {
-                    " ".to_owned()
-                } else {
-                    text.to_owned()
-                }),
+                .text_color(style.colors.foreground)
+                .child(code_el),
         )
         .into_any_element()
 }
