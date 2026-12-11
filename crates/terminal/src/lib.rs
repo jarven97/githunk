@@ -93,6 +93,8 @@ pub struct TerminalView {
     _event_task: Option<Task<()>>,
     #[cfg(any(test, feature = "test-support"))]
     test_event_rx: Option<EventReceiver>,
+    #[cfg(any(test, feature = "test-support"))]
+    test_running_commands: Option<Vec<String>>,
 }
 
 impl TerminalView {
@@ -123,6 +125,8 @@ impl TerminalView {
             _event_task: None,
             #[cfg(any(test, feature = "test-support"))]
             test_event_rx: None,
+            #[cfg(any(test, feature = "test-support"))]
+            test_running_commands: None,
         };
         view.start_session(cx);
         view
@@ -146,6 +150,31 @@ impl TerminalView {
             .map(str::trim)
             .filter(|title| !title.is_empty())
             .unwrap_or(&self.shell_name)
+    }
+
+    /// Returns command names of active child processes currently running inside
+    /// this terminal's shell, or empty if the shell is idle or has exited.
+    pub fn running_child_commands(&self) -> Vec<String> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(commands) = &self.test_running_commands {
+            return commands.clone();
+        }
+        if self.exited.is_some() {
+            return Vec::new();
+        }
+        self.session
+            .as_ref()
+            .map(TerminalSession::running_child_commands)
+            .unwrap_or_default()
+    }
+
+    pub fn has_running_tasks(&self) -> bool {
+        !self.running_child_commands().is_empty()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_test_running_commands(&mut self, commands: Option<Vec<String>>) {
+        self.test_running_commands = commands;
     }
 
     pub fn restart(&mut self, cx: &mut Context<Self>) {

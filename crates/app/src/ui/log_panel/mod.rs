@@ -50,6 +50,7 @@ pub(crate) type TerminalIndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>
 
 pub(crate) struct LogPanelProps<'a> {
     pub(crate) active_tab: BottomPanelTab,
+    pub(crate) minimized: bool,
     pub(crate) repo_tab: Option<Entity<RepoTab>>,
     pub(crate) terminal: Option<Entity<TerminalView>>,
     pub(crate) terminal_tabs: Vec<TerminalTabItem>,
@@ -67,6 +68,7 @@ pub(crate) struct LogPanelProps<'a> {
 
 pub(crate) struct LogPanelCallbacks {
     pub(crate) on_select_tab: SelectBottomTabCallback,
+    pub(crate) on_toggle_minimize: LogWindowCallback,
     pub(crate) on_close: LogWindowCallback,
     pub(crate) on_new_terminal: LogWindowCallback,
     pub(crate) on_select_terminal: TerminalIndexCallback,
@@ -290,8 +292,10 @@ pub(crate) fn render(
 ) -> impl IntoElement + use<> {
     let colors = cx.theme().colors;
     let active_tab = props.active_tab;
+    let minimized = props.minimized;
     let repo_tab = props.repo_tab;
     let on_select_tab = callbacks.on_select_tab;
+    let on_toggle_minimize = callbacks.on_toggle_minimize;
     let on_close = callbacks.on_close;
 
     let tab_bar = TabBar::new("bottom-panel-tabs")
@@ -327,37 +331,15 @@ pub(crate) fn render(
             ),
         ]);
 
-    let body: AnyElement = match active_tab {
-        BottomPanelTab::Terminal => render_terminal_tab(
-            props.terminal,
-            props.terminal_tabs,
-            props.active_terminal_index,
-            props.terminal_tabs_scroll,
-            callbacks.on_new_terminal,
-            callbacks.on_select_terminal,
-            callbacks.on_close_terminal,
-            colors,
-        ),
-        BottomPanelTab::RepoLog => render_repo_log_view(
-            repo_tab.as_ref(),
-            props.repo_log_directories,
-            props.repo_log_errors_only,
-            props.repo_log_expanded_entry,
-            &props.repo_log_scroll,
-            props.repo_log_last_revision,
-            colors,
-            callbacks.on_set_repo_log_errors_only,
-            callbacks.on_toggle_repo_log_entry,
-            callbacks.on_clear_repo_log,
-        ),
-        BottomPanelTab::AppLog => render_app_log_view(
-            props.app_log_filter,
-            &props.app_log_scroll,
-            props.app_log_last_revision,
-            colors,
-            callbacks.on_set_app_log_filter,
-            callbacks.on_clear_app_log,
-        ),
+    let minimize_icon = if minimized {
+        AssetIconName::ChevronUp
+    } else {
+        AssetIconName::ChevronDown
+    };
+    let minimize_tooltip = if minimized {
+        crate::t!("log_panel.restore").to_string()
+    } else {
+        crate::t!("log_panel.minimize").to_string()
     };
 
     let header = div()
@@ -371,31 +353,81 @@ pub(crate) fn render(
         .items_center()
         .justify_between()
         .gap_2()
-        .border_b_1()
-        .border_color(colors.border)
+        .when(!minimized, |d| d.border_b_1().border_color(colors.border))
         .bg(colors.sidebar)
         .child(tab_bar)
         .child(
-            div().debug_selector(|| "log-panel-close".into()).child(
-                Button::new("log-panel-close")
-                    .icon(Icon::new(AssetIconName::X).size_3p5())
-                    .tooltip(crate::t!("log_panel.close").to_string())
-                    .ghost()
-                    .on_click(move |_, window, cx| {
-                        on_close(window, cx);
-                    }),
-            ),
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div().debug_selector(|| "log-panel-minimize".into()).child(
+                        Button::new("log-panel-minimize")
+                            .icon(Icon::new(minimize_icon).size_3p5())
+                            .tooltip(minimize_tooltip)
+                            .ghost()
+                            .on_click(move |_, window, cx| {
+                                on_toggle_minimize(window, cx);
+                            }),
+                    ),
+                )
+                .child(
+                    div().debug_selector(|| "log-panel-close".into()).child(
+                        Button::new("log-panel-close")
+                            .icon(Icon::new(AssetIconName::X).size_3p5())
+                            .tooltip(crate::t!("log_panel.close").to_string())
+                            .ghost()
+                            .on_click(move |_, window, cx| {
+                                on_close(window, cx);
+                            }),
+                    ),
+                ),
         );
 
-    let panel_body = div()
-        .id("log-panel-body")
-        .debug_selector(|| "log-panel-body".into())
-        .test_support()
-        .flex_1()
-        .min_h_0()
-        .relative()
-        .bg(colors.background)
-        .child(body);
+    let panel_body = (!minimized).then(|| {
+        let body: AnyElement = match active_tab {
+            BottomPanelTab::Terminal => render_terminal_tab(
+                props.terminal,
+                props.terminal_tabs,
+                props.active_terminal_index,
+                props.terminal_tabs_scroll,
+                callbacks.on_new_terminal,
+                callbacks.on_select_terminal,
+                callbacks.on_close_terminal,
+                colors,
+            ),
+            BottomPanelTab::RepoLog => render_repo_log_view(
+                repo_tab.as_ref(),
+                props.repo_log_directories,
+                props.repo_log_errors_only,
+                props.repo_log_expanded_entry,
+                &props.repo_log_scroll,
+                props.repo_log_last_revision,
+                colors,
+                callbacks.on_set_repo_log_errors_only,
+                callbacks.on_toggle_repo_log_entry,
+                callbacks.on_clear_repo_log,
+            ),
+            BottomPanelTab::AppLog => render_app_log_view(
+                props.app_log_filter,
+                &props.app_log_scroll,
+                props.app_log_last_revision,
+                colors,
+                callbacks.on_set_app_log_filter,
+                callbacks.on_clear_app_log,
+            ),
+        };
+        div()
+            .id("log-panel-body")
+            .debug_selector(|| "log-panel-body".into())
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .bg(colors.background)
+            .child(body)
+    });
 
     div()
         .id("log-panel")
@@ -409,7 +441,7 @@ pub(crate) fn render(
         .border_color(colors.border)
         .bg(colors.background)
         .child(header)
-        .child(panel_body)
+        .children(panel_body)
 }
 
 use app_log_view::*;

@@ -31,6 +31,7 @@ pub(super) fn sidebar_resize_handle(
 
 pub(super) struct WorkspaceTabGroupRenderer {
     pub(super) inner: Rc<dyn TabGroupRenderer>,
+    pub(super) bottom_open: Rc<Cell<bool>>,
 }
 
 impl TabGroupRenderer for WorkspaceTabGroupRenderer {
@@ -63,7 +64,7 @@ impl TabGroupRenderer for WorkspaceTabGroupRenderer {
         _: &mut Window,
         _: &mut App,
     ) -> AnyElement {
-        if group.is_collapsed() {
+        if group.is_collapsed() && !self.bottom_open.get() {
             return Empty.into_any_element();
         }
         div()
@@ -100,10 +101,18 @@ impl TabGroupRenderer for WorkspaceTabGroupRenderer {
 
 pub(super) struct WorkspaceDockRenderer {
     pub(super) skin: Rc<DockSkin>,
+    pub(super) bottom_open: Rc<Cell<bool>>,
 }
 
 impl DockAreaRenderer for WorkspaceDockRenderer {
     fn closed_dock_extent(&self, placement: DockPlacement) -> Pixels {
+        if placement == DockPlacement::Bottom {
+            return if self.bottom_open.get() {
+                LOG_PANEL_HEADER_HEIGHT
+            } else {
+                px(0.)
+            };
+        }
         self.skin.closed_dock_extent(placement)
     }
 
@@ -156,6 +165,7 @@ impl DockAreaRenderer for WorkspaceDockRenderer {
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         Rc::new(WorkspaceTabGroupRenderer {
             inner: self.skin.tab_group_renderer(),
+            bottom_open: self.bottom_open.clone(),
         })
     }
 }

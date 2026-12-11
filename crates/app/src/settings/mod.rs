@@ -417,6 +417,8 @@ pub(crate) struct DockSettings {
     pub(crate) bottom_height: Option<f32>,
     #[serde(default)]
     pub(crate) bottom_open: bool,
+    #[serde(default)]
+    pub(crate) bottom_minimized: bool,
     #[serde(
         default,
         serialize_with = "serialize_bottom_panel_tab",

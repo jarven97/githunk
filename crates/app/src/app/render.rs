@@ -1649,14 +1649,15 @@ impl GitHunk {
     ) -> AnyElement {
         let active_tab = self.bottom_panel.bottom_panel_tab;
         let repo_tab = self.active_tab();
+        let minimized = self.bottom_panel.log_panel_minimized;
         let (terminal_tabs, active_terminal_index, terminal) =
-            if active_tab == BottomPanelTab::Terminal {
+            if !minimized && active_tab == BottomPanelTab::Terminal {
                 let (tabs, active_index, view) = self.active_terminal_tabs(cx);
                 (tabs, active_index, Some(view))
             } else {
                 (Vec::new(), 0, None)
             };
-        let repo_log_directories = if active_tab == BottomPanelTab::RepoLog {
+        let repo_log_directories = if !minimized && active_tab == BottomPanelTab::RepoLog {
             self.active_tab_log_directories(cx)
         } else {
             Vec::new()
@@ -1668,6 +1669,7 @@ impl GitHunk {
         ui::render_log_panel(
             ui::LogPanelProps {
                 active_tab,
+                minimized,
                 repo_tab,
                 terminal,
                 terminal_tabs,
@@ -1687,6 +1689,13 @@ impl GitHunk {
                     let app = app_weak.clone();
                     move |next, window, cx| {
                         app.update(cx, |app, cx| app.set_bottom_panel_tab(next, window, cx))
+                            .ok();
+                    }
+                }),
+                on_toggle_minimize: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |window, cx| {
+                        app.update(cx, |app, cx| app.toggle_log_panel_minimized(window, cx))
                             .ok();
                     }
                 }),
@@ -3418,15 +3427,18 @@ impl Render for GitHunk {
                 };
                 if self.bottom_panel.log_panel_open {
                     let bottom_panel = self.render_workspace_log_panel(window, cx);
-                    let bottom_height = self
-                        .settings_form
-                        .settings
-                        .dock
-                        .bottom_height
-                        .map(px)
-                        .unwrap_or_else(|| {
-                            rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(window.rem_size())
-                        });
+                    let bottom_height = if self.bottom_panel.log_panel_minimized {
+                        ui::LOG_PANEL_HEADER_HEIGHT
+                    } else {
+                        self.settings_form
+                            .settings
+                            .dock
+                            .bottom_height
+                            .map(px)
+                            .unwrap_or_else(|| {
+                                rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(window.rem_size())
+                            })
+                    };
                     div()
                         .flex_1()
                         .min_h_0()
@@ -3490,6 +3502,7 @@ impl Render for GitHunk {
                             t!("sidebar.activity_file_tree").to_string(),
                         ],
                         log_panel_open: self.bottom_panel.log_panel_open,
+                        log_panel_minimized: self.bottom_panel.log_panel_minimized,
                         inspector_collapsed: self.inspector_collapsed,
                         on_notify: std::rc::Rc::new({
                             let app = app_weak.clone();
