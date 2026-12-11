@@ -292,10 +292,10 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) conflict_show_base: bool,
     pub(crate) conflict_model_key: Option<(u64, PathBuf, PathBuf, u64)>,
     pub(crate) conflict_model: Option<ui::ThreeWayConflictModel>,
-    pub(crate) conflict_result_textarea: Entity<TextareaState>,
+    pub(crate) conflict_result_textarea: Option<Entity<TextareaState>>,
     pub(crate) conflict_result_last_synced: String,
     pub(crate) conflict_advance_after_resolve: bool,
-    pub(crate) _conflict_result_subscription: Subscription,
+    pub(crate) _conflict_result_subscription: Option<Subscription>,
     pub(crate) diff_split_ratio: f32,
     pub(crate) diff_markdown_preview: bool,
     pub(crate) diff_full_context: bool,
@@ -354,22 +354,8 @@ pub(crate) struct FileTreeDiffState {
 }
 
 impl FileTreeDiffState {
-    fn new(settings: &AppSettings, window: &mut Window, cx: &mut Context<GitHunk>) -> Self {
+    fn new(settings: &AppSettings, cx: &mut Context<GitHunk>) -> Self {
         let diff_mode = settings.diff_mode;
-        let conflict_result_textarea = cx.new(|cx| TextareaState::new(window, cx).soft_wrap(false));
-        let _conflict_result_subscription =
-            cx.subscribe(&conflict_result_textarea, |app, input, event, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let value = input.read(cx).value().to_string();
-                    if value != app.file_tree_diff.conflict_result_last_synced {
-                        app.file_tree_diff.conflict_result_last_synced = value.clone();
-                        if let Some(model) = app.file_tree_diff.conflict_model.as_mut() {
-                            model.manual_override = Some(value);
-                        }
-                        cx.notify();
-                    }
-                }
-            });
         let file_tree = cx.new(|cx| TreeState::new(cx));
         let _tree_subscription = cx.subscribe(&file_tree, |app, _, event, cx| {
             match event {
@@ -577,10 +563,10 @@ impl FileTreeDiffState {
             conflict_show_base: settings.conflict_show_base,
             conflict_model_key: None,
             conflict_model: None,
-            conflict_result_textarea,
+            conflict_result_textarea: None,
             conflict_result_last_synced: String::new(),
             conflict_advance_after_resolve: false,
-            _conflict_result_subscription,
+            _conflict_result_subscription: None,
             diff_split_ratio: settings
                 .diff_split_ratio
                 .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO),
@@ -934,7 +920,8 @@ impl Default for BottomPanelState {
 
 pub(crate) struct SettingsFormState {
     pub(crate) active_section: SettingsSection,
-    pub(crate) settings_view_state: Entity<gpui_kit::component::setting::SettingsState>,
+    pub(crate) inputs_initialized: bool,
+    pub(crate) settings_view_state: Option<Entity<gpui_kit::component::setting::SettingsState>>,
     pub(crate) branch_grouping_rule_inputs: Vec<BranchGroupingRuleInput>,
     pub(crate) branch_grouping_rule_subscriptions: Vec<(String, Subscription)>,
     pub(crate) author_alias_group_inputs: Vec<AuthorAliasGroupInput>,
@@ -946,46 +933,19 @@ pub(crate) struct SettingsFormState {
 }
 
 impl SettingsFormState {
-    fn new_with(settings: AppSettings, window: &mut Window, cx: &mut Context<GitHunk>) -> Self {
-        let mut branch_grouping_rule_inputs = Vec::new();
-        let mut branch_grouping_rule_subscriptions = Vec::new();
-        for rule in settings.branch_grouping_separator.rules() {
-            let (input, subscription) = GitHunk::new_branch_grouping_rule_input(
-                rule.id.clone(),
-                rule.pattern.clone(),
-                window,
-                cx,
-            );
-            branch_grouping_rule_inputs.push(input);
-            branch_grouping_rule_subscriptions.push(subscription);
-        }
-        let mut author_alias_group_inputs = Vec::new();
-        let mut author_alias_group_subscriptions = Vec::new();
-        for group in &settings.activity.author_alias_groups {
-            let (input, subscriptions) = GitHunk::new_author_alias_group_input(group, window, cx);
-            author_alias_group_inputs.push(input);
-            author_alias_group_subscriptions.extend(subscriptions);
-        }
-        let mut custom_command_inputs = Vec::new();
-        let mut custom_command_subscriptions = Vec::new();
-        for command in &settings.custom_commands {
-            let (input, subscriptions) = GitHunk::new_custom_command_input(command, window, cx);
-            custom_command_inputs.push(input);
-            custom_command_subscriptions.extend(subscriptions);
-        }
-        let settings_view_state =
-            cx.new(|cx| gpui_kit::component::setting::SettingsState::new(window, cx));
+    fn new_with(settings: AppSettings) -> Self {
         Self {
             active_section: SettingsSection::General,
-            settings_view_state,
-            branch_grouping_rule_inputs,
-            branch_grouping_rule_subscriptions,
-            author_alias_group_inputs,
-            author_alias_group_subscriptions,
+            inputs_initialized: false,
+            settings_view_state: None,
+            branch_grouping_rule_inputs: Vec::new(),
+            branch_grouping_rule_subscriptions: Vec::new(),
+            author_alias_group_inputs: Vec::new(),
+            author_alias_group_subscriptions: Vec::new(),
             settings,
             settings_path: (!cfg!(test)).then(settings::default_path),
-            custom_command_inputs,
-            custom_command_subscriptions,
+            custom_command_inputs: Vec::new(),
+            custom_command_subscriptions: Vec::new(),
         }
     }
 }
@@ -1259,8 +1219,8 @@ impl GitHunk {
             recent_repositories,
             workspaces,
         } = startup;
-        let settings_form = SettingsFormState::new_with(settings, window, cx);
-        let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, window, cx);
+        let settings_form = SettingsFormState::new_with(settings);
+        let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, cx);
         let search_inputs = SearchInputState::new(window, cx);
         let graph_ui = CommitGraphUiState::new(cx, &settings_form.settings);
         let focus_handle = cx.focus_handle();

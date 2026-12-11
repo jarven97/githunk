@@ -19,7 +19,77 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn ensure_settings_form_initialized(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_form.settings_view_state.is_none() {
+            let active_section = self.settings_form.active_section;
+            let page_ix = match active_section {
+                SettingsSection::General => 0,
+                SettingsSection::Activity => 1,
+            };
+            let state = cx.new(|cx| {
+                let mut state = gpui_kit::component::setting::SettingsState::new(window, cx);
+                if page_ix != 0 {
+                    state.set_selected_index(
+                        gpui_kit::component::setting::SelectIndex {
+                            page_ix,
+                            group_ix: None,
+                        },
+                        cx,
+                    );
+                }
+                state
+            });
+            self.settings_form.settings_view_state = Some(state);
+        }
+        if self.settings_form.inputs_initialized {
+            return;
+        }
+        self.settings_form.inputs_initialized = true;
+        let rules: Vec<_> = self
+            .settings_form
+            .settings
+            .branch_grouping_separator
+            .rules()
+            .iter()
+            .map(|r| (r.id.clone(), r.pattern.clone()))
+            .collect();
+        for (id, pattern) in rules {
+            let (input, subscription) =
+                Self::new_branch_grouping_rule_input(id, pattern, window, cx);
+            self.settings_form.branch_grouping_rule_inputs.push(input);
+            self.settings_form
+                .branch_grouping_rule_subscriptions
+                .push(subscription);
+        }
+        let groups = self
+            .settings_form
+            .settings
+            .activity
+            .author_alias_groups
+            .clone();
+        for group in &groups {
+            let (input, subscriptions) = Self::new_author_alias_group_input(group, window, cx);
+            self.settings_form.author_alias_group_inputs.push(input);
+            self.settings_form
+                .author_alias_group_subscriptions
+                .extend(subscriptions);
+        }
+        let commands = self.settings_form.settings.custom_commands.clone();
+        for command in &commands {
+            let (input, subscriptions) = Self::new_custom_command_input(command, window, cx);
+            self.settings_form.custom_command_inputs.push(input);
+            self.settings_form
+                .custom_command_subscriptions
+                .extend(subscriptions);
+        }
+    }
+
     pub(crate) fn add_branch_grouping_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_settings_form_initialized(window, cx);
         let id = self
             .settings_form
             .settings
@@ -126,9 +196,8 @@ impl GitHunk {
             SettingsSection::General => 0,
             SettingsSection::Activity => 1,
         };
-        self.settings_form
-            .settings_view_state
-            .update(cx, |state, cx| {
+        if let Some(state) = &self.settings_form.settings_view_state {
+            state.update(cx, |state, cx| {
                 state.set_selected_index(
                     gpui_kit::component::setting::SelectIndex {
                         page_ix,
@@ -137,6 +206,7 @@ impl GitHunk {
                     cx,
                 );
             });
+        }
         if self.settings_form.active_section != section {
             self.settings_form.active_section = section;
             cx.notify();
@@ -280,6 +350,7 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ensure_settings_form_initialized(window, cx);
         let group = AuthorAliasGroup::new(display_name, emails);
         let (input, subscriptions) = Self::new_author_alias_group_input(&group, window, cx);
         self.settings_form.author_alias_group_inputs.push(input);
@@ -424,6 +495,7 @@ impl GitHunk {
     }
 
     pub(crate) fn add_custom_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_settings_form_initialized(window, cx);
         let (input, subscriptions) =
             Self::new_custom_command_input(&CustomCommand::empty(), window, cx);
         self.settings_form.custom_command_inputs.push(input);
@@ -563,17 +635,19 @@ impl GitHunk {
         self.settings_form
             .branch_grouping_rule_subscriptions
             .clear();
-        for rule in defaults.branch_grouping_separator.rules() {
-            let (input, subscription) = Self::new_branch_grouping_rule_input(
-                rule.id.clone(),
-                rule.pattern.clone(),
-                window,
-                cx,
-            );
-            self.settings_form.branch_grouping_rule_inputs.push(input);
-            self.settings_form
-                .branch_grouping_rule_subscriptions
-                .push(subscription);
+        if self.settings_form.inputs_initialized {
+            for rule in defaults.branch_grouping_separator.rules() {
+                let (input, subscription) = Self::new_branch_grouping_rule_input(
+                    rule.id.clone(),
+                    rule.pattern.clone(),
+                    window,
+                    cx,
+                );
+                self.settings_form.branch_grouping_rule_inputs.push(input);
+                self.settings_form
+                    .branch_grouping_rule_subscriptions
+                    .push(subscription);
+            }
         }
         self.settings_form.author_alias_group_inputs.clear();
         self.settings_form.author_alias_group_subscriptions.clear();
