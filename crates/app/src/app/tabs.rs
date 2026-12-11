@@ -260,7 +260,7 @@ impl GitHunk {
         }
     }
 
-    fn persisted_tab_path(tab: &RepoTab) -> PathBuf {
+    pub(crate) fn persisted_tab_path(tab: &RepoTab) -> PathBuf {
         let path = tab
             .snapshot
             .as_ref()
@@ -368,6 +368,8 @@ impl GitHunk {
     pub(crate) fn activity_labels() -> githunk_activity::ActivityLabels {
         githunk_activity::ActivityLabels {
             tab_title: t!("activity.tab").to_string().into(),
+            sidebar_collapse: t!("sidebar.collapse").to_string().into(),
+            sidebar_expand: t!("sidebar.expand").to_string().into(),
             nav_all_repos: t!("activity.nav.all_repos").to_string().into(),
             nav_repository: t!("activity.nav.repository").to_string().into(),
             nav_author: t!("activity.nav.author").to_string().into(),

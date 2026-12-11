@@ -96,6 +96,7 @@ pub fn render_sidebar(
             .id("activity-sidebar-skeleton")
             .flex_1()
             .min_h_0()
+            .px_2p5()
             .gap_2()
             .pt_1()
             .children((0..6).map(|_| {
@@ -121,17 +122,17 @@ pub fn render_sidebar(
 
     v_flex()
         .id("activity-sidebar")
-        .w(rems(16.5))
-        .flex_shrink_0()
+        .w_full()
         .h_full()
         .min_h_0()
         .bg(colors.sidebar)
         .border_r_1()
         .border_color(colors.border)
-        .p_2p5()
+        .py_2p5()
         .gap_2p5()
         .child(
             v_flex()
+                .px_2p5()
                 .gap_1()
                 .children(nav_items.into_iter().map(|(id, dim, icon, label)| {
                     let selected = props.dimension == dim;
@@ -149,13 +150,15 @@ pub fn render_sidebar(
                         .on_click(move |_, window, cx| on_select(dim, window, cx))
                 })),
         )
-        .child(div().h_px().w_full().bg(colors.border))
+        .child(div().mx_2p5().h_px().bg(colors.border))
         .child(
-            Input::new(props.search_input)
-                .id("activity-sidebar-search")
-                .small()
-                .aria_label(search_placeholder)
-                .w_full(),
+            div().px_2p5().child(
+                Input::new(props.search_input)
+                    .id("activity-sidebar-search")
+                    .small()
+                    .aria_label(search_placeholder)
+                    .w_full(),
+            ),
         )
         .child(filter_section)
         .into_any_element()
@@ -280,6 +283,7 @@ fn render_repo_multi_list(
         .gap_1p5()
         .child(
             h_flex()
+                .px_2p5()
                 .items_center()
                 .justify_between()
                 .gap_1()
@@ -299,13 +303,13 @@ fn render_repo_multi_list(
                 ),
         )
         .child(
-            v_flex()
+            div()
                 .id("activity-repo-multi-scroll")
                 .flex_1()
                 .min_h_0()
+                .w_full()
                 .overflow_y_scrollbar()
-                .gap_0p5()
-                .children(rows),
+                .child(v_flex().w_full().pl_2p5().pr_3p5().gap_0p5().children(rows)),
         )
         .into_any_element()
 }
@@ -374,42 +378,49 @@ fn render_repo_single_list(
         }
     }
 
-    v_flex()
+    div()
         .id("activity-repo-single-scroll")
         .flex_1()
         .min_h_0()
+        .w_full()
         .overflow_y_scrollbar()
-        .gap_2()
-        .when(!open_rows.is_empty(), |col| {
-            col.child(
-                v_flex()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .px_1p5()
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(colors.muted_foreground)
-                            .child(props.labels.open_repos_group.clone()),
+        .child(
+            v_flex()
+                .w_full()
+                .pl_2p5()
+                .pr_3p5()
+                .gap_2()
+                .when(!open_rows.is_empty(), |col| {
+                    col.child(
+                        v_flex()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(colors.muted_foreground)
+                                    .child(props.labels.open_repos_group.clone()),
+                            )
+                            .children(open_rows),
                     )
-                    .children(open_rows),
-            )
-        })
-        .when(!recent_rows.is_empty(), |col| {
-            col.child(
-                v_flex()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .px_1p5()
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::MEDIUM)
-                            .text_color(colors.muted_foreground)
-                            .child(props.labels.recent_repos_group.clone()),
+                })
+                .when(!recent_rows.is_empty(), |col| {
+                    col.child(
+                        v_flex()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .px_1p5()
+                                    .text_xs()
+                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                    .text_color(colors.muted_foreground)
+                                    .child(props.labels.recent_repos_group.clone()),
+                            )
+                            .children(recent_rows),
                     )
-                    .children(recent_rows),
-            )
-        })
+                }),
+        )
         .into_any_element()
 }
 
@@ -527,31 +538,37 @@ fn render_author_multi_list(
         .gap_1p5()
         .when(me_available, |col| {
             col.child(
-                h_flex().items_center().justify_between().gap_1().child(
-                    Button::new("activity-author-me-chip")
-                        .icon(Icon::new(AssetIconName::User).size_3p5())
-                        .label(props.labels.me_chip.clone())
-                        .small()
-                        .when(me_selected, |b| b.primary())
-                        .when(!me_selected, |b| b.outline())
-                        .selected(me_selected)
-                        .toggled(me_selected)
-                        .on_click(move |_, window, cx| on_toggle_me(window, cx)),
-                ),
+                h_flex()
+                    .px_2p5()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(
+                        Button::new("activity-author-me-chip")
+                            .icon(Icon::new(AssetIconName::User).size_3p5())
+                            .label(props.labels.me_chip.clone())
+                            .small()
+                            .when(me_selected, |b| b.primary())
+                            .when(!me_selected, |b| b.outline())
+                            .selected(me_selected)
+                            .toggled(me_selected)
+                            .on_click(move |_, window, cx| on_toggle_me(window, cx)),
+                    ),
             )
         })
         .child(
-            v_flex()
+            div()
                 .id("activity-author-multi-scroll")
                 .flex_1()
                 .min_h_0()
+                .w_full()
                 .overflow_y_scrollbar()
-                .gap_0p5()
-                .children(rows),
+                .child(v_flex().w_full().pl_2p5().pr_3p5().gap_0p5().children(rows)),
         )
         .when(has_selection, |col| {
             col.child(
                 v_flex()
+                    .px_2p5()
                     .pt_1p5()
                     .border_t_1()
                     .border_color(colors.border)

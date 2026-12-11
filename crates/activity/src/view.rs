@@ -15,6 +15,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::switch::Switch;
@@ -28,7 +29,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Context, ElementId, Entity, FocusHandle, Focusable, KeyBinding,
-    SharedString, Subscription, Window, div, rems,
+    SharedString, Subscription, Window, div, px, rems,
 };
 
 use crate::cache::ActivityMemoryCache;
@@ -1196,6 +1197,12 @@ impl ActivityView {
 
         let is_monthly = self.dimension == ActivityDimension::MonthlyReport;
         let options_open = self.options_open;
+        let sidebar_collapsed = self.prefs.sidebar_collapsed;
+        let sidebar_toggle_label = if sidebar_collapsed {
+            self.labels.sidebar_expand.clone()
+        } else {
+            self.labels.sidebar_collapse.clone()
+        };
         let prefs = self.prefs.clone();
         let labels_for_opts = self.labels.clone();
 
@@ -1203,7 +1210,7 @@ impl ActivityView {
             .id("activity-header")
             .h_11()
             .flex_shrink_0()
-            .px_4()
+            .px_3()
             .items_center()
             .justify_between()
             .gap_3()
@@ -1214,6 +1221,29 @@ impl ActivityView {
                 h_flex()
                     .items_center()
                     .gap_2()
+                    .child(
+                        Button::new("activity-sidebar-toggle")
+                            .icon(
+                                Icon::new(if sidebar_collapsed {
+                                    AssetIconName::PanelLeftOpen
+                                } else {
+                                    AssetIconName::PanelLeftClose
+                                })
+                                .size_3p5(),
+                            )
+                            .small()
+                            .when(sidebar_collapsed, |button| button.ghost())
+                            .when(!sidebar_collapsed, |button| button.secondary())
+                            .selected(!sidebar_collapsed)
+                            .toggled(!sidebar_collapsed)
+                            .tooltip(sidebar_toggle_label.clone())
+                            .accessibility_label(sidebar_toggle_label)
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.prefs.sidebar_collapsed = !view.prefs.sidebar_collapsed;
+                                view.persist_preferences(window, cx);
+                                cx.notify();
+                            })),
+                    )
                     .child(Icon::new(AssetIconName::Activity).size_4().text_color(colors.primary))
                     .child(
                         div()
@@ -2805,6 +2835,50 @@ impl Render for ActivityView {
             cx,
         );
         let main = self.render_activity_main(window, cx);
+        let body: AnyElement = if self.prefs.sidebar_collapsed {
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(main)
+                .into_any_element()
+        } else {
+            let rem_size = window.rem_size();
+            let min_width = rems(13.0).to_pixels(rem_size);
+            let max_width = rems(28.0).to_pixels(rem_size);
+            let sidebar_width = self
+                .prefs
+                .sidebar_width
+                .map(|w| px(w as f32))
+                .unwrap_or_else(|| rems(16.5).to_pixels(rem_size))
+                .clamp(min_width, max_width);
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    h_resizable("activity-layout")
+                        .on_resize(cx.listener(
+                            |view, state: &Entity<ResizableState>, window, cx| {
+                                if let Some(&width) = state.read(cx).sizes().first() {
+                                    let rounded = f32::from(width).round().max(1.0) as u32;
+                                    if view.prefs.sidebar_width != Some(rounded) {
+                                        view.prefs.sidebar_width = Some(rounded);
+                                        view.persist_preferences(window, cx);
+                                    }
+                                }
+                            },
+                        ))
+                        .child(
+                            resizable_panel()
+                                .size(sidebar_width)
+                                .size_range(min_width..max_width)
+                                .child(sidebar),
+                        )
+                        .child(resizable_panel().child(main)),
+                )
+                .into_any_element()
+        };
 
         v_flex()
             .id("activity-page")
@@ -2813,14 +2887,7 @@ impl Render for ActivityView {
             .bg(colors.background)
             .text_color(colors.foreground)
             .child(header)
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .child(sidebar)
-                    .child(main),
-            )
+            .child(body)
     }
 }
 

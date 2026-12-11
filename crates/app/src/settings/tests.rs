@@ -516,6 +516,8 @@ fn activity_settings_deserialize_with_defaults_and_round_trip() {
     assert!(legacy.activity.use_mailmap);
     assert_eq!(legacy.activity.large_commit_threshold, 500);
     assert!(legacy.activity.author_alias_groups.is_empty());
+    assert_eq!(legacy.activity.sidebar_width, None);
+    assert!(!legacy.activity.sidebar_collapsed);
 
     let expected = AppSettings {
         activity: ActivitySettings {
@@ -530,6 +532,8 @@ fn activity_settings_deserialize_with_defaults_and_round_trip() {
                 display_name: "Jarven".to_owned(),
                 emails: vec!["work@example.com".to_owned(), "personal@example.com".to_owned()],
             }],
+            sidebar_width: Some(280),
+            sidebar_collapsed: true,
         },
         ..AppSettings::default()
     };

@@ -19,6 +19,8 @@ pub struct ActivityPreferences {
     pub use_mailmap: bool,
     pub large_commit_threshold: u64,
     pub author_alias_groups: Vec<AuthorAliasGroupConfig>,
+    pub sidebar_width: Option<u32>,
+    pub sidebar_collapsed: bool,
 }
 
 impl Default for ActivityPreferences {
@@ -31,6 +33,8 @@ impl Default for ActivityPreferences {
             use_mailmap: true,
             large_commit_threshold: 500,
             author_alias_groups: Vec::new(),
+            sidebar_width: None,
+            sidebar_collapsed: false,
         }
     }
 }
@@ -79,6 +83,8 @@ pub struct ActivityHost {
 #[derive(Clone)]
 pub struct ActivityLabels {
     pub tab_title: SharedString,
+    pub sidebar_collapse: SharedString,
+    pub sidebar_expand: SharedString,
     pub nav_all_repos: SharedString,
     pub nav_repository: SharedString,
     pub nav_author: SharedString,
@@ -194,6 +200,8 @@ impl ActivityLabels {
     pub fn english_defaults() -> Self {
         Self {
             tab_title: "Activity".into(),
+            sidebar_collapse: "Collapse sidebar".into(),
+            sidebar_expand: "Expand sidebar".into(),
             nav_all_repos: "All Repositories".into(),
             nav_repository: "Repository".into(),
             nav_author: "Author".into(),

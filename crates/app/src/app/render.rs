@@ -1805,6 +1805,127 @@ impl GitHunk {
             .into_any_element()
     }
 
+    fn repo_switcher_candidates(&self, cx: &App) -> Vec<RepoSwitcherItem> {
+        let home = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
+        let format_detail = |path: &Path| {
+            let parent = path.parent().unwrap_or(path);
+            if let Some(home) = home.as_deref()
+                && let Ok(stripped) = parent.strip_prefix(home)
+            {
+                return if stripped.as_os_str().is_empty() {
+                    "~".to_owned()
+                } else {
+                    format!("~/{}", stripped.display())
+                };
+            }
+            parent.display().to_string()
+        };
+
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        let mut push_path = |path: PathBuf| {
+            if !seen.insert(path.clone()) {
+                return;
+            }
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| path.display().to_string());
+            let detail = format_detail(&path);
+            items.push(RepoSwitcherItem { path, name, detail });
+        };
+
+        for tab in self.repository_tabs() {
+            push_path(Self::persisted_tab_path(tab.read(cx)));
+        }
+        for path in self.tab_state.recent_repositories.paths() {
+            push_path(path);
+        }
+        items
+    }
+
+    pub(crate) fn repo_switcher_state(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        current_root: &Path,
+    ) -> Entity<RepoSwitcherComboboxState> {
+        let items = self.repo_switcher_candidates(cx);
+        let desired = if items.iter().any(|item| item.path == current_root) {
+            vec![current_root.to_path_buf()]
+        } else {
+            Vec::new()
+        };
+        if let Some(state) = self.search_inputs.repo_switcher_combobox.clone() {
+            if self.search_inputs.repo_switcher_items != items {
+                state.update(cx, |state, state_cx| {
+                    state.set_items(SearchableVec::new(items.clone()), window, state_cx)
+                });
+                self.search_inputs.repo_switcher_items = items;
+            }
+            if state.read(cx).selected_values() != desired {
+                state.update(cx, |state, state_cx| {
+                    state.set_selected_values(&desired, window, state_cx)
+                });
+            }
+            return state;
+        }
+
+        let indices = desired
+            .first()
+            .and_then(|current| {
+                items
+                    .iter()
+                    .position(|candidate| &candidate.path == current)
+                    .map(|index| IndexPath::default().row(index))
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        let state = cx.new(|state_cx| {
+            ComboboxState::new(
+                SearchableVec::new(items.clone()),
+                indices,
+                window,
+                state_cx,
+            )
+            .multiple(false)
+            .searchable(true)
+        });
+        let subscription = cx.subscribe(
+            &state,
+            |app, _, event: &ComboboxEvent<SearchableVec<RepoSwitcherItem>>, cx| {
+                if let ComboboxEvent::Change(values) = event
+                    && let Some(target) = values.first()
+                {
+                    if let Some(tab) = app.active_tab() {
+                        let (tab_id, tab_root, in_submodule) = {
+                            let tab_ref = tab.read(cx);
+                            (
+                                tab_ref.id,
+                                Self::persisted_tab_path(tab_ref),
+                                !tab_ref.parent_stack.is_empty(),
+                            )
+                        };
+                        if &tab_root == target {
+                            if in_submodule {
+                                app.switch_view(tab_id, target.clone(), Vec::new(), cx);
+                            }
+                            return;
+                        }
+                    }
+                    app.open_repository(target.clone(), cx);
+                }
+            },
+        );
+        self.search_inputs.repo_switcher_combobox = Some(state.clone());
+        self.search_inputs.repo_switcher_subscription = Some(subscription);
+        self.search_inputs.repo_switcher_items = items;
+        state
+    }
+
     pub(crate) fn render_toolbar_breadcrumb(
         &mut self,
         window: &mut Window,
@@ -1814,36 +1935,40 @@ impl GitHunk {
             return div().into_any_element();
         };
         let colors = cx.theme().colors;
-        let tab = tab.read(cx);
-        let tab_id = tab.id;
-        let chain = tab.snapshot.as_ref().map_or_else(
-            || vec![tab.path.clone()],
-            |snapshot| {
-                if snapshot.context.parent_stack.is_empty() {
-                    vec![snapshot.context.work_dir.clone()]
-                } else {
-                    let mut chain = snapshot.context.parent_stack.clone();
-                    chain.push(snapshot.context.work_dir.clone());
-                    chain
-                }
-            },
-        );
-        let repo_name = tab
-            .snapshot
-            .as_ref()
-            .map(|snapshot| {
-                if let Some(root) = snapshot.context.parent_stack.first() {
-                    root.clone()
-                } else if let Some(parent) = snapshot.context.common_dir.parent() {
-                    parent.to_path_buf()
-                } else {
-                    snapshot.context.work_dir.clone()
-                }
-            })
-            .unwrap_or_else(|| tab.path.clone())
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| tab.repo_name());
+        let (tab_id, current_root, chain, repo_name) = {
+            let tab = tab.read(cx);
+            let tab_id = tab.id;
+            let current_root = Self::persisted_tab_path(tab);
+            let chain = tab.snapshot.as_ref().map_or_else(
+                || vec![tab.path.clone()],
+                |snapshot| {
+                    if snapshot.context.parent_stack.is_empty() {
+                        vec![snapshot.context.work_dir.clone()]
+                    } else {
+                        let mut chain = snapshot.context.parent_stack.clone();
+                        chain.push(snapshot.context.work_dir.clone());
+                        chain
+                    }
+                },
+            );
+            let repo_name = tab
+                .snapshot
+                .as_ref()
+                .map(|snapshot| {
+                    if let Some(root) = snapshot.context.parent_stack.first() {
+                        root.clone()
+                    } else if let Some(parent) = snapshot.context.common_dir.parent() {
+                        parent.to_path_buf()
+                    } else {
+                        snapshot.context.work_dir.clone()
+                    }
+                })
+                .unwrap_or_else(|| tab.path.clone())
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| tab.repo_name());
+            (tab_id, current_root, chain, repo_name)
+        };
         let separator = || {
             div()
                 .flex_shrink_0()
@@ -1856,33 +1981,40 @@ impl GitHunk {
                 )
                 .into_any_element()
         };
-        let root_chip = if chain.len() > 1 {
-            let app = cx.weak_entity();
-            let target = chain[0].clone();
-            Button::new(("repo-crumb", tab_id))
-                .label(repo_name)
-                .ghost()
-                .px_1p5()
-                .rounded_sm()
-                .on_click(move |_, _, cx| {
-                    app.update(cx, |app, cx| {
-                        app.switch_view(tab_id, target.clone(), Vec::new(), cx)
-                    })
-                    .ok();
-                })
-                .into_any_element()
-        } else {
-            div()
-                .px_1()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(colors.foreground)
-                .child(repo_name)
-                .into_any_element()
-        };
+        let repo_state = self.repo_switcher_state(window, cx, &current_root);
+        let root_chip = Combobox::new(&repo_state)
+            .appearance(false)
+            .menu_width(px(320.))
+            .menu_max_h(px(360.))
+            .search_placeholder(t!("navigation.search_repository").to_string())
+            .render_trigger(move |_, _, _| {
+                Button::new(("repo-crumb", tab_id))
+                    .ghost()
+                    .px_1p5()
+                    .rounded_sm()
+                    .dropdown_caret(true)
+                    .child(
+                        Icon::new(AssetIconName::FolderGit2)
+                            .size_3p5()
+                            .flex_shrink_0()
+                            .text_color(colors.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(repo_name.clone()),
+                    )
+                    .on_click(|_, _, _| {})
+                    .into_any_element()
+            })
+            .into_any_element();
         let mut breadcrumb = div()
             .flex_shrink_0()
             .min_w_0()
-            .px_1p5()
+            .px_1()
             .rounded_md()
             .bg(colors.background)
             .border_1()
@@ -1891,16 +2023,11 @@ impl GitHunk {
             .items_center()
             .gap_1()
             .child(
-                Icon::new(AssetIconName::FolderGit2)
-                    .size_3p5()
-                    .flex_shrink_0()
-                    .text_color(colors.muted_foreground),
-            )
-            .child(
                 div()
                     .id("repo-breadcrumb")
                     .debug_selector(|| "repo-breadcrumb".into())
                     .flex_shrink_0()
+                    .max_w(rems(14.).to_pixels(window.rem_size()))
                     .child(root_chip),
             );
         for (index, path) in chain.iter().enumerate().skip(1) {
