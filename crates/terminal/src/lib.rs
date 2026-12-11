@@ -5,6 +5,7 @@ mod session;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -19,11 +20,11 @@ use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode, viewport_to_point};
 use alacritty_terminal::tty::{self, Options as PtyOptions, Shell};
 use alacritty_terminal::vte::ansi::{ClearMode, Color, CursorShape, Handler as _, NamedColor, Rgb};
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 use futures::StreamExt as _;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 use gpui_kit::Task;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -51,8 +52,32 @@ use element::*;
 use keymap::*;
 use session::*;
 
-pub(crate) struct TerminalView {
+pub type TerminalErrorLabelFn = Rc<dyn Fn(&str) -> String>;
+pub type TerminalExitCodeLabelFn = Rc<dyn Fn(i32) -> String>;
+pub type TerminalLabelFn = Rc<dyn Fn() -> String>;
+
+#[derive(Clone)]
+pub struct TerminalLabels {
+    pub spawn_failed: TerminalErrorLabelFn,
+    pub exited: TerminalExitCodeLabelFn,
+    pub exited_unknown: TerminalLabelFn,
+    pub restart: TerminalLabelFn,
+}
+
+impl Default for TerminalLabels {
+    fn default() -> Self {
+        Self {
+            spawn_failed: Rc::new(|error| format!("Failed to start terminal: {error}")),
+            exited: Rc::new(|code| format!("Terminal exited (code {code})")),
+            exited_unknown: Rc::new(|| "Terminal exited".to_owned()),
+            restart: Rc::new(|| "Restart".to_owned()),
+        }
+    }
+}
+
+pub struct TerminalView {
     working_dir: PathBuf,
+    labels: TerminalLabels,
     session: Option<TerminalSession>,
     spawn_error: Option<String>,
     exited: Option<Option<i32>>,
@@ -63,16 +88,25 @@ pub(crate) struct TerminalView {
     last_bounds: Option<Bounds<Pixels>>,
     last_grid_size: (u16, u16),
     selecting: bool,
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     _event_task: Option<Task<()>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     test_event_rx: Option<EventReceiver>,
 }
 
 impl TerminalView {
-    pub(crate) fn new(working_dir: PathBuf, cx: &mut Context<Self>) -> Self {
+    pub fn new(working_dir: PathBuf, cx: &mut Context<Self>) -> Self {
+        Self::with_labels(working_dir, TerminalLabels::default(), cx)
+    }
+
+    pub fn with_labels(
+        working_dir: PathBuf,
+        labels: TerminalLabels,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut view = Self {
             working_dir,
+            labels,
             session: None,
             spawn_error: None,
             exited: None,
@@ -83,26 +117,26 @@ impl TerminalView {
             last_bounds: None,
             last_grid_size: (DEFAULT_COLUMNS as u16, DEFAULT_ROWS as u16),
             selecting: false,
-            #[cfg(not(test))]
+            #[cfg(not(any(test, feature = "test-support")))]
             _event_task: None,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             test_event_rx: None,
         };
         view.start_session(cx);
         view
     }
 
-    pub(crate) fn working_dir(&self) -> &Path {
+    pub fn working_dir(&self) -> &Path {
         &self.working_dir
     }
 
-    pub(crate) fn restart(&mut self, cx: &mut Context<Self>) {
+    pub fn restart(&mut self, cx: &mut Context<Self>) {
         self.session = None;
         self.spawn_error = None;
         self.exited = None;
         self.marked_text = None;
         self.selecting = false;
-        crate::app_log::info(
+        logging::app_log::info(
             "terminal",
             "restart",
             self.working_dir.display().to_string(),
@@ -111,7 +145,7 @@ impl TerminalView {
         cx.notify();
     }
 
-    pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = &self.session {
             let mut term = session.term.lock();
             term.clear_screen(ClearMode::All);
@@ -120,17 +154,17 @@ impl TerminalView {
             term.scroll_display(Scroll::Bottom);
             term.selection = None;
         }
-        crate::app_log::info("terminal", "clear", self.working_dir.display().to_string());
+        logging::app_log::info("terminal", "clear", self.working_dir.display().to_string());
         cx.notify();
     }
 
-    pub(crate) fn write_bytes(&mut self, bytes: Vec<u8>) {
+    pub fn write_bytes(&mut self, bytes: Vec<u8>) {
         if let Some(session) = &self.session {
             session.write_bytes(bytes);
         }
     }
 
-    pub(crate) fn copy_selection(&self, cx: &mut Context<Self>) -> bool {
+    pub fn copy_selection(&self, cx: &mut Context<Self>) -> bool {
         let Some(selected) = self
             .session
             .as_ref()
@@ -143,7 +177,7 @@ impl TerminalView {
         true
     }
 
-    pub(crate) fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+    pub fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
@@ -219,11 +253,11 @@ impl TerminalView {
             }
             TerminalEvent::Exit => {
                 self.exited.get_or_insert(None);
-                crate::app_log::info("terminal", "exit", self.working_dir.display().to_string());
+                logging::app_log::info("terminal", "exit", self.working_dir.display().to_string());
             }
             TerminalEvent::ChildExit(code) => {
                 self.exited = Some(Some(code));
-                crate::app_log::info(
+                logging::app_log::info(
                     "terminal",
                     "child-exit",
                     format!("code={code} {}", self.working_dir.display()),
@@ -232,8 +266,8 @@ impl TerminalView {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn drain_test_events(&mut self, cx: &mut Context<Self>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn drain_test_events(&mut self, cx: &mut Context<Self>) {
         let mut events = Vec::new();
         if let Some(rx) = &self.test_event_rx {
             while let Ok(event) = rx.try_recv() {
@@ -249,7 +283,7 @@ impl TerminalView {
         }
     }
 
-    #[cfg_attr(test, allow(unused_variables))]
+    #[cfg_attr(any(test, feature = "test-support"), allow(unused_variables))]
     fn start_session(&mut self, cx: &mut Context<Self>) {
         match TerminalSession::spawn(&self.working_dir) {
             Ok((session, rx)) => {
@@ -262,11 +296,11 @@ impl TerminalView {
                 self.session = Some(session);
                 self.spawn_error = None;
                 self.exited = None;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     self.test_event_rx = Some(rx);
                 }
-                #[cfg(not(test))]
+                #[cfg(not(any(test, feature = "test-support")))]
                 {
                     let mut rx = rx;
                     self._event_task = Some(cx.spawn(async move |this, cx| {
@@ -293,7 +327,7 @@ impl TerminalView {
             Err(error) => {
                 self.session = None;
                 self.spawn_error = Some(error.to_string());
-                crate::app_log::error(
+                logging::app_log::error(
                     "terminal",
                     "spawn-failed",
                     format!("{}: {error}", self.working_dir.display()),
@@ -608,13 +642,14 @@ impl Render for TerminalView {
         let colors = cx.theme().colors;
         let focus_handle = self.focus_handle.clone();
         let banner = if let Some(error) = &self.spawn_error {
-            Some(crate::t!("terminal.spawn_failed", error = error).to_string())
+            Some((self.labels.spawn_failed)(error))
         } else {
             self.exited.map(|code| match code {
-                Some(code) => crate::t!("terminal.exited", code = code).to_string(),
-                None => crate::t!("terminal.exited_unknown").to_string(),
+                Some(code) => (self.labels.exited)(code),
+                None => (self.labels.exited_unknown)(),
             })
         };
+        let restart_label = (self.labels.restart)();
 
         div()
             .id(("terminal-view", cx.entity_id().as_u64()))
@@ -660,7 +695,7 @@ impl Render for TerminalView {
                                 .child(
                                     Button::new("terminal-restart-inline")
                                         .icon(Icon::new(AssetIconName::RefreshCw).size_3())
-                                        .label(crate::t!("terminal.restart").to_string())
+                                        .label(restart_label)
                                         .xsmall()
                                         .secondary()
                                         .on_click(cx.listener(|view, _, _, cx| view.restart(cx))),

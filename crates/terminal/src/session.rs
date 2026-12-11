@@ -31,14 +31,14 @@ pub(super) enum TerminalEvent {
     ChildExit(i32),
 }
 
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(super) type EventSender = UnboundedSender<TerminalEvent>;
-#[cfg(not(test))]
+#[cfg(not(any(test, feature = "test-support")))]
 pub(super) type EventReceiver = UnboundedReceiver<TerminalEvent>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) type EventSender = std::sync::mpsc::Sender<TerminalEvent>;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) type EventReceiver = std::sync::mpsc::Receiver<TerminalEvent>;
 
 #[derive(Clone)]
@@ -63,9 +63,9 @@ impl EventListener for TerminalEventProxy {
             | AlacEvent::TextAreaSizeRequest(_)
             | AlacEvent::CursorBlinkingChange => return,
         };
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = self.tx.unbounded_send(mapped);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let _ = self.tx.send(mapped);
     }
 }
@@ -80,9 +80,9 @@ pub(super) struct TerminalSession {
 impl TerminalSession {
     pub(super) fn spawn(working_dir: &Path) -> std::io::Result<(Self, EventReceiver)> {
         let started = Instant::now();
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let (event_tx, event_rx) = unbounded();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         let proxy = TerminalEventProxy { tx: event_tx };
         let dimensions = GridDimensions {
@@ -107,7 +107,7 @@ impl TerminalSession {
         let tx = event_loop.channel();
         let io_thread = Some(event_loop.spawn());
 
-        crate::app_log::timed(
+        logging::app_log::timed(
             "terminal",
             "spawn",
             working_dir.display().to_string(),
@@ -158,11 +158,11 @@ pub(super) fn default_shell() -> Option<Shell> {
     {
         None
     }
-    #[cfg(all(test, not(target_os = "windows")))]
+    #[cfg(all(any(test, feature = "test-support"), not(target_os = "windows")))]
     {
         Some(Shell::new("/bin/sh".to_owned(), Vec::new()))
     }
-    #[cfg(all(not(test), not(target_os = "windows")))]
+    #[cfg(all(not(any(test, feature = "test-support")), not(target_os = "windows")))]
     {
         let program = std::env::var("SHELL")
             .ok()

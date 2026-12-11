@@ -9,7 +9,7 @@ license.workspace = true
 git-core = { path = "../git_core" }
 logging = { path = "../logging" }
 review-model = { path = "../review_model" }
-alacritty_terminal.workspace = true
+terminal = { path = "../terminal" }
 gpui-kit.workspace = true
 lru.workspace = true
 anyhow.workspace = true
@@ -30,6 +30,7 @@ embed-resource = "3"
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
+terminal = { path = "../terminal", features = ["test-support"] }
 
 [lints]
 workspace = true

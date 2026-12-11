@@ -9,7 +9,6 @@ mod remote_dialog;
 mod settings;
 pub(crate) mod sidebar;
 mod sidebar_branches;
-mod terminal;
 mod welcome;
 mod workspace_dock;
 
@@ -37,7 +36,7 @@ pub(crate) use settings::{
     BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks, SettingsProps,
     render as render_settings,
 };
-pub(crate) use terminal::TerminalView;
+pub(crate) use terminal::{TerminalLabels, TerminalView};
 pub(crate) use welcome::{WelcomeProps, render as render_welcome};
 pub(crate) use workspace_dock::{
     LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock, WorkspaceDockCallbacks, WorkspaceDockRenderProps,
