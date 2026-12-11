@@ -746,6 +746,7 @@ impl GitHunk {
                             .as_ref()
                             .and_then(|d| d.markdown_before.clone()),
                         patch: active_diff.as_ref().map(|d| d.patch.clone()),
+                        overview_patch: active_patch.map(str::to_owned),
                         markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
                         full_context: self.file_tree_diff.diff_full_context,
                         char_inline: self.file_tree_diff.diff_char_inline,
