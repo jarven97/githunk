@@ -1104,3 +1104,5 @@ review.comments_empty: "暂无审阅批注，点击 Diff 代码行即可添加�
 review.update_existing: 更新原评审记录
 review.save_as_new: 另存为新评审
 review.restored_badge: 历史回放
+review.hide_annotations: 隐藏行内批注
+review.show_annotations: 显示行内批注

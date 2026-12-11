@@ -1104,3 +1104,5 @@ review.comments_empty: "No review comments yet. Click any diff line to add one."
 review.update_existing: Update existing review
 review.save_as_new: Save as new review
 review.restored_badge: Restored
+review.hide_annotations: Hide inline annotations
+review.show_annotations: Show inline annotations

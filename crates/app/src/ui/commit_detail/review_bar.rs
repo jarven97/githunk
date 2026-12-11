@@ -47,6 +47,7 @@ pub(crate) struct ReviewBarProps {
     pub(crate) is_editing_comment: bool,
     pub(crate) finish_tab_active: bool,
     pub(crate) comment_filter: ReviewCommentFilter,
+    pub(crate) annotations_visible: bool,
     pub(crate) comments: Vec<ReviewComment>,
 }
 
@@ -68,6 +69,7 @@ pub(crate) struct ReviewBarCallbacks {
     pub(crate) on_copy: ReviewActionCallback,
     pub(crate) on_export_markdown: ReviewActionCallback,
     pub(crate) on_save: ReviewWindowActionCallback,
+    pub(crate) on_toggle_annotations_visible: ReviewActionCallback,
 }
 
 const SEVERITIES: [ReviewSeverity; 4] = [
@@ -148,7 +150,9 @@ pub(crate) fn render_review_bar(
                     )
                 }),
         )
-        .child(
+        .child({
+            let on_toggle_visible = callbacks.on_toggle_annotations_visible.clone();
+            let visible = props.annotations_visible;
             div()
                 .flex_shrink_0()
                 .flex()
@@ -158,6 +162,28 @@ pub(crate) fn render_review_bar(
                 .text_color(colors.muted_foreground)
                 .when(total_issues > 0, |row| {
                     row.child(
+                        Button::new("review-toggle-annotations")
+                            .xsmall()
+                            .ghost()
+                            .icon(
+                                Icon::new(if visible {
+                                    AssetIconName::Eye
+                                } else {
+                                    AssetIconName::EyeOff
+                                })
+                                .size_3p5(),
+                            )
+                            .tooltip(if visible {
+                                crate::t!("review.hide_annotations").to_string()
+                            } else {
+                                crate::t!("review.show_annotations").to_string()
+                            })
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                on_toggle_visible(cx);
+                            }),
+                    )
+                    .child(
                         div()
                             .px_1p5()
                             .py_0p5()
@@ -167,8 +193,8 @@ pub(crate) fn render_review_bar(
                             .child(format!("{total_issues}")),
                     )
                 })
-                .child(progress_text),
-        );
+                .child(progress_text)
+        });
 
     if props.collapsed {
         return div()

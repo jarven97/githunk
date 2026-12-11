@@ -65,8 +65,8 @@ pub(crate) use diff_search::{
 pub(crate) use diff_viewer::{
     AddAnnotationCallback, BlameViewLayer, ConflictViewLayer, DeleteAnnotationCallback,
     DiffViewerCallbacks, DiffViewerProps, FileHistoryViewLayer, ReviewAnnotationData,
-    ReviewDiffLayer, clear_blame_render_cache, clear_diff_viewer_caches,
-    first_diff_change_position, render_diff,
+    ReviewDiffLayer, ToggleAnnotationsVisibleCallback, clear_blame_render_cache,
+    clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{

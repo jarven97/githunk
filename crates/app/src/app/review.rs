@@ -89,6 +89,7 @@ pub(crate) struct ReviewPanelState {
     pub(crate) is_editing_comment: bool,
     pub(crate) finish_popover_open: bool,
     pub(crate) comment_filter: ReviewCommentFilter,
+    pub(crate) annotations_visible: bool,
     pub(crate) comments: Vec<ReviewComment>,
 }
 
@@ -108,6 +109,7 @@ pub(crate) struct ReviewWorkspace {
     pub(crate) update_existing_record: bool,
     pub(crate) finish_popover_open: bool,
     pub(crate) comment_filter: ReviewCommentFilter,
+    pub(crate) annotations_visible: bool,
     pub(crate) bookmark_advance: bool,
     pub(crate) branch_context: Option<BranchReviewContext>,
 }
@@ -130,6 +132,7 @@ impl ReviewWorkspace {
             update_existing_record: true,
             finish_popover_open: false,
             comment_filter: ReviewCommentFilter::All,
+            annotations_visible: true,
             bookmark_advance: true,
             branch_context: None,
         }
@@ -320,6 +323,7 @@ impl GitHunk {
             is_editing_comment: self.review.editing_comment_id.is_some(),
             finish_popover_open: self.review.finish_popover_open,
             comment_filter: self.review.comment_filter,
+            annotations_visible: self.review.annotations_visible,
             comments,
         })
     }
@@ -507,6 +511,11 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn toggle_annotations_visible(&mut self, cx: &mut Context<Self>) {
+        self.review.annotations_visible = !self.review.annotations_visible;
+        cx.notify();
+    }
+
     pub(crate) fn jump_to_review_comment(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(context) = self.review_context(cx) else {
             return;
@@ -633,6 +642,7 @@ impl GitHunk {
             draft.updated_at = now_ts();
         }
         self.review.pending = None;
+        self.review.annotations_visible = true;
         if let Some(input) = self.review.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
