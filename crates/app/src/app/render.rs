@@ -2003,10 +2003,27 @@ impl Render for GitHunk {
                 let dock = self.workspace_dock.clone();
                 let app_weak = cx.weak_entity();
                 let rail_host = Self::sidebar_host(app_weak.clone());
+                let active_panel = self.active_sidebar_panel;
+                let repo_files = active_tab
+                    .as_ref()
+                    .map(|t| t.read(cx).repo_files().to_vec())
+                    .unwrap_or_default();
+                let repo_tree = self.file_tree_diff.repo_file_tree.clone();
+                let repo_search_input = self.search_inputs.repo_files_search_input.clone();
+                let repo_view = self.file_tree_diff.repo_file_tree_view;
+                let repo_expanded = self.file_tree_diff.repo_file_expanded_items.clone();
+                let repo_busy = active_tab.as_ref().is_some_and(|t| {
+                    let t = t.read(cx);
+                    t.busy.is_some() || t.repo_files_loading()
+                });
+                let repo_app = app_weak.clone();
                 dock.render(
                     ui::WorkspaceDockRenderProps {
                         sidebar_collapsed,
                         sidebar_expanded_width: self.sidebar_expanded_width,
+                        sidebar_panel: active_panel,
+                        git_refs_tooltip: t!("sidebar.activity_git_refs").to_string(),
+                        file_tree_tooltip: t!("sidebar.activity_file_tree").to_string(),
                         log_panel_open: self.bottom_panel.log_panel_open,
                         inspector_collapsed: self.inspector_collapsed,
                         on_notify: std::rc::Rc::new({
@@ -2015,23 +2032,128 @@ impl Render for GitHunk {
                                 app.update(cx, |_, cx| cx.notify()).ok();
                             }
                         }),
-                        on_commit_sidebar_width: std::rc::Rc::new(move |live, window, cx| {
-                            app_weak
-                                .update(cx, |app, cx| {
+                        on_commit_sidebar_width: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |live, window, cx| {
+                                app.update(cx, |app, cx| {
                                     app.commit_sidebar_live_width(live, window, cx);
                                 })
                                 .ok();
+                            }
+                        }),
+                        on_select_sidebar_panel: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |panel, window, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.select_sidebar_panel(panel, window, cx);
+                                })
+                                .ok();
+                            }
                         }),
                     },
                     move |window, cx| {
-                        ui::sidebar::render_collapsed(
-                            &sidebar_view,
-                            active_tab,
-                            rail_host,
-                            window,
-                            cx,
-                        )
-                        .into_any_element()
+                        if !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree {
+                            githunk_file_tree::render_repo_files(
+                                githunk_file_tree::RepoFilesProps {
+                                    files: &repo_files,
+                                    tree: repo_tree.clone(),
+                                    search_input: repo_search_input.clone(),
+                                    view: repo_view,
+                                    expanded_items: &repo_expanded,
+                                    busy: repo_busy,
+                                    labels: githunk_file_tree::RepoFilesLabels {
+                                        title: t!("sidebar.repo_files_title").to_string(),
+                                        search_placeholder: t!("sidebar.repo_files_search")
+                                            .to_string(),
+                                        empty_message: t!("sidebar.repo_files_empty").to_string(),
+                                        refresh: t!("common.refresh").to_string(),
+                                        list_view: t!("files.list_view").to_string(),
+                                        tree_view: t!("files.tree_view").to_string(),
+                                        expand_all: t!("files.expand_all").to_string(),
+                                        collapse_all: t!("files.collapse_all").to_string(),
+                                        open_default: t!("files.open_default").to_string(),
+                                        show_in_finder: t!("files.show_in_finder").to_string(),
+                                        copy_path: t!("files.copy_path").to_string(),
+                                    },
+                                },
+                                githunk_file_tree::RepoFilesCallbacks {
+                                    on_refresh: std::rc::Rc::new({
+                                        let app = repo_app.clone();
+                                        move |cx| {
+                                            app.update(cx, |app, cx| {
+                                                if let Some(tab) = app.active_tab() {
+                                                    app.load_repo_files(tab, cx);
+                                                }
+                                            })
+                                            .ok();
+                                        }
+                                    }),
+                                    on_set_view: std::rc::Rc::new({
+                                        let app = repo_app.clone();
+                                        move |view, cx| {
+                                            app.update(cx, |app, cx| {
+                                                app.set_repo_file_tree_view(view, cx)
+                                            })
+                                            .ok();
+                                        }
+                                    }),
+                                    on_set_all_expanded: std::rc::Rc::new({
+                                        let app = repo_app.clone();
+                                        move |expanded, cx| {
+                                            app.update(cx, |app, cx| {
+                                                app.set_all_repo_file_items_expanded(expanded, cx)
+                                            })
+                                            .ok();
+                                        }
+                                    }),
+                                    on_select_file: std::rc::Rc::new({
+                                        let app = repo_app.clone();
+                                        move |path, cx| {
+                                            app.update(cx, |app, cx| app.open_repo_file(path, cx))
+                                                .ok();
+                                        }
+                                    }),
+                                    on_open_default: std::rc::Rc::new({
+                                        let app = repo_app.clone();
+                                        move |path, cx| {
+                                            app.update(cx, |app, cx| {
+                                                app.open_worktree_path_default(path, false, cx)
+                                            })
+                                            .ok();
+                                        }
+                                    }),
+                                    on_show_in_finder: std::rc::Rc::new({
+                                        let app = repo_app.clone();
+                                        move |path, cx| {
+                                            app.update(cx, |app, cx| {
+                                                app.open_worktree_path_default(path, true, cx)
+                                            })
+                                            .ok();
+                                        }
+                                    }),
+                                    on_copy_path: std::rc::Rc::new({
+                                        let app = repo_app.clone();
+                                        move |path, cx| {
+                                            app.update(cx, |app, cx| {
+                                                app.copy_worktree_path(path, cx)
+                                            })
+                                            .ok();
+                                        }
+                                    }),
+                                },
+                                cx,
+                            )
+                            .into_any_element()
+                        } else {
+                            ui::sidebar::render_collapsed(
+                                &sidebar_view,
+                                active_tab.clone(),
+                                rail_host.clone(),
+                                window,
+                                cx,
+                            )
+                            .into_any_element()
+                        }
                     },
                     window,
                     cx,

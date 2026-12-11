@@ -157,6 +157,11 @@ sidebar.empty_group: 暂无内容
 sidebar.add_remote: "添加远程仓库…"
 sidebar.add_worktree: "添加工作树…"
 sidebar.add_submodule: "添加子模块…"
+sidebar.activity_git_refs: Git 引用与分支
+sidebar.activity_file_tree: 仓库文件树
+sidebar.repo_files_title: 文件树
+sidebar.repo_files_search: 搜索文件…
+sidebar.repo_files_empty: 仓库中暂无文件
 sidebar_menu.context_action: "%{name}，右键菜单"
 sidebar_menu.deleting_tag: 正在删除标签…
 sidebar_menu.tag_deleted: "已删除标签 %{name}"

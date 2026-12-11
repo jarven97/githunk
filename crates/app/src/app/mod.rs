@@ -160,6 +160,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) file_tree: Entity<TreeState>,
     pub(crate) commit_file_tree: Entity<TreeState>,
     pub(crate) comparison_file_tree: Entity<TreeState>,
+    pub(crate) repo_file_tree: Entity<TreeState>,
     pub(crate) diff_states: LruCache<(u64, PathBuf, ActiveDiff), Entity<DiffState>>,
     pub(crate) diff_mode: DiffMode,
     pub(crate) diff_markdown_preview: bool,
@@ -173,16 +174,20 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) comparison_file_requests: HashSet<(u64, PathBuf, Comparison)>,
     pub(crate) file_tree_view: ui::FileTreeView,
     pub(crate) commit_file_tree_view: ui::FileTreeView,
+    pub(crate) repo_file_tree_view: ui::FileTreeView,
     pub(crate) file_tree_revision: Option<FileTreeRevision>,
     pub(crate) commit_file_tree_revision: Option<CommitFileTreeRevision>,
+    pub(crate) repo_file_tree_revision: Option<(u64, PathBuf, usize, ui::FileTreeView, String)>,
     pub(crate) tree_expansion_generation: u64,
     pub(crate) expanded_tree_items: HashSet<SharedString>,
+    pub(crate) repo_file_expanded_items: HashSet<SharedString>,
     pub(crate) _tree_subscription: Subscription,
     pub(crate) _tree_observer: Subscription,
     pub(crate) _commit_tree_subscription: Subscription,
     pub(crate) _commit_tree_observer: Subscription,
     pub(crate) _comparison_tree_subscription: Subscription,
     pub(crate) _comparison_tree_observer: Subscription,
+    pub(crate) _repo_tree_subscription: Subscription,
 }
 
 impl FileTreeDiffState {
@@ -277,10 +282,20 @@ impl FileTreeDiffState {
                 app.select_comparison_path(path, cx);
             }
         });
+        let repo_file_tree = cx.new(|cx| TreeState::new(cx));
+        let _repo_tree_subscription = cx.subscribe(&repo_file_tree, |app, _, event, _| match event {
+            TreeEvent::Expanded(id) => {
+                app.file_tree_diff.repo_file_expanded_items.insert(id.clone());
+            }
+            TreeEvent::Collapsed(id) => {
+                app.file_tree_diff.repo_file_expanded_items.remove(id);
+            }
+        });
         Self {
             file_tree,
             commit_file_tree,
             comparison_file_tree,
+            repo_file_tree,
             diff_states: bounded_cache(DIFF_STATE_CACHE_CAPACITY),
             diff_mode,
             diff_markdown_preview: false,
@@ -293,16 +308,20 @@ impl FileTreeDiffState {
             comparison_file_requests: HashSet::new(),
             file_tree_view: ui::FileTreeView::default(),
             commit_file_tree_view: ui::FileTreeView::default(),
+            repo_file_tree_view: ui::FileTreeView::default(),
             file_tree_revision: None,
             commit_file_tree_revision: None,
+            repo_file_tree_revision: None,
             tree_expansion_generation: 0,
             expanded_tree_items: ui::change_expansion_ids(&[]),
+            repo_file_expanded_items: HashSet::new(),
             _tree_subscription,
             _tree_observer,
             _commit_tree_subscription,
             _commit_tree_observer,
             _comparison_tree_subscription,
             _comparison_tree_observer,
+            _repo_tree_subscription,
         }
     }
 }
@@ -317,6 +336,8 @@ pub(crate) struct SearchInputState {
     pub(crate) commit_search_reveal_generation: u64,
     pub(crate) sidebar_search_input: Entity<InputState>,
     pub(crate) sidebar_search_input_scope: Option<(u64, PathBuf)>,
+    pub(crate) repo_files_search_input: Entity<InputState>,
+    pub(crate) repo_files_search_query: String,
     pub(crate) commit_author_filter_comboboxes:
         HashMap<(u64, PathBuf), Entity<ui::AuthorFilterComboboxState>>,
     pub(crate) commit_author_filter_subscriptions: HashMap<(u64, PathBuf), Subscription>,
@@ -329,6 +350,7 @@ pub(crate) struct SearchInputState {
     pub(crate) _commit_subscription: Subscription,
     pub(crate) _commit_search_subscription: Subscription,
     pub(crate) _sidebar_search_subscription: Subscription,
+    pub(crate) _repo_files_search_subscription: Subscription,
 }
 
 impl SearchInputState {
@@ -398,6 +420,16 @@ impl SearchInputState {
                     app.set_sidebar_search_query(query, cx);
                 }
             });
+        let repo_files_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("sidebar.repo_files_search").to_string())
+        });
+        let _repo_files_search_subscription =
+            cx.subscribe(&repo_files_search_input, |app, input, event, cx| {
+                if let InputEvent::Change = event {
+                    let query = input.read(cx).value().to_string();
+                    app.set_repo_files_search_query(query, cx);
+                }
+            });
         Self {
             commit_summary_input,
             commit_input,
@@ -408,6 +440,8 @@ impl SearchInputState {
             commit_search_reveal_generation: 0,
             sidebar_search_input,
             sidebar_search_input_scope: None,
+            repo_files_search_input,
+            repo_files_search_query: String::new(),
             commit_author_filter_comboboxes: HashMap::new(),
             commit_author_filter_subscriptions: HashMap::new(),
             commit_author_filter_authors: HashMap::new(),
@@ -418,6 +452,7 @@ impl SearchInputState {
             _commit_subscription,
             _commit_search_subscription,
             _sidebar_search_subscription,
+            _repo_files_search_subscription,
         }
     }
 }
@@ -519,6 +554,7 @@ pub(crate) struct GitHunk {
     pub(crate) sidebar_view: Entity<ui::sidebar::SidebarView>,
     pub(crate) workspace_dock: ui::WorkspaceDock,
     pub(crate) sidebar_expanded_width: Pixels,
+    pub(crate) active_sidebar_panel: settings::SidebarPanel,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) _appearance_subscription: Subscription,
     pub(crate) inspector_collapsed: bool,
@@ -766,6 +802,7 @@ impl GitHunk {
             sidebar_view,
             workspace_dock,
             sidebar_expanded_width,
+            active_sidebar_panel: dock_settings.sidebar_panel,
             focus_handle,
             _appearance_subscription,
             inspector_collapsed: dock_settings.right_collapsed,

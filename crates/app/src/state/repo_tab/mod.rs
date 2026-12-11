@@ -103,6 +103,9 @@ struct WorktreeReview {
     commit_authors: OnceLock<Arc<Vec<CommitAuthor>>>,
     commit_author_oids: OnceLock<CommitAuthorOids>,
     commit_index_by_oid: OnceLock<HashMap<[u8; 20], usize>>,
+    repo_files: Vec<PathBuf>,
+    repo_files_loaded: bool,
+    repo_files_loading: bool,
 }
 
 impl Default for WorktreeReview {
@@ -154,6 +157,9 @@ impl Default for WorktreeReview {
             commit_authors: OnceLock::new(),
             commit_author_oids: OnceLock::new(),
             commit_index_by_oid: OnceLock::new(),
+            repo_files: Vec::new(),
+            repo_files_loaded: false,
+            repo_files_loading: false,
         }
     }
 }
@@ -174,6 +180,34 @@ impl WorktreeReview {
     fn commit_index(&self, oid: [u8; 20]) -> Option<usize> {
         self.commit_index_map()?.get(&oid).copied()
     }
+}
+
+impl RepoTab {
+    pub(crate) fn repo_files(&self) -> &[PathBuf] {
+        &self.review().repo_files
+    }
+
+    pub(crate) fn repo_files_loaded(&self) -> bool {
+        self.review().repo_files_loaded
+    }
+
+    pub(crate) fn repo_files_loading(&self) -> bool {
+        self.review().repo_files_loading
+    }
+
+    pub(crate) fn set_repo_files_loading(&mut self, loading: bool) {
+        self.review_mut().repo_files_loading = loading;
+    }
+
+    pub(crate) fn set_repo_files(&mut self, files: Vec<PathBuf>) {
+        let review = self.review_mut();
+        review.repo_files = files;
+        review.repo_files_loaded = true;
+        review.repo_files_loading = false;
+    }
+}
+
+impl WorktreeReview {
 
     fn clear_comparison(&mut self) {
         self.comparison_pair = None;

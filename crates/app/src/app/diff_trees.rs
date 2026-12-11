@@ -913,6 +913,227 @@ impl GitHunk {
         }
         cx.notify();
     }
+
+    pub(crate) fn select_sidebar_panel(
+        &mut self,
+        panel: settings::SidebarPanel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let was_collapsed = tab.read(cx).is_sidebar_collapsed();
+        let next_collapsed = if was_collapsed {
+            false
+        } else {
+            self.active_sidebar_panel == panel
+        };
+        self.active_sidebar_panel = panel;
+        self.settings_form.settings.dock.sidebar_panel = panel;
+        self.settings_form.settings.dock.left_collapsed = next_collapsed;
+        self.save_settings();
+
+        tab.update(cx, |tab, cx| {
+            tab.set_sidebar_collapsed(next_collapsed);
+            cx.notify();
+        });
+        let width = self.sidebar_expanded_width;
+        self.workspace_dock
+            .set_sidebar_width(next_collapsed, width, window, cx);
+
+        if !next_collapsed && panel == settings::SidebarPanel::FileTree {
+            if !tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
+                self.load_repo_files(tab, cx);
+            } else {
+                self.sync_repo_file_tree(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn load_repo_files(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
+            if tab.repo_files_loading() {
+                return None;
+            }
+            let context = tab.snapshot.as_ref()?.context.clone();
+            tab.set_repo_files_loading(true);
+            cx.notify();
+            Some((tab.id, context, tab.active_worktree.clone(), tab.generation))
+        }) else {
+            return;
+        };
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { githunk_git_core::list_repository_files(&cli, &context) })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree || tab.generation != generation {
+                        tab.set_repo_files_loading(false);
+                        return;
+                    }
+                    match result {
+                        Ok(files) => {
+                            tab.set_repo_files(files);
+                            cx.notify();
+                        }
+                        Err(error) => {
+                            tab.set_repo_files_loading(false);
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                        }
+                    }
+                });
+                app.sync_repo_file_tree(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn sync_repo_file_tree(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (id, worktree, files) = {
+            let tab = tab.read(cx);
+            (
+                tab.id,
+                tab.active_worktree.clone(),
+                tab.repo_files().to_vec(),
+            )
+        };
+        let view = self.file_tree_diff.repo_file_tree_view;
+        let query = self.search_inputs.repo_files_search_query.clone();
+        let revision = (id, worktree, files.len(), view, query.clone());
+        if self.file_tree_diff.repo_file_tree_revision.as_ref() == Some(&revision) {
+            return;
+        }
+        self.file_tree_diff.repo_file_tree_revision = Some(revision);
+        let items = githunk_file_tree::build_repo_file_items(
+            &files,
+            &self.file_tree_diff.repo_file_expanded_items,
+            view,
+            &query,
+        );
+        self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+            tree.set_items(items, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn set_repo_file_tree_view(
+        &mut self,
+        view: ui::FileTreeView,
+        cx: &mut Context<Self>,
+    ) {
+        if self.file_tree_diff.repo_file_tree_view == view {
+            return;
+        }
+        self.file_tree_diff.repo_file_tree_view = view;
+        self.file_tree_diff.repo_file_tree_revision = None;
+        self.sync_repo_file_tree(cx);
+    }
+
+    pub(crate) fn set_all_repo_file_items_expanded(
+        &mut self,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if expanded {
+            if let Some(tab) = self.active_tab() {
+                self.file_tree_diff.repo_file_expanded_items =
+                    githunk_file_tree::repo_file_expansion_ids(tab.read(cx).repo_files());
+            }
+        } else {
+            self.file_tree_diff.repo_file_expanded_items.clear();
+        }
+        self.file_tree_diff.repo_file_tree_revision = None;
+        self.sync_repo_file_tree(cx);
+    }
+
+    pub(crate) fn set_repo_files_search_query(
+        &mut self,
+        query: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_inputs.repo_files_search_query == query {
+            return;
+        }
+        self.search_inputs.repo_files_search_query = query;
+        self.file_tree_diff.repo_file_tree_revision = None;
+        self.sync_repo_file_tree(cx);
+    }
+
+    pub(crate) fn open_repo_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let existing_change = {
+            let tab = tab.read(cx);
+            tab.changes().iter().find(|c| c.path == path).cloned()
+        };
+        if let Some(change) = existing_change {
+            let staged = change.is_staged() && !change.is_unstaged();
+            self.select_path(path, staged, cx);
+            return;
+        }
+        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, _| {
+            let context = tab.snapshot.as_ref()?.context.clone();
+            Some((tab.id, context, tab.active_worktree.clone(), tab.generation))
+        }) else {
+            return;
+        };
+        let target = ActiveDiff::Worktree { path: path.clone() };
+        let Some(diff_generation) =
+            tab.update(cx, |tab, cx| {
+                tab.select(path.clone());
+                cx.notify();
+                tab.begin_diff_load(target.clone())
+            })
+        else {
+            return;
+        };
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let diff = githunk_git_core::load_repo_file_preview(&context, &path)?;
+                    let files = if diff.patch.trim().is_empty() {
+                        Vec::new()
+                    } else {
+                        DiffFile::parse(&diff.patch).unwrap_or_default()
+                    };
+                    Ok::<_, githunk_git_core::DiffError>((diff, files))
+                })
+                .await
+                .map_err(|err| err.to_string());
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                app.finish_diff_load_timed(
+                    current,
+                    target,
+                    generation,
+                    worktree,
+                    diff_generation,
+                    result,
+                    None,
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
 }
 
 pub(crate) fn load_worktree_changes_diff(

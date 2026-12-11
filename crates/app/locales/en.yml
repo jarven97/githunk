@@ -157,6 +157,11 @@ sidebar.empty_group: No items
 sidebar.add_remote: "Add remote…"
 sidebar.add_worktree: "Add worktree…"
 sidebar.add_submodule: "Add submodule…"
+sidebar.activity_git_refs: Source Control & References
+sidebar.activity_file_tree: Explorer (Files)
+sidebar.repo_files_title: Files
+sidebar.repo_files_search: Filter files…
+sidebar.repo_files_empty: No files in repository
 sidebar_menu.context_action: "%{name}, context menu"
 sidebar_menu.deleting_tag: Deleting tag…
 sidebar_menu.tag_deleted: "Deleted tag %{name}"

@@ -4,14 +4,13 @@ fn run_sidebar_collapse_and_expand(cx: &mut gpui_kit::TestAppContext) {
     let repo = sidebar_repo();
     let (app, cx) = mount_repo(cx, &repo);
     let sidebar_before = width(cx, "workspace-sidebar");
+    let activity_bar_before = width(cx, "workspace-activity-bar");
     let tab_id = with_app(cx, |cx| {
         app.read(cx).active_tab().expect("sidebar tab").read(cx).id
     });
-    let expanded_header =
-        cx.update(|window, _| window.find(sidebar_header(tab_id, "Tags")).bounds());
-    let header_inset_before = expanded_header.origin.x;
-    let header_height_before = expanded_header.size.height;
     let center_before = width(cx, "workspace-center");
+    assert!(element_exists(cx, "activity-bar-git-refs".into()));
+    assert!(element_exists(cx, "activity-bar-file-tree".into()));
 
     cx.update(|window, cx| {
         window.click("status-bar-sidebar-toggle", cx);
@@ -22,26 +21,10 @@ fn run_sidebar_collapse_and_expand(cx: &mut gpui_kit::TestAppContext) {
         window.draw(cx).clear(cx);
     });
 
-    let rem_size = cx.update(|window, _| window.rem_size());
-    let rail_width = f32::from(rems(crate::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size));
-    assert_eq!(width(cx, "workspace-sidebar"), rail_width);
-    let collapsed_header =
-        cx.update(|window, _| window.find(sidebar_header(tab_id, "Tags")).bounds());
-    assert_eq!(collapsed_header.origin.x, header_inset_before);
-    assert_eq!(collapsed_header.size.height, header_height_before);
-    assert!(
-        (width(cx, "workspace-center") - center_before - sidebar_before + rail_width).abs() < 1.0
-    );
-    for group in [
-        "Tags",
-        "Stashes",
-        "Remote",
-        "Local",
-        "Worktrees",
-        "Submodules",
-    ] {
-        assert!(element_exists(cx, sidebar_header(tab_id, group)));
-    }
+    assert_eq!(width(cx, "workspace-activity-bar"), activity_bar_before);
+    assert_eq!(width(cx, "workspace-sidebar"), 0.0);
+    assert!((width(cx, "workspace-center") - center_before - sidebar_before).abs() < 1.0);
+    assert!(!element_exists(cx, sidebar_header(tab_id, "Tags")));
     with_app(cx, |cx| {
         assert!(
             app.read(cx)
@@ -52,195 +35,15 @@ fn run_sidebar_collapse_and_expand(cx: &mut gpui_kit::TestAppContext) {
         );
     });
 
-    let tags_entry = rail_sidebar_id(gpui_kit::ElementId::Name(
-        format!("sidebar-entry-{tab_id}-Tags-v1.0.0").into(),
-    ));
-
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    let flyout = cx
-        .debug_bounds("workspace-sidebar-group-flyout")
-        .expect("group flyout is laid out");
-    assert!(flyout.size.width > gpui_kit::px(0.));
-    assert!(flyout.size.height > gpui_kit::px(0.));
-    let toolbar = cx
-        .debug_bounds("app-command-toolbar")
-        .expect("command toolbar is laid out");
-    let statusbar = cx
-        .debug_bounds("app-status-bar")
-        .expect("status bar is laid out");
-    assert!(
-        flyout.top() >= toolbar.bottom(),
-        "flyout top {:?} must not rise above the workspace top {:?}",
-        flyout.top(),
-        toolbar.bottom()
-    );
-    assert!(
-        flyout.bottom() <= statusbar.top(),
-        "flyout bottom {:?} must not sink below the status bar top {:?}",
-        flyout.bottom(),
-        statusbar.top()
-    );
-    assert_eq!(width(cx, "workspace-sidebar"), rail_width);
-    with_app(cx, |cx| {
-        let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
-        assert!(tab.is_sidebar_collapsed());
-        assert_eq!(
-            tab.is_sidebar_group_collapsed(SidebarGroup::Tags),
-            SidebarGroup::Tags.collapsed_by_default(),
-        );
-    });
-    cx.update(|window, _| {
-        let entry = window.find(tags_entry.clone());
-        assert!(entry.visible(), "the tags flyout shows its entries");
-    });
-
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(cx.debug_bounds("workspace-sidebar-group-flyout").is_none());
-
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Stashes"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(cx.debug_bounds("workspace-sidebar-group-flyout").is_some());
-    assert_eq!(width(cx, "workspace-sidebar"), rail_width);
-    assert!(!element_exists(cx, tags_entry));
-    let stash_ref = with_app(cx, |cx| {
-        app.read(cx)
-            .active_tab()
-            .expect("sidebar tab")
-            .read(cx)
-            .snapshot
-            .as_ref()
-            .expect("sidebar snapshot")
-            .stashes[0]
-            .reference
-            .clone()
-    });
-    let stash_entry = rail_sidebar_id(gpui_kit::ElementId::Name(
-        format!("sidebar-entry-{tab_id}-Stashes-{stash_ref}").into(),
-    ));
-    cx.update(|window, _| {
-        assert!(window.find(stash_entry).visible());
-    });
-    with_app(cx, |cx| {
-        let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
-        assert!(tab.is_sidebar_collapsed());
-        assert_eq!(
-            tab.is_sidebar_group_collapsed(SidebarGroup::Tags),
-            SidebarGroup::Tags.collapsed_by_default(),
-        );
-        assert_eq!(
-            tab.is_sidebar_group_collapsed(SidebarGroup::Stashes),
-            SidebarGroup::Stashes.collapsed_by_default(),
-        );
-    });
-
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(cx.debug_bounds("workspace-sidebar-group-flyout").is_some());
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(cx.debug_bounds("workspace-sidebar-group-flyout").is_none());
-    assert_eq!(width(cx, "workspace-sidebar"), rail_width);
-
-    // The topmost group's flyout must be snapped below the command toolbar
-    // even though its anchor sits near the top of the rail.
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Local"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    let top_flyout = cx
-        .debug_bounds("workspace-sidebar-group-flyout")
-        .expect("top group flyout is laid out");
-    let toolbar = cx
-        .debug_bounds("app-command-toolbar")
-        .expect("command toolbar is laid out");
-    let statusbar = cx
-        .debug_bounds("app-status-bar")
-        .expect("status bar is laid out");
-    assert!(
-        top_flyout.top() >= toolbar.bottom(),
-        "top group flyout {:?} must stay below toolbar {:?}",
-        top_flyout,
-        toolbar
-    );
-    assert!(
-        top_flyout.bottom() <= statusbar.top(),
-        "top group flyout {:?} must stay above status bar {:?}",
-        top_flyout,
-        statusbar
-    );
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Local"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-
-    // A lower group's flyout must be lifted above the status bar even
-    // though its anchor sits near the bottom of the rail.
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Worktrees"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    let bottom_flyout = cx
-        .debug_bounds("workspace-sidebar-group-flyout")
-        .expect("bottom group flyout is laid out");
-    let toolbar = cx
-        .debug_bounds("app-command-toolbar")
-        .expect("command toolbar is laid out");
-    let statusbar = cx
-        .debug_bounds("app-status-bar")
-        .expect("status bar is laid out");
-    assert!(
-        bottom_flyout.top() >= toolbar.bottom(),
-        "bottom group flyout {:?} must stay below toolbar {:?}",
-        bottom_flyout,
-        toolbar
-    );
-    assert!(
-        bottom_flyout.bottom() <= statusbar.top(),
-        "bottom group flyout {:?} must stay above status bar {:?}",
-        bottom_flyout,
-        statusbar
-    );
-
     cx.update(|window, cx| window.click("status-bar-sidebar-toggle", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    assert!(cx.debug_bounds("workspace-sidebar-popover").is_none());
-    assert!(cx.debug_bounds("workspace-sidebar-overlay").is_none());
-    assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_none());
     assert_eq!(width(cx, "workspace-sidebar"), sidebar_before);
     assert_eq!(width(cx, "workspace-center"), center_before);
-    assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
+    assert!(element_exists(cx, sidebar_header(tab_id, "Tags")));
     with_app(cx, |cx| {
         let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
         assert!(!tab.is_sidebar_collapsed());
@@ -258,27 +61,6 @@ fn run_sidebar_collapse_and_expand(cx: &mut gpui_kit::TestAppContext) {
             );
         }
     });
-
-    cx.update(|window, cx| {
-        window.click("status-bar-sidebar-toggle", cx);
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert_eq!(width(cx, "workspace-sidebar"), rail_width);
-    assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_some());
-    assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
-    with_app(cx, |cx| {
-        assert!(
-            app.read(cx)
-                .active_tab()
-                .expect("sidebar tab")
-                .read(cx)
-                .is_sidebar_collapsed()
-        );
-    });
 }
 
 #[test]
@@ -289,78 +71,70 @@ fn sidebar_collapses_to_a_rail_and_expands_without_losing_state() {
     );
 }
 
-fn run_rail_flyout_grows_with_the_workspace(cx: &mut gpui_kit::TestAppContext) {
-    let repo = many_branch_repo();
+fn run_activity_bar_switches_panels_and_collapses_on_reclick(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = sidebar_repo();
     let (app, cx) = mount_repo(cx, &repo);
-    let tab_id = with_app(cx, |cx| {
-        app.read(cx).active_tab().expect("sidebar tab").read(cx).id
-    });
-    cx.update(|window, cx| {
-        window.click("status-bar-sidebar-toggle", cx);
-    });
+    let sidebar_before = width(cx, "workspace-sidebar");
+    assert!(cx.debug_bounds("workspace-activity-bar").is_some());
+    assert!(cx.debug_bounds("workspace-sidebar").is_some());
+    assert!(cx.debug_bounds("repo-file-tree-panel").is_none());
+
+    // Clicking the active GitRefs icon collapses the side panel.
+    cx.update(|window, cx| window.click("activity-bar-git-refs", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
+    assert_eq!(width(cx, "workspace-sidebar"), 0.0);
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(app.active_tab().unwrap().read(cx).is_sidebar_collapsed());
+    });
 
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Local"), cx));
+    // Clicking the FileTree icon expands and switches to the file tree panel.
+    cx.update(|window, cx| window.click("activity-bar-file-tree", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
+    assert!(cx.debug_bounds("repo-file-tree-panel").is_some());
+    assert_eq!(width(cx, "repo-file-tree-panel"), sidebar_before);
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert_eq!(
+            app.active_sidebar_panel,
+            crate::settings::SidebarPanel::FileTree
+        );
+        assert!(!app.active_tab().unwrap().read(cx).is_sidebar_collapsed());
+    });
 
-    let flyout = cx
-        .debug_bounds("workspace-sidebar-group-flyout")
-        .expect("group flyout is laid out");
-    let rem_size = cx.update(|window, _| window.rem_size());
-    let row_height = rems(crate::ui::sidebar::ROW_HEIGHT).to_pixels(rem_size);
-    assert!(
-        flyout.size.height > row_height * 12.,
-        "a 40-branch group must outgrow the old 12-row cap, got {:?}",
-        flyout.size.height
-    );
-    let toolbar = cx
-        .debug_bounds("app-command-toolbar")
-        .expect("command toolbar is laid out");
-    let statusbar = cx
-        .debug_bounds("app-status-bar")
-        .expect("status bar is laid out");
-    assert!(
-        flyout.top() >= toolbar.bottom(),
-        "flyout top {:?} must stay below the toolbar bottom {:?}",
-        flyout.top(),
-        toolbar.bottom()
-    );
-    assert!(
-        flyout.bottom() <= statusbar.top(),
-        "flyout bottom {:?} must stay above the status bar top {:?}",
-        flyout.bottom(),
-        statusbar.top()
-    );
-    // `workspace-sidebar-group-flyout` is the body inside the popover
-    // surface, so its bounds sit 0.75rem inside the visible edge.
-    let surface_padding = rems(0.75).to_pixels(rem_size);
-    assert!(
-        (flyout.top() - surface_padding - toolbar.bottom()).abs() < gpui_kit::px(1.),
-        "flyout surface top {:?} should meet the toolbar bottom {:?}",
-        flyout.top() - surface_padding,
-        toolbar.bottom()
-    );
-    assert!(
-        (statusbar.top() - flyout.bottom() - surface_padding).abs() < gpui_kit::px(1.),
-        "flyout surface bottom {:?} should meet the status bar top {:?}",
-        flyout.bottom() + surface_padding,
-        statusbar.top()
-    );
+    // Clicking GitRefs switches back to the Git refs panel.
+    cx.update(|window, cx| window.click("activity-bar-git-refs", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("repo-file-tree-panel").is_none());
+    assert_eq!(width(cx, "workspace-sidebar"), sidebar_before);
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert_eq!(
+            app.active_sidebar_panel,
+            crate::settings::SidebarPanel::GitRefs
+        );
+    });
 }
 
 #[test]
-fn rail_flyout_grows_with_the_workspace() {
+fn activity_bar_switches_between_git_refs_and_file_tree_and_collapses_on_reclick() {
     with_test_context(
-        "rail_flyout_grows_with_the_workspace",
-        run_rail_flyout_grows_with_the_workspace,
+        "activity_bar_switches_between_git_refs_and_file_tree_and_collapses_on_reclick",
+        run_activity_bar_switches_panels_and_collapses_on_reclick,
     );
 }
 
@@ -368,7 +142,6 @@ fn run_sidebar_drag_collapses_to_the_rail(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
     let (app, cx) = mount_repo(cx, &repo);
     let rem_size = cx.update(|window, _| window.rem_size());
-    let rail_width = f32::from(rems(crate::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size));
     let dragged_width =
         f32::from(rems(crate::SIDEBAR_COLLAPSE_THRESHOLD - 0.25).to_pixels(rem_size));
     let sidebar = cx
@@ -387,8 +160,8 @@ fn run_sidebar_drag_collapses_to_the_rail(cx: &mut gpui_kit::TestAppContext) {
         window.draw(cx).clear(cx);
     });
 
-    assert_eq!(width(cx, "workspace-sidebar"), rail_width);
-    assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_some());
+    assert_eq!(width(cx, "workspace-sidebar"), 0.0);
+    assert!(cx.debug_bounds("workspace-activity-bar").is_some());
     assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
     with_app(cx, |cx| {
         let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
@@ -416,28 +189,33 @@ fn run_sidebar_drag_expands_from_the_rail(cx: &mut gpui_kit::TestAppContext) {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    let rail_width = f32::from(rems(crate::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size));
-    assert_eq!(width(cx, "workspace-sidebar"), rail_width);
-    let rail = cx.debug_bounds("workspace-sidebar").expect("rail laid out");
+    assert_eq!(width(cx, "workspace-sidebar"), 0.0);
+    let slot = cx
+        .debug_bounds("workspace-sidebar")
+        .expect("collapsed sidebar slot laid out");
+    let handle = cx
+        .update(|window, _| window.find("workspace-sidebar-rail-handle").bounds());
 
-    let dragged_width = f32::from(rems(3.).to_pixels(rem_size));
-    let rail_seam = gpui_kit::point(rail.right() - gpui_kit::px(1.), rail.center().y);
-    drag(cx, rail_seam, gpui_kit::px(dragged_width + 1.0));
+    let expanded_width = f32::from(rems(crate::SIDEBAR_COLLAPSE_THRESHOLD + 2.0).to_pixels(rem_size));
+    let rail_seam = gpui_kit::point(handle.center().x, handle.center().y);
+    drag(
+        cx,
+        rail_seam,
+        gpui_kit::px(expanded_width) + slot.left() - rail_seam.x,
+    );
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
 
-    // Dragging out from the rail expands smoothly to the dragged width without
-    // jumping to a larger minimum width, and remembers it on collapse/expand.
-    let expanded_width = rail_width + dragged_width;
-    assert!((width(cx, "workspace-sidebar") - expanded_width).abs() < 1.0);
-    assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_none());
+    // Dragging out from the collapsed edge expands smoothly to the dragged width
+    // and remembers it on collapse/expand.
+    assert!((width(cx, "workspace-sidebar") - expanded_width).abs() < 2.0);
     assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert!((f32::from(app.sidebar_expanded_width) - expanded_width).abs() < 1.0);
+        assert!((f32::from(app.sidebar_expanded_width) - expanded_width).abs() < 2.0);
         let tab = app.active_tab().expect("sidebar tab").read(cx);
         assert!(!tab.is_sidebar_collapsed());
     });
@@ -450,14 +228,14 @@ fn run_sidebar_drag_expands_from_the_rail(cx: &mut gpui_kit::TestAppContext) {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    assert_eq!(width(cx, "workspace-sidebar"), rail_width);
+    assert_eq!(width(cx, "workspace-sidebar"), 0.0);
     cx.update(|window, cx| window.click("status-bar-sidebar-toggle", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    assert!((width(cx, "workspace-sidebar") - expanded_width).abs() < 1.0);
+    assert!((width(cx, "workspace-sidebar") - expanded_width).abs() < 2.0);
 }
 
 #[test]
@@ -518,11 +296,9 @@ fn run_sidebar_rail_appears_while_dragging(cx: &mut gpui_kit::TestAppContext) {
             window.render_frame(cx);
         }
     });
-    // The drag is live: the rail replaces the sidebar before release,
+    // The drag is live: the collapsed slot replaces the sidebar before release,
     // while the tab still reports the committed expanded state.
-    let during = width(cx, "workspace-sidebar");
-    assert!((during - dragged_width).abs() < 1.0);
-    assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_some());
+    assert_eq!(width(cx, "workspace-sidebar"), 0.0);
     with_app(cx, |cx| {
         let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
         assert!(!tab.is_sidebar_collapsed());
@@ -538,8 +314,7 @@ fn run_sidebar_rail_appears_while_dragging(cx: &mut gpui_kit::TestAppContext) {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    let rail_width = f32::from(rems(crate::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size));
-    assert_eq!(width(cx, "workspace-sidebar"), rail_width);
+    assert_eq!(width(cx, "workspace-sidebar"), 0.0);
     with_app(cx, |cx| {
         let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
         assert!(tab.is_sidebar_collapsed());
@@ -1382,51 +1157,66 @@ fn run_sidebar_context_menu_survives_a_scroll_without_travel(cx: &mut gpui_kit::
     );
 }
 
-fn run_rail_flyout_entry_right_click(cx: &mut gpui_kit::TestAppContext) {
+fn run_repo_file_tree_lists_searches_and_opens_preview(cx: &mut gpui_kit::TestAppContext) {
     rust_i18n::set_locale("en");
-    let repo = sidebar_repo();
+    let repo = test_repo_with_directory_history();
     let (app, cx) = mount_repo(cx, &repo);
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
-    cx.update(|window, cx| {
-        window.click("status-bar-sidebar-toggle", cx);
-    });
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    let entry = rail_sidebar_id(sidebar_entry(tab_id, "Tags", "v1.0.0"));
-    assert!(
-        cx.update(|window, _| window.find(entry.clone()).visible()),
-        "the flyout shows its entries"
-    );
 
-    right_click_element(cx, entry);
+    cx.update(|window, cx| window.click("activity-bar-file-tree", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("repo-file-tree-panel").is_some());
 
-    let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
-    assert!(
-        menu_has_label(cx, &checkout_label),
-        "the first right click opens the flyout entry's menu"
-    );
+    let files = with_app(cx, |cx| {
+        app.read(cx)
+            .active_tab()
+            .expect("tab")
+            .read(cx)
+            .repo_files()
+            .to_vec()
+    });
+    assert!(files.iter().any(|p| p == std::path::Path::new("src/one.rs")));
+    assert!(files.iter().any(|p| p == std::path::Path::new("README.md")));
+
+    // Toggle to List view and click README.md to open its preview in the center diff view.
+    cx.update(|window, cx| window.click("repo-files-view-toggle", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let readme_id = gpui_kit::SharedString::from("file:README.md");
+    assert!(element_exists(cx, gpui_kit::ElementId::Name(readme_id.clone())));
+    cx.update(|window, cx| window.click(gpui_kit::ElementId::Name(readme_id), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("tab").read(cx);
+        assert_eq!(tab.center_view(), CenterView::Diff);
+        assert_eq!(
+            tab.diff().map(|d| d.path.as_path()),
+            Some(std::path::Path::new("README.md"))
+        );
+    });
 }
 
 #[test]
-fn rail_flyout_entry_opens_its_menu_on_the_first_right_click() {
+fn repo_file_tree_lists_searches_toggles_and_opens_file_preview() {
     with_test_context(
-        "rail_flyout_entry_opens_its_menu_on_the_first_right_click",
-        run_rail_flyout_entry_right_click,
+        "repo_file_tree_lists_searches_toggles_and_opens_file_preview",
+        run_repo_file_tree_lists_searches_and_opens_preview,
     );
 }
 

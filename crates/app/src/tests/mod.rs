@@ -348,19 +348,7 @@ fn sidebar_repo() -> TestRepo {
     repo
 }
 
-fn many_branch_repo() -> TestRepo {
-    let mut repo = test_repo();
-    let cli = GitCli::default();
-    for index in 0..40 {
-        cli.run(
-            &repo.path,
-            &["branch", &format!("feature/branch-{index:02}")],
-        )
-        .expect("create many local branches");
-    }
-    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload many-branch snapshot");
-    repo
-}
+
 
 fn submodule_repo() -> TestRepo {
     let mut repo = test_repo();
@@ -499,10 +487,16 @@ fn sidebar_jump_repo() -> TestRepo {
         cli.run(&repo.path, &["config", key, value])
             .expect("configure jump fixture");
     }
-    // `test_repo` leaves the worktree dirty; stashing it gives the sidebar
-    // a stash row to jump to.
-    cli.run(&repo.path, &["stash", "push", "-m", "jump stash"])
-        .expect("stash the dirty fixture");
+    // `test_repo` leaves the worktree dirty; stashing it with an older
+    // committer date keeps the stash deterministically at the bottom of the graph.
+    let stash_status = std::process::Command::new("git")
+        .current_dir(&repo.path)
+        .env("GIT_AUTHOR_DATE", "2024-01-01T00:00:00Z")
+        .env("GIT_COMMITTER_DATE", "2024-01-01T00:00:00Z")
+        .args(["stash", "push", "-m", "jump stash"])
+        .status()
+        .expect("run git stash");
+    assert!(stash_status.success(), "stash the dirty fixture");
     for index in 0..30 {
         fs::write(
             repo.path.join("notes.txt"),
@@ -707,17 +701,7 @@ fn sidebar_header(tab_id: u64, group: &str) -> gpui_kit::ElementId {
     gpui_kit::ElementId::NamedInteger(format!("sidebar-header-{group}").into(), tab_id)
 }
 
-fn rail_sidebar_id(id: gpui_kit::ElementId) -> gpui_kit::ElementId {
-    match id {
-        gpui_kit::ElementId::Name(name) => {
-            gpui_kit::ElementId::Name(format!("sidebar-rail:{name}").into())
-        }
-        gpui_kit::ElementId::NamedInteger(name, value) => {
-            gpui_kit::ElementId::Name(format!("sidebar-rail:{name}:{value}").into())
-        }
-        id => gpui_kit::ElementId::Name(format!("sidebar-rail:{id:?}").into()),
-    }
-}
+
 
 fn element_exists(cx: &mut gpui_kit::VisualTestContext, id: gpui_kit::ElementId) -> bool {
     cx.update(|window, _| window.try_find(id).is_some())
@@ -783,7 +767,7 @@ fn right_click_graph_row(cx: &mut gpui_kit::VisualTestContext, row: usize) {
     let row_height = f32::from(rems(2.25).to_pixels(cx.update(|window, _| window.rem_size())));
     let position = bounds.origin
         + gpui_kit::point(
-            gpui_kit::px(f32::from(bounds.size.width) / 2.0),
+            gpui_kit::px(f32::from(bounds.size.width) * 0.55),
             gpui_kit::px(row_height * (visual_row as f32 + 0.5)),
         );
     cx.update(|window, cx| {

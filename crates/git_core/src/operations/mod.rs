@@ -1,5 +1,5 @@
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
@@ -549,6 +549,32 @@ pub fn delete_worktree_file(context: &RepoContext, path: &Path) -> Result<(), Cl
             source: err,
         }),
     }
+}
+
+pub fn list_repository_files(
+    cli: &GitCli,
+    context: &RepoContext,
+) -> Result<Vec<PathBuf>, CliError> {
+    let output = cli.output(
+        &context.work_dir,
+        &["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        None,
+    )?;
+    let mut files = Vec::new();
+    for entry in output.stdout.split(|b| *b == 0) {
+        if entry.is_empty() {
+            continue;
+        }
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt;
+            PathBuf::from(std::ffi::OsStr::from_bytes(entry))
+        };
+        #[cfg(not(unix))]
+        let path = PathBuf::from(String::from_utf8_lossy(entry).as_ref());
+        files.push(path);
+    }
+    Ok(files)
 }
 
 #[cfg(test)]

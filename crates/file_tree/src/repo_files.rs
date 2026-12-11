@@ -89,6 +89,8 @@ pub fn render_repo_files(
         .min_w_0()
         .bg(colors.sidebar)
         .text_color(colors.sidebar_foreground)
+        .border_r_1()
+        .border_color(colors.border)
         .flex()
         .flex_col()
         .child(
