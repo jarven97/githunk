@@ -801,11 +801,11 @@ fn hover_label(cx: &mut gpui_kit::VisualTestContext, label: &str) {
 
 /// Narrows the graph to `branch` through the commit context menu.
 fn enter_solo(cx: &mut gpui_kit::VisualTestContext, branch: &str) {
-    hover_label(cx, crate::t!("commit_menu.solo").as_ref());
-    click_label(
-        cx,
-        crate::t!("commit_menu.solo_named", name = branch).as_ref(),
-    );
+    let named = crate::t!("commit_menu.solo_named", name = branch).to_string();
+    if cx.update(|window, _| window.try_find_by_label(&named).is_none()) {
+        hover_label(cx, crate::t!("commit_menu.solo").as_ref());
+    }
+    click_label(cx, &named);
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);

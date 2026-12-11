@@ -353,13 +353,15 @@ impl GitHunk {
             history_generation,
             visibility,
             has_changes,
-            has_existing_history,
+            use_fast_first_page,
             pinned_colors,
         )) = tab.update(cx, |tab, _| {
             let snapshot = tab.snapshot.as_ref()?;
             let context = snapshot.context.clone();
             let head = snapshot.head;
             let has_existing_history = tab.history().is_some();
+            let visibility_changed = tab.is_visibility_change_pending();
+            let use_fast_first_page = !has_existing_history || visibility_changed;
             let history_generation = tab.begin_history_load()?;
             let visibility = tab.history_visibility().clone();
             let base_colors = tab.base_commit_colors();
@@ -374,7 +376,7 @@ impl GitHunk {
                 history_generation,
                 visibility,
                 !tab.changes().is_empty(),
-                has_existing_history,
+                use_fast_first_page,
                 pinned_colors,
             ))
         })
@@ -395,9 +397,11 @@ impl GitHunk {
             )
         };
         cx.spawn(async move |_, cx| {
-            // Skip the truncated 200-commit first page when previous history is
-            // already visible on screen, avoiding a shrink-then-expand flash.
-            if !has_existing_history {
+            // Skip the truncated 200-commit first page only when refreshing the
+            // same already-visible graph; when switching Solo/Hide visibility
+            // filters, always paint the fast first page immediately so the view
+            // responds without stalling on a full repository walk.
+            if use_fast_first_page {
                 let page_started = Instant::now();
                 // First paint: a small page using git's default order. `--topo-order`
                 // must walk the entire graph before emitting even one commit, which
@@ -535,7 +539,15 @@ impl GitHunk {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let history = load_history_with_visibility(&context, &cli, &visibility)?;
+                    let history = match head {
+                        Some(head) => load_history_at_head_with_visibility(
+                            &context,
+                            &cli,
+                            head,
+                            &visibility,
+                        )?,
+                        None => load_history_with_visibility(&context, &cli, &visibility)?,
+                    };
                     let layout_started = Instant::now();
                     let layout = layout_history_graph_with_colors(
                         &history,

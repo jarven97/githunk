@@ -116,6 +116,17 @@ pub fn load_history_with_visibility(
     load_history_limited(context, cli, None, None, visibility)
 }
 
+/// Same as [`load_history_with_visibility`], but reuses an already-known
+/// `HEAD` oid to avoid spawning an extra `git rev-parse --verify HEAD` process.
+pub fn load_history_at_head_with_visibility(
+    context: &RepoContext,
+    cli: &GitCli,
+    head: [u8; 20],
+    visibility: &HistoryVisibility,
+) -> Result<CommitHistory, HistoryError> {
+    load_history_limited(context, cli, Some(head), None, visibility)
+}
+
 /// Load at most `limit` commits for a fast first paint.
 ///
 /// `git log --topo-order` must walk the whole repository even when only a few

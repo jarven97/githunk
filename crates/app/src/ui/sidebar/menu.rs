@@ -462,16 +462,17 @@ pub(super) fn build_sidebar_context_menu(
                     }),
                 )
                 .item(
-                    PopupMenuItem::new(if is_soloed {
-                        crate::t!("sidebar_menu.stop_solo").to_string()
-                    } else {
-                        crate::t!("sidebar_menu.solo").to_string()
-                    })
-                    .icon(Icon::new(AssetIconName::Eye))
-                    .disabled(active_only)
-                    .on_click(move |_, _, cx| {
-                        on_toggle_solo(&solo_tab, solo_target.clone(), cx);
-                    }),
+                    PopupMenuItem::new(crate::t!("sidebar_menu.solo").to_string())
+                        .icon(Icon::new(if is_soloed {
+                            AssetIconName::Check
+                        } else {
+                            AssetIconName::Eye
+                        }))
+                        .checked(is_soloed)
+                        .disabled(active_only)
+                        .on_click(move |_, _, cx| {
+                            on_toggle_solo(&solo_tab, solo_target.clone(), cx);
+                        }),
                 )
                 .separator()
                 .item(

@@ -515,16 +515,15 @@ fn solo_narrows_the_history_to_one_branch() {
         cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
         cx.run_until_parked();
 
-        // Solo only lists branches associated with the right-clicked commit:
-        // row 0 is `main`'s tip, so unrelated `feature/solo` does not appear
-        // there, whereas row 1 (`feature/solo`) exposes `feature/solo`.
+        // Solo only lists branches associated with the right-clicked commit,
+        // and when only one branch can be soloed it is placed directly at the
+        // top level instead of inside a submenu.
         right_click_graph_row(cx, 0);
-        hover_label(cx, crate::t!("commit_menu.solo").as_ref());
         let solo_main = crate::t!("commit_menu.solo_named", name = "main").to_string();
         let solo_side = crate::t!("commit_menu.solo_named", name = "feature/solo").to_string();
         assert!(
             cx.update(|window, _| window.try_find_by_label(&solo_main).is_some()),
-            "main tip should offer soloing main"
+            "single soloable branch should appear directly at the top level"
         );
         assert!(
             cx.update(|window, _| window.try_find_by_label(&solo_side).is_none()),
@@ -545,6 +544,22 @@ fn solo_narrows_the_history_to_one_branch() {
                 1,
                 "solo shows only the commits of that branch"
             );
+        });
+
+        // While already in Solo mode, right-clicking exposes a direct top-level
+        // Solo toggle item that exits Solo in one click without a submenu.
+        right_click_graph_row(cx, 0);
+        click_label(cx, crate::t!("commit_menu.solo").as_ref());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert_eq!(tab.solo(), None, "clicking active Solo exits Solo directly");
+            let history = tab.history().expect("history loaded");
+            assert_eq!(history.commits.len(), 2);
         });
     });
 }
