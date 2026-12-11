@@ -2053,7 +2053,7 @@ impl Render for GitHunk {
                                             app.run_toolbar_git_operation(
                                                 tab,
                                                 t!("commit.pulling").to_string(),
-                                                vec!["pull".into(), "--ff-only".into()],
+                                                vec!["pull".into(), "--ff-only".into(), "--progress".into()],
                                                 Some(t!("commit.pull_complete").to_string()),
                                                 cx,
                                             );
@@ -2075,7 +2075,7 @@ impl Render for GitHunk {
                                             app.run_toolbar_git_operation(
                                                 tab,
                                                 t!("commit.pushing").to_string(),
-                                                vec!["push".into()],
+                                                vec!["push".into(), "--progress".into()],
                                                 Some(t!("commit.push_complete").to_string()),
                                                 cx,
                                             );
