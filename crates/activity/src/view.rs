@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, NaiveDate, TimeZone};
 use futures::stream::{self, StreamExt};
@@ -34,7 +35,7 @@ use crate::heatmap::{
 };
 use crate::model::{
     ActivityDateBasis, ActivityDimension, ActivityFilter, ActivityLeaderboardSort, ActivityMetric,
-    ActivityTimeRange, ActivityWeekStart, AggregatedActivity, AuthorIdentityResolver,
+    ActivityTimeRange, ActivityWeekStart, AggregatedActivity, AuthorIdentityResolver, HeatmapGrid,
     MonthlyReport, MonthlyReportFilter, RepoActivityInput, aggregate_activity,
     build_monthly_report,
 };
@@ -42,9 +43,9 @@ use crate::monthly_report::{
     MonthlyReportCallbacks, MonthlyReportProps, MonthlySortColumn, render_monthly_report,
 };
 use crate::scanner::{
-    LoadedDayCommitDetail, ScanPhase, ScanProgress, load_day_commit_details, load_monthly_reviews,
-    load_or_scan_repo_line_stats, resolve_repos_and_self_emails, scan_concurrency,
-    scan_repo_headers_or_cached,
+    LoadedDayCommitDetail, ScanPhase, ScanProgress, collect_missing_line_stat_oids,
+    load_day_commit_details, load_monthly_reviews, load_or_scan_repo_line_stats,
+    resolve_repos_and_self_emails, scan_concurrency, scan_repo_headers_or_cached,
 };
 use crate::sidebar::{SidebarCallbacks, SidebarProps, render_sidebar};
 use crate::types::{ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences};
@@ -96,8 +97,12 @@ pub struct ActivityView {
     selected_monthly_member: Option<String>,
     monthly_detail_tab: usize,
     monthly_report: MonthlyReport,
+    monthly_report_dirty: bool,
 
-    aggregation: Option<AggregatedActivity>,
+    aggregation: Option<Arc<AggregatedActivity>>,
+    heatmap_grid: Option<Arc<HeatmapGrid>>,
+    repo_commit_counts: HashMap<PathBuf, u64>,
+    me_canonical_ids: HashSet<String>,
 
     sidebar_search_input: Entity<InputState>,
     sidebar_search_query: String,
@@ -190,7 +195,11 @@ impl ActivityView {
                 summary: Default::default(),
                 rows: Vec::new(),
             },
+            monthly_report_dirty: true,
             aggregation: None,
+            heatmap_grid: None,
+            repo_commit_counts: HashMap::new(),
+            me_canonical_ids: HashSet::new(),
             sidebar_search_input,
             sidebar_search_query: String::new(),
             _sidebar_search_subscription,
@@ -287,7 +296,7 @@ impl ActivityView {
 
     #[cfg(test)]
     pub fn aggregation(&self) -> Option<&AggregatedActivity> {
-        self.aggregation.as_ref()
+        self.aggregation.as_deref()
     }
 
     #[cfg(test)]
@@ -500,8 +509,12 @@ impl ActivityView {
                 })
                 .collect::<Vec<_>>();
             let mut header_stream = stream::iter(header_tasks).buffer_unordered(concurrency);
+            let recompute_interval = Duration::from_millis(250);
+            let mut last_recompute = Instant::now();
+            let mut headers_dirty = false;
 
             while let Some(outcome) = header_stream.next().await {
+                let should_recompute = last_recompute.elapsed() >= recompute_interval;
                 let should_continue = view_weak.update(cx, |view, cx| {
                     if view.scan_generation != scan_gen {
                         return false;
@@ -511,6 +524,7 @@ impl ActivityView {
                         Ok(Some(scan)) => {
                             view.memory_cache
                                 .put_headers(scope.clone(), use_mailmap, scan);
+                            headers_dirty = true;
                         }
                         Ok(None) => {}
                         Err(err) => {
@@ -521,7 +535,11 @@ impl ActivityView {
                         }
                     }
                     view.apply_pending_targets();
-                    view.recompute_aggregation(cx);
+                    if should_recompute && headers_dirty {
+                        view.recompute_aggregation(cx);
+                        headers_dirty = false;
+                        last_recompute = Instant::now();
+                    }
                     cx.notify();
                     true
                 });
@@ -536,22 +554,32 @@ impl ActivityView {
                 if view.scan_generation != scan_gen {
                     return None;
                 }
+                if headers_dirty {
+                    view.recompute_aggregation(cx);
+                }
                 view.scan_progress.phase = ScanPhase::ScanningLineStats;
+                let mut tasks = Vec::new();
+                let mut skipped_done = 0_usize;
+                for (ctx, _) in &ready {
+                    let Some(scan) =
+                        view.memory_cache
+                            .get_headers_any_fp_arc(&ctx.common_dir, &scope, use_mailmap)
+                    else {
+                        continue;
+                    };
+                    let precomputed_missing =
+                        view.memory_cache.line_stats_for(&ctx.common_dir).map(|known| {
+                            collect_missing_line_stat_oids(&scan.commits, known, window_start_ts)
+                        });
+                    if matches!(precomputed_missing.as_ref(), Some(missing) if missing.is_empty()) {
+                        skipped_done += 1;
+                        continue;
+                    }
+                    tasks.push((ctx.clone(), scan, precomputed_missing));
+                }
+                view.scan_progress.stats_done = skipped_done;
                 cx.notify();
-                Some(
-                    ready
-                        .iter()
-                        .filter_map(|(ctx, _)| {
-                            let commits = view
-                                .memory_cache
-                                .get_headers_any_fp(&ctx.common_dir, &scope, use_mailmap)?
-                                .commits
-                                .clone();
-                            let in_mem = view.memory_cache.line_stats_for(&ctx.common_dir).cloned();
-                            Some((ctx.clone(), commits, in_mem))
-                        })
-                        .collect::<Vec<_>>(),
-                )
+                Some(tasks)
             }) {
                 Ok(Some(inputs)) => inputs,
                 _ => return,
@@ -559,7 +587,7 @@ impl ActivityView {
 
             let stats_tasks = phase_b_inputs
                 .into_iter()
-                .map(|(context, commits, in_mem)| {
+                .map(|(context, scan, precomputed_missing)| {
                     let cli = cli.clone();
                     let cache_dir = cache_dir.clone();
                     let scope = scope.clone();
@@ -570,8 +598,8 @@ impl ActivityView {
                                 &cli,
                                 &cache_dir,
                                 &context,
-                                &commits,
-                                in_mem.as_ref(),
+                                &scan.commits,
+                                precomputed_missing,
                                 window_start_ts,
                                 &scope,
                             )
@@ -581,8 +609,11 @@ impl ActivityView {
                 })
                 .collect::<Vec<_>>();
             let mut stats_stream = stream::iter(stats_tasks).buffer_unordered(concurrency);
+            let mut last_stats_recompute = Instant::now();
+            let mut stats_dirty = false;
 
             while let Some(outcome) = stats_stream.next().await {
+                let should_recompute = last_stats_recompute.elapsed() >= recompute_interval;
                 let should_continue = view_weak.update(cx, |view, cx| {
                     if view.scan_generation != scan_gen {
                         return false;
@@ -594,9 +625,16 @@ impl ActivityView {
                             outcome.common_dir.display()
                         );
                     }
-                    view.memory_cache
-                        .merge_line_stats(&outcome.common_dir, outcome.stats);
-                    view.recompute_aggregation(cx);
+                    if !outcome.stats.is_empty() {
+                        view.memory_cache
+                            .merge_line_stats(&outcome.common_dir, outcome.stats);
+                        stats_dirty = true;
+                    }
+                    if should_recompute && stats_dirty {
+                        view.recompute_aggregation(cx);
+                        stats_dirty = false;
+                        last_stats_recompute = Instant::now();
+                    }
                     cx.notify();
                     true
                 });
@@ -609,6 +647,9 @@ impl ActivityView {
             let _ = view_weak.update(cx, |view, cx| {
                 if view.scan_generation == scan_gen {
                     view.scan_progress.phase = ScanPhase::Ready;
+                    if stats_dirty {
+                        view.recompute_aggregation(cx);
+                    }
                     if view.dimension == ActivityDimension::MonthlyReport {
                         view.load_monthly_reviews_async(cx);
                     }
@@ -630,13 +671,17 @@ impl ActivityView {
             .ready_repos()
             .into_iter()
             .filter_map(|(ctx, _)| {
-                let commits = self
+                let scan = self
                     .memory_cache
-                    .get_headers_any_fp(&ctx.common_dir, &scope, use_mailmap)?
-                    .commits
-                    .clone();
-                let in_mem = self.memory_cache.line_stats_for(&ctx.common_dir).cloned();
-                Some((ctx, commits, in_mem))
+                    .get_headers_any_fp_arc(&ctx.common_dir, &scope, use_mailmap)?;
+                let precomputed_missing =
+                    self.memory_cache.line_stats_for(&ctx.common_dir).map(|known| {
+                        collect_missing_line_stat_oids(&scan.commits, known, window_start_ts)
+                    });
+                if matches!(precomputed_missing.as_ref(), Some(missing) if missing.is_empty()) {
+                    return None;
+                }
+                Some((ctx, scan, precomputed_missing))
             })
             .collect::<Vec<_>>();
         if inputs.is_empty() {
@@ -654,7 +699,7 @@ impl ActivityView {
             let bg = cx.background_executor().clone();
             let tasks = inputs
                 .into_iter()
-                .map(|(context, commits, in_mem)| {
+                .map(|(context, scan, precomputed_missing)| {
                     let cli = cli.clone();
                     let cache_dir = cache_dir.clone();
                     let scope = scope.clone();
@@ -665,8 +710,8 @@ impl ActivityView {
                                 &cli,
                                 &cache_dir,
                                 &context,
-                                &commits,
-                                in_mem.as_ref(),
+                                &scan.commits,
+                                precomputed_missing,
                                 window_start_ts,
                                 &scope,
                             )
@@ -676,21 +721,40 @@ impl ActivityView {
                 })
                 .collect::<Vec<_>>();
             let mut stream = stream::iter(tasks).buffer_unordered(concurrency);
+            let recompute_interval = Duration::from_millis(250);
+            let mut last_recompute = Instant::now();
+            let mut dirty = false;
 
             while let Some(outcome) = stream.next().await {
+                let should_recompute = last_recompute.elapsed() >= recompute_interval;
                 let ok = view_weak.update(cx, |view, cx| {
                     if view.backfill_generation != backfill_gen {
                         return false;
                     }
-                    view.memory_cache
-                        .merge_line_stats(&outcome.common_dir, outcome.stats);
-                    view.recompute_aggregation(cx);
+                    if !outcome.stats.is_empty() {
+                        view.memory_cache
+                            .merge_line_stats(&outcome.common_dir, outcome.stats);
+                        dirty = true;
+                    }
+                    if should_recompute && dirty {
+                        view.recompute_aggregation(cx);
+                        dirty = false;
+                        last_recompute = Instant::now();
+                    }
                     cx.notify();
                     true
                 });
                 if !matches!(ok, Ok(true)) {
                     return;
                 }
+            }
+            if dirty {
+                let _ = view_weak.update(cx, |view, cx| {
+                    if view.backfill_generation == backfill_gen {
+                        view.recompute_aggregation(cx);
+                        cx.notify();
+                    }
+                });
             }
         })
         .detach();
@@ -727,18 +791,27 @@ impl ActivityView {
     fn recompute_aggregation(&mut self, cx: &mut Context<Self>) {
         let ready = self.ready_repos();
         let resolver = self.identity_resolver();
+        self.me_canonical_ids = resolver.me_canonical_ids();
         let empty_stats = HashMap::new();
         let scope = &self.prefs.branch_scope;
         let use_mailmap = self.prefs.use_mailmap;
+        let include_merges = self.prefs.include_merges;
 
         // Preload any disk cache already on disk if memory cache doesn't have it yet? No blocking I/O on render;
         // Phase B populates memory cache in the background!
         let mut owned_inputs = Vec::new();
+        let mut repo_commit_counts = HashMap::with_capacity(ready.len());
         for (ctx, name) in &ready {
             if let Some(scan) =
                 self.memory_cache
                     .get_headers_any_fp(&ctx.common_dir, scope, use_mailmap)
             {
+                let count = if include_merges {
+                    scan.commits.len() as u64
+                } else {
+                    scan.commits.iter().filter(|c| !c.is_merge).count() as u64
+                };
+                repo_commit_counts.insert(ctx.common_dir.clone(), count);
                 let stats = self
                     .memory_cache
                     .line_stats_for(&ctx.common_dir)
@@ -752,6 +825,7 @@ impl ActivityView {
                 ));
             }
         }
+        self.repo_commit_counts = repo_commit_counts;
 
         let inputs = owned_inputs
             .into_iter()
@@ -801,8 +875,13 @@ impl ActivityView {
         let needs_backfill = !agg.line_stats_complete
             && matches!(self.scan_progress.phase, ScanPhase::Ready)
             && !inputs.is_empty();
-        self.aggregation = Some(agg);
-        self.recompute_monthly_report();
+        self.heatmap_grid = Some(Arc::new(agg.heatmap.clone()));
+        self.aggregation = Some(Arc::new(agg));
+        if self.dimension == ActivityDimension::MonthlyReport {
+            self.recompute_monthly_report();
+        } else {
+            self.monthly_report_dirty = true;
+        }
 
         if needs_backfill {
             let since = self.active_window_since_ts();
@@ -869,6 +948,7 @@ impl ActivityView {
                 selected_repos: self.selected_repos.clone(),
             },
         );
+        self.monthly_report_dirty = false;
     }
 
     fn load_day_details_for(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
@@ -1537,7 +1617,10 @@ impl ActivityView {
         };
 
         let view_weak = cx.weak_entity();
-        let grid_arc = Arc::new(agg.heatmap.clone());
+        let grid_arc = self
+            .heatmap_grid
+            .clone()
+            .unwrap_or_else(|| Arc::new(agg.heatmap.clone()));
         let hover_popover = self.hovered_cell.and_then(|info| {
             agg.heatmap
                 .weeks
@@ -2345,43 +2428,23 @@ impl Render for ActivityView {
         let view_clear_authors = cx.weak_entity();
         let view_merge_authors = cx.weak_entity();
 
-        let me_ids = self.identity_resolver().me_canonical_ids();
-        let empty_authors = Vec::new();
+        let header = self.render_header(window, cx);
         let all_authors = self
             .aggregation
-            .as_ref()
-            .map(|a| a.all_authors.clone())
-            .unwrap_or(empty_authors);
-        let repo_commit_counts: HashMap<PathBuf, u64> = self
-            .ready_repos()
-            .into_iter()
-            .filter_map(|(ctx, _)| {
-                let scan = self.memory_cache.get_headers_any_fp(
-                    &ctx.common_dir,
-                    &self.prefs.branch_scope,
-                    self.prefs.use_mailmap,
-                )?;
-                let count = scan
-                    .commits
-                    .iter()
-                    .filter(|c| self.prefs.include_merges || !c.is_merge)
-                    .count() as u64;
-                Some((ctx.common_dir, count))
-            })
-            .collect();
-
-        let header = self.render_header(window, cx);
+            .as_deref()
+            .map(|a| a.all_authors.as_slice())
+            .unwrap_or(&[]);
         let sidebar = render_sidebar(
             SidebarProps {
                 dimension: self.dimension,
                 repos: &self.repos,
                 open_common_dirs: &self.open_common_dirs,
-                repo_commit_counts: &repo_commit_counts,
+                repo_commit_counts: &self.repo_commit_counts,
                 selected_repos: &self.selected_repos,
                 active_repo: &self.active_repo,
-                all_authors: &all_authors,
+                all_authors,
                 selected_authors: &self.selected_authors,
-                me_canonical_ids: &me_ids,
+                me_canonical_ids: &self.me_canonical_ids,
                 search_input: &self.sidebar_search_input,
                 search_query: &self.sidebar_search_query,
                 labels: &self.labels,

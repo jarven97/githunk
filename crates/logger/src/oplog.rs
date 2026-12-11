@@ -16,8 +16,9 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 const OUTPUT_LIMIT: usize = 1200;
+const MEMORY_OUTPUT_LIMIT: usize = 64 * 1024;
 const KEEP_FILES: usize = 30;
-const MEMORY_LIMIT: usize = 2000;
+const MEMORY_LIMIT: usize = 500;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpLogKind {
@@ -476,7 +477,7 @@ fn append_live_text(target: &mut String, chunk: &str) {
             } else {
                 target.clear();
             }
-        } else {
+        } else if target.len() < MEMORY_OUTPUT_LIMIT {
             target.push(ch);
         }
     }
@@ -497,13 +498,41 @@ pub fn finish_command(
     stderr: &[u8],
     capture_stdout: bool,
 ) {
+    finish_command_with_stdout_len(
+        id,
+        directory,
+        program,
+        arguments,
+        started,
+        status,
+        stdout,
+        stdout.len(),
+        stderr,
+        capture_stdout,
+    );
+}
+
+/// Like [`finish_command`], but allows callers that stream stdout to pass a
+/// bounded preview slice while preserving the true total `stdout_len`.
+#[allow(clippy::too_many_arguments)]
+pub fn finish_command_with_stdout_len(
+    id: u64,
+    directory: &Path,
+    program: &str,
+    arguments: &str,
+    started: Instant,
+    status: Option<ExitStatus>,
+    stdout: &[u8],
+    stdout_len: usize,
+    stderr: &[u8],
+    capture_stdout: bool,
+) {
     let timestamp = now();
     let elapsed = started.elapsed().as_millis();
     let succeeded = status.is_some_and(|status| status.success());
     let exit_code = status.and_then(|status| status.code());
-    let stdout_len = stdout.len();
     let stored_stdout = if (capture_stdout || !succeeded) && !stdout.is_empty() {
-        format_captured_output(stdout)
+        format_captured_output_with_total(stdout, stdout_len)
     } else {
         String::new()
     };
@@ -890,13 +919,23 @@ fn normalize_multiline(text: &str) -> String {
 /// while rendering Git's machine-readable text delimiters (`\x1e`, `\x1f`,
 /// `\0`) as readable line/column separators instead of control-char boxes.
 fn format_captured_output(bytes: &[u8]) -> String {
+    format_captured_output_with_total(bytes, bytes.len())
+}
+
+fn format_captured_output_with_total(bytes: &[u8], total_len: usize) -> String {
     if bytes.is_empty() {
         return String::new();
     }
+    let total = total_len.max(bytes.len());
     if looks_like_binary(bytes) {
-        return format!("<binary output: {} bytes>", bytes.len());
+        return format!("<binary output: {total} bytes>");
     }
-    let text = String::from_utf8_lossy(bytes);
+    let slice = if bytes.len() > MEMORY_OUTPUT_LIMIT {
+        &bytes[..MEMORY_OUTPUT_LIMIT]
+    } else {
+        bytes
+    };
+    let text = String::from_utf8_lossy(slice);
     let mut readable = String::with_capacity(text.len());
     for ch in text.chars() {
         match ch {
@@ -905,7 +944,15 @@ fn format_captured_output(bytes: &[u8]) -> String {
             _ => readable.push(ch),
         }
     }
-    normalize_multiline(&readable)
+    let mut formatted = normalize_multiline(&readable);
+    if total > slice.len() {
+        let omitted = total - slice.len();
+        if !formatted.is_empty() {
+            formatted.push('\n');
+        }
+        formatted.push_str(&format!("… <truncated {omitted} bytes>"));
+    }
+    formatted
 }
 
 fn looks_like_binary(bytes: &[u8]) -> bool {
