@@ -1,0 +1,32 @@
+[package]
+name = "githunk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+git-core = { path = "../git_core" }
+review-model = { path = "../review_model" }
+gpui-kit = "=0.11.0"
+lru.workspace = true
+anyhow.workspace = true
+futures.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+rust-i18n = "4.2"
+sys-locale = "0.3"
+sha2.workspace = true
+image.workspace = true
+tray-icon = { version = "0.27", default-features = false }
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+
+[lints]
+workspace = true

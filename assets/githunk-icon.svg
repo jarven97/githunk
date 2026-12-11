@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title description">
+  <title id="title">GitHunk — GitKraken-inspired Flat Graph</title>
+  <desc id="description">A flipped H commit graph using flat GitKraken-inspired blocks of violet, electric blue, pink, cyan, and deep aubergine.</desc>
+  <rect width="1024" height="1024" fill="#141422"/>
+
+  <g transform="translate(512 512) scale(1.25) translate(-512 -512)">
+    <g fill="none" stroke-linecap="round">
+      <path d="M278 220V780" stroke="#F589FF" stroke-width="36"/>
+      <path d="M746 220V780" stroke="#196FFF" stroke-width="36"/>
+      <path d="M278 574C420 574 604 450 746 450" stroke="#9300F5" stroke-width="38"/>
+    </g>
+
+    <g>
+      <circle cx="278" cy="220" r="46" fill="#141422"/><circle cx="278" cy="220" r="32" fill="#F8ABFF"/>
+      <circle cx="278" cy="574" r="55" fill="#141422"/><circle cx="278" cy="574" r="41" fill="#FBFFD2"/>
+      <circle cx="278" cy="780" r="46" fill="#141422"/><circle cx="278" cy="780" r="32" fill="#F8ABFF"/>
+      <circle cx="746" cy="220" r="46" fill="#141422"/><circle cx="746" cy="220" r="32" fill="#00FFE0"/>
+      <circle cx="746" cy="450" r="55" fill="#141422"/><circle cx="746" cy="450" r="41" fill="#FBFFD2"/>
+      <circle cx="746" cy="780" r="46" fill="#141422"/><circle cx="746" cy="780" r="32" fill="#00FFE0"/>
+      <circle cx="267" cy="563" r="11" fill="#FFFFFF"/>
+      <circle cx="735" cy="439" r="11" fill="#FFFFFF"/>
+    </g>
+  </g>
+</svg>

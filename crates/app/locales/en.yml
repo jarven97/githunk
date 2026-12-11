@@ -1,0 +1,328 @@
+_version: 1
+welcome.title: Welcome to GitHunk
+welcome.subtitle: Review Git history and changes in a fast, focused workspace.
+welcome.open: Open repository
+welcome.drop_hint: Or drag a repository folder into this window
+welcome.recent: Recent repositories
+welcome.empty_recent: Your recently opened repositories will appear here.
+welcome.open_error: Cannot open %{error}
+settings.title: Settings
+settings.general: General
+settings.appearance: Appearance
+settings.appearance.description: Choose how GitHunk looks.
+settings.theme.system: System
+settings.theme.light: Light
+settings.theme.dark: Dark
+settings.language: Language
+settings.language.description: Choose the language used by GitHunk.
+settings.language.auto: Auto
+settings.language.zh_cn: 简体中文
+settings.language.en: English
+settings.branch_grouping.label: Branch grouping rules
+settings.branch_grouping.description: Rules apply in order to local branch paths and to paths within each remote. Use regular expressions; empty or invalid rules are ignored.
+settings.branch_grouping.placeholder: "/"
+settings.branch_grouping.rule_label: Rule %{position}
+settings.branch_grouping.add_rule: Add rule
+settings.branch_grouping.remove_rule: Delete rule
+settings.branch_grouping.empty: No grouping rules. Branch paths appear as flat names.
+settings.branch_grouping.invalid_regex: "Invalid regular expression: %{error}. This rule is ignored."
+common.loading: Loading…
+files.title: Files
+files.reviewed: "%{reviewed}/%{total} reviewed"
+files.changed_count: "%{count} files changed"
+files.view_list: List
+files.view_tree: Tree
+files.unstaged: Unstaged Files
+files.staged: Staged Files
+files.expand_all: Expand All
+files.collapse_all: Collapse All
+files.stage_all: Stage all
+files.unstage_all: Unstage all
+files.stage_file: Stage %{path}
+files.unstage_file: Unstage %{path}
+files.open_file: Open file
+files.list_view: List view
+files.tree_view: Tree view
+commit.title: Commit
+commit.action: Commit
+commit.amend: Amend
+commit.amend_action: Amend
+commit.staged_count: "%{count} staged"
+commit.message_label: Commit message
+commit.no_verify: Skip Git hook
+commit.amend_draft_kept: Existing draft kept; HEAD message was not loaded.
+commit.amend_no_head: Cannot amend because HEAD does not exist.
+commit.loading_head_message: Loading HEAD commit message…
+commit.amending: Amending…
+commit.staging: Staging…
+commit.unstaging: Unstaging…
+commit.committing: Committing…
+commit.switching_branch: Switching branch…
+commit.popping_stash: Popping stash…
+commit.stashing_changes: Stashing changes…
+commit.pulling: Pulling…
+commit.pushing: Pushing…
+diff.no_file_selected: No file selected
+diff.loading: Loading diff…
+diff.load_failed: "Could not load diff: %{error}"
+diff.select_file_hint: Select a file to review its changes
+diff.mode_split: Split
+diff.mode_unified: Unified
+diff.close: Close diff
+diff.previous_change: Previous change
+diff.next_change: Next change
+diff.reviewed: Reviewed
+diff.mark_reviewed: Mark reviewed
+diff.stage: Stage
+diff.unstage: Unstage
+commit_detail.title: Commit details
+commit_detail.one_selected: 1 commit selected
+commit_detail.two_selected: 2 commits selected
+commit_detail.worktree_comparison: Commit vs Working Tree
+commit_detail.working_tree: Working Tree
+commit_detail.commit: Commit
+commit_detail.author: Author
+commit_detail.authored: Authored
+commit_detail.parent: Parent
+commit_detail.none: None
+commit_detail.compact_meta: "%{date} by %{author}"
+commit_detail.swap_comparison: Swap comparison direction
+commit_detail.select_another: Select another commit to compare
+commit_detail.select_file: Select a file to compare
+commit_detail.changed_files: Changed files
+commit_detail.loading_files: Loading files…
+commit_detail.no_changed_files: No changed files
+commit_detail.select_commit: Select a commit to inspect it
+sidebar.tags: Tags
+sidebar.stashes: Stashes
+sidebar.remote: Remote
+sidebar.local: Local
+sidebar.worktrees: Worktrees
+sidebar.submodules: Submodules
+sidebar.collapse: Collapse sidebar
+sidebar.expand: Expand sidebar
+sidebar.collapse_group: Collapse
+sidebar.expand_group: Expand
+sidebar.group_action: "%{action} %{title}"
+sidebar.show_group: "Show %{title} (%{count})"
+sidebar_menu.context_action: "%{name}, context menu"
+sidebar_menu.creating_branch: Creating branch…
+sidebar_menu.branch_created: "Created branch %{name}"
+sidebar_menu.deleting_branch: Deleting branch…
+sidebar_menu.branch_deleted: "Deleted branch %{name}"
+sidebar_menu.deleting_tag: Deleting tag…
+sidebar_menu.tag_deleted: "Deleted tag %{name}"
+sidebar_menu.applying_stash: Applying stash…
+sidebar_menu.stash_applied: Stash applied
+sidebar_menu.popping_stash: Popping stash…
+sidebar_menu.dropping_stash: Dropping stash…
+sidebar_menu.stash_dropped: Stash dropped
+sidebar_menu.removing_worktree: Removing worktree…
+sidebar_menu.worktree_removed: Worktree removed
+sidebar_menu.updating_submodule: Updating submodule…
+sidebar_menu.submodule_updated: Submodule updated
+sidebar_menu.delete_remote_branch_title: Delete remote branch?
+sidebar_menu.delete_remote_branch_description: "Delete %{name} from the remote? This removes the branch for other users."
+sidebar_menu.delete_branch_title: Delete branch?
+sidebar_menu.delete_branch_description: "Force-delete local branch %{name}, including commits that are not merged."
+sidebar_menu.delete_branch: Delete branch
+sidebar_menu.delete_tag_title: Delete tag?
+sidebar_menu.delete_tag_description: "Delete tag %{name} from this repository."
+sidebar_menu.delete_tag: Delete tag
+sidebar_menu.drop_stash_title: Drop stash?
+sidebar_menu.drop_stash_description: "Drop %{reference}? Its saved changes cannot be recovered through GitHunk."
+sidebar_menu.drop_stash: Drop stash
+sidebar_menu.remove_worktree_title: Remove worktree?
+sidebar_menu.remove_worktree_description: "Remove the worktree at %{path}? Git refuses dirty or locked worktrees."
+sidebar_menu.remove_worktree: Remove worktree
+sidebar_menu.checkout_branch: "Checkout %{name}"
+sidebar_menu.new_branch_from: "New branch from %{name}…"
+sidebar_menu.pull_branch: "Pull %{name}"
+sidebar_menu.push_branch: "Push %{name}"
+sidebar_menu.checkout_tag: "Checkout %{name}"
+sidebar_menu.view_tag_commit: "View commit for %{name}"
+sidebar_menu.apply_stash: "Apply %{reference}"
+sidebar_menu.pop_stash: "Pop %{reference}"
+sidebar_menu.open_worktree: "Open %{path}"
+sidebar_menu.copy_path: Copy path
+sidebar_menu.path_copied: Path copied
+sidebar_menu.open_submodule: "Open %{path}"
+sidebar_menu.update_submodule: "Initialize or update %{path}"
+sidebar_menu.invalid_ref: "Cannot resolve %{reference} to a commit"
+graph.no_commits: No commits yet
+graph.loading_history: Loading history…
+graph.history_not_loaded: Commit history is not loaded
+graph.search_commits: Search commits
+graph.search_empty: 0 of 0
+graph.search_position: "%{position} of %{count}"
+graph.previous_match: Previous commit match
+graph.previous_match_tooltip: Previous match (Shift+Enter)
+graph.next_match: Next commit match
+graph.next_match_tooltip: Next match (Enter)
+graph.author: Author
+graph.filter_authors: Filter authors
+graph.no_authors: No authors found
+graph.unknown_author: Unknown author
+graph.author_one_commit: "%{name} · 1 commit"
+graph.author_commit_count: "%{name} · %{count} commits"
+graph.author_one_commit_detail: "%{name} · %{email} · 1 commit"
+graph.author_detail: "%{name} · %{email} · %{count} commits"
+graph.clear_author_filter: Clear author filter
+graph.column_ref: Ref
+graph.column_description: Description
+graph.column_date: Date
+graph.column_author: Author
+graph.column_commit: Commit
+graph.month.jan: Jan
+graph.month.feb: Feb
+graph.month.mar: Mar
+graph.month.apr: Apr
+graph.month.may: May
+graph.month.jun: Jun
+graph.month.jul: Jul
+graph.month.aug: Aug
+graph.month.sep: Sep
+graph.month.oct: Oct
+graph.month.nov: Nov
+graph.month.dec: Dec
+graph.date: "%{day} %{month} %{year}"
+update.title: Updates
+update.window_title: GitHunk Updates
+update.check: Check for updates
+update.close: Close
+update.cancel: Cancel
+update.cancel_download: Cancel download
+update.not_now: Not now
+update.update_now: Update now
+update.download_prerelease: Download prerelease
+update.reveal_finder: Reveal in Finder
+update.install_restart: Install and restart
+update.open_release_page: Open release page
+update.checking: Checking GitHub releases…
+update.check_failed: Could not check for updates
+update.check_failed_hint: Check your connection and try again. Your installed version has not changed.
+update.check_description: Check for a newer release on GitHub.
+update.up_to_date: GitHunk %{version} is up to date.
+update.installed_version: Installed version %{version}
+update.available: GitHunk %{version} is available
+update.prerelease: Prerelease
+update.prerelease_warning: "%{version} is a prerelease. It may be less stable than your current version."
+update.downloading: "Downloading — %{downloaded} MB of %{total} MB (%{percent}%)"
+update.download_complete: Download complete and verified.
+update.finder_handoff: The disk image will be revealed in Finder. Installation stays in your hands.
+update.waiting_installer: Waiting for the installer…
+update.failed: "Update failed: %{error}"
+update.no_release_notes: No release notes were provided.
+update.no_asset: This release has no verified package for your platform. Open the release page to download it manually.
+update.not_configured: This build has no update repository. Set GITHUNK_UPDATE_REPO when building.
+tray.open_repository: Open repository
+tray.refresh: Refresh
+tray.check_updates: Check updates
+tray.quit: Quit
+common.open_repository: Open Git repository
+common.refresh: Refresh
+welcome.tab: Welcome
+navigation.switch_worktree: Switch worktree
+navigation.switch_branch: Switch branch
+titlebar.close_tab: "Close %{name}"
+toolbar.pull: Pull
+toolbar.pull_tooltip: Pull changes from the remote
+toolbar.push: Push
+toolbar.push_tooltip: Push commits to the remote
+toolbar.branch: Branch
+toolbar.stash: Stash
+toolbar.stash_tooltip: Stash changes in the active worktree
+toolbar.pop: Pop
+toolbar.pop_tooltip: Pop the latest stash in the active worktree
+toolbar.open: Open
+footer.changed: "%{count} changed"
+graph.filter_by_author: Filter by author name or email
+commit.created: Commit created
+commit.amended: Commit amended
+commit.no_stash: No stash to pop
+commit.stash_popped: Stash popped
+commit.no_changes_to_stash: No changes to stash
+commit.changes_stashed: Changes stashed
+commit.branch_switched: Branch switched
+commit.pull_complete: Pull complete
+commit.push_complete: Push complete
+commit.cannot_parse_diff: "Cannot parse diff: %{error}"
+commit.file_watcher: "File watcher: %{error}"
+common.cancel: Cancel
+common.create: Create
+commit_menu.commit: "Commit %{oid}"
+commit_menu.branch_actions: Branch actions
+commit_menu.checkout: Checkout this commit (detached)
+commit_menu.create_branch: Create branch here
+commit_menu.cherry_pick: Cherry pick commit
+commit_menu.reset: Reset to this commit
+commit_menu.reset_soft: Soft — keep all changes
+commit_menu.reset_mixed: Mixed — keep working copy but reset index
+commit_menu.reset_hard: Hard — discard all changes
+commit_menu.revert: Revert commit
+commit_menu.create_tag: Create tag here
+commit_menu.create_annotated_tag: Create annotated tag here
+commit_menu.branch_name_label: Branch name
+commit_menu.branch_name_placeholder: feature/my-branch
+commit_menu.tag_name_label: Tag name
+commit_menu.tag_name_placeholder: v1.0.0
+commit_menu.tag_message_label: Annotation message
+commit_menu.tag_message_placeholder: Release v1.0.0
+commit_menu.from_commit: "From commit %{oid}"
+commit_menu.branch_name_required: Enter a branch name.
+commit_menu.tag_name_required: Enter a tag name.
+commit_menu.tag_message_required: Enter an annotation message.
+commit_menu.hard_reset_title: Hard reset this worktree?
+commit_menu.hard_reset_description: "Reset to %{oid} and discard all staged and unstaged changes. GitHunk cannot undo this for you."
+commit_menu.hard_reset_confirm: Discard changes and hard reset
+commit_menu.checking_out: Checking out commit…
+commit_menu.creating_branch: Creating branch…
+commit_menu.creating_tag: Creating tag…
+commit_menu.cherry_picking: Cherry picking commit…
+commit_menu.resetting: Resetting to commit…
+commit_menu.reverting: Reverting commit…
+commit_menu.checked_out: Checked out commit in detached HEAD
+commit_menu.branch_created: "Branch %{name} created"
+commit_menu.tag_created: "Tag %{name} created"
+commit_menu.cherry_picked: Commit cherry picked
+commit_menu.reset_complete: Reset complete
+commit_menu.reverted: Revert commit created
+custom_command.settings_title: Custom commands
+custom_command.settings_description: Commands added here appear in the commit right-click menu.
+custom_command.section: Custom commands
+custom_command.add: Add command
+custom_command.remove: Remove
+custom_command.empty: No custom commands configured.
+custom_command.name_label: Name
+custom_command.program_label: Program
+custom_command.args_label: Arguments
+custom_command.name_placeholder: Open in editor
+custom_command.program_placeholder: /usr/bin/true
+custom_command.args_placeholder: "\"{file}\" {short_commit}"
+custom_command.help: "Placeholders: {commit}, {short_commit}, {repo}, {worktree}, {branch}, {file}. Use {{ and }} for literal braces."
+custom_command.running: "Running %{name}…"
+custom_command.completed: "%{name} finished"
+custom_command.error.unterminated_quote: "Unterminated %{quote} quote in arguments."
+custom_command.error.dangling_escape: "Trailing backslash in arguments."
+custom_command.error.unclosed_placeholder: "Unclosed placeholder in arguments."
+custom_command.error.unexpected_brace: "Unexpected } in arguments; use }} for a literal brace."
+custom_command.error.unknown_placeholder: "Unknown placeholder {%{name}}."
+custom_command.error.file_unavailable: "{file} is unavailable: right-click the selected commit and select a file first."
+custom_command.error.empty_program: "Enter a program to run."
+custom_command.error.failed: "%{name} failed: %{error}"
+commit_menu.no_commit: No commit at this position
+commit_menu.copy_branch: Copy branch name
+commit_menu.copy_branch_unavailable: Copy branch name (no branch ref)
+commit_menu.copy_sha: Copy commit SHA
+commit_menu.copy_short_sha: Copy short SHA
+commit_menu.copy_remote_link: Copy link to this commit on remote
+commit_menu.copy_remote_link_unavailable: Copy link to this commit on remote (no supported remote)
+commit_menu.create_patch_from_commit: Create patch from commit
+commit_menu.create_patch: Create patch
+commit_menu.compare_worktree: Compare commit against working directory
+commit_menu.branch_copied: Branch name copied
+commit_menu.sha_copied: Commit SHA copied
+commit_menu.short_sha_copied: Short SHA copied
+commit_menu.link_copied: Commit link copied
+commit_menu.format_patch_copied: format-patch copied to clipboard
+commit_menu.patch_copied: Parent-relative patch copied to clipboard
