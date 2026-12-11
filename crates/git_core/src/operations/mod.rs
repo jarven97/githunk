@@ -181,11 +181,44 @@ pub enum ResetMode {
     Hard,
 }
 
+fn repo_has_submodules(context: &RepoContext) -> bool {
+    context.work_dir.join(".gitmodules").exists() || context.git_dir.join("modules").exists()
+}
+
+/// Validates a local branch name in-process using `gix`'s ref-format validator
+/// instead of spawning a `git check-ref-format --branch` subprocess.
+fn validate_branch_name(branch: &str) -> Result<(), CliError> {
+    if branch.is_empty() || branch.starts_with('-') || branch == "HEAD" {
+        return Err(invalid_remote_input("invalid branch name"));
+    }
+    gix::refs::FullName::try_from(format!("refs/heads/{branch}"))
+        .map(|_| ())
+        .map_err(|_| invalid_remote_input("invalid branch name"))
+}
+
+fn run_git_switch(
+    cli: &GitCli,
+    context: &RepoContext,
+    switch_args: &[&str],
+) -> Result<(), CliError> {
+    let mut args = Vec::with_capacity(switch_args.len() + 7);
+    args.extend_from_slice(&[
+        "-c",
+        "checkout.workers=0",
+        "-c",
+        "checkout.thresholdForParallelism=50",
+        "switch",
+        "--quiet",
+    ]);
+    if repo_has_submodules(context) {
+        args.push("--recurse-submodules");
+    }
+    args.extend_from_slice(switch_args);
+    cli.run(&context.work_dir, &args)
+}
+
 pub fn checkout_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
-    cli.run(
-        &context.work_dir,
-        &["switch", "--recurse-submodules", "--detach", "--", oid],
-    )
+    run_git_switch(cli, context, &["--detach", "--", oid])
 }
 
 pub fn create_branch(
@@ -227,10 +260,7 @@ pub fn create_tag(
 }
 
 pub fn checkout_tag(cli: &GitCli, context: &RepoContext, tag: &str) -> Result<(), CliError> {
-    cli.run(
-        &context.work_dir,
-        &["switch", "--recurse-submodules", "--detach", "--", tag],
-    )
+    run_git_switch(cli, context, &["--detach", "--", tag])
 }
 
 pub fn delete_tag(cli: &GitCli, context: &RepoContext, tag: &str) -> Result<(), CliError> {
@@ -358,17 +388,15 @@ pub fn revert_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(
     cli.run(&context.work_dir, &["revert", "--no-edit", "--", oid])
 }
 
-/// Checks out an existing branch by name, updating initialized submodules to
-/// match the target branch's recorded commits.
+/// Checks out an existing branch by name, updating initialized submodules when
+/// the repository contains submodules.
 pub fn checkout_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result<(), CliError> {
-    cli.run(
-        &context.work_dir,
-        &["switch", "--recurse-submodules", "--", branch],
-    )
+    run_git_switch(cli, context, &["--", branch])
 }
 
 /// Checks out a local branch corresponding to `remote_branch`, creating and
-/// tracking it first when `create_tracking` is set, and updating submodules.
+/// tracking it first when `create_tracking` is set, and updating submodules
+/// when present.
 pub fn checkout_remote_branch(
     cli: &GitCli,
     context: &RepoContext,
@@ -379,26 +407,14 @@ pub fn checkout_remote_branch(
     if !create_tracking {
         return checkout_branch(cli, context, local_branch);
     }
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", local_branch],
-    )?;
+    validate_branch_name(local_branch)?;
     let remote_ref = format!("refs/remotes/{remote_branch}");
-    cli.run(
-        &context.work_dir,
-        &[
-            "switch",
-            "--recurse-submodules",
-            "-c",
-            local_branch,
-            "--track",
-            &remote_ref,
-        ],
-    )
+    run_git_switch(cli, context, &["-c", local_branch, "--track", &remote_ref])
 }
 
 /// Resets `local_branch` to `refs/remotes/{remote_branch}`, sets its upstream
-/// tracking branch, checks it out, and updates initialized submodules.
+/// tracking branch, checks it out, and updates initialized submodules when
+/// present.
 pub fn reset_branch_to_remote(
     cli: &GitCli,
     context: &RepoContext,
@@ -411,22 +427,9 @@ pub fn reset_branch_to_remote(
     {
         return Err(invalid_remote_input("invalid remote branch reference"));
     }
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", local_branch],
-    )?;
+    validate_branch_name(local_branch)?;
     let remote_ref = format!("refs/remotes/{remote_branch}");
-    cli.run(
-        &context.work_dir,
-        &[
-            "switch",
-            "--recurse-submodules",
-            "-C",
-            local_branch,
-            "--track",
-            &remote_ref,
-        ],
-    )
+    run_git_switch(cli, context, &["-C", local_branch, "--track", &remote_ref])
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -658,7 +661,19 @@ pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result
     if branch.trim().is_empty() || branch.starts_with('-') {
         return Err(invalid_remote_input("invalid branch reference"));
     }
-    cli.run(&context.work_dir, &["merge", "--", branch])
+    cli.run(
+        &context.work_dir,
+        &[
+            "-c",
+            "checkout.workers=0",
+            "-c",
+            "checkout.thresholdForParallelism=50",
+            "merge",
+            "--no-stat",
+            "--",
+            branch,
+        ],
+    )
 }
 
 /// Aborts an in-progress merge and restores the pre-merge state.
