@@ -13,7 +13,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -72,13 +72,44 @@ struct RunningProcess {
     own_process_group: bool,
 }
 
+struct DiskLogCache {
+    directory: PathBuf,
+    files: Vec<PathBuf>,
+    file_states: HashMap<PathBuf, (u64, u64)>,
+    repo_entries: Vec<OpLogEntry>,
+    app_entries: Vec<crate::app_log::AppLogEntry>,
+    canonical_dirs: HashMap<PathBuf, PathBuf>,
+}
+
+impl DiskLogCache {
+    fn new(directory: PathBuf) -> Self {
+        Self {
+            directory,
+            files: Vec::new(),
+            file_states: HashMap::new(),
+            repo_entries: Vec::new(),
+            app_entries: Vec::new(),
+            canonical_dirs: HashMap::new(),
+        }
+    }
+}
+
 static SINK: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
+static DISK_CACHE: OnceLock<Mutex<Option<DiskLogCache>>> = OnceLock::new();
 static ACTIVE_COMMANDS: OnceLock<Mutex<HashMap<u64, OpLogEntry>>> = OnceLock::new();
 static FALLBACK_MEMORY: OnceLock<Mutex<VecDeque<OpLogEntry>>> = OnceLock::new();
 static CLEARED_BEFORE: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
 static RUNNING_PIDS: OnceLock<Mutex<HashMap<u64, RunningProcess>>> = OnceLock::new();
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 static REVISION: AtomicU64 = AtomicU64::new(0);
+
+fn disk_cache() -> &'static Mutex<Option<DiskLogCache>> {
+    DISK_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+pub(crate) fn invalidate_disk_cache() {
+    *lock(disk_cache()) = None;
+}
 
 fn active_commands() -> &'static Mutex<HashMap<u64, OpLogEntry>> {
     ACTIVE_COMMANDS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -198,6 +229,7 @@ pub fn clear_disk_logs() -> io::Result<()> {
     sink.date = date;
     drop(guard);
 
+    invalidate_disk_cache();
     lock(fallback_buffer()).clear();
     lock(cleared_before()).clear();
     crate::app_log::reset_after_disk_clear();
@@ -225,6 +257,20 @@ fn path_matches_targets(dir: &Path, targets: &[PathBuf]) -> bool {
     }
     let canonical = normalize_dir(dir);
     targets.iter().any(|target| target == &canonical)
+}
+
+fn path_matches_targets_cached(
+    dir: &Path,
+    targets: &[PathBuf],
+    canonical_dirs: &mut HashMap<PathBuf, PathBuf>,
+) -> bool {
+    if targets.iter().any(|target| target == dir) {
+        return true;
+    }
+    let canonical = canonical_dirs
+        .entry(dir.to_path_buf())
+        .or_insert_with(|| normalize_dir(dir));
+    targets.iter().any(|target| target == canonical)
 }
 
 /// Streams chronological operation log entries whose working directory matches
@@ -413,6 +459,7 @@ pub fn enable_with_retention(
         retention_days,
     });
     drop(sink);
+    invalidate_disk_cache();
     prune_directory(&directory, retention_days);
     REVISION.fetch_add(1, Ordering::Release);
     crate::app_log::bump_revision();
@@ -901,11 +948,99 @@ pub(crate) fn sorted_log_files(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn stream_entries_from_disk(directory: &Path, targets: &[PathBuf]) -> Vec<OpLogEntry> {
+fn sync_disk_cache<'a>(
+    slot: &'a mut Option<DiskLogCache>,
+    directory: &Path,
+) -> &'a mut DiskLogCache {
     let files = sorted_log_files(directory);
-    if files.is_empty() {
-        return Vec::new();
+    let needs_reset = match slot.as_ref() {
+        None => true,
+        Some(cache) => {
+            cache.directory != directory
+                || cache.files.len() > files.len()
+                || cache.files.iter().enumerate().any(|(idx, old_path)| {
+                    files.get(idx) != Some(old_path) || {
+                        let prev_bytes = cache
+                            .file_states
+                            .get(old_path)
+                            .map_or(0, |(bytes, _)| *bytes);
+                        let cur_bytes = std::fs::metadata(old_path).map_or(0, |m| m.len());
+                        cur_bytes < prev_bytes
+                    }
+                })
+        }
+    };
+    if needs_reset {
+        *slot = Some(DiskLogCache::new(directory.to_path_buf()));
     }
+    let cache = slot.as_mut().expect("disk cache initialized");
+    let mut line_buf = String::new();
+    for (file_idx, path) in files.iter().enumerate() {
+        let Ok(meta) = std::fs::metadata(path) else {
+            continue;
+        };
+        let (mut bytes_read, mut lines_read) = cache
+            .file_states
+            .get(path)
+            .copied()
+            .unwrap_or((0, 0));
+        if meta.len() <= bytes_read {
+            continue;
+        }
+        let Ok(mut file) = File::open(path) else {
+            continue;
+        };
+        if bytes_read > 0 && file.seek(SeekFrom::Start(bytes_read)).is_err() {
+            continue;
+        }
+        let mut reader = BufReader::new(file);
+        loop {
+            line_buf.clear();
+            let Ok(read) = reader.read_line(&mut line_buf) else {
+                break;
+            };
+            if read == 0 {
+                break;
+            }
+            bytes_read = bytes_read.saturating_add(read as u64);
+            lines_read = lines_read.saturating_add(1);
+            let line = line_buf.trim_end_matches(['\r', '\n']);
+            let Some((timestamp, rest)) = split_timestamp_prefix(line) else {
+                continue;
+            };
+            let id = ((file_idx as u64 + 1) << 32) | lines_read;
+            if rest.starts_with("[app][") {
+                if let Some(entry) = crate::app_log::parse_disk_line(id, timestamp, rest) {
+                    cache.app_entries.push(entry);
+                }
+            } else if let Some(entry) = parse_repo_disk_line(id, timestamp, rest) {
+                cache.repo_entries.push(entry);
+            }
+        }
+        cache.file_states.insert(path.clone(), (bytes_read, lines_read));
+    }
+    cache.files = files;
+    cache
+}
+
+pub(crate) fn stream_app_entries_from_disk(
+    directory: &Path,
+    watermark: Option<&str>,
+) -> Vec<crate::app_log::AppLogEntry> {
+    let mut guard = lock(disk_cache());
+    let cache = sync_disk_cache(&mut guard, directory);
+    match watermark {
+        None => cache.app_entries.clone(),
+        Some(wm) => cache
+            .app_entries
+            .iter()
+            .filter(|entry| entry.timestamp.as_str() > wm)
+            .cloned()
+            .collect(),
+    }
+}
+
+fn stream_entries_from_disk(directory: &Path, targets: &[PathBuf]) -> Vec<OpLogEntry> {
     let watermark = {
         let map = lock(cleared_before());
         targets
@@ -914,33 +1049,22 @@ fn stream_entries_from_disk(directory: &Path, targets: &[PathBuf]) -> Vec<OpLogE
             .max()
             .cloned()
     };
+    let mut guard = lock(disk_cache());
+    let cache = sync_disk_cache(&mut guard, directory);
+    let canonical_dirs = &mut cache.canonical_dirs;
     let mut results = Vec::new();
-    for (file_idx, path) in files.iter().enumerate() {
-        let Ok(file) = File::open(path) else {
+    for entry in &cache.repo_entries {
+        if let Some(ref wm) = watermark
+            && entry.timestamp.as_str() <= wm.as_str()
+        {
             continue;
-        };
-        let reader = BufReader::new(file);
-        for (line_idx, line) in reader.lines().enumerate() {
-            let Ok(line) = line else {
-                continue;
-            };
-            let Some((timestamp, rest)) = split_timestamp_prefix(&line) else {
-                continue;
-            };
-            if let Some(ref wm) = watermark
-                && timestamp.as_str() <= wm.as_str()
-            {
-                continue;
-            }
-            let id = ((file_idx as u64 + 1) << 32) | (line_idx as u64 + 1);
-            if let Some(entry) = parse_repo_disk_line(id, timestamp, rest)
-                && entry
-                    .directory
-                    .as_deref()
-                    .is_some_and(|dir| path_matches_targets(dir, targets))
-            {
-                results.push(entry);
-            }
+        }
+        if entry
+            .directory
+            .as_deref()
+            .is_some_and(|dir| path_matches_targets_cached(dir, targets, canonical_dirs))
+        {
+            results.push(entry.clone());
         }
     }
     results
@@ -1077,6 +1201,9 @@ pub fn prune_directory(directory: &Path, retention_days: Option<u32>) -> bool {
         if (today_date - file_date).num_days() >= days && std::fs::remove_file(&path).is_ok() {
             removed = true;
         }
+    }
+    if removed {
+        invalidate_disk_cache();
     }
     removed
 }

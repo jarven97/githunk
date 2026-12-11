@@ -10,8 +10,6 @@
 //! cache and are streamed back on demand via [`entries`].
 
 use std::collections::VecDeque;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -202,36 +200,8 @@ fn intern_category(cat: &str) -> &'static str {
 }
 
 fn stream_entries_from_disk(directory: &Path) -> Vec<AppLogEntry> {
-    let files = crate::oplog::sorted_log_files(directory);
-    if files.is_empty() {
-        return Vec::new();
-    }
     let watermark = lock(cleared_before()).clone();
-    let mut results = Vec::new();
-    for (file_idx, path) in files.iter().enumerate() {
-        let Ok(file) = File::open(path) else {
-            continue;
-        };
-        let reader = BufReader::new(file);
-        for (line_idx, line) in reader.lines().enumerate() {
-            let Ok(line) = line else {
-                continue;
-            };
-            let Some((timestamp, rest)) = crate::oplog::split_timestamp_prefix(&line) else {
-                continue;
-            };
-            if let Some(ref wm) = watermark
-                && timestamp.as_str() <= wm.as_str()
-            {
-                continue;
-            }
-            let id = ((file_idx as u64 + 1) << 32) | (line_idx as u64 + 1);
-            if let Some(entry) = parse_disk_line(id, timestamp, rest) {
-                results.push(entry);
-            }
-        }
-    }
-    results
+    crate::oplog::stream_app_entries_from_disk(directory, watermark.as_deref())
 }
 
 pub(crate) fn parse_disk_line(id: u64, timestamp: String, rest: &str) -> Option<AppLogEntry> {
