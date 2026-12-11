@@ -439,7 +439,7 @@ impl GitCli {
             return Err(CliError::Failed {
                 program: format!("git {}", display_args(args)),
                 status: output.status,
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                stderr: failure_message_from_output(&output),
             });
         }
         Ok(output)
@@ -738,7 +738,7 @@ impl GitCli {
             return Err(CliError::Failed {
                 program: format!("git {}", display_args(args)),
                 status: output.status,
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                stderr: failure_message_from_output(&output),
             });
         }
         Ok(())
@@ -908,7 +908,7 @@ impl GitCli {
             return Err(CliError::Failed {
                 program: program.to_string(),
                 status: output.status,
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                stderr: failure_message_from_output(&output),
             });
         }
         Ok(())
@@ -967,6 +967,25 @@ fn display_args(args: &[impl AsRef<OsStr>]) -> String {
         .map(|arg| arg.as_ref().to_string_lossy())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn failure_message_from_output(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        return stderr.into_owned();
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !stdout.trim().is_empty() {
+        return stdout.into_owned();
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = output.status.signal() {
+            return format!("terminated by signal {signal}");
+        }
+    }
+    String::new()
 }
 
 fn git_subcommand(args: &[impl AsRef<OsStr>]) -> Option<String> {

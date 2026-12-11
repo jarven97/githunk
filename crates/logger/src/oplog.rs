@@ -708,7 +708,13 @@ pub fn finish_command_with_stdout_len(
     } else {
         String::new()
     };
-    let stored_stderr = format_captured_output(stderr);
+    let mut stored_stderr = format_captured_output(stderr);
+    if !succeeded
+        && stored_stderr.is_empty()
+        && let Some(reason) = status.and_then(exit_status_reason)
+    {
+        stored_stderr = reason;
+    }
 
     if is_enabled() {
         let disk_stdout = escape_single_line(&stored_stdout);
@@ -757,7 +763,13 @@ pub fn command(
     let elapsed = started.elapsed().as_millis();
     let succeeded = status.is_some_and(|status| status.success());
     let exit_code = status.and_then(|status| status.code());
-    let stored_stderr = format_captured_output(stderr);
+    let mut stored_stderr = format_captured_output(stderr);
+    if !succeeded
+        && stored_stderr.is_empty()
+        && let Some(reason) = status.and_then(exit_status_reason)
+    {
+        stored_stderr = reason;
+    }
 
     if is_enabled() {
         let disk_stderr = escape_single_line(&stored_stderr);
@@ -1166,6 +1178,41 @@ fn looks_like_binary(bytes: &[u8]) -> bool {
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn exit_status_reason(status: ExitStatus) -> Option<String> {
+    if status.success() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            let name = match signal {
+                1 => Some("SIGHUP"),
+                2 => Some("SIGINT"),
+                3 => Some("SIGQUIT"),
+                4 => Some("SIGILL"),
+                6 => Some("SIGABRT"),
+                8 => Some("SIGFPE"),
+                9 => Some("SIGKILL"),
+                11 => Some("SIGSEGV"),
+                13 => Some("SIGPIPE"),
+                14 => Some("SIGALRM"),
+                15 => Some("SIGTERM"),
+                #[cfg(target_os = "macos")]
+                10 => Some("SIGBUS"),
+                #[cfg(target_os = "linux")]
+                7 => Some("SIGBUS"),
+                _ => None,
+            };
+            return Some(match name {
+                Some(name) => format!("Process terminated by signal {signal} ({name})"),
+                None => format!("Process terminated by signal {signal}"),
+            });
+        }
+    }
+    None
 }
 
 #[cfg(test)]

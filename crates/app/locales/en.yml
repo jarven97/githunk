@@ -616,6 +616,9 @@ log_panel.status_action: action
 log_panel.status_ok: ok
 log_panel.status_exit: "exit %{code}"
 log_panel.status_failed: failed
+log_panel.exit_terminated_by_signal: "Process was terminated by a signal without producing stdout or stderr output."
+log_panel.exit_no_output: "Process exited with code %{code} without producing stdout or stderr output."
+log_panel.exit_failed_no_output: "Command failed without producing stdout or stderr output."
 terminal.new: New terminal
 terminal.close: Close terminal
 terminal.restart: Restart

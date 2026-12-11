@@ -258,6 +258,8 @@ pub(super) fn render_repo_log_view(
                         },
                     )
                     .when(is_expanded, |col| {
+                        let has_detail_output =
+                            !detail_stdout.is_empty() || !detail_stderr.is_empty();
                         col.child(
                             div()
                                 .px_3()
@@ -350,7 +352,39 @@ pub(super) fn render_repo_log_view(
                                             })
                                             .child(detail_stderr),
                                     )
-                                }),
+                                })
+                                .when(is_failed && !has_detail_output, |box_div| {
+                                        let fallback = match &entry.kind {
+                                            OpLogKind::Command {
+                                                exit_code: Some(-1),
+                                                ..
+                                            } => crate::t!("log_panel.exit_terminated_by_signal")
+                                                .to_string(),
+                                            OpLogKind::Command {
+                                                exit_code: Some(code),
+                                                ..
+                                            } => crate::t!(
+                                                "log_panel.exit_no_output",
+                                                code = code
+                                            )
+                                            .to_string(),
+                                            _ => crate::t!("log_panel.exit_failed_no_output")
+                                                .to_string(),
+                                        };
+                                        box_div.child(
+                                            div()
+                                                .id(("log-entry-fallback-reason", entry_id))
+                                                .p_1p5()
+                                                .rounded_xs()
+                                                .bg(colors.danger.opacity(0.08))
+                                                .border_1()
+                                                .border_color(colors.danger.opacity(0.25))
+                                                .text_xs()
+                                                .text_color(colors.danger)
+                                                .child(fallback),
+                                        )
+                                    },
+                                ),
                         )
                     })
                     .into_any_element()

@@ -616,6 +616,9 @@ log_panel.status_action: 操作
 log_panel.status_ok: 成功
 log_panel.status_exit: "退出 %{code}"
 log_panel.status_failed: 失败
+log_panel.exit_terminated_by_signal: "进程被信号终止，未输出任何 stdout 或 stderr 信息。"
+log_panel.exit_no_output: "进程以退出码 %{code} 结束，未输出任何 stdout 或 stderr 信息。"
+log_panel.exit_failed_no_output: "命令执行失败，未输出任何 stdout 或 stderr 信息。"
 terminal.new: 新建终端
 terminal.close: 关闭终端
 terminal.restart: 重启
