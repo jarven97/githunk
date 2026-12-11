@@ -95,7 +95,8 @@ pub(crate) fn render_file_preview(
                             .scrollable(true)
                             .selectable(true)
                             .size_full()
-                            .p_6(),
+                            .px_3()
+                            .py_2(),
                         )
                         .into_any_element()
                 } else {
