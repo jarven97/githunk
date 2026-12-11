@@ -712,6 +712,8 @@ pub(crate) struct AppSettings {
     pub(crate) diff_mode: DiffMode,
     #[serde(default)]
     pub(crate) pull_action: PullAction,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) open_in_app: Option<String>,
     #[serde(default)]
     pub(crate) dock: DockSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -736,6 +738,8 @@ struct AppSettingsWire {
     diff_mode: Option<String>,
     #[serde(default)]
     pull_action: Option<String>,
+    #[serde(default)]
+    open_in_app: Option<String>,
     #[serde(default)]
     dock: DockSettings,
     #[serde(default)]
@@ -768,6 +772,7 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .as_deref()
                 .map(PullAction::from_str)
                 .unwrap_or_default(),
+            open_in_app: wire.open_in_app.filter(|id| !id.trim().is_empty()),
             dock: wire.dock.sanitized(),
             commit_graph_column_widths: sanitize_column_widths(wire.commit_graph_column_widths),
             activity: wire.activity.sanitized(),
@@ -785,6 +790,7 @@ impl Default for AppSettings {
             custom_commands: Vec::new(),
             diff_mode: DiffMode::Unified,
             pull_action: PullAction::default(),
+            open_in_app: None,
             dock: DockSettings::default(),
             commit_graph_column_widths: None,
             activity: ActivitySettings::default(),

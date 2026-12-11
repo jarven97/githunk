@@ -11,6 +11,7 @@ mod drag_drop;
 mod events;
 mod i18n;
 mod recent_repositories;
+mod open_in;
 mod settings;
 mod shell_environment;
 mod state;

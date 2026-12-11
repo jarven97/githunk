@@ -370,6 +370,10 @@ toolbar.stash_tooltip: 暂存当前工作树的改动
 toolbar.pop: 恢复
 toolbar.pop_tooltip: 恢复当前工作树中最新的 stash
 toolbar.open: 打开
+open_in.finder: 访达
+open_in.terminal: 终端
+open_in.tooltip: 在 %{app} 中打开
+open_in.menu_label: 选择打开仓库的应用
 footer.changed: "%{count} 个改动"
 graph.filter_by_author: 按作者姓名或邮箱筛选
 commit.created: 提交已创建

@@ -2428,17 +2428,88 @@ impl Render for GitHunk {
                         ),
                     )
                     .child(
-                        pill_group().child(
-                            Button::new("open")
+                        pill_group().child({
+                            let selected_app = open_in::resolve_selected_app(
+                                self.settings_form.settings.open_in_app.as_deref(),
+                            );
+                            let selected_id = selected_app.id;
+                            let selected_label = selected_app.display_label();
+                            let tooltip = t!("open_in.tooltip", app = selected_label).to_string();
+                            DropdownButton::new("toolbar-open-in")
                                 .ghost()
-                                .px_2()
-                                .rounded_sm()
-                                .icon(Icon::new(AssetIconName::FolderOpen).size_3p5())
-                                .label(t!("toolbar.open").to_string())
-                                .on_click(cx.listener(|app, _: &ClickEvent, window, cx| {
-                                    app.open_picker(window, cx)
-                                })),
-                        ),
+                                .button(
+                                    Button::new("open")
+                                        .ghost()
+                                        .px_1p5()
+                                        .rounded_sm()
+                                        .tooltip(tooltip.clone())
+                                        .accessibility_label(tooltip)
+                                        .child(open_in::render_app_icon(&selected_app, px(16.0)))
+                                        .on_click(cx.listener(
+                                            move |app, _: &ClickEvent, _, cx| {
+                                                app.open_active_repo_in_app(selected_id, cx);
+                                            },
+                                        )),
+                                )
+                                .menu_accessibility_label(t!("open_in.menu_label").to_string())
+                                .dropdown_menu({
+                                    let app = cx.weak_entity();
+                                    move |menu, _, menu_cx| {
+                                        let current_id = app
+                                            .update(menu_cx, |app, _| {
+                                                open_in::resolve_selected_app(
+                                                    app.settings_form
+                                                        .settings
+                                                        .open_in_app
+                                                        .as_deref(),
+                                                )
+                                                .id
+                                            })
+                                            .unwrap_or(selected_id);
+                                        let mut menu = menu
+                                            .check_side(gpui_kit::component::Side::Right)
+                                            .min_w(px(176.0));
+                                        for candidate in open_in::installed_apps() {
+                                            let app = app.clone();
+                                            let candidate_id = candidate.id;
+                                            let label = candidate.display_label();
+                                            let is_selected = candidate_id == current_id;
+                                            let icon_app = candidate.clone();
+                                            let item_label = label.clone();
+                                            menu = menu.item(
+                                                PopupMenuItem::element(move |_, _| {
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_2p5()
+                                                        .pr_3()
+                                                        .py_0p5()
+                                                        .child(open_in::render_app_icon(
+                                                            &icon_app,
+                                                            px(18.0),
+                                                        ))
+                                                        .child(
+                                                            div().text_sm().child(item_label.clone()),
+                                                        )
+                                                })
+                                                .accessibility_label(label)
+                                                .checked(is_selected)
+                                                .on_click(move |_, _, cx| {
+                                                    app.update(cx, |app, cx| {
+                                                        app.select_and_open_in_app(
+                                                            candidate_id,
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .ok();
+                                                }),
+                                            );
+                                        }
+                                        menu
+                                    }
+                                })
+                                .disabled(!has_active_tab)
+                        }),
                     ),
             );
 
