@@ -392,6 +392,13 @@ pub(crate) fn render_accordion_pane_stack(
             if state_move.read(cx).drag.is_none() {
                 return;
             }
+            if event.pressed_button != Some(MouseButton::Left) {
+                state_move.update(cx, |st, cx| {
+                    st.drag = None;
+                    cx.notify();
+                });
+                return;
+            }
             let current_y = f32::from(event.position.y);
             state_move.update(cx, |st, cx| {
                 if let Some(drag) = st.drag.as_ref() {

@@ -355,14 +355,19 @@ fn render_image_canvas(
                         }
                     },
                 )
-                .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        on_drag_move(
-                            f32::from(event.position.x),
-                            f32::from(event.position.y),
-                            window,
-                            cx,
-                        );
+                .on_mouse_move({
+                    let on_drag_end_move = callbacks.on_drag_end.clone();
+                    move |event: &MouseMoveEvent, window, cx| {
+                        if event.pressed_button == Some(MouseButton::Left) {
+                            on_drag_move(
+                                f32::from(event.position.x),
+                                f32::from(event.position.y),
+                                window,
+                                cx,
+                            );
+                        } else if is_dragging {
+                            on_drag_end_move(window, cx);
+                        }
                     }
                 })
                 .on_mouse_up(MouseButton::Left, move |_: &MouseUpEvent, window, cx| {
