@@ -10,9 +10,9 @@ mod custom_commands;
 mod drag_drop;
 mod events;
 mod i18n;
+mod open_in;
 mod recent_repositories;
 mod resource_limits;
-mod open_in;
 mod settings;
 mod shell_environment;
 mod state;
@@ -103,7 +103,10 @@ fn main() {
             let startup_settings = AppSettings::load(&settings::default_path());
             i18n::apply(startup_settings.language);
             if let Some(directory) = settings::default_path().parent() {
-                let _ = githunk_git_core::oplog::enable(directory.join("logs"));
+                let _ = githunk_git_core::oplog::enable_with_retention(
+                    directory.join("logs"),
+                    startup_settings.log_retention_days,
+                );
             }
             app_log::install_logger();
             match &fd_headroom {

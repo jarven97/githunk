@@ -78,9 +78,7 @@ fn sidebar_collapses_to_a_rail_and_expands_without_losing_state() {
     );
 }
 
-fn run_activity_bar_switches_panels_and_collapses_on_reclick(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn run_activity_bar_switches_panels_and_collapses_on_reclick(cx: &mut gpui_kit::TestAppContext) {
     let repo = sidebar_repo();
     let (app, cx) = mount_repo(cx, &repo);
     let sidebar_before = width(cx, "workspace-sidebar");
@@ -217,10 +215,10 @@ fn run_sidebar_drag_expands_from_the_rail(cx: &mut gpui_kit::TestAppContext) {
     let slot = cx
         .debug_bounds("workspace-sidebar")
         .expect("collapsed sidebar slot laid out");
-    let handle = cx
-        .update(|window, _| window.find("workspace-sidebar-rail-handle").bounds());
+    let handle = cx.update(|window, _| window.find("workspace-sidebar-rail-handle").bounds());
 
-    let expanded_width = f32::from(rems(crate::SIDEBAR_COLLAPSE_THRESHOLD + 2.0).to_pixels(rem_size));
+    let expanded_width =
+        f32::from(rems(crate::SIDEBAR_COLLAPSE_THRESHOLD + 2.0).to_pixels(rem_size));
     let rail_seam = gpui_kit::point(handle.center().x, handle.center().y);
     drag(
         cx,
@@ -931,7 +929,10 @@ fn run_sidebar_right_click_switches_rows_while_a_menu_is_open(cx: &mut gpui_kit:
     let branch_menu = crate::t!("commit_menu.create_tag").to_string();
 
     right_click_element(cx, sidebar_entry(tab_id, "Local", "feature/review"));
-    assert!(menu_has_label(cx, &branch_menu), "the first branch menu opens");
+    assert!(
+        menu_has_label(cx, &branch_menu),
+        "the first branch menu opens"
+    );
 
     right_click_element(cx, sidebar_entry(tab_id, "Local", "main"));
     assert!(
@@ -1162,7 +1163,11 @@ fn run_repo_file_tree_lists_searches_and_opens_preview(cx: &mut gpui_kit::TestAp
             .repo_files()
             .to_vec()
     });
-    assert!(files.iter().any(|p| p == std::path::Path::new("src/one.rs")));
+    assert!(
+        files
+            .iter()
+            .any(|p| p == std::path::Path::new("src/one.rs"))
+    );
     assert!(files.iter().any(|p| p == std::path::Path::new("README.md")));
 
     // Toggle to List view.
@@ -1179,7 +1184,10 @@ fn run_repo_file_tree_lists_searches_and_opens_preview(cx: &mut gpui_kit::TestAp
 
     // Clicking a clean file opens pure read-only FilePreview (not Diff).
     let readme_id = gpui_kit::SharedString::from("file:README.md");
-    assert!(element_exists(cx, gpui_kit::ElementId::Name(readme_id.clone())));
+    assert!(element_exists(
+        cx,
+        gpui_kit::ElementId::Name(readme_id.clone())
+    ));
     cx.update(|window, cx| window.click(gpui_kit::ElementId::Name(readme_id), cx));
     cx.run_until_parked();
     cx.update(|window, cx| {

@@ -150,6 +150,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     commit_graph_hidden_columns: Vec::new(),
                     activity: ActivitySettings::default(),
                     command_palette_mru: Vec::new(),
+                    log_retention_days: None,
                 };
                 save(&path, &settings).expect("save settings");
                 assert_eq!(AppSettings::load(&path), settings);
@@ -243,6 +244,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         commit_graph_hidden_columns: Vec::new(),
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
+        log_retention_days: None,
     };
 
     save(&path, &settings).expect("save settings");
@@ -413,6 +415,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         commit_graph_hidden_columns: Vec::new(),
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
+        log_retention_days: None,
     };
     save(&path, &expected).expect("save custom commands");
     let loaded = AppSettings::load(&path);
@@ -608,4 +611,20 @@ fn activity_settings_deserialize_with_defaults_and_round_trip() {
     save(&path, &expected).expect("save activity settings");
     let loaded = AppSettings::load(&path);
     assert_eq!(loaded, expected);
+}
+
+#[test]
+fn log_retention_days_round_trips_and_sanitizes_zero() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    let expected = AppSettings {
+        log_retention_days: Some(30),
+        ..AppSettings::default()
+    };
+    save(&path, &expected).expect("save log retention");
+    assert_eq!(AppSettings::load(&path).log_retention_days, Some(30));
+
+    fs::write(&path, r#"{"version":1,"log_retention_days":0}"#).expect("write zero retention");
+    assert_eq!(AppSettings::load(&path).log_retention_days, None);
 }

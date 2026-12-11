@@ -48,6 +48,9 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) activity_settings: &'a ActivitySettings,
     pub(crate) author_alias_groups: Vec<AuthorAliasGroupRowProps<'a>>,
     pub(crate) cache_summary: DiskCacheSummary,
+    pub(crate) log_retention_days: Option<u32>,
+    pub(crate) log_storage_summary: githunk_logger::LogStorageSummary,
+    pub(crate) has_log_directory: bool,
 }
 
 pub(crate) type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut App)>;
@@ -60,6 +63,8 @@ pub(crate) type SetActivityWeekStartCallback = Rc<dyn Fn(ActivityWeekStartPrefer
 pub(crate) type SetActivityDateBasisCallback = Rc<dyn Fn(ActivityDateBasisPreference, &mut App)>;
 pub(crate) type SetActivityThresholdCallback = Rc<dyn Fn(u64, &mut App)>;
 pub(crate) type ClearActivityCacheCallback = Rc<dyn Fn(&mut App)>;
+pub(crate) type SetLogRetentionCallback = Rc<dyn Fn(Option<u32>, &mut App)>;
+pub(crate) type AppActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type WindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type RemoveItemCallback = Rc<dyn Fn(String, &mut App)>;
 
@@ -80,6 +85,9 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_add_alias_group: WindowActionCallback,
     pub(crate) on_remove_alias_group: RemoveItemCallback,
     pub(crate) on_clear_activity_cache: ClearActivityCacheCallback,
+    pub(crate) on_set_log_retention_days: SetLogRetentionCallback,
+    pub(crate) on_clear_disk_logs: AppActionCallback,
+    pub(crate) on_open_log_directory: AppActionCallback,
     pub(crate) on_reset_defaults: WindowActionCallback,
 }
 
@@ -918,6 +926,132 @@ pub(crate) fn render(
                                             .child(crate::t!("custom_command.help").to_string()),
                                     ),
                             )
+                            .child({
+                                let retention = props.log_retention_days;
+                                let summary = props.log_storage_summary;
+                                let has_log_dir = props.has_log_directory;
+                                let on_set_retention = callbacks.on_set_log_retention_days.clone();
+                                let on_clear_logs = callbacks.on_clear_disk_logs.clone();
+                                let on_open_dir = callbacks.on_open_log_directory.clone();
+                                let retention_button =
+                                    |id: &'static str, label: String, days: Option<u32>| {
+                                        let selected = retention == days;
+                                        let cb = on_set_retention.clone();
+                                        Button::new(id)
+                                            .label(label)
+                                            .when(selected, |b| b.secondary())
+                                            .when(!selected, |b| b.ghost())
+                                            .selected(selected)
+                                            .toggled(selected)
+                                            .on_click(move |_, _, cx| cb(days, cx))
+                                    };
+                                v_flex()
+                                    .id("settings-logs")
+                                    .gap_3()
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child(
+                                                        crate::t!("settings.logs.title")
+                                                            .to_string(),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(
+                                                        crate::t!("settings.logs.description")
+                                                            .to_string(),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(
+                                                        crate::t!(
+                                                            "settings.logs.summary",
+                                                            files = summary.files,
+                                                            size = format_bytes_human(
+                                                                summary.total_bytes
+                                                            )
+                                                        )
+                                                        .to_string(),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        v_flex()
+                                            .gap_1p5()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(
+                                                        crate::t!("settings.logs.retention_label")
+                                                            .to_string(),
+                                                    ),
+                                            )
+                                            .child(h_flex().flex_wrap().gap_2().children([
+                                                retention_button(
+                                                    "settings-log-retention-7",
+                                                    crate::t!("settings.logs.retention_7")
+                                                        .to_string(),
+                                                    Some(7),
+                                                ),
+                                                retention_button(
+                                                    "settings-log-retention-30",
+                                                    crate::t!("settings.logs.retention_30")
+                                                        .to_string(),
+                                                    Some(30),
+                                                ),
+                                                retention_button(
+                                                    "settings-log-retention-90",
+                                                    crate::t!("settings.logs.retention_90")
+                                                        .to_string(),
+                                                    Some(90),
+                                                ),
+                                                retention_button(
+                                                    "settings-log-retention-forever",
+                                                    crate::t!("settings.logs.retention_forever")
+                                                        .to_string(),
+                                                    None,
+                                                ),
+                                            ])),
+                                    )
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                Button::new("settings-logs-clear")
+                                                    .label(
+                                                        crate::t!("settings.logs.clear")
+                                                            .to_string(),
+                                                    )
+                                                    .disabled(
+                                                        summary.files == 0
+                                                            && summary.total_bytes == 0,
+                                                    )
+                                                    .on_click(move |_, _, cx| on_clear_logs(cx)),
+                                            )
+                                            .when(has_log_dir, |row| {
+                                                row.child(
+                                                    Button::new("settings-logs-open-dir")
+                                                        .ghost()
+                                                        .label(
+                                                            crate::t!("settings.logs.open_folder")
+                                                                .to_string(),
+                                                        )
+                                                        .on_click(move |_, _, cx| on_open_dir(cx)),
+                                                )
+                                            }),
+                                    )
+                            })
                             .child({
                                 let on_reset = callbacks.on_reset_defaults.clone();
                                 v_flex()

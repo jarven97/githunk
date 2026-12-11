@@ -3239,6 +3239,8 @@ impl Render for GitHunk {
                         let cache_summary = githunk_activity::cache::line_stats_cache_summary(
                             &self.activity_cache_dir,
                         );
+                        let log_storage_summary = githunk_git_core::oplog::storage_summary();
+                        let has_log_directory = githunk_git_core::oplog::log_directory().is_some();
                         ui::render_settings(
                             ui::SettingsProps {
                                 active_section: self.settings_form.active_section,
@@ -3249,6 +3251,9 @@ impl Render for GitHunk {
                                 activity_settings: &self.settings_form.settings.activity,
                                 author_alias_groups,
                                 cache_summary,
+                                log_retention_days: self.settings_form.settings.log_retention_days,
+                                log_storage_summary,
+                                has_log_directory,
                             },
                             ui::SettingsCallbacks {
                                 on_set_section: std::rc::Rc::new({
@@ -3387,6 +3392,27 @@ impl Render for GitHunk {
                                     let app = app_entity.clone();
                                     move |cx| {
                                         app.update(cx, |app, cx| app.clear_activity_cache(cx)).ok();
+                                    }
+                                }),
+                                on_set_log_retention_days: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |days, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_log_retention_days(days, cx)
+                                        })
+                                        .ok();
+                                    }
+                                }),
+                                on_clear_disk_logs: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |cx| {
+                                        app.update(cx, |app, cx| app.clear_disk_logs(cx)).ok();
+                                    }
+                                }),
+                                on_open_log_directory: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |cx| {
+                                        app.update(cx, |app, _| app.open_log_directory()).ok();
                                     }
                                 }),
                                 on_reset_defaults: std::rc::Rc::new(move |window, cx| {
