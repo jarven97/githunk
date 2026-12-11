@@ -4,6 +4,10 @@ use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use githunk_activity::{
+    ActivityDateBasis, ActivityPreferences, ActivityWeekStart, AuthorAliasGroupConfig,
+};
+use githunk_git_core::ActivityBranchScope;
 use gpui_kit::component::diff::DiffMode;
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -518,6 +522,175 @@ impl PullAction {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AuthorAliasGroup {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) display_name: String,
+    #[serde(default)]
+    pub(crate) emails: Vec<String>,
+}
+
+impl AuthorAliasGroup {
+    pub(crate) fn empty() -> Self {
+        static NEXT_ALIAS_ID: AtomicU64 = AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        Self {
+            id: format!(
+                "alias-{nanos}-{}",
+                NEXT_ALIAS_ID.fetch_add(1, Ordering::Relaxed)
+            ),
+            display_name: String::new(),
+            emails: Vec::new(),
+        }
+    }
+
+    pub(crate) fn new(display_name: String, emails: Vec<String>) -> Self {
+        let mut group = Self::empty();
+        group.display_name = display_name;
+        group.emails = emails;
+        group
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ActivityBranchScopePreference {
+    #[default]
+    LocalBranchesAndHead,
+    HeadOnly,
+    AllRefs,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ActivityWeekStartPreference {
+    #[default]
+    Sunday,
+    Monday,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ActivityDateBasisPreference {
+    #[default]
+    AuthorDate,
+    CommitterDate,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_large_commit_threshold() -> u64 {
+    500
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ActivitySettings {
+    #[serde(default)]
+    pub(crate) branch_scope: ActivityBranchScopePreference,
+    #[serde(default)]
+    pub(crate) include_merges: bool,
+    #[serde(default)]
+    pub(crate) week_start: ActivityWeekStartPreference,
+    #[serde(default)]
+    pub(crate) date_basis: ActivityDateBasisPreference,
+    #[serde(default = "default_true")]
+    pub(crate) use_mailmap: bool,
+    #[serde(default = "default_large_commit_threshold")]
+    pub(crate) large_commit_threshold: u64,
+    #[serde(default)]
+    pub(crate) author_alias_groups: Vec<AuthorAliasGroup>,
+}
+
+impl Default for ActivitySettings {
+    fn default() -> Self {
+        Self {
+            branch_scope: ActivityBranchScopePreference::LocalBranchesAndHead,
+            include_merges: false,
+            week_start: ActivityWeekStartPreference::Sunday,
+            date_basis: ActivityDateBasisPreference::AuthorDate,
+            use_mailmap: true,
+            large_commit_threshold: default_large_commit_threshold(),
+            author_alias_groups: Vec::new(),
+        }
+    }
+}
+
+impl ActivitySettings {
+    fn sanitized(mut self) -> Self {
+        self.large_commit_threshold = self.large_commit_threshold.max(1);
+        for group in &mut self.author_alias_groups {
+            let mut normalized = Vec::with_capacity(group.emails.len());
+            for email in &group.emails {
+                let lower = email.trim().to_lowercase();
+                if !lower.is_empty() && !normalized.contains(&lower) {
+                    normalized.push(lower);
+                }
+            }
+            group.emails = normalized;
+        }
+        self
+    }
+
+    pub(crate) fn to_activity_preferences(&self) -> ActivityPreferences {
+        ActivityPreferences {
+            branch_scope: match self.branch_scope {
+                ActivityBranchScopePreference::LocalBranchesAndHead => {
+                    ActivityBranchScope::LocalBranchesAndHead
+                }
+                ActivityBranchScopePreference::HeadOnly => ActivityBranchScope::HeadOnly,
+                ActivityBranchScopePreference::AllRefs => ActivityBranchScope::AllRefs,
+            },
+            include_merges: self.include_merges,
+            week_start: match self.week_start {
+                ActivityWeekStartPreference::Sunday => ActivityWeekStart::Sunday,
+                ActivityWeekStartPreference::Monday => ActivityWeekStart::Monday,
+            },
+            date_basis: match self.date_basis {
+                ActivityDateBasisPreference::AuthorDate => ActivityDateBasis::AuthorDate,
+                ActivityDateBasisPreference::CommitterDate => ActivityDateBasis::CommitterDate,
+            },
+            use_mailmap: self.use_mailmap,
+            large_commit_threshold: self.large_commit_threshold.max(1),
+            author_alias_groups: self
+                .author_alias_groups
+                .iter()
+                .map(|group| AuthorAliasGroupConfig {
+                    id: group.id.clone(),
+                    display_name: group.display_name.clone(),
+                    emails: group.emails.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    pub(crate) fn apply_activity_preferences(&mut self, prefs: &ActivityPreferences) {
+        self.branch_scope = match prefs.branch_scope {
+            ActivityBranchScope::HeadOnly => ActivityBranchScopePreference::HeadOnly,
+            ActivityBranchScope::AllRefs => ActivityBranchScopePreference::AllRefs,
+            ActivityBranchScope::LocalBranchesAndHead | ActivityBranchScope::SingleRef(_) => {
+                ActivityBranchScopePreference::LocalBranchesAndHead
+            }
+        };
+        self.include_merges = prefs.include_merges;
+        self.week_start = match prefs.week_start {
+            ActivityWeekStart::Sunday => ActivityWeekStartPreference::Sunday,
+            ActivityWeekStart::Monday => ActivityWeekStartPreference::Monday,
+        };
+        self.date_basis = match prefs.date_basis {
+            ActivityDateBasis::AuthorDate => ActivityDateBasisPreference::AuthorDate,
+            ActivityDateBasis::CommitterDate => ActivityDateBasisPreference::CommitterDate,
+        };
+        self.use_mailmap = prefs.use_mailmap;
+        self.large_commit_threshold = prefs.large_commit_threshold.max(1);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "settings_version")]
@@ -543,6 +716,8 @@ pub(crate) struct AppSettings {
     pub(crate) dock: DockSettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) commit_graph_column_widths: Option<[f32; 6]>,
+    #[serde(default)]
+    pub(crate) activity: ActivitySettings,
 }
 
 #[derive(Deserialize)]
@@ -565,6 +740,8 @@ struct AppSettingsWire {
     dock: DockSettings,
     #[serde(default)]
     commit_graph_column_widths: Option<[f32; 6]>,
+    #[serde(default)]
+    activity: ActivitySettings,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -593,6 +770,7 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .unwrap_or_default(),
             dock: wire.dock.sanitized(),
             commit_graph_column_widths: sanitize_column_widths(wire.commit_graph_column_widths),
+            activity: wire.activity.sanitized(),
         })
     }
 }
@@ -609,6 +787,7 @@ impl Default for AppSettings {
             pull_action: PullAction::default(),
             dock: DockSettings::default(),
             commit_graph_column_widths: None,
+            activity: ActivitySettings::default(),
         }
     }
 }
@@ -665,12 +844,21 @@ pub(crate) fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> 
 }
 
 pub(crate) fn default_path() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("dev.GitHunk.GitHunk")
+        })
+        .unwrap_or_else(std::env::temp_dir);
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("GitHunk");
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     let base = std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join(".githunk"))
         .unwrap_or_else(std::env::temp_dir);
