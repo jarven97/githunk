@@ -2292,3 +2292,99 @@ fn stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop() {
         run_stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop,
     );
 }
+
+#[test]
+fn commit_menu_quick_compares_against_default_branch_and_merge_base() {
+    with_test_context("commit_menu_quick_compare", |cx| {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        let merge_base_oid = repo.history.commits[1].oid;
+        let merge_base_hex = githunk_git_core::oid_hex(&merge_base_oid);
+        let main_tip_oid = repo.history.commits[0].oid;
+
+        cli.run(
+            &repo.path,
+            &["switch", "-c", "feature/quick-compare", &merge_base_hex],
+        )
+        .expect("create feature branch from parent");
+        fs::write(repo.path.join("feature.txt"), "feature change\n").expect("write feature file");
+        cli.run(&repo.path, &["add", "feature.txt"])
+            .expect("stage feature file");
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Feature commit",
+            ],
+            None,
+        )
+        .expect("create feature commit");
+        let feature_oid = githunk_git_core::head_oid(&repo.snapshot.context, &cli)
+            .expect("read feature HEAD")
+            .expect("feature HEAD oid");
+        reload_test_repo(&mut repo);
+
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+
+        let feature_row = with_app(cx, |cx| {
+            tab.read(cx)
+                .history()
+                .unwrap()
+                .commits
+                .iter()
+                .position(|commit| commit.oid == feature_oid)
+                .unwrap()
+        });
+
+        right_click_graph_row(cx, feature_row);
+        click_label(
+            cx,
+            crate::t!("commit_menu.compare_default_branch", branch = "main").as_ref(),
+        );
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| {
+            let tab = tab.read(cx);
+            let pair = githunk_git_core::CommitPair::new(main_tip_oid, feature_oid);
+            assert_eq!(tab.comparison_pair(), Some(pair));
+            assert!(
+                tab.comparison_files(pair)
+                    .is_some_and(|files| files.iter().any(|f| f.path == Path::new("feature.txt")))
+            );
+        });
+
+        right_click_graph_row(cx, feature_row);
+        click_label(
+            cx,
+            crate::t!("commit_menu.compare_merge_base", branch = "main").as_ref(),
+        );
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| {
+            let tab = tab.read(cx);
+            let pair = githunk_git_core::CommitPair::new(merge_base_oid, feature_oid);
+            assert_eq!(tab.comparison_pair(), Some(pair));
+            assert!(
+                tab.comparison_files(pair)
+                    .is_some_and(|files| files.iter().any(|f| f.path == Path::new("feature.txt")))
+            );
+        });
+    });
+}

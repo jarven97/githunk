@@ -577,6 +577,10 @@ commit_menu.copy_remote_link_unavailable: Copy link to this commit on remote (no
 commit_menu.create_patch_from_commit: Create patch from commit
 commit_menu.create_patch: Create patch
 commit_menu.compare_worktree: Compare commit against working directory
+commit_menu.compare_default_branch: "Compare with %{branch}"
+commit_menu.compare_merge_base: "Compare with merge-base (%{branch})"
+commit_menu.compare_already_at_base: "Commit is already the merge-base with %{branch}"
+commit_menu.compare_no_merge_base: "No common ancestor found with %{branch}"
 commit_menu.branch_copied: Branch name copied
 commit_menu.sha_copied: Commit SHA copied
 commit_menu.short_sha_copied: Short SHA copied
