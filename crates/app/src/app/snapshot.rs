@@ -284,6 +284,8 @@ impl GitHunk {
                     tab.error = Some(message);
                     cx.notify();
                 });
+            } else {
+                self.show_initial_welcome(cx);
             }
         }
         if self.repository_tabs().next().is_none()

@@ -138,6 +138,30 @@ impl GitHunk {
         self.start_repository_load(id, path, activate, cx);
     }
 
+    /// Adds a validated repository tab to the strip without loading it until
+    /// the user selects it, keeping multi-repo workspace imports instantaneous.
+    pub(crate) fn open_repository_lazy(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        if self
+            .repository_tabs()
+            .any(|tab| tab.read(cx).owns_worktree(&path))
+            || self.tab_state.pending_repositories.contains(&path)
+        {
+            return;
+        }
+        let id = self.tab_state.next_tab_id;
+        self.tab_state.next_tab_id += 1;
+        let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
+        let tab = cx.new(|_| {
+            let mut tab = RepoTab::new(id, path.clone());
+            tab.set_sidebar_collapsed(sidebar_collapsed);
+            tab
+        });
+        self.tab_state.tabs.push(AppTab::repository(id, tab));
+        self.tab_state.restored_tabs.insert(id);
+        app_log::info("repo", "open-repository-lazy", path.display().to_string());
+    }
+
     pub(crate) fn dismiss_restore_welcome(&mut self) {
         if let Some(index) = self.app_tab_index(AppTabId::Welcome) {
             self.tab_state.tabs.remove(index);
@@ -1056,8 +1080,14 @@ impl GitHunk {
                     format!("{} ({} repos)", workspace_dir.display(), repos.len()),
                 );
                 for (index, repo) in repos.into_iter().enumerate() {
-                    app.open_repository_with_activation(repo, index == 0, cx);
+                    if index == 0 {
+                        app.open_repository_with_activation(repo, true, cx);
+                    } else {
+                        app.open_repository_lazy(repo, cx);
+                    }
                 }
+                app.sync_recent_repositories(cx);
+                cx.notify();
             });
         })
         .detach();
