@@ -2652,12 +2652,12 @@ impl ActivityView {
                     ),
             )
             .child(
-                v_flex()
+                div()
                     .id("activity-leaderboard-list")
+                    .w_full()
                     .max_h(rems(13.0))
                     .overflow_y_scrollbar()
-                    .gap_0p5()
-                    .children(rows),
+                    .child(v_flex().w_full().pr_2().gap_0p5().children(rows)),
             )
             .into_any_element()
     }
@@ -2926,6 +2926,24 @@ impl Render for ActivityView {
                         })
                         .ok();
                 }),
+                on_select_all_authors: Rc::new({
+                    let view_all_authors = cx.weak_entity();
+                    move |select_all, _, cx| {
+                        view_all_authors
+                            .update(cx, |v, cx| {
+                                v.selected_authors.clear();
+                                if select_all && let Some(agg) = &v.aggregation {
+                                    for author in &agg.all_authors {
+                                        v.selected_authors.insert(author.canonical_id.clone());
+                                    }
+                                }
+                                v.selected_date = None;
+                                v.recompute_aggregation(cx);
+                                cx.notify();
+                            })
+                            .ok();
+                    }
+                }),
                 on_toggle_me: Rc::new(move |_, cx| {
                     view_me
                         .update(cx, |v, cx| {
@@ -2994,7 +3012,10 @@ impl Render for ActivityView {
         v_flex()
             .id("activity-page")
             .debug_selector(|| "activity-page".into())
+            .flex_1()
             .size_full()
+            .min_h_0()
+            .overflow_hidden()
             .bg(colors.background)
             .text_color(colors.foreground)
             .child(header)

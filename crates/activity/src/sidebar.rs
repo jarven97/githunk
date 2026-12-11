@@ -13,7 +13,7 @@ use gpui_kit::component::resizable::resize_handle;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tag::Tag;
-use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Axis, Bounds, Context, Element, ElementId, Empty, Entity, GlobalElementId,
@@ -68,6 +68,7 @@ pub type SelectDimensionFn = Rc<dyn Fn(ActivityDimension, &mut Window, &mut App)
 pub type ToggleRepoFn = Rc<dyn Fn(PathBuf, bool, &mut Window, &mut App)>;
 pub type SelectAllReposFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type ToggleAuthorFn = Rc<dyn Fn(String, bool, &mut Window, &mut App)>;
+pub type SelectAllAuthorsFn = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub type SidebarActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type SidebarNotifyFn = Rc<dyn Fn(&mut App)>;
 pub type CommitSidebarWidthFn = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)>;
@@ -79,6 +80,7 @@ pub struct SidebarCallbacks {
     pub on_toggle_repo: ToggleRepoFn,
     pub on_select_all_repos: SelectAllReposFn,
     pub on_toggle_author: ToggleAuthorFn,
+    pub on_select_all_authors: SelectAllAuthorsFn,
     pub on_toggle_me: SidebarActionFn,
     pub on_clear_authors: SidebarActionFn,
     pub on_merge_selected_authors: SidebarActionFn,
@@ -453,10 +455,12 @@ fn render_repo_multi_list(
         .iter()
         .filter(|entry| matches!(entry.status, ActivityRepoStatus::Ready { .. }))
         .count();
-    let all_selected = match props.selected_repos {
-        None => ready_count > 0,
-        Some(set) => ready_count > 0 && set.len() >= ready_count,
+    let selected_count = match props.selected_repos {
+        None => ready_count,
+        Some(set) => set.len().min(ready_count),
     };
+    let all_selected = ready_count > 0 && selected_count >= ready_count;
+    let some_selected = selected_count > 0 && selected_count < ready_count;
 
     let rows = props
         .repos
@@ -603,15 +607,14 @@ fn render_repo_multi_list(
                 .justify_between()
                 .gap_1()
                 .child(
-                    Button::new("activity-repos-toggle-all")
-                        .label(if all_selected {
-                            props.labels.select_none.clone()
-                        } else {
-                            props.labels.select_all.clone()
-                        })
-                        .ghost()
-                        .small()
-                        .on_click(move |_, window, cx| on_toggle_all(!all_selected, window, cx)),
+                    Checkbox::new("activity-repos-toggle-all")
+                        .checked(all_selected)
+                        .indeterminate(some_selected)
+                        .disabled(ready_count == 0)
+                        .label(props.labels.select_all.clone())
+                        .on_change(move |_, window, cx| {
+                            on_toggle_all(!all_selected, window, cx);
+                        }),
                 ),
         )
         .child(
@@ -740,6 +743,15 @@ fn render_author_multi_list(
         })
         .collect::<Vec<_>>();
 
+    let total_authors = props.all_authors.len();
+    let selected_author_count = props
+        .all_authors
+        .iter()
+        .filter(|author| props.selected_authors.contains(&author.canonical_id))
+        .count();
+    let all_authors_selected = total_authors > 0 && selected_author_count >= total_authors;
+    let some_authors_selected = selected_author_count > 0 && selected_author_count < total_authors;
+    let on_toggle_all_authors = callbacks.on_select_all_authors.clone();
     let can_merge = props.selected_authors.len() >= 2;
     let has_selection = !props.selected_authors.is_empty();
     let on_merge = callbacks.on_merge_selected_authors.clone();
@@ -749,14 +761,24 @@ fn render_author_multi_list(
         .flex_1()
         .min_h_0()
         .gap_1p5()
-        .when(me_available, |col| {
-            col.child(
-                h_flex()
-                    .px_2p5()
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .child(
+        .child(
+            h_flex()
+                .px_2p5()
+                .items_center()
+                .justify_between()
+                .gap_1()
+                .child(
+                    Checkbox::new("activity-authors-toggle-all")
+                        .checked(all_authors_selected)
+                        .indeterminate(some_authors_selected)
+                        .disabled(total_authors == 0)
+                        .label(props.labels.select_all.clone())
+                        .on_change(move |_, window, cx| {
+                            on_toggle_all_authors(!all_authors_selected, window, cx);
+                        }),
+                )
+                .when(me_available, |row| {
+                    row.child(
                         Button::new("activity-author-me-chip")
                             .icon(Icon::new(AssetIconName::User).size_3p5())
                             .label(props.labels.me_chip.clone())
@@ -766,9 +788,9 @@ fn render_author_multi_list(
                             .selected(me_selected)
                             .toggled(me_selected)
                             .on_click(move |_, window, cx| on_toggle_me(window, cx)),
-                    ),
-            )
-        })
+                    )
+                }),
+        )
         .child(
             div()
                 .id("activity-author-multi-scroll")
