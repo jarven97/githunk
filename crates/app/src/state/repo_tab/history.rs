@@ -407,10 +407,10 @@ impl RepoTab {
             review.diff_target = None;
             review.diff_request = None;
         }
-        if diff_invalidated {
-            review.clear_active_diff();
-        }
         review.refresh_commit_search(preferred_search_oid);
         review.refresh_commit_author_filter();
+        if diff_invalidated {
+            self.clear_active_diff();
+        }
     }
 }
