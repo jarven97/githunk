@@ -745,68 +745,260 @@ pub(crate) fn cached_shared_markdown(text: &Arc<String>) -> SharedString {
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MarkdownDiffRow {
+    Unchanged(SharedString),
+    Removed(SharedString),
+    Added(SharedString),
+    Modified {
+        before: SharedString,
+        after: SharedString,
+    },
+}
+
+fn split_markdown_blocks(source: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut current = String::new();
+    let mut fence: Option<(char, usize)> = None;
+
+    let flush = |blocks: &mut Vec<String>, current: &mut String| {
+        let trimmed = current.trim();
+        if !trimmed.is_empty() {
+            blocks.push(trimmed.to_owned());
+        }
+        current.clear();
+    };
+
+    for raw_line in source.lines() {
+        let trimmed_start = raw_line.trim_start();
+        if let Some((ch, min_len)) = fence {
+            current.push_str(raw_line);
+            current.push('\n');
+            let count = trimmed_start.chars().take_while(|&c| c == ch).count();
+            if count >= min_len && trimmed_start[count..].trim().is_empty() {
+                fence = None;
+                flush(&mut blocks, &mut current);
+            }
+            continue;
+        }
+
+        let first = trimmed_start.chars().next();
+        if matches!(first, Some('`' | '~')) {
+            let ch = first.unwrap();
+            let count = trimmed_start.chars().take_while(|&c| c == ch).count();
+            if count >= 3 {
+                flush(&mut blocks, &mut current);
+                fence = Some((ch, count));
+                current.push_str(raw_line);
+                current.push('\n');
+                continue;
+            }
+        }
+
+        if raw_line.trim().is_empty() {
+            flush(&mut blocks, &mut current);
+            continue;
+        }
+
+        if trimmed_start.starts_with('#')
+            && trimmed_start
+                .trim_start_matches('#')
+                .starts_with(|c: char| c.is_whitespace())
+        {
+            flush(&mut blocks, &mut current);
+            blocks.push(raw_line.trim().to_owned());
+            continue;
+        }
+
+        current.push_str(raw_line);
+        current.push('\n');
+    }
+    flush(&mut blocks, &mut current);
+    blocks
+}
+
+fn align_markdown_blocks(before: Option<&str>, after: Option<&str>) -> Vec<MarkdownDiffRow> {
+    let before_blocks = before.map(split_markdown_blocks).unwrap_or_default();
+    let after_blocks = after.map(split_markdown_blocks).unwrap_or_default();
+
+    if before_blocks.is_empty() {
+        return after_blocks
+            .into_iter()
+            .map(|b| MarkdownDiffRow::Added(SharedString::from(b)))
+            .collect();
+    }
+    if after_blocks.is_empty() {
+        return before_blocks
+            .into_iter()
+            .map(|b| MarkdownDiffRow::Removed(SharedString::from(b)))
+            .collect();
+    }
+
+    let n = before_blocks.len();
+    let m = after_blocks.len();
+    if n.saturating_mul(m) > 250_000 {
+        let len = n.max(m);
+        let mut rows = Vec::with_capacity(len);
+        for i in 0..len {
+            match (before_blocks.get(i), after_blocks.get(i)) {
+                (Some(b), Some(a)) if b == a => {
+                    rows.push(MarkdownDiffRow::Unchanged(SharedString::from(b.clone())));
+                }
+                (Some(b), Some(a)) => rows.push(MarkdownDiffRow::Modified {
+                    before: SharedString::from(b.clone()),
+                    after: SharedString::from(a.clone()),
+                }),
+                (Some(b), None) => {
+                    rows.push(MarkdownDiffRow::Removed(SharedString::from(b.clone())));
+                }
+                (None, Some(a)) => {
+                    rows.push(MarkdownDiffRow::Added(SharedString::from(a.clone())));
+                }
+                (None, None) => {}
+            }
+        }
+        return rows;
+    }
+
+    let mut dp = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            dp[i][j] = if before_blocks[i] == after_blocks[j] {
+                dp[i + 1][j + 1] + 1
+            } else {
+                dp[i + 1][j].max(dp[i][j + 1])
+            };
+        }
+    }
+
+    let mut rows = Vec::new();
+    let mut pending_removed: Vec<String> = Vec::new();
+    let mut pending_added: Vec<String> = Vec::new();
+
+    let flush_pending = |rows: &mut Vec<MarkdownDiffRow>,
+                         removed: &mut Vec<String>,
+                         added: &mut Vec<String>| {
+        let pairs = removed.len().min(added.len());
+        let mut rem_iter = removed.drain(..);
+        let mut add_iter = added.drain(..);
+        for _ in 0..pairs {
+            rows.push(MarkdownDiffRow::Modified {
+                before: SharedString::from(rem_iter.next().unwrap()),
+                after: SharedString::from(add_iter.next().unwrap()),
+            });
+        }
+        for b in rem_iter {
+            rows.push(MarkdownDiffRow::Removed(SharedString::from(b)));
+        }
+        for a in add_iter {
+            rows.push(MarkdownDiffRow::Added(SharedString::from(a)));
+        }
+    };
+
+    let (mut i, mut j) = (0, 0);
+    while i < n || j < m {
+        if i < n && j < m && before_blocks[i] == after_blocks[j] {
+            flush_pending(&mut rows, &mut pending_removed, &mut pending_added);
+            rows.push(MarkdownDiffRow::Unchanged(SharedString::from(
+                before_blocks[i].clone(),
+            )));
+            i += 1;
+            j += 1;
+        } else if i < n && (j == m || dp[i + 1][j] >= dp[i][j + 1]) {
+            pending_removed.push(before_blocks[i].clone());
+            i += 1;
+        } else {
+            pending_added.push(after_blocks[j].clone());
+            j += 1;
+        }
+    }
+    flush_pending(&mut rows, &mut pending_removed, &mut pending_added);
+    rows
+}
+
+struct CachedMarkdownDiff {
+    before_ptr: usize,
+    before_len: usize,
+    after_ptr: usize,
+    after_len: usize,
+    rows: Arc<Vec<MarkdownDiffRow>>,
+}
+
+thread_local! {
+    static MARKDOWN_DIFF_CACHE: RefCell<Option<CachedMarkdownDiff>> = const { RefCell::new(None) };
+}
+
+fn cached_markdown_diff_rows(
+    before: Option<&Arc<String>>,
+    after: Option<&Arc<String>>,
+) -> Arc<Vec<MarkdownDiffRow>> {
+    let before_ptr = before.map_or(0, |s| Arc::as_ptr(s) as usize);
+    let before_len = before.map_or(0, |s| s.len());
+    let after_ptr = after.map_or(0, |s| Arc::as_ptr(s) as usize);
+    let after_len = after.map_or(0, |s| s.len());
+
+    MARKDOWN_DIFF_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.as_ref()
+            && entry.before_ptr == before_ptr
+            && entry.before_len == before_len
+            && entry.after_ptr == after_ptr
+            && entry.after_len == after_len
+        {
+            return Arc::clone(&entry.rows);
+        }
+        let rows = Arc::new(align_markdown_blocks(
+            before.map(|s| s.as_str()),
+            after.map(|s| s.as_str()),
+        ));
+        *cache = Some(CachedMarkdownDiff {
+            before_ptr,
+            before_len,
+            after_ptr,
+            after_len,
+            rows: Arc::clone(&rows),
+        });
+        rows
+    })
+}
+
 fn render_markdown_preview(
     before: Option<&Arc<String>>,
     after: Option<&Arc<String>>,
     colors: ThemeColor,
 ) -> AnyElement {
-    let pane = |selector: &'static str,
-                body_id: &'static str,
-                label: String,
-                content: Option<&Arc<String>>,
-                accent: gpui_kit::Hsla| {
-        div()
-            .debug_selector(move || selector.into())
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(colors.background)
-            .child(
-                div()
-                    .h_8()
-                    .flex_shrink_0()
-                    .px_4()
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(colors.border)
-                    .bg(colors.sidebar)
-                    .child(
-                        div()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(accent)
-                            .child(label),
-                    ),
-            )
-            .child(match content {
-                Some(markdown) => div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .child(
-                        TextView::markdown(body_id, cached_shared_markdown(markdown))
-                            .scrollable(true)
-                            .selectable(true)
-                            .size_full()
-                            .px_3()
-                            .py_2(),
-                    )
-                    .into_any_element(),
-                None => div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p_6()
-                    .text_color(colors.muted_foreground)
-                    .child(crate::t!("diff.not_present").to_string())
-                    .into_any_element(),
-            })
+    let rows = cached_markdown_diff_rows(before, after);
+    let removed_bg = colors.danger.opacity(0.10);
+    let added_bg = colors.success.opacity(0.10);
+    let empty_bg = colors.muted.opacity(0.28);
+
+    let render_cell = |id: (&'static str, usize),
+                       block: Option<SharedString>,
+                       bg: Option<gpui_kit::Hsla>,
+                       accent_bar: Option<gpui_kit::Hsla>| {
+        let mut cell = div().flex_1().min_w_0().flex().flex_row();
+        if let Some(bg) = bg {
+            cell = cell.bg(bg);
+        }
+        if let Some(accent) = accent_bar {
+            cell = cell.child(div().w(px(3.0)).flex_shrink_0().bg(accent));
+        }
+        match block {
+            Some(markdown) => cell
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .px_3()
+                        .py_1p5()
+                        .child(TextView::markdown(id, markdown).selectable(true)),
+                )
+                .into_any_element(),
+            None => cell
+                .bg(empty_bg)
+                .child(div().flex_1().min_h(px(24.0)))
+                .into_any_element(),
+        }
     };
 
     div()
@@ -815,22 +1007,120 @@ fn render_markdown_preview(
         .min_h_0()
         .min_w_0()
         .flex()
-        .flex_row()
-        .child(pane(
-            "diff-markdown-before",
-            "diff-markdown-body-before",
-            crate::t!("diff.image_before").to_string(),
-            before,
-            colors.danger,
-        ))
-        .child(div().w_px().h_full().flex_shrink_0().bg(colors.border))
-        .child(pane(
-            "diff-markdown-after",
-            "diff-markdown-body-after",
-            crate::t!("diff.image_after").to_string(),
-            after,
-            colors.success,
-        ))
+        .flex_col()
+        .bg(colors.background)
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .border_b_1()
+                .border_color(colors.border)
+                .bg(colors.sidebar)
+                .child(
+                    div()
+                        .debug_selector(|| "diff-markdown-before".into())
+                        .flex_1()
+                        .min_w_0()
+                        .px_4()
+                        .py_1()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(colors.danger)
+                                .child(crate::t!("diff.image_before").to_string()),
+                        ),
+                )
+                .child(div().w_px().flex_shrink_0().bg(colors.border))
+                .child(
+                    div()
+                        .debug_selector(|| "diff-markdown-after".into())
+                        .flex_1()
+                        .min_w_0()
+                        .px_4()
+                        .py_1()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                .text_color(colors.success)
+                                .child(crate::t!("diff.image_after").to_string()),
+                        ),
+                ),
+        )
+        .child(if rows.is_empty() {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_6()
+                .text_color(colors.muted_foreground)
+                .child(crate::t!("diff.not_present").to_string())
+                .into_any_element()
+        } else {
+            div()
+                .debug_selector(|| "diff-markdown-synced-scroll".into())
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .overflow_y_scrollbar()
+                .children(rows.iter().enumerate().map(|(ix, row)| {
+                    let (left, right) = match row {
+                        MarkdownDiffRow::Unchanged(text) => (
+                            render_cell(("diff-md-l", ix), Some(text.clone()), None, None),
+                            render_cell(("diff-md-r", ix), Some(text.clone()), None, None),
+                        ),
+                        MarkdownDiffRow::Removed(text) => (
+                            render_cell(
+                                ("diff-md-l", ix),
+                                Some(text.clone()),
+                                Some(removed_bg),
+                                Some(colors.danger),
+                            ),
+                            render_cell(("diff-md-r", ix), None, None, None),
+                        ),
+                        MarkdownDiffRow::Added(text) => (
+                            render_cell(("diff-md-l", ix), None, None, None),
+                            render_cell(
+                                ("diff-md-r", ix),
+                                Some(text.clone()),
+                                Some(added_bg),
+                                Some(colors.success),
+                            ),
+                        ),
+                        MarkdownDiffRow::Modified { before, after } => (
+                            render_cell(
+                                ("diff-md-l", ix),
+                                Some(before.clone()),
+                                Some(removed_bg),
+                                Some(colors.danger),
+                            ),
+                            render_cell(
+                                ("diff-md-r", ix),
+                                Some(after.clone()),
+                                Some(added_bg),
+                                Some(colors.success),
+                            ),
+                        ),
+                    };
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .border_b_1()
+                        .border_color(colors.border.opacity(0.35))
+                        .child(left)
+                        .child(div().w_px().flex_shrink_0().bg(colors.border))
+                        .child(right)
+                }))
+                .into_any_element()
+        })
         .into_any_element()
 }
 
