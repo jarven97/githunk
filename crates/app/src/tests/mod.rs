@@ -71,6 +71,10 @@ fn test_repo() -> TestRepo {
         .expect("configure test user.name");
     cli.run(&path, &["config", "user.email", "githunk@example.invalid"])
         .expect("configure test user.email");
+    cli.run(&path, &["config", "commit.gpgsign", "false"])
+        .expect("configure test commit.gpgsign");
+    cli.run(&path, &["config", "core.autocrlf", "false"])
+        .expect("configure test core.autocrlf");
     fs::write(path.join("notes.txt"), "one\n").expect("write notes");
     fs::write(path.join("README.md"), "readme\n").expect("write readme");
     cli.run(&path, &["add", "."]).expect("stage initial files");

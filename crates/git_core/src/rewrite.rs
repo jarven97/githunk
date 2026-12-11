@@ -382,18 +382,21 @@ fn scratch_dir() -> std::io::Result<PathBuf> {
 /// A sequence editor that replaces Git's todo list with `source` verbatim, so
 /// no interactive editor has to run.
 fn script(directory: &Path, name: &str, source: &Path) -> std::io::Result<PathBuf> {
-    let contents = source.to_string_lossy().replace('\\', "/");
     #[cfg(target_os = "windows")]
     {
+        let contents = source.to_string_lossy().replace('/', "\\");
         let path = directory.join(format!("{name}.cmd"));
         let mut file = std::fs::File::create(&path)?;
         writeln!(file, "@echo off")?;
-        writeln!(file, "copy /y \"{contents}\" \"%~1\" >nul")?;
+        writeln!(file, "set \"DST=%~1\"")?;
+        writeln!(file, "set \"DST=%DST:/=\\%\"")?;
+        writeln!(file, "copy /y \"{contents}\" \"%DST%\" >nul")?;
         return Ok(path);
     }
     #[cfg(not(target_os = "windows"))]
     {
         use std::os::unix::fs::PermissionsExt;
+        let contents = source.to_string_lossy().replace('\\', "/");
         let path = directory.join(name);
         let mut file = std::fs::File::create(&path)?;
         writeln!(file, "#!/bin/sh")?;
@@ -419,25 +422,29 @@ fn sequential_message_editor(
             std::fs::write(directory.join(format!("msg_{idx}")), text)?;
         }
     }
-    let dir_str = directory.to_string_lossy().replace('\\', "/");
-    let counter_str = counter_path.to_string_lossy().replace('\\', "/");
     #[cfg(target_os = "windows")]
     {
+        let dir_str = directory.to_string_lossy().replace('/', "\\");
+        let counter_str = counter_path.to_string_lossy().replace('/', "\\");
         let path = directory.join("seq-editor.cmd");
         let mut file = std::fs::File::create(&path)?;
         writeln!(file, "@echo off")?;
         writeln!(file, "set /p IDX=<\"{counter_str}\"")?;
         writeln!(file, "set /a NEXT=IDX+1")?;
-        writeln!(file, "echo %NEXT%>\"{counter_str}\"")?;
+        writeln!(file, ">\"{counter_str}\" echo %NEXT%")?;
+        writeln!(file, "set \"DST=%~1\"")?;
+        writeln!(file, "set \"DST=%DST:/=\\%\"")?;
         writeln!(
             file,
-            "if exist \"{dir_str}/msg_%IDX%\" copy /y \"{dir_str}/msg_%IDX%\" \"%~1\" >nul"
+            "if exist \"{dir_str}\\msg_%IDX%\" copy /y \"{dir_str}\\msg_%IDX%\" \"%DST%\" >nul"
         )?;
         return Ok(path);
     }
     #[cfg(not(target_os = "windows"))]
     {
         use std::os::unix::fs::PermissionsExt;
+        let dir_str = directory.to_string_lossy().replace('\\', "/");
+        let counter_str = counter_path.to_string_lossy().replace('\\', "/");
         let path = directory.join("seq-editor");
         let mut file = std::fs::File::create(&path)?;
         writeln!(file, "#!/bin/sh")?;

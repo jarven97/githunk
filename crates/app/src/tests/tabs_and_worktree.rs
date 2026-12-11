@@ -871,6 +871,17 @@ fn titlebar_only_contains_repository_tabs_and_orders_the_command_toolbar() {
 fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
     let (app, cx) = mount_repo(cx, &repo);
+    #[cfg(windows)]
+    let paths = [
+        r"C:\repos\one\shared",
+        r"C:\repos\two\shared",
+        r"C:\repos\three\another-long-repository-name",
+        r"C:\repos\four\another-long-repository-name",
+        r"C:\repos\five\project",
+        r"C:\repos\six\project",
+        r"C:\repos\seven\project",
+    ];
+    #[cfg(not(windows))]
     let paths = [
         "/repos/one/shared",
         "/repos/two/shared",
@@ -890,12 +901,12 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
         app.tab_state.next_tab_id = paths.len() as u64 + 2;
         cx.notify();
     });
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(640.), gpui_kit::px(640.)));
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(640.)));
     cx.run_until_parked();
     let window_size = cx.update(|window, _| window.bounds().size);
     assert_eq!(
         window_size,
-        gpui_kit::size(gpui_kit::px(640.), gpui_kit::px(640.)),
+        gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(640.)),
         "window size: {window_size:?}"
     );
     cx.update(|window, cx| window.render_frame(cx));
@@ -914,12 +925,15 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
     );
     let duplicate_label =
         cx.update(|window, _| window.find(("repo-tab", 2_u64)).label().map(str::to_owned));
+    let expected_duplicate_label = format!("shared (one): {}", paths[0]);
     assert_eq!(
         duplicate_label.as_deref(),
-        Some("shared (one): /repos/one/shared")
+        Some(expected_duplicate_label.as_str())
     );
 
-    let scroll_target = cx.update(|window, _| window.find(("repo-tab", 2_u64)).bounds());
+    let scroll_target = with_app(cx, |cx| {
+        gpui_kit::base::ScrollbarHandle::viewport_bounds(&app.read(cx).tab_state.tab_bar_scroll)
+    });
     cx.simulate_event(gpui_kit::ScrollEvent {
         position: scroll_target.center(),
         delta: gpui_kit::ScrollDelta::Lines(gpui_kit::point(0.0, -8.0)),
