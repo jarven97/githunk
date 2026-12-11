@@ -17,11 +17,12 @@ pub(crate) use commit_box::{CommitBoxProps, render as render_commit_box};
 pub(crate) use commit_detail::{
     CommitDetailCallbacks, CommitDetailProps, render as render_commit_detail,
 };
-pub(crate) use commit_graph::render as render_commit_graph;
 pub(crate) use commit_graph::{
-    AuthorFilterComboboxState, CommitGraphBodyView,
-    DEFAULT_COLUMN_WIDTHS as DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS, author_filter_scope_is_active,
-    commit_row_offset_for_tab, reveal_commit_lane,
+    AuthorFilterComboboxState, AuthorFilterStore, CommitGraphBodyHost, CommitGraphBodyView,
+    CommitGraphCallbacks, CommitGraphProps,
+    DEFAULT_COLUMN_WIDTHS as DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS, author_filter_control,
+    author_filter_scope_is_active, available_table_width, commit_row_offset_for_tab,
+    render as render_commit_graph, reset_column_widths, resize_column_widths, reveal_commit_lane,
 };
 pub(crate) use commit_menu::CommitMenuHost;
 pub(crate) use diff_viewer::{DiffViewerCallbacks, DiffViewerProps, render_diff};

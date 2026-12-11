@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 
 #[derive(Clone)]
@@ -38,6 +40,12 @@ impl SearchableListItem for AuthorFilterItem {
 
 pub(crate) type AuthorFilterComboboxState = ComboboxState<SearchableVec<AuthorFilterItem>>;
 
+pub(crate) struct AuthorFilterStore<'a> {
+    pub(crate) comboboxes: &'a mut HashMap<(u64, PathBuf), Entity<AuthorFilterComboboxState>>,
+    pub(crate) subscriptions: &'a mut HashMap<(u64, PathBuf), gpui_kit::Subscription>,
+    pub(crate) authors: &'a mut HashMap<(u64, PathBuf), Arc<Vec<CommitAuthor>>>,
+}
+
 pub(super) fn author_filter_label(author: &CommitAuthor) -> String {
     let name = if author.name.is_empty() {
         crate::t!("graph.unknown_author").to_string()
@@ -74,31 +82,28 @@ pub(super) fn author_filter_label(author: &CommitAuthor) -> String {
 }
 
 pub(crate) fn author_filter_scope_is_active(
-    app: &GitHunk,
+    active_tab: Option<&Entity<RepoTab>>,
     cx: &gpui_kit::App,
     scope: &(u64, PathBuf),
 ) -> bool {
-    app.active_tab().is_some_and(|tab| {
+    active_tab.is_some_and(|tab| {
         let tab = tab.read(cx);
         tab.id == scope.0 && tab.active_worktree == scope.1
     })
 }
 
-pub(super) fn author_filter_state(
-    app: &mut GitHunk,
-    cx: &mut gpui_kit::Context<GitHunk>,
+fn author_filter_state<H: 'static>(
+    store: &mut AuthorFilterStore<'_>,
+    cx: &mut gpui_kit::Context<H>,
     window: &mut gpui_kit::Window,
     tab: &gpui_kit::Entity<RepoTab>,
+    on_change: impl Fn(&mut H, &(u64, PathBuf), &[String], &mut gpui_kit::Context<H>) + 'static,
 ) -> (gpui_kit::Entity<AuthorFilterComboboxState>, (u64, PathBuf)) {
     let scope = {
         let tab = tab.read(cx);
         (tab.id, tab.active_worktree.clone())
     };
-    if let Some(state) = app
-        .search_inputs
-        .commit_author_filter_comboboxes
-        .get(&scope)
-    {
+    if let Some(state) = store.comboboxes.get(&scope) {
         return (state.clone(), scope);
     }
 
@@ -126,35 +131,31 @@ pub(super) fn author_filter_state(
     let subscription_scope = scope.clone();
     let subscription = cx.subscribe(
         &state,
-        move |app, _, event: &ComboboxEvent<SearchableVec<AuthorFilterItem>>, cx| {
+        move |host, _, event: &ComboboxEvent<SearchableVec<AuthorFilterItem>>, cx| {
             if let ComboboxEvent::Change(values) = event {
-                app.set_commit_author_filter_for_scope(&subscription_scope, values, cx);
+                on_change(host, &subscription_scope, values, cx);
             }
         },
     );
-    app.search_inputs
-        .commit_author_filter_comboboxes
-        .insert(scope.clone(), state.clone());
-    app.search_inputs
-        .commit_author_filter_subscriptions
-        .insert(scope.clone(), subscription);
+    store.comboboxes.insert(scope.clone(), state.clone());
+    store.subscriptions.insert(scope.clone(), subscription);
     (state, scope)
 }
 
-pub(super) fn author_filter_control(
-    app: &mut GitHunk,
-    cx: &mut gpui_kit::Context<GitHunk>,
+pub(crate) fn author_filter_control<H: 'static>(
+    mut store: AuthorFilterStore<'_>,
+    cx: &mut gpui_kit::Context<H>,
     window: &mut gpui_kit::Window,
     tab: gpui_kit::Entity<RepoTab>,
+    on_change: impl Fn(&mut H, &(u64, PathBuf), &[String], &mut gpui_kit::Context<H>) + 'static,
 ) -> AnyElement {
-    let (state, scope) = author_filter_state(app, cx, window, &tab);
+    let (state, scope) = author_filter_state(&mut store, cx, window, &tab, on_change);
     let authors = tab.read(cx).commit_authors();
     // `commit_authors` is cached per history, so pointer identity tells us
     // whether the dropdown items are stale without rebuilding a key list on
     // every frame.
-    let authors_changed = app
-        .search_inputs
-        .commit_author_filter_authors
+    let authors_changed = store
+        .authors
         .get(&scope)
         .is_none_or(|cached| !Arc::ptr_eq(cached, &authors));
     if authors_changed {
@@ -166,9 +167,7 @@ pub(super) fn author_filter_control(
         state.update(cx, |state, cx| {
             state.set_items(SearchableVec::new(items), window, cx)
         });
-        app.search_inputs
-            .commit_author_filter_authors
-            .insert(scope.clone(), authors.clone());
+        store.authors.insert(scope.clone(), authors.clone());
     }
     let selected = tab.read(cx).selected_commit_author_identities();
     let current = state.read(cx).selected_values();

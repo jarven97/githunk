@@ -1,4 +1,5 @@
 use super::*;
+use crate::GitHunk;
 use gpui_kit::InputEvent as _;
 use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 
@@ -3024,8 +3025,19 @@ fn reveal_commit_lane_scrolls_horizontally_only_when_node_is_outside_safe_viewpo
 ) {
     let (app, cx) = mount_wide_graph(cx, 32);
 
+    let reveal = |app: &mut GitHunk, lane: LaneIndex, count: usize| {
+        reveal_commit_lane(
+            app.graph_ui.commit_graph_column_widths,
+            &app.graph_ui.commit_graph_scroll,
+            &app.graph_ui.commit_graph_horizontal_scroll,
+            app.graph_ui.commit_graph_lane_step,
+            lane,
+            count,
+        )
+    };
+
     // Already visible lane 0 stays put.
-    assert!(!app.update(cx, |app, _| reveal_commit_lane(app, 0, 32)));
+    assert!(!app.update(cx, |app, _| reveal(app, 0, 32)));
     assert_eq!(
         cx.read(|cx| app
             .read(cx)
@@ -3037,7 +3049,7 @@ fn reveal_commit_lane_scrolls_horizontally_only_when_node_is_outside_safe_viewpo
     );
 
     // Revealing far-right lane 24 scrolls horizontally negative to center it.
-    assert!(app.update(cx, |app, _| reveal_commit_lane(app, 24, 32)));
+    assert!(app.update(cx, |app, _| reveal(app, 24, 32)));
     let after_right = cx.read(|cx| {
         app.read(cx)
             .graph_ui
@@ -3048,10 +3060,10 @@ fn reveal_commit_lane_scrolls_horizontally_only_when_node_is_outside_safe_viewpo
     assert!(after_right < px(-100.0), "got {after_right:?}");
 
     // Already revealed lane 24 stays put on repeat reveal.
-    assert!(!app.update(cx, |app, _| reveal_commit_lane(app, 24, 32)));
+    assert!(!app.update(cx, |app, _| reveal(app, 24, 32)));
 
     // Now lane 0 is offscreen left; revealing lane 0 scrolls back toward 0.
-    assert!(app.update(cx, |app, _| reveal_commit_lane(app, 0, 32)));
+    assert!(app.update(cx, |app, _| reveal(app, 0, 32)));
     let after_left = cx.read(|cx| {
         app.read(cx)
             .graph_ui
