@@ -10,7 +10,7 @@ const FILE_NAME: &str = "repositories.json";
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum PersistedSessionTab {
     Repository { path: PathBuf },
-    Welcome,
+    Hub,
     Settings,
     Activity,
 }
@@ -80,7 +80,7 @@ impl RecentRepositories {
                                 PersistedSessionTab::Repository { path } => {
                                     path.is_absolute() && record.repositories.contains(path)
                                 }
-                                PersistedSessionTab::Welcome
+                                PersistedSessionTab::Hub
                                 | PersistedSessionTab::Settings
                                 | PersistedSessionTab::Activity => true,
                             })
@@ -91,7 +91,7 @@ impl RecentRepositories {
                     PersistedSessionTab::Repository { path } => {
                         path.is_absolute() && record.repositories.contains(path)
                     }
-                    PersistedSessionTab::Welcome
+                    PersistedSessionTab::Hub
                     | PersistedSessionTab::Settings
                     | PersistedSessionTab::Activity => record
                         .session_tabs
@@ -429,7 +429,7 @@ mod tests {
         let mut record = RecentRepositories::default();
         record.record(&repo);
         let tabs = vec![
-            PersistedSessionTab::Welcome,
+            PersistedSessionTab::Hub,
             PersistedSessionTab::Repository { path: repo.clone() },
             PersistedSessionTab::Activity,
             PersistedSessionTab::Settings,

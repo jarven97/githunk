@@ -81,6 +81,7 @@ pub type NotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub struct ActivityHost {
     pub repo_sources: RepoSourcesFn,
     pub git_cli: GitCliFn,
+    pub on_open_hub: WindowActionFn,
     pub on_open_repo: OpenRepoFn,
     pub on_reveal_commit: RevealCommitFn,
     pub on_open_review_target: OpenReviewTargetFn,
@@ -98,6 +99,7 @@ pub struct ActivityLabels {
     pub tab_title: SharedString,
     pub sidebar_collapse: SharedString,
     pub sidebar_expand: SharedString,
+    pub nav_hub: SharedString,
     pub nav_all_repos: SharedString,
     pub nav_repository: SharedString,
     pub nav_author: SharedString,
@@ -217,6 +219,7 @@ impl ActivityLabels {
             tab_title: "Activity".into(),
             sidebar_collapse: "Collapse sidebar".into(),
             sidebar_expand: "Expand sidebar".into(),
+            nav_hub: "Workspaces".into(),
             nav_all_repos: "Repositories".into(),
             nav_repository: "Repository".into(),
             nav_author: "Author".into(),

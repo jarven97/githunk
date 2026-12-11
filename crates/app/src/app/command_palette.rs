@@ -119,10 +119,10 @@ impl GitHunk {
                                 .filter(|b| !b.is_empty());
                             (label, detail)
                         } else {
-                            (t!("welcome.tab").to_string(), None)
+                            (t!("hub.tab").to_string(), None)
                         }
                     }
-                    AppTabId::Welcome => (t!("welcome.tab").to_string(), None),
+                    AppTabId::Hub => (t!("hub.tab").to_string(), None),
                     AppTabId::Settings => (t!("settings.title").to_string(), None),
                     AppTabId::Activity => (t!("activity.tab").to_string(), None),
                 };
@@ -300,7 +300,7 @@ impl GitHunk {
             CommandPaletteAction::OpenSettingsSection(section) => {
                 self.open_settings_section(section, cx);
             }
-            CommandPaletteAction::OpenWelcome => self.open_welcome(cx),
+            CommandPaletteAction::OpenHub => self.open_hub(cx),
             CommandPaletteAction::OpenInExternalApp(app_id) => {
                 let target_id = open_in::resolve_selected_app(Some(app_id.as_str())).id;
                 self.open_active_repo_in_app(target_id, cx);

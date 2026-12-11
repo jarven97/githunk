@@ -15,7 +15,7 @@ mod repo_dialogs;
 mod settings;
 pub(crate) mod sidebar;
 mod sidebar_branches;
-mod welcome;
+mod hub;
 mod workspace_dialog;
 mod workspace_dock;
 
@@ -89,7 +89,7 @@ pub(crate) use settings::{
     AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks,
     SettingsProps, render as render_settings,
 };
-pub(crate) use welcome::{WelcomeCallbacks, WelcomeProps, render as render_welcome};
+pub(crate) use hub::{HubCallbacks, HubProps, render as render_hub};
 pub(crate) use workspace_dialog::open_workspace_dialog;
 pub(crate) use workspace_dock::{
     DockLayoutSnapshot, INSPECTOR_DEFAULT_WIDTH, LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock,

@@ -154,7 +154,7 @@ fn run_three_column_dragging_only_resizes_the_adjacent_column(cx: &mut gpui_kit:
     assert_eq!(width(cx, "workspace-inspector"), inspector_at_max);
 }
 
-fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
+fn run_hub_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
     let (app, cx) = mount_repo(cx, &repo);
     cx.update(|window, cx| window.click("titlebar-add-repository", cx));
@@ -165,18 +165,18 @@ fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
     });
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
+        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Hub);
         assert!(app.active_tab().is_none());
         assert_eq!(
             app.tab_state
                 .tabs
                 .iter()
-                .filter(|tab| tab.id == AppTabId::Welcome)
+                .filter(|tab| tab.id == AppTabId::Hub)
                 .count(),
             1
         );
     });
-    assert!(cx.debug_bounds("welcome").is_some());
+    assert!(cx.debug_bounds("hub").is_some());
     assert!(cx.debug_bounds("app-command-toolbar").is_none());
 
     cx.update(|window, cx| window.click("titlebar-settings", cx));
@@ -196,14 +196,14 @@ fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
         );
     });
     assert!(cx.debug_bounds("settings-page").is_some());
-    assert!(cx.debug_bounds("welcome").is_none());
+    assert!(cx.debug_bounds("hub").is_none());
     assert!(cx.debug_bounds("app-command-toolbar").is_none());
 
     cx.update(|window, cx| window.click(("close-app-tab", AppTabId::Settings.key()), cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
     with_app(cx, |cx| {
-        assert_eq!(app.read(cx).active_app_tab().unwrap().id, AppTabId::Welcome);
+        assert_eq!(app.read(cx).active_app_tab().unwrap().id, AppTabId::Hub);
     });
 
     cx.update(|window, cx| window.click("titlebar-settings", cx));
@@ -230,9 +230,9 @@ fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
     cx.run_until_parked();
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
+        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Hub);
         assert_eq!(
-            app.tab_state.tool_return_tabs.get(&AppTabId::Welcome),
+            app.tab_state.tool_return_tabs.get(&AppTabId::Hub),
             Some(&AppTabId::Settings)
         );
         assert!(
@@ -245,7 +245,7 @@ fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
     // The pinned Workspaces tab on the far left cannot be closed.
     assert!(cx.update(|window, _| {
         window
-            .try_find(("close-app-tab", AppTabId::Welcome.key()))
+            .try_find(("close-app-tab", AppTabId::Hub.key()))
             .is_none()
     }));
     cx.update(|window, cx| window.click(("close-app-tab", AppTabId::Settings.key()), cx));
@@ -260,17 +260,17 @@ fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
 
 fn run_empty_startup_and_last_repository_close(cx: &mut gpui_kit::TestAppContext) {
     let (app, cx) = mount_empty(cx);
-    app.update(cx, |app, cx| app.show_initial_welcome(cx));
+    app.update(cx, |app, cx| app.show_initial_hub(cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
+        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Hub);
         assert!(app.repository_tabs().next().is_none());
     });
-    assert!(cx.debug_bounds("welcome").is_some());
+    assert!(cx.debug_bounds("hub").is_some());
     assert!(cx.debug_bounds("commit-history-view").is_none());
-    assert!(cx.debug_bounds("close-welcome-tab").is_none());
+    assert!(cx.debug_bounds("close-hub-tab").is_none());
 
     let repo = test_repo();
     let path = repo.snapshot.context.work_dir.clone();
@@ -288,7 +288,7 @@ fn run_empty_startup_and_last_repository_close(cx: &mut gpui_kit::TestAppContext
     cx.update(|window, cx| window.render_frame(cx));
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
+        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Hub);
         assert!(app.repository_tabs().next().is_none());
         assert!(app.tab_state.recent_repositories.paths().contains(&path));
         assert!(app.file_tree_diff.file_tree_revision.is_none());
@@ -357,7 +357,7 @@ fn run_restore_does_not_steal_user_focus(cx: &mut gpui_kit::TestAppContext) {
     fs::remove_file(record_path).expect("remove restore focus record");
 }
 
-fn run_failed_restore_shows_welcome(cx: &mut gpui_kit::TestAppContext) {
+fn run_failed_restore_shows_hub(cx: &mut gpui_kit::TestAppContext) {
     let missing = std::env::temp_dir().join(format!(
         "githunk-missing-restore-{}-{}",
         std::process::id(),
@@ -381,7 +381,7 @@ fn run_failed_restore_shows_welcome(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|window, cx| window.render_frame(cx));
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
+        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Hub);
         assert!(app.repository_tabs().next().is_none());
         assert!(app.tab_state.last_active_repository.is_none());
     });
@@ -417,7 +417,7 @@ fn run_failed_restore_keeps_existing_path(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|window, cx| window.render_frame(cx));
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
+        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Hub);
         assert!(app.repository_tabs().next().is_none());
         assert_eq!(
             app.tab_state.recent_repositories.paths(),
@@ -445,17 +445,17 @@ fn repository_restore_keeps_existing_paths_after_load_errors() {
 }
 
 #[test]
-fn titlebar_opens_singleton_welcome_and_settings_tabs_and_closes_back() {
+fn titlebar_opens_singleton_hub_and_settings_tabs_and_closes_back() {
     with_test_context(
-        "titlebar_opens_singleton_welcome_and_settings_tabs_and_closes_back",
-        run_welcome_and_settings_tabs,
+        "titlebar_opens_singleton_hub_and_settings_tabs_and_closes_back",
+        run_hub_and_settings_tabs,
     );
 }
 
 #[test]
-fn empty_startup_and_closing_last_repository_show_welcome_and_keep_history() {
+fn empty_startup_and_closing_last_repository_show_hub_and_keep_history() {
     with_test_context(
-        "empty_startup_and_closing_last_repository_show_welcome_and_keep_history",
+        "empty_startup_and_closing_last_repository_show_hub_and_keep_history",
         run_empty_startup_and_last_repository_close,
     );
 }
@@ -516,7 +516,7 @@ fn run_restore_keeps_repository_closed_while_loading(cx: &mut gpui_kit::TestAppC
     cx.run_until_parked();
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
+        assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Hub);
         assert!(app.repository_tabs().next().is_none());
         assert_eq!(
             app.tab_state.recent_repositories.paths(),
@@ -588,7 +588,7 @@ fn run_restore_shows_the_repository_immediately(cx: &mut gpui_kit::TestAppContex
     // welcome page is waiting behind it.
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert!(app.app_tab_index(AppTabId::Welcome).is_none());
+        assert!(app.app_tab_index(AppTabId::Hub).is_none());
         let tab = app.active_app_tab().expect("restored tab is active");
         assert_eq!(tab.id, AppTabId::Repository(1));
         let repository = tab.repository.clone().expect("repository tab");
@@ -596,7 +596,7 @@ fn run_restore_shows_the_repository_immediately(cx: &mut gpui_kit::TestAppContex
         assert!(repository.read(cx).snapshot.is_none());
     });
     cx.update(|window, cx| window.render_frame(cx));
-    assert!(cx.debug_bounds("welcome").is_none());
+    assert!(cx.debug_bounds("hub").is_none());
 
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
@@ -610,7 +610,7 @@ fn run_restore_shows_the_repository_immediately(cx: &mut gpui_kit::TestAppContex
         assert!(!tab.loading);
         assert!(tab.snapshot.is_some());
     });
-    assert!(cx.debug_bounds("welcome").is_none());
+    assert!(cx.debug_bounds("hub").is_none());
 }
 
 /// Startup used to read every recorded repository up front. Only the tab
@@ -703,9 +703,9 @@ fn repository_restore_loads_only_the_active_repository() {
 }
 
 #[test]
-fn repository_restore_shows_the_repository_instead_of_the_welcome_page() {
+fn repository_restore_shows_the_repository_instead_of_the_hub_page() {
     with_test_context(
-        "repository_restore_shows_the_repository_instead_of_the_welcome_page",
+        "repository_restore_shows_the_repository_instead_of_the_hub_page",
         run_restore_shows_the_repository_immediately,
     );
 }
@@ -719,10 +719,10 @@ fn repository_restore_keeps_history_for_repositories_closed_while_loading() {
 }
 
 #[test]
-fn failed_repository_restore_shows_welcome_and_cleans_invalid_history() {
+fn failed_repository_restore_shows_hub_and_cleans_invalid_history() {
     with_test_context(
-        "failed_repository_restore_shows_welcome_and_cleans_invalid_history",
-        run_failed_restore_shows_welcome,
+        "failed_repository_restore_shows_hub_and_cleans_invalid_history",
+        run_failed_restore_shows_hub,
     );
 }
 
@@ -1390,7 +1390,7 @@ fn run_tab_context_menu_batch_close_and_side_aware_reorder(cx: &mut gpui_kit::Te
     });
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.active_app_tab().map(|t| t.id), Some(AppTabId::Welcome));
+        assert_eq!(app.active_app_tab().map(|t| t.id), Some(AppTabId::Hub));
     });
 }
 

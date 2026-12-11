@@ -1,13 +1,13 @@
 _version: 1
-welcome.title: GitHunk Workspaces
-welcome.subtitle: Organize repositories by workspace, switch fast, and review changes.
-welcome.open: Open repository
-welcome.open_workspace: Open workspace
-welcome.workspace_empty: "No Git repositories found in %{path}"
-welcome.drop_hint: Or drag a repository folder into this window
-welcome.recent: Recent repositories
-welcome.empty_recent: Your recently opened repositories will appear here.
-welcome.open_error: Cannot open %{error}
+hub.title: GitHunk Workspaces
+hub.subtitle: Organize repositories by workspace, switch fast, and review changes.
+hub.open: Open repository
+hub.open_workspace: Open workspace
+hub.workspace_empty: "No Git repositories found in %{path}"
+hub.drop_hint: Or drag a repository folder into this window
+hub.recent: Recent repositories
+hub.empty_recent: Your recently opened repositories will appear here.
+hub.open_error: Cannot open %{error}
 common.choose_directory: Choose folder…
 settings.title: Settings
 settings.general: General
@@ -401,7 +401,7 @@ tray.quit: Quit
 menu.file: File
 common.open_repository: Open Git repository
 common.refresh: Refresh
-welcome.tab: Workspaces
+hub.tab: Workspaces
 workspace.new: New workspace
 workspace.edit: Edit workspace
 workspace.delete: Delete workspace
@@ -733,7 +733,7 @@ dock.history: History
 dock.inspector: Inspector
 inspector.collapse: Collapse inspector
 inspector.expand: Expand inspector
-welcome.activity: Activity & Review Stats
+hub.activity: Activity & Review Stats
 commit_menu.view_author_activity: View author activity
 settings.activity.title: Activity
 settings.activity.defaults_title: Activity Statistics Defaults
@@ -1001,8 +1001,8 @@ conflict.manual_edited: Edited
 conflict.sync_from_choices: Reset Edits
 conflict.rebase_banner_conflicts: "Rebase in progress · %{count} conflicted"
 conflict.rebase_banner_ready: "Rebase ready — all conflicts resolved"
-welcome.clone: Clone repository
-welcome.init: Initialize repository
+hub.clone: Clone repository
+hub.init: Initialize repository
 repo_dialog.browse: Browse…
 repo_dialog.clone_title: Clone repository
 repo_dialog.clone_url_label: Repository URL
