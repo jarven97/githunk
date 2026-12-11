@@ -445,7 +445,9 @@ impl GitHunk {
                             recent_repositories::PersistedSessionTab::Repository { path: a },
                             recent_repositories::PersistedSessionTab::Repository { path: b },
                         ) => {
-                            a == b || std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok()
+                            a == b
+                                || recent_repositories::canonicalize_cached(a)
+                                    == recent_repositories::canonicalize_cached(b)
                         }
                         _ => active == &persisted,
                     })
@@ -461,7 +463,7 @@ impl GitHunk {
                     self.tab_state.last_active_repository = None;
                 }
             }
-            self.save_recent_repositories();
+            self.save_recent_repositories(cx);
         }
 
         if let (true, Some(index)) = (should_activate, active_index.or(first_index)) {
@@ -490,7 +492,7 @@ impl GitHunk {
 
     pub(crate) fn persisted_tab_path(tab: &RepoTab) -> PathBuf {
         let path = Self::persisted_tab_path_fast(tab);
-        std::fs::canonicalize(&path).unwrap_or(path)
+        recent_repositories::canonicalize_cached(&path)
     }
 
     fn persisted_session_tab_for(
@@ -553,14 +555,14 @@ impl GitHunk {
             }
         }
         if let Some(active) = self.tab_state.last_active_repository.take() {
-            let canonical = std::fs::canonicalize(&active).unwrap_or(active);
+            let canonical = recent_repositories::canonicalize_cached(&active);
             if self.tab_state.recent_repositories.contains(&canonical) {
                 self.tab_state.recent_repositories.set_active(&canonical);
                 self.tab_state.last_active_repository = Some(canonical);
             }
         }
-        self.save_recent_repositories();
-        if self.tab_state.recent_repositories_path.is_some() {
+        let changed = self.save_recent_repositories(cx);
+        if changed && self.tab_state.recent_repositories_path.is_some() {
             let recent_paths = self.tab_state.recent_repositories.paths();
             let active_repo = self.tab_state.last_active_repository.clone();
             cx.defer(move |cx| {
@@ -574,16 +576,47 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn save_recent_repositories(&self) {
-        let Some(path) = &self.tab_state.recent_repositories_path else {
-            return;
+    pub(crate) fn save_recent_repositories(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(path) = self.tab_state.recent_repositories_path.clone() else {
+            return false;
         };
-        if let Err(error) = recent_repositories::save(path, &self.tab_state.recent_repositories) {
-            log::warn!(
-                "Could not save recent repositories in {}: {error}",
-                path.display()
-            );
+        if self.tab_state.last_saved_recent_repositories.as_ref()
+            == Some(&self.tab_state.recent_repositories)
+        {
+            return false;
         }
+        let snapshot = self.tab_state.recent_repositories.clone();
+        self.tab_state.last_saved_recent_repositories = Some(snapshot.clone());
+        #[cfg(test)]
+        {
+            let _ = cx;
+            if let Err(error) = recent_repositories::save(&path, &snapshot) {
+                log::warn!(
+                    "Could not save recent repositories in {}: {error}",
+                    path.display()
+                );
+            }
+        }
+        #[cfg(not(test))]
+        {
+            cx.background_executor()
+                .spawn(async move {
+                    static SAVE_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
+                        std::sync::OnceLock::new();
+                    let _guard = SAVE_LOCK
+                        .get_or_init(|| std::sync::Mutex::new(()))
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner());
+                    if let Err(error) = recent_repositories::save(&path, &snapshot) {
+                        log::warn!(
+                            "Could not save recent repositories in {}: {error}",
+                            path.display()
+                        );
+                    }
+                })
+                .detach();
+        }
+        true
     }
 
     pub(crate) fn show_initial_hub(&mut self, cx: &mut Context<Self>) {
@@ -1896,7 +1929,7 @@ impl GitHunk {
         {
             self.tab_state.last_active_repository = None;
         }
-        self.save_recent_repositories();
+        self.save_recent_repositories(cx);
 
         if self.tab_state.workspaces.assign_repo(path, None)
             || (canonical != path && self.tab_state.workspaces.assign_repo(&canonical, None))
