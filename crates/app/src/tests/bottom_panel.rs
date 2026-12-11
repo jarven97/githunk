@@ -1,0 +1,378 @@
+use super::*;
+
+fn run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let cli = GitCli::default();
+    git_core::oplog::repo_action(&repo.path, "ui-test", "repo opened");
+    let _ = cli.output(
+        &repo.path,
+        &["rev-parse", "--verify", "refs/heads/no-such-branch-for-log"],
+        None,
+    );
+
+    let (app, cx) = mount_repo(cx, &repo);
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+
+    let toggle_bounds = cx
+        .debug_bounds("status-bar-log-toggle")
+        .expect("status bar log toggle button");
+    cx.simulate_click(toggle_bounds.center(), gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    assert!(cx.debug_bounds("log-panel").is_some());
+    with_app(cx, |cx| assert!(app.read(cx).log_panel_open));
+
+    let errors_btn = cx
+        .debug_bounds("log-panel-filter-errors")
+        .expect("errors filter button");
+    cx.simulate_click(errors_btn.center(), gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    with_app(cx, |cx| assert!(app.read(cx).log_panel_errors_only));
+
+    let copy_btn = cx
+        .debug_bounds("log-panel-copy-all")
+        .expect("copy all button");
+    cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert!(
+            copied.contains("no-such-branch-for-log"),
+            "expected copied failed command in {copied:?}"
+        );
+        assert!(!copied.contains("[action] ui-test"));
+    });
+
+    let clear_btn = cx.debug_bounds("log-panel-clear").expect("clear button");
+    cx.simulate_click(clear_btn.center(), gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(git_core::oplog::entries_for_directories(std::slice::from_ref(&repo.path)).is_empty());
+
+    let close_btn = cx.debug_bounds("log-panel-close").expect("close button");
+    cx.simulate_click(close_btn.center(), gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+}
+
+#[test]
+fn status_bar_log_toggle_opens_filters_copies_and_clears_log_panel() {
+    with_test_context(
+        "status_bar_log_toggle_opens_filters_copies_and_clears_log_panel",
+        run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel,
+    );
+}
+
+fn run_dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    rust_i18n::set_locale("en");
+    let repo = test_repo();
+    let (_, cx) = mount_repo(cx, &repo);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    assert!(
+        cx.update(|window, _| window.try_find("dock-area").is_some()),
+        "workspace uses gpui-kit DockArea"
+    );
+    assert!(width(cx, "workspace-sidebar") > 0.0);
+    assert!(width(cx, "workspace-center") > 0.0);
+    assert!(width(cx, "workspace-inspector") > 0.0);
+
+    let log_toggle = cx
+        .debug_bounds("status-bar-log-toggle")
+        .expect("status bar log toggle");
+    assert!(
+        log_toggle.size.width <= log_toggle.size.height + gpui_kit::px(8.),
+        "status bar log toggle should be icon-only, got {:?}",
+        log_toggle.size
+    );
+
+    let add_repo = cx.update(|window, _| window.find("titlebar-add-repository").bounds());
+    let settings = cx.update(|window, _| window.find("titlebar-settings").bounds());
+    assert!(
+        settings.left() - add_repo.right() >= gpui_kit::px(12.),
+        "titlebar settings icon should have clear gap after add button: add={add_repo:?}, settings={settings:?}"
+    );
+}
+
+#[test]
+fn dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing() {
+    with_test_context(
+        "dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing",
+        run_dock_layout_icon_only_log_toggle_and_titlebar_settings_spacing,
+    );
+}
+
+fn run_status_bar_panel_toggles(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
+    assert!(element_exists(cx, "status-bar-inspector-toggle".into()));
+    assert!(width(cx, "workspace-inspector") > 0.0);
+
+    let center_before = width(cx, "workspace-center");
+    cx.update(|window, cx| window.click("status-bar-inspector-toggle", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    assert!(cx.debug_bounds("workspace-inspector").is_none());
+    assert!(cx.debug_bounds("workspace-inspector-rail").is_none());
+    assert!(width(cx, "workspace-center") > center_before);
+    with_app(cx, |cx| assert!(app.read(cx).inspector_collapsed));
+
+    cx.update(|window, cx| window.click("status-bar-inspector-toggle", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    assert!(cx.debug_bounds("workspace-inspector").is_some());
+    assert_eq!(width(cx, "workspace-center"), center_before);
+    with_app(cx, |cx| assert!(!app.read(cx).inspector_collapsed));
+}
+
+#[test]
+fn status_bar_panel_toggles_collapse_and_expand_both_panels() {
+    with_test_context(
+        "status_bar_panel_toggles_collapse_and_expand_both_panels",
+        run_status_bar_panel_toggles,
+    );
+}
+
+fn run_bottom_panel_switches_between_terminal_repo_log_and_app_log(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::{BottomPanelTab, app_log};
+    use std::time::Instant;
+
+    rust_i18n::set_locale("en");
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+
+    // 1. On Welcome tab (no open repository), log toggle still works and opens App Log.
+    let (app, cx) = mount_empty(cx);
+    draw_frames(cx);
+    let toggle = cx
+        .debug_bounds("status-bar-log-toggle")
+        .expect("status bar log toggle should be visible on Welcome tab");
+    cx.simulate_click(toggle.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    assert!(cx.debug_bounds("log-panel").is_some());
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(app.log_panel_open);
+        assert_eq!(app.bottom_panel_tab, BottomPanelTab::AppLog);
+    });
+
+    // 2. Open two repositories, switch bottom panel tabs, verify App Log timings/filters,
+    // and confirm Terminal sessions are isolated per repository tab and cleaned on close.
+    let repo_a = test_repo();
+    let repo_b = test_repo();
+    let repo_a_dir = repo_a.snapshot.context.work_dir.clone();
+    let repo_b_dir = repo_b.snapshot.context.work_dir.clone();
+    let marker = "bottom-panel-app-log-marker";
+    let started = Instant::now();
+    app_log::timed("repo", "load-snapshot", format!("{marker} ok"), started);
+    app_log::error("git", "fetch", format!("{marker} failed"));
+
+    app.update(cx, |app, cx| app.open_repository(repo_a.path.clone(), cx));
+    draw_frames(cx);
+    app.update(cx, |app, cx| app.open_repository(repo_b.path.clone(), cx));
+    draw_frames(cx);
+
+    let tab_b_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+    let tab_a_index = with_app(cx, |cx| {
+        app.read(cx)
+            .tabs
+            .iter()
+            .position(|tab| {
+                tab.repository
+                    .as_ref()
+                    .is_some_and(|repo| repo.read(cx).active_worktree == repo_a_dir)
+            })
+            .expect("repo_a tab")
+    });
+    let tab_a_id = with_app(cx, |cx| {
+        app.read(cx).tabs[tab_a_index]
+            .repository
+            .as_ref()
+            .unwrap()
+            .read(cx)
+            .id
+    });
+
+    // Switch to Repo Log tab on active repository.
+    let repo_tab_btn = cx
+        .debug_bounds("bottom-panel-tab-repo")
+        .expect("repo log tab");
+    cx.simulate_click(repo_tab_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        assert_eq!(app.read(cx).bottom_panel_tab, BottomPanelTab::RepoLog);
+    });
+
+    // Switch to App Log tab, filter errors, copy all, clear.
+    let app_tab_btn = cx
+        .debug_bounds("bottom-panel-tab-app")
+        .expect("app log tab");
+    cx.simulate_click(app_tab_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        assert_eq!(app.read(cx).bottom_panel_tab, BottomPanelTab::AppLog);
+    });
+    let alerts_btn = cx
+        .debug_bounds("app-log-filter-errors")
+        .expect("app log alerts filter");
+    cx.simulate_click(alerts_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    with_app(cx, |cx| assert!(app.read(cx).app_log_errors_only));
+
+    let copy_btn = cx
+        .debug_bounds("app-log-copy-all")
+        .expect("app log copy all");
+    cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert!(
+            copied.contains(&format!("{marker} failed")),
+            "expected error marker in copied app log: {copied:?}"
+        );
+        assert!(!copied.contains(&format!("{marker} ok")));
+    });
+
+    // Disable filter to verify timed entry copies cleanly, then clear.
+    let all_btn = cx
+        .debug_bounds("app-log-filter-all")
+        .expect("app log all filter");
+    cx.simulate_click(all_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert!(
+            copied.contains(&format!("{marker} ok")) && copied.contains("ms)"),
+            "expected timed entry with ms duration in {copied:?}"
+        );
+    });
+
+    let clear_btn = cx.debug_bounds("app-log-clear").expect("app log clear");
+    cx.simulate_click(clear_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    assert!(
+        !app_log::entries()
+            .iter()
+            .any(|entry| entry.detail.contains(marker)),
+        "expected app log entries to be cleared"
+    );
+
+    // Switch to Terminal tab and verify isolated sessions per tab + cleanup on close.
+    let term_tab_btn = cx
+        .debug_bounds("bottom-panel-tab-terminal")
+        .expect("terminal tab");
+    cx.simulate_click(term_tab_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+    assert!(cx.debug_bounds("terminal-view").is_some());
+    let term_b = with_app(cx, |cx| {
+        app.read(cx)
+            .terminal_sessions
+            .get(&(tab_b_id, repo_b_dir.clone()))
+            .cloned()
+            .expect("terminal session for repo_b")
+    });
+
+    app.update(cx, |app, cx| app.activate_app_tab(tab_a_index, cx));
+    draw_frames(cx);
+    let term_a = with_app(cx, |cx| {
+        app.read(cx)
+            .terminal_sessions
+            .get(&(tab_a_id, repo_a_dir.clone()))
+            .cloned()
+            .expect("terminal session for repo_a")
+    });
+    assert_ne!(term_a.entity_id(), term_b.entity_id());
+    with_app(cx, |cx| {
+        assert_eq!(term_a.read(cx).working_dir(), repo_a_dir.as_path());
+        assert_eq!(term_b.read(cx).working_dir(), repo_b_dir.as_path());
+    });
+
+    let tab_b_index = with_app(cx, |cx| {
+        app.read(cx)
+            .tabs
+            .iter()
+            .position(|tab| {
+                tab.repository
+                    .as_ref()
+                    .is_some_and(|repo| repo.read(cx).id == tab_b_id)
+            })
+            .expect("repo_b tab")
+    });
+    app.update(cx, |app, cx| app.close_tab(tab_b_index, cx));
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert!(
+            app.terminal_sessions
+                .contains_key(&(tab_a_id, repo_a_dir.clone()))
+        );
+        assert!(
+            !app.terminal_sessions
+                .contains_key(&(tab_b_id, repo_b_dir.clone()))
+        );
+    });
+}
+
+#[test]
+fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_sessions() {
+    with_test_context(
+        "bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_sessions",
+        run_bottom_panel_switches_between_terminal_repo_log_and_app_log,
+    );
+}

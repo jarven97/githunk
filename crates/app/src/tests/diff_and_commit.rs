@@ -1,0 +1,1202 @@
+use super::*;
+
+#[test]
+fn directory_diffs_combine_patches_files_and_statistics() {
+    let first = FileDiff {
+        path: "src/one.rs".into(),
+        rows: Arc::new(Vec::new()),
+        patch: concat!(
+            "diff --git a/src/one.rs b/src/one.rs\n",
+            "--- a/src/one.rs\n",
+            "+++ b/src/one.rs\n",
+            "@@ -1 +1 @@\n",
+            "-one\n",
+            "+first\n"
+        )
+        .into(),
+        added: 1,
+        removed: 1,
+        fingerprint: 11,
+    };
+    let second = FileDiff {
+        path: "src/nested/two.rs".into(),
+        rows: Arc::new(Vec::new()),
+        patch: concat!(
+            "diff --git a/src/nested/two.rs b/src/nested/two.rs\n",
+            "--- a/src/nested/two.rs\n",
+            "+++ b/src/nested/two.rs\n",
+            "@@ -0,0 +1,2 @@\n",
+            "+two\n",
+            "+three\n"
+        )
+        .into(),
+        added: 2,
+        removed: 0,
+        fingerprint: 22,
+    };
+    let target = ActiveDiff::Worktree { path: "src".into() };
+    let diffs = vec![first, second];
+    let (combined, files) =
+        combine_change_diffs(&target, diffs.clone()).expect("combine valid file patches");
+    assert_eq!(combined.path, Path::new("src"));
+    assert_eq!(combined.added, 3);
+    assert_eq!(combined.removed, 1);
+    assert_eq!(files.len(), 2);
+    assert_eq!(
+        combined.patch.matches("diff --git").count(),
+        2,
+        "file patches remain separate"
+    );
+
+    let (repeated, _) =
+        combine_change_diffs(&target, diffs.clone()).expect("repeat the same combination");
+    assert_eq!(combined.fingerprint, repeated.fingerprint);
+
+    let other_target = ActiveDiff::Worktree {
+        path: "other".into(),
+    };
+    let (other, _) =
+        combine_change_diffs(&other_target, diffs).expect("combine patch for another target");
+    assert_ne!(combined.fingerprint, other.fingerprint);
+}
+
+fn run_unborn_repository_load(cx: &mut gpui_kit::TestAppContext) {
+    let path = unborn_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    app.update(cx, |app, cx| app.open_repository(path.clone(), cx));
+    // Refs first, working tree second: two rounds of the executor.
+    cx.run_until_parked();
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        let tab = app.active_tab().expect("unborn repository tab").read(cx);
+        assert_eq!(tab.center_view(), CenterView::Graph);
+        assert_eq!(
+            tab.snapshot.as_ref().and_then(|snapshot| snapshot.head),
+            None
+        );
+        assert_eq!(tab.changes().len(), 1);
+        assert!(
+            tab.history()
+                .is_some_and(|history| history.commits.is_empty())
+        );
+        assert!(tab.diff().is_none());
+    });
+    assert!(cx.debug_bounds("commit-history-view").is_some());
+    assert!(cx.debug_bounds("diff-view").is_none());
+    assert!(cx.debug_bounds("commit-box").is_some());
+    assert!(cx.debug_bounds("show-history-action").is_none());
+    assert!(cx.update(|window, _| window.try_find("app-toolbar").is_some()));
+    cx.update(|window, cx| window.click("file:staged:first.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = app
+            .read(cx)
+            .active_tab()
+            .expect("unborn repository tab")
+            .read(cx);
+        assert_eq!(tab.center_view(), CenterView::Diff);
+        assert!(tab.diff().is_some_and(|diff| diff.patch.contains("+first")));
+    });
+    assert!(cx.debug_bounds("diff-view").is_some());
+    fs::remove_dir_all(path).expect("remove unborn test repository");
+}
+
+#[test]
+fn unborn_repository_load_shows_staged_changes_and_commit_input() {
+    with_test_context(
+        "unborn_repository_load_shows_staged_changes_and_commit_input",
+        run_unborn_repository_load,
+    );
+}
+
+fn run_file_selection_loads_each_section_and_reopens_from_graph(cx: &mut gpui_kit::TestAppContext) {
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    cli.run(&repo.path, &["add", "notes.txt"])
+        .expect("stage partial change");
+    fs::write(repo.path.join("notes.txt"), "one\ntwo\nthree\n")
+        .expect("modify staged file in worktree");
+    fs::create_dir(repo.path.join("src")).expect("create source directory");
+    fs::write(repo.path.join("src/nested.rs"), "nested\nstaged\n")
+        .expect("write staged nested change");
+    cli.run(&repo.path, &["add", "src/nested.rs"])
+        .expect("stage nested change");
+    fs::write(
+        repo.path.join("src/nested.rs"),
+        "nested\nstaged\nworktree\n",
+    )
+    .expect("modify staged nested file in worktree");
+    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload partial snapshot");
+    let (app, cx) = mount_repo(cx, &repo);
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+
+    cx.update(|window, cx| window.click("file:staged:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.center_view(), CenterView::Diff);
+        assert!(tab.selected_change_is_staged());
+        let patch = &tab.diff().expect("staged diff loaded").patch;
+        assert!(patch.contains("+two\n"));
+        assert!(!patch.contains("+three\n"));
+    });
+
+    cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(!tab.selected_change_is_staged());
+        let patch = &tab.diff().expect("unstaged diff loaded").patch;
+        assert!(patch.contains("+three\n"));
+        assert!(!patch.contains("+two\n"));
+    });
+
+    focus_commit_search_shortcut(cx);
+    cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
+        assert!(tab.read(cx).diff().is_some());
+    });
+
+    focus_commit_search_shortcut(cx);
+    cx.update(|window, cx| window.click("dir:staged:src", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(!tab.selected_change_is_staged());
+        assert_eq!(tab.selected_path(), Some(Path::new("notes.txt")));
+    });
+    assert!(
+        cx.update(|window, _| window.try_find("file:staged:src/nested.rs").is_some()),
+        "clicking a directory only expands it"
+    );
+
+    cx.update(|window, cx| window.click("dir:unstaged:src", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(!tab.selected_change_is_staged());
+        assert_eq!(tab.selected_path(), Some(Path::new("notes.txt")));
+    });
+    assert!(
+        cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_some()),
+        "clicking a directory only expands it"
+    );
+    cx.update(|window, cx| window.click("file:unstaged:src/nested.rs", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.debug_bounds("diff-view").is_some());
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.selected_path(), Some(Path::new("src/nested.rs")));
+        let diff = tab.diff().expect("latest nested diff loaded");
+        assert_eq!(diff.path, Path::new("src/nested.rs"));
+        assert!(diff.patch.contains("+worktree\n"));
+    });
+
+    cx.update(|_, cx| {
+        tab.update(cx, |tab, cx| {
+            tab.clear_diff();
+            tab.error = Some("test diff failure".into());
+            cx.notify();
+        });
+    });
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.debug_bounds("diff-error").is_some());
+    cx.update(|window, cx| window.click("file:unstaged:src/nested.rs", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.debug_bounds("diff-error").is_none());
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(tab.error.is_none());
+        assert!(tab.diff().is_some());
+    });
+}
+
+fn run_diff_toolbar_switches_mode_and_returns_to_the_graph(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+
+    let focus_handle = with_app(cx, |cx| app.read(cx).focus_handle.clone());
+    cx.update(|window, cx| focus_handle.focus(window, cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx)
+                .active_tab()
+                .expect("active repository tab")
+                .read(cx)
+                .center_view(),
+            CenterView::Graph
+        );
+    });
+
+    cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.debug_bounds("diff-view").is_some());
+    assert_eq!(diff_mode(cx, &app), DiffMode::Unified);
+
+    cx.update(|window, cx| window.click("diff-mode-split", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert_eq!(diff_mode(cx, &app), DiffMode::Split);
+
+    cx.update(|window, cx| window.click("diff-mode-unified", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert_eq!(diff_mode(cx, &app), DiffMode::Unified);
+
+    cx.update(|window, cx| window.click("diff-next-change", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|window, cx| window.click("diff-previous-change", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx)
+                .active_tab()
+                .expect("active repository tab")
+                .read(cx)
+                .center_view(),
+            CenterView::Diff
+        );
+    });
+    assert!(cx.debug_bounds("diff-view").is_some());
+
+    let focus_handle = with_app(cx, |cx| app.read(cx).focus_handle.clone());
+    cx.update(|window, cx| focus_handle.focus(window, cx));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx)
+                .active_tab()
+                .expect("active repository tab")
+                .read(cx)
+                .center_view(),
+            CenterView::Graph
+        );
+    });
+    assert!(cx.debug_bounds("diff-view").is_none());
+    assert!(cx.debug_bounds("commit-history-view").is_some());
+
+    cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.debug_bounds("diff-view").is_some());
+
+    cx.update(|window, cx| window.click("diff-close", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx)
+                .active_tab()
+                .expect("active repository tab")
+                .read(cx)
+                .center_view(),
+            CenterView::Graph
+        );
+    });
+    assert!(cx.debug_bounds("diff-view").is_none());
+    assert!(cx.debug_bounds("commit-history-view").is_some());
+}
+
+fn run_diff_mode_persists_across_files(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+
+    cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert_eq!(diff_mode(cx, &app), DiffMode::Unified);
+
+    cx.update(|window, cx| window.click("diff-mode-split", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert_eq!(diff_mode(cx, &app), DiffMode::Split);
+    assert_eq!(
+        with_app(cx, |cx| app.read(cx).settings.diff_mode),
+        DiffMode::Split,
+        "the chosen layout is written to the saved settings"
+    );
+
+    cx.update(|window, cx| window.click("file:unstaged:README.md", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert_eq!(diff_mode(cx, &app), DiffMode::Split);
+
+    cx.update(|window, cx| window.click("diff-mode-unified", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert_eq!(diff_mode(cx, &app), DiffMode::Unified);
+
+    cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert_eq!(diff_mode(cx, &app), DiffMode::Unified);
+}
+
+fn run_commit_file_selection_opens_the_central_diff(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo_with_parent();
+    let (app, cx) = mount_repo(cx, &repo);
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+    click_graph_row(cx, 0, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    cx.update(|window, cx| window.click("file:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.center_view(), CenterView::Diff);
+        let diff = tab.diff().expect("commit diff loaded");
+        assert_eq!(diff.path, Path::new("notes.txt"));
+        assert!(diff.patch.contains("+three\n"));
+    });
+    assert!(cx.debug_bounds("diff-view").is_some());
+
+    focus_commit_search_shortcut(cx);
+    cx.update(|window, cx| window.click("file:notes.txt", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
+        assert!(tab.read(cx).diff().is_some());
+    });
+}
+
+fn run_commit_directory_toggles_without_opening_a_diff(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo_with_directory_history();
+    let (app, cx) = mount_repo(cx, &repo);
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+    click_graph_row(cx, 0, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.center_view(), CenterView::Graph);
+        assert_eq!(tab.selected_commit_path(), None);
+        assert!(tab.diff().is_none());
+    });
+    assert!(cx.update(|window, _| window.try_find("file:src/one.rs").is_none()));
+    assert!(cx.debug_bounds("diff-view").is_none());
+
+    cx.update(|window, cx| window.click("dir:src", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.update(|window, _| window.try_find("file:src/one.rs").is_some()));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.center_view(), CenterView::Graph);
+        assert_eq!(tab.selected_commit_path(), None);
+        assert!(tab.diff().is_none());
+    });
+    assert!(cx.debug_bounds("diff-view").is_none());
+
+    cx.update(|window, cx| window.click("dir:src", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.update(|window, _| window.try_find("file:src/one.rs").is_none()));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.center_view(), CenterView::Graph);
+        assert_eq!(tab.selected_commit_path(), None);
+        assert!(tab.diff().is_none());
+    });
+    assert!(cx.debug_bounds("diff-view").is_none());
+
+    cx.update(|window, cx| window.click("dir:src", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|window, cx| window.click("file:src/one.rs", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.selected_commit_path(), Some(Path::new("src/one.rs")));
+        assert_eq!(tab.center_view(), CenterView::Diff);
+        let diff = tab.diff().expect("commit file diff loaded");
+        assert_eq!(diff.path, Path::new("src/one.rs"));
+    });
+    assert!(cx.debug_bounds("diff-view").is_some());
+}
+
+fn run_comparison_directory_toggles_without_opening_a_diff(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo_with_directory_history();
+    let (app, cx) = mount_repo(cx, &repo);
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+    #[cfg(target_os = "macos")]
+    let modifiers = gpui_kit::Modifiers::command();
+    #[cfg(not(target_os = "macos"))]
+    let modifiers = gpui_kit::Modifiers::control();
+    click_graph_row(cx, 2, modifiers);
+    click_graph_row(cx, 0, modifiers);
+    cx.update(|_, cx| app.update(cx, |app, cx| app.swap_comparison(cx)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let history = repo.history.commits.as_slice();
+        assert_eq!(
+            tab.read(cx).comparison_pair(),
+            Some(git_core::CommitPair::new(history[2].oid, history[0].oid))
+        );
+    });
+    let preview_path = with_app(cx, |cx| {
+        tab.read(cx)
+            .comparison_selected_path()
+            .map(Path::to_path_buf)
+    })
+    .expect("the comparison previews its first changed file");
+
+    cx.update(|window, cx| window.click("dir:src", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.update(|window, _| window.try_find("file:src/one.rs").is_some()));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(
+            tab.comparison_selected_path(),
+            Some(preview_path.as_path()),
+            "clicking a directory keeps the previous file selection"
+        );
+        assert_eq!(tab.center_view(), CenterView::Graph);
+        assert!(
+            tab.comparison_diff()
+                .is_none_or(|diff| diff.path != Path::new("src")),
+            "clicking a directory does not load its merged diff"
+        );
+    });
+    assert!(cx.debug_bounds("diff-view").is_none());
+
+    cx.update(|window, cx| window.click("dir:src", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    assert!(cx.update(|window, _| window.try_find("file:src/one.rs").is_none()));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(
+            tab.comparison_selected_path(),
+            Some(preview_path.as_path()),
+            "collapsing a directory keeps the previous file selection"
+        );
+        assert_eq!(tab.center_view(), CenterView::Graph);
+        assert!(
+            tab.comparison_diff()
+                .is_none_or(|diff| diff.path != Path::new("src"))
+        );
+    });
+    assert!(cx.debug_bounds("diff-view").is_none());
+
+    cx.update(|window, cx| window.click("dir:src", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|window, cx| window.click("file:src/one.rs", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(
+            tab.comparison_selected_path(),
+            Some(Path::new("src/one.rs"))
+        );
+        assert_eq!(tab.center_view(), CenterView::Diff);
+        let diff = tab.comparison_diff().expect("comparison file diff loaded");
+        assert_eq!(diff.path, Path::new("src/one.rs"));
+    });
+    assert!(cx.debug_bounds("diff-view").is_some());
+    assert!(cx.debug_bounds("comparison-diff").is_none());
+}
+
+fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx).active_tab().unwrap().read(cx).center_view(),
+            CenterView::Graph
+        );
+    });
+    assert!(cx.debug_bounds("commit-history-view").is_some());
+    assert!(cx.debug_bounds("diff-view").is_none());
+    assert!(cx.debug_bounds("show-history-action").is_none());
+    assert!(cx.debug_bounds("show-changes").is_none());
+
+    let date_handle = cx
+        .debug_bounds("commit-date-resize-header")
+        .expect("date resize handle is laid out");
+    drag(cx, date_handle.center(), gpui_kit::px(24.0));
+    let widths = with_app(cx, |cx| app.read(cx).commit_graph_column_widths);
+    assert_eq!(widths[CommitGraphColumn::Date.index()], 100.0);
+    assert_eq!(widths[CommitGraphColumn::Author.index()], 80.0);
+
+    cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+    with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
+        let diff = tab.read(cx).diff().expect("commit diff is loaded");
+        assert!(diff.rows.iter().any(|row| {
+            matches!(row, DiffRow::CodeLine { content, .. } if content.as_ref() == "one")
+        }));
+    });
+    assert!(cx.debug_bounds("commit-history-view").is_none());
+    assert!(cx.debug_bounds("diff-view").is_some());
+    assert!(cx.debug_bounds("show-history-action").is_none());
+    assert!(cx.debug_bounds("show-changes").is_none());
+
+    focus_commit_search_shortcut(cx);
+    with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).center_view(), CenterView::Graph);
+    });
+    assert!(cx.debug_bounds("commit-history-view").is_some());
+    assert!(cx.debug_bounds("show-history-action").is_none());
+    assert!(cx.debug_bounds("show-changes").is_none());
+
+    let second = cx.new(|_| RepoTab::new(2, repo.path.clone()));
+    second.update(cx, |tab, cx| {
+        tab.apply_snapshot(repo.snapshot.clone());
+        tab.apply_history(repo.history.clone(), repo.graph.clone());
+        cx.notify();
+    });
+    app.update(cx, |app, cx| {
+        app.tabs.push(AppTab::repository(2, second.clone()));
+        app.active_tab = Some(1);
+        cx.notify();
+    });
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.update(|window, cx| window.click(("close-app-tab", 1_u64), cx));
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.active_tab, Some(0));
+        assert_eq!(app.tabs[0].repository.as_ref().unwrap().read(cx).id, 2);
+    });
+}
+
+fn run_file_staging_actions_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    assert!(cx.update(|window, _| window.try_find("unstage-all-changes").is_none()));
+    let group = cx.update(|window, _| window.find("group:unstaged").bounds());
+    let batch = cx.update(|window, _| window.find("stage-all-changes").bounds());
+    assert!((group.center().y - batch.center().y).abs() <= gpui_kit::px(1.));
+
+    cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = cx.update(|window, _| window.find("file:unstaged:README.md").bounds());
+    cx.simulate_mouse_move(row.center(), None, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.click("file:unstaged:README.md:stage", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(
+            tab.selected_path(),
+            Some(PathBuf::from("notes.txt").as_path())
+        );
+        let change = tab
+            .changes()
+            .iter()
+            .find(|change| change.path == *"README.md")
+            .unwrap();
+        assert!(change.staged.is_some());
+    });
+
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let row = cx.update(|window, _| window.find("file:staged:README.md").bounds());
+    cx.simulate_mouse_move(row.center(), None, gpui_kit::Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| window.click("file:staged:README.md:stage", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert!(
+            tab.changes()
+                .iter()
+                .find(|change| change.path == *"README.md")
+                .unwrap()
+                .staged
+                .is_none()
+        );
+    });
+
+    cx.update(|window, cx| window.click("stage-all-changes", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        assert!(
+            app.read(cx)
+                .active_tab()
+                .unwrap()
+                .read(cx)
+                .changes()
+                .iter()
+                .all(|change| change.staged.is_some())
+        );
+    });
+
+    cx.update(|window, cx| window.click("unstage-all-changes", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        assert!(
+            app.read(cx)
+                .active_tab()
+                .unwrap()
+                .read(cx)
+                .changes()
+                .iter()
+                .all(|change| change.staged.is_none())
+        );
+    });
+}
+
+#[test]
+fn file_staging_actions_do_not_select_files_and_update_the_repository() {
+    with_test_context(
+        "file_staging_actions_do_not_select_files_and_update_the_repository",
+        run_file_staging_actions_through_the_ui,
+    );
+}
+
+#[test]
+fn stale_worktree_diff_completion_allows_the_same_file_to_reload() {
+    with_test_context(
+        "stale_worktree_diff_completion_allows_the_same_file_to_reload",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+            let (target, generation, worktree, diff_generation) = tab.update(cx, |tab, _| {
+                tab.select("notes.txt".into());
+                let target = ActiveDiff::Worktree {
+                    path: "notes.txt".into(),
+                };
+                let diff_generation = tab.begin_diff_load(target.clone()).unwrap();
+                (
+                    target,
+                    tab.generation,
+                    tab.active_worktree.clone(),
+                    diff_generation,
+                )
+            });
+            fs::write(repo.path.join("notes.txt"), "one\nfresh\n").expect("update diff fixture");
+            tab.update(cx, |tab, _| tab.generation += 1);
+            let stale = git_core::FileDiff {
+                path: "notes.txt".into(),
+                rows: std::sync::Arc::new(Vec::new()),
+                patch: "stale".into(),
+                added: 0,
+                removed: 0,
+                fingerprint: 0,
+            };
+            app.update(cx, |app, cx| {
+                app.finish_diff_load_timed(
+                    tab.clone(),
+                    target.clone(),
+                    generation,
+                    worktree,
+                    diff_generation,
+                    Ok((stale, Vec::new())),
+                    None,
+                    cx,
+                );
+            });
+            assert!(with_app(cx, |cx| tab.read(cx).diff().is_none()));
+
+            app.update(cx, |app, cx| app.load_diff(tab.clone(), cx));
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                assert!(
+                    tab.read(cx)
+                        .diff()
+                        .is_some_and(|diff| diff.patch.contains("+fresh"))
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn stale_comparison_request_retries_after_returning_to_the_original_worktree() {
+    with_test_context(
+        "stale_comparison_request_retries_after_returning_to_the_original_worktree",
+        |cx| {
+            let repo = author_filter_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+            let worktree_a = repo.path.clone();
+            let worktree_b = repo.path.join("linked-worktree");
+            let (pair, generation) = tab.update(cx, |tab, _| {
+                let earlier = repo.history.commits[0].oid;
+                let later = repo.history.commits[1].oid;
+                tab.toggle_commit_selection(earlier);
+                let pair = tab.toggle_commit_selection(later).unwrap();
+                assert!(tab.begin_comparison_files_load(pair));
+                (pair, tab.generation)
+            });
+            let request_key = with_app(cx, |cx| {
+                (
+                    tab.read(cx).id,
+                    worktree_a.clone(),
+                    Comparison::Commits(pair),
+                )
+            });
+            app.update(cx, |app, _| {
+                app.comparison_file_requests.insert(request_key.clone());
+            });
+            assert!(tab.update(cx, |tab, _| tab.begin_worktree_switch(worktree_b.clone())));
+            let mut snapshot_b = repo.snapshot.clone();
+            snapshot_b.context.work_dir = worktree_b.clone();
+            snapshot_b.context.git_dir = worktree_b.join(".git");
+            tab.update(cx, |tab, _| tab.apply_snapshot(snapshot_b));
+            assert!(tab.update(cx, |tab, _| tab.begin_worktree_switch(worktree_a.clone())));
+            tab.update(cx, |tab, _| tab.apply_snapshot(repo.snapshot.clone()));
+
+            app.update(cx, |app, cx| {
+                app.load_comparison_files(tab.clone(), Comparison::Commits(pair), cx)
+            });
+            with_app(cx, |cx| {
+                assert!(app.read(cx).comparison_file_requests.contains(&request_key));
+                assert!(tab.read(cx).comparison_files(pair).is_none());
+            });
+            app.update(cx, |app, cx| {
+                app.comparison_file_requests.remove(&request_key);
+                app.finish_comparison_files_load(
+                    tab.clone(),
+                    worktree_a,
+                    Comparison::Commits(pair),
+                    generation,
+                    Ok(Vec::new()),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab = tab.read(cx);
+                assert!(!tab.comparison_files_loading(pair));
+                assert!(
+                    tab.comparison_files(pair)
+                        .is_some_and(|files| !files.is_empty())
+                );
+                assert!(app.read(cx).comparison_file_requests.is_empty());
+            });
+        },
+    );
+}
+
+#[test]
+fn file_clicks_replace_history_and_close_tabs_through_the_ui() {
+    with_test_context(
+        "file_clicks_replace_history_and_close_tabs_through_the_ui",
+        run_file_clicks_replace_history_and_close_tabs_through_the_ui,
+    );
+}
+
+#[test]
+fn file_selection_loads_each_section_and_reopens_from_graph() {
+    with_test_context(
+        "file_selection_loads_each_section_and_reopens_from_graph",
+        run_file_selection_loads_each_section_and_reopens_from_graph,
+    );
+}
+
+#[test]
+fn diff_toolbar_switches_mode_and_returns_to_the_graph() {
+    with_test_context(
+        "diff_toolbar_switches_mode_and_returns_to_the_graph",
+        run_diff_toolbar_switches_mode_and_returns_to_the_graph,
+    );
+}
+
+#[test]
+fn diff_mode_persists_across_files() {
+    with_test_context(
+        "diff_mode_persists_across_files",
+        run_diff_mode_persists_across_files,
+    );
+}
+
+#[test]
+fn commit_file_selection_opens_the_central_diff() {
+    with_test_context(
+        "commit_file_selection_opens_the_central_diff",
+        run_commit_file_selection_opens_the_central_diff,
+    );
+}
+
+#[test]
+fn commit_directory_toggles_without_opening_a_diff() {
+    with_test_context(
+        "commit_directory_toggles_without_opening_a_diff",
+        run_commit_directory_toggles_without_opening_a_diff,
+    );
+}
+
+#[test]
+fn comparison_directory_toggles_without_opening_a_diff() {
+    with_test_context(
+        "comparison_directory_toggles_without_opening_a_diff",
+        run_comparison_directory_toggles_without_opening_a_diff,
+    );
+}
+
+#[test]
+fn stage_all_stages_tracked_and_untracked_changes() {
+    let repo = test_repo();
+    let cli = GitCli::default();
+    fs::create_dir(repo.path.join("src")).expect("create source directory");
+    fs::write(repo.path.join("src/new.rs"), "new\n").expect("write untracked file");
+
+    stage_all_changes(&cli, &repo.snapshot.context).expect("stage all changes");
+    let snapshot = load_snapshot(&repo.path, &cli).expect("reload staged repository");
+
+    assert!(!snapshot.changes.is_empty());
+    assert!(snapshot.changes.iter().all(|change| change.is_staged()));
+    assert!(
+        snapshot
+            .changes
+            .iter()
+            .any(|change| change.path.as_os_str() == "src/new.rs")
+    );
+}
+
+#[test]
+fn unstage_all_restores_the_worktree_changes_with_head() {
+    let repo = test_repo();
+    let cli = GitCli::default();
+    stage_all_changes(&cli, &repo.snapshot.context).expect("stage all changes");
+
+    unstage_all_changes(&cli, &repo.snapshot.context).expect("unstage all changes");
+    let snapshot = load_snapshot(&repo.path, &cli).expect("reload unstaged repository");
+
+    assert!(!snapshot.changes.is_empty());
+    assert!(snapshot.changes.iter().all(|change| !change.is_staged()));
+    assert!(
+        snapshot
+            .changes
+            .iter()
+            .all(|change| change.unstaged.is_some())
+    );
+}
+
+#[test]
+fn unstage_all_without_head_removes_only_the_index_entries() {
+    let path = unborn_repo();
+    let cli = GitCli::default();
+    let snapshot = load_snapshot(&path, &cli).expect("load unborn repository");
+
+    unstage_all_changes(&cli, &snapshot.context).expect("unstage unborn repository");
+    let tracked = cli
+        .output(&path, &["ls-files"], None)
+        .expect("list unborn repository index");
+    let reloaded = load_snapshot(&path, &cli).expect("reload unborn repository");
+
+    assert!(
+        String::from_utf8(tracked.stdout)
+            .expect("UTF-8 index paths")
+            .trim()
+            .is_empty()
+    );
+    assert!(path.join("first.txt").is_file());
+    assert!(reloaded.changes.iter().any(|change| {
+        change.path.as_os_str() == "first.txt"
+            && change.staged.is_none()
+            && change.unstaged == Some(git_core::ChangeKind::Untracked)
+    }));
+    fs::remove_dir_all(path).expect("remove unborn test repository");
+}
+
+#[test]
+fn changed_files_controls_expand_switch_view_and_run_bulk_operations() {
+    with_test_context(
+        "changed_files_controls_expand_switch_view_and_run_bulk_operations",
+        |cx| {
+            let mut repo = test_repo();
+            fs::create_dir(repo.path.join("src")).expect("create source directory");
+            fs::write(repo.path.join("src/nested.rs"), "nested\n").expect("write nested change");
+            repo.snapshot = load_snapshot(&repo.path, &GitCli::default())
+                .expect("reload nested test repository");
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_none())
+            );
+            cx.update(|window, cx| window.click("toggle-all-file-items", cx));
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_some())
+            );
+
+            cx.update(|window, cx| window.click("toggle-all-file-items", cx));
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_none())
+            );
+            cx.update(|window, cx| window.click("toggle-all-file-items", cx));
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_some())
+            );
+
+            cx.update(|window, cx| window.click("toggle-changed-files-view", cx));
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| {
+                assert_eq!(app.read(cx).file_tree_view, crate::ui::FileTreeView::List);
+            });
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_some())
+            );
+            assert!(cx.update(|window, _| window.try_find("expand-unstaged").is_none()));
+            assert!(cx.update(|window, _| window.try_find("toggle-all-file-items").is_some()));
+
+            cx.update(|window, cx| window.click("stage-all-changes", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().unwrap().read(cx);
+                assert!(tab.busy.is_none());
+                assert!(!tab.changes().is_empty());
+                assert!(tab.changes().iter().all(|change| change.is_staged()));
+            });
+            assert!(cx.update(|window, _| window.try_find("file:staged:src/nested.rs").is_some()));
+
+            cx.update(|window, cx| window.click("unstage-all-changes", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().unwrap().read(cx);
+                assert!(tab.busy.is_none());
+                assert!(tab.changes().iter().all(|change| !change.is_staged()));
+                assert!(tab.changes().iter().all(|change| change.unstaged.is_some()));
+            });
+        },
+    );
+}
+
+#[test]
+fn directory_rows_expand_without_changing_the_selected_file_diff() {
+    with_test_context(
+        "directory_rows_expand_without_changing_the_selected_file_diff",
+        |cx| {
+            let mut repo = test_repo();
+            fs::create_dir(repo.path.join("src")).expect("create source directory");
+            fs::write(repo.path.join("src/nested.rs"), "nested\n").expect("write nested change");
+            repo.snapshot = load_snapshot(&repo.path, &GitCli::default())
+                .expect("reload nested test repository");
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+            cx.update(|window, cx| window.render_frame(cx));
+
+            with_app(cx, |cx| assert_eq!(tab.read(cx).selected_path(), None));
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_none())
+            );
+
+            cx.update(|window, cx| window.click("toggle-all-file-items", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_some())
+            );
+
+            cx.update(|window, cx| window.click("dir:unstaged:src", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| {
+                let tab = tab.read(cx);
+                assert_eq!(tab.selected_path(), None);
+                assert!(tab.diff().is_none());
+            });
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_none()),
+                "clicking an expanded directory collapses it"
+            );
+
+            cx.update(|window, cx| window.click("dir:unstaged:src", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| assert_eq!(tab.read(cx).selected_path(), None));
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_some()),
+                "clicking a collapsed directory expands it"
+            );
+
+            cx.update(|window, cx| window.click("file:unstaged:src/nested.rs", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| {
+                let tab = tab.read(cx);
+                assert_eq!(tab.selected_path(), Some(Path::new("src/nested.rs")));
+                assert_eq!(tab.center_view(), CenterView::Diff);
+                assert!(tab.diff().is_some());
+            });
+
+            cx.update(|window, cx| window.click("dir:unstaged:src", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| {
+                assert_eq!(
+                    tab.read(cx).selected_path(),
+                    Some(Path::new("src/nested.rs"))
+                );
+            });
+
+            cx.update(|window, cx| window.click("toggle-changed-files-view", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| {
+                let app = app.read(cx);
+                assert_eq!(app.file_tree_view, crate::ui::FileTreeView::List);
+                assert_eq!(
+                    app.active_tab().unwrap().read(cx).selected_path(),
+                    Some(Path::new("src/nested.rs"))
+                );
+            });
+            assert!(
+                cx.update(|window, _| window.try_find("file:unstaged:src/nested.rs").is_some()),
+                "list view shows flat file rows"
+            );
+            assert!(
+                cx.update(|window, _| window.try_find("dir:unstaged:src").is_none()),
+                "list view has no directory rows"
+            );
+        },
+    );
+}
+
+#[test]
+fn bulk_operation_completion_is_rejected_after_a_worktree_switch() {
+    with_test_context(
+        "bulk_operation_completion_is_rejected_after_a_worktree_switch",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+            app.update(cx, |app, cx| app.stage_all(cx));
+            assert!(with_app(cx, |cx| tab.read(cx).busy.is_some()));
+
+            let target = repo.path.join("other-worktree");
+            assert!(tab.update(cx, |tab, _| tab.begin_worktree_switch(target.clone())));
+            let mut target_snapshot = repo.snapshot.clone();
+            target_snapshot.context.work_dir = target.clone();
+            target_snapshot.context.git_dir = target.join(".git");
+            target_snapshot.changes.clear();
+            tab.update(cx, |tab, _| tab.apply_snapshot(target_snapshot));
+            let generation = with_app(cx, |cx| tab.read(cx).generation);
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab = tab.read(cx);
+                assert_eq!(tab.active_worktree, target);
+                assert!(tab.busy.is_none());
+                assert!(tab.changes().is_empty());
+                assert_eq!(tab.generation, generation);
+            });
+        },
+    );
+}
+
+#[test]
+fn commit_message_textarea_grows_when_inspector_splitter_resizes() {
+    with_test_context(
+        "commit_message_textarea_grows_when_inspector_splitter_resizes",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            let box_before = cx
+                .debug_bounds("commit-box")
+                .expect("commit box is laid out");
+            let wrapper_before = cx
+                .debug_bounds("commit-message")
+                .expect("commit message wrapper is laid out");
+            let input_before = with_app(cx, |cx| {
+                app.read(cx)
+                    .commit_input
+                    .read(cx)
+                    .input_bounds()
+                    .size
+                    .height
+            });
+
+            let from = gpui_kit::point(box_before.center().x, box_before.top());
+            let to = gpui_kit::point(from.x, from.y - gpui_kit::px(140.));
+            cx.update(|window, cx| window.drag(from, to, cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            let wrapper_after = cx
+                .debug_bounds("commit-message")
+                .expect("commit message wrapper stays laid out");
+            let input_after = with_app(cx, |cx| {
+                app.read(cx)
+                    .commit_input
+                    .read(cx)
+                    .input_bounds()
+                    .size
+                    .height
+            });
+
+            assert!(
+                wrapper_after.size.height > wrapper_before.size.height + gpui_kit::px(60.),
+                "expected commit message wrapper height {:?} to grow well beyond {:?}",
+                wrapper_after.size.height,
+                wrapper_before.size.height,
+            );
+            assert!(
+                input_after > input_before + gpui_kit::px(60.),
+                "expected inner Textarea height {:?} to grow well beyond {:?}",
+                input_after,
+                input_before,
+            );
+
+            let focus = with_app(cx, |cx| app.read(cx).commit_input.read(cx).focus_handle(cx));
+            cx.update(|window, cx| focus.focus(window, cx));
+            cx.simulate_input("Subject line\nBody details");
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().expect("active tab").read(cx);
+                assert_eq!(tab.commit_message(), "Subject line\nBody details");
+            });
+        },
+    );
+}
