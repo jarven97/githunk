@@ -39,7 +39,6 @@ pub(crate) struct DiffViewerProps {
     pub(crate) markdown_before: Option<Arc<String>>,
     pub(crate) patch: Option<String>,
     pub(crate) markdown_preview_active: bool,
-    pub(crate) visual_mode_active: bool,
     pub(crate) full_context: bool,
     pub(crate) char_inline: bool,
     pub(crate) search_open: bool,
@@ -59,7 +58,6 @@ pub(crate) type DiffLineClickCallback = Rc<dyn Fn(&DiffLinePosition, &mut Window
 pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_set_mode: DiffModeCallback,
     pub(crate) on_toggle_markdown_preview: DiffClickCallback,
-    pub(crate) on_toggle_visual_mode: DiffClickCallback,
     pub(crate) on_toggle_full_context: DiffStateCallback,
     pub(crate) on_toggle_inline_unit: DiffStateCallback,
     pub(crate) on_toggle_search: DiffClickCallback,
@@ -96,7 +94,6 @@ pub(crate) fn render_diff(
         markdown_before,
         patch,
         markdown_preview_active,
-        visual_mode_active,
         full_context,
         char_inline,
         search_open,
@@ -120,7 +117,7 @@ pub(crate) fn render_diff(
     let has_image = image.is_some();
     let is_submodule = submodule.is_some();
     let showing_markdown_preview = has_diff && has_markdown && markdown_preview_active;
-    let showing_image_visual = has_diff && has_image && visual_mode_active;
+    let showing_image_visual = has_diff && has_image;
     let showing_text_diff = has_diff && !is_submodule && !showing_markdown_preview && !showing_image_visual;
 
     let content: AnyElement = if let Some(sub) = submodule {
@@ -225,39 +222,11 @@ pub(crate) fn render_diff(
                         .child(path_label),
                 )
                 .when(has_diff && has_image, |toolbar| {
-                    let on_toggle_visual = callbacks.on_toggle_visual_mode.clone();
                     toolbar.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                Button::new("diff-image-visual")
-                                    .label(crate::t!("diff.visual").to_string())
-                                    .when(visual_mode_active, |b| b.secondary())
-                                    .when(!visual_mode_active, |b| b.ghost())
-                                    .toggled(visual_mode_active)
-                                    .on_click({
-                                        let on_toggle = on_toggle_visual.clone();
-                                        move |event, window, cx| {
-                                            if !visual_mode_active {
-                                                on_toggle(event, window, cx);
-                                            }
-                                        }
-                                    }),
-                            )
-                            .child(
-                                Button::new("diff-image-patch")
-                                    .label(crate::t!("diff.patch").to_string())
-                                    .when(!visual_mode_active, |b| b.secondary())
-                                    .when(visual_mode_active, |b| b.ghost())
-                                    .toggled(!visual_mode_active)
-                                    .on_click(move |event, window, cx| {
-                                        if visual_mode_active {
-                                            on_toggle_visual(event, window, cx);
-                                        }
-                                    }),
-                            ),
+                        Button::new("diff-image-visual")
+                            .label(crate::t!("diff.visual").to_string())
+                            .secondary()
+                            .toggled(true),
                     )
                 })
                 .when(has_diff && has_markdown, |toolbar| {
@@ -305,15 +274,21 @@ pub(crate) fn render_diff(
                     let on_toggle_search = callbacks.on_toggle_search.clone();
                     let on_copy_patch = callbacks.on_copy_patch.clone();
                     toolbar
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(div().text_color(colors.success).child(format!("+{added}")))
-                                .child(
-                                    div().text_color(colors.danger).child(format!("−{removed}")),
-                                ),
-                        )
+                        .when(!has_image, |toolbar| {
+                            toolbar.child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(
+                                        div().text_color(colors.success).child(format!("+{added}")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(colors.danger)
+                                            .child(format!("−{removed}")),
+                                    ),
+                            )
+                        })
                         .when(showing_text_diff, |toolbar| {
                             toolbar
                                 .child(
@@ -484,7 +459,7 @@ pub(crate) fn render_diff(
                                         ),
                                 )
                         })
-                        .when_some(patch.clone(), |toolbar, patch| {
+                        .when_some((!has_image).then(|| patch.clone()).flatten(), |toolbar, patch| {
                             toolbar.child(
                                 Button::new("diff-copy-patch")
                                     .icon(Icon::new(AssetIconName::Copy))

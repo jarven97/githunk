@@ -860,11 +860,6 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn toggle_diff_visual_mode(&mut self, cx: &mut Context<Self>) {
-        self.file_tree_diff.diff_visual_mode = !self.file_tree_diff.diff_visual_mode;
-        cx.notify();
-    }
-
     pub(crate) fn toggle_diff_full_context(
         &mut self,
         state: &Entity<DiffState>,
@@ -966,7 +961,7 @@ impl GitHunk {
         let has_image = diff.image.is_some();
         diff.submodule.is_none()
             && !(has_markdown && self.file_tree_diff.diff_markdown_preview)
-            && !(has_image && self.file_tree_diff.diff_visual_mode)
+            && !has_image
     }
 
     pub(crate) fn active_diff_patch(&self, cx: &App) -> Option<String> {

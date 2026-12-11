@@ -103,7 +103,7 @@ diff.stage: 暂存
 diff.unstage: 取消暂存
 diff.preview: 预览
 diff.diff: 差异
-diff.visual: 可视化
+diff.visual: 预览
 diff.patch: 补丁
 diff.expand_context: 展开上下文
 diff.collapse_context: 收起上下文
