@@ -16,7 +16,10 @@ use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, MouseButton, SharedString, Window, div, px, relative,
+    AnyElement, App, Bounds, ClickEvent, Element, ElementId, Entity, GlobalElementId,
+    InputEvent as _, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Position, ScrollDelta, ScrollEvent, SharedString,
+    Style, Window, div, point, px, relative, size,
 };
 
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
@@ -178,6 +181,7 @@ pub(crate) fn render_diff(
                                 on_line_click(pos, window, cx);
                             }),
                     )
+                    .child(horizontal_selection_auto_scroll(mode == DiffMode::Split))
                     .children(search_overlays),
             )
             .into_any_element()
@@ -1351,11 +1355,282 @@ fn render_markdown_preview(
         .into_any_element()
 }
 
+#[derive(Default)]
+struct HorizontalAutoScrollState {
+    dragging: bool,
+    pane_x: (Pixels, Pixels),
+    viewport_center: Point<Pixels>,
+    last_pointer: Point<Pixels>,
+    dispatching_synthetic: bool,
+    auto_scroll: gpui_kit::base::AutoScroll,
+}
+
+impl HorizontalAutoScrollState {
+    fn stop(&mut self) {
+        self.dragging = false;
+        self.auto_scroll.stop();
+    }
+}
+
+/// Computes the horizontal auto-scroll delta (in pixels per frame) when the
+/// user drags a text selection near or past the left/right edges of a pane.
+///
+/// Positive delta means scrolling right (revealing content further right);
+/// negative delta means scrolling left (revealing content further left).
+pub(crate) fn compute_horizontal_auto_scroll_delta(
+    x: Pixels,
+    pane_left: Pixels,
+    pane_right: Pixels,
+) -> Option<Pixels> {
+    const MIN_SPEED: f32 = 12.0;
+    const MAX_SPEED: f32 = 64.0;
+    const LEFT_INNER_ZONE: f32 = 36.0;
+    const RIGHT_INNER_ZONE: f32 = 24.0;
+    const OUTER_RAMP: f32 = 80.0;
+
+    if pane_right - pane_left <= px(LEFT_INNER_ZONE + RIGHT_INNER_ZONE + 4.0) {
+        return None;
+    }
+
+    let right_trigger = pane_right - px(RIGHT_INNER_ZONE);
+    let left_trigger = pane_left + px(LEFT_INNER_ZONE);
+
+    if x > right_trigger {
+        let t = ((x - right_trigger) / px(RIGHT_INNER_ZONE + OUTER_RAMP)).min(1.0);
+        Some(px(MIN_SPEED + t * (MAX_SPEED - MIN_SPEED)))
+    } else if x < left_trigger {
+        let t = ((left_trigger - x) / px(LEFT_INNER_ZONE + OUTER_RAMP)).min(1.0);
+        Some(px(-(MIN_SPEED + t * (MAX_SPEED - MIN_SPEED))))
+    } else {
+        None
+    }
+}
+
+struct HorizontalSelectionAutoScroll {
+    split_mode: bool,
+}
+
+/// Overlay element that enables horizontal auto-scrolling while dragging a text
+/// selection toward or beyond the left/right edges of a `Diff` viewport
+/// (covering both Diff view in Unified/Split modes and File Preview).
+pub(crate) fn horizontal_selection_auto_scroll(split_mode: bool) -> impl IntoElement {
+    HorizontalSelectionAutoScroll { split_mode }
+}
+
+impl Element for HorizontalSelectionAutoScroll {
+    type RequestLayoutState = ();
+    type PrepaintState = (Bounds<Pixels>, Entity<HorizontalAutoScrollState>);
+
+    fn id(&self) -> Option<ElementId> {
+        Some(ElementId::Name("diff-horizontal-auto-scroll".into()))
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.position = Position::Absolute;
+        style.inset.top = px(0.).into();
+        style.inset.left = px(0.).into();
+        style.size = size(relative(1.).into(), relative(1.).into());
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let state = window.use_keyed_state(
+            ElementId::Name("diff-horizontal-auto-scroll-state".into()),
+            cx,
+            |_, _| HorizontalAutoScrollState::default(),
+        );
+        (bounds, state)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        (bounds, state): &mut Self::PrepaintState,
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        let bounds = *bounds;
+        let split_mode = self.split_mode;
+
+        window.on_mouse_event({
+            let state = state.clone();
+            move |event: &MouseDownEvent, phase, _, cx| {
+                if !phase.capture() || event.button != MouseButton::Left {
+                    return;
+                }
+                if bounds.contains(&event.position) {
+                    let mid_x = bounds.center().x;
+                    let pane_x = if split_mode {
+                        if event.position.x < mid_x {
+                            (bounds.left(), mid_x)
+                        } else {
+                            (mid_x, bounds.right())
+                        }
+                    } else {
+                        (bounds.left(), bounds.right())
+                    };
+                    state.update(cx, |s, _| {
+                        s.dragging = true;
+                        s.pane_x = pane_x;
+                        s.viewport_center = bounds.center();
+                        s.last_pointer = event.position;
+                        s.auto_scroll.stop();
+                    });
+                } else if state.read(cx).dragging {
+                    state.update(cx, |s, _| s.stop());
+                }
+            }
+        });
+
+        window.on_mouse_event({
+            let state = state.clone();
+            move |event: &MouseMoveEvent, phase, window, cx| {
+                if !phase.bubble() {
+                    return;
+                }
+                let (dispatching, dragging, pane_x) = {
+                    let s = state.read(cx);
+                    (s.dispatching_synthetic, s.dragging, s.pane_x)
+                };
+                if dispatching {
+                    return;
+                }
+                if event.pressed_button != Some(MouseButton::Left) {
+                    if dragging {
+                        state.update(cx, |s, _| s.stop());
+                    }
+                    return;
+                }
+                if !dragging {
+                    return;
+                }
+
+                let delta =
+                    compute_horizontal_auto_scroll_delta(event.position.x, pane_x.0, pane_x.1);
+                let window_handle = window.window_handle();
+                state.update(cx, |s, cx| {
+                    s.last_pointer = event.position;
+                    s.viewport_center = bounds.center();
+                    s.auto_scroll.set(delta, cx, move |delta, state, cx| {
+                        let scroll_pos = state.viewport_center;
+                        let pointer_pos = state.last_pointer;
+                        let weak = cx.weak_entity();
+                        cx.defer(move |cx| {
+                            _ = window_handle.update(cx, |_, window, cx| {
+                                window.dispatch_event(
+                                    ScrollEvent {
+                                        position: scroll_pos,
+                                        delta: ScrollDelta::Pixels(point(-delta, px(0.))),
+                                        ..Default::default()
+                                    }
+                                    .to_platform_input(),
+                                    cx,
+                                );
+                                if let Some(entity) = weak.upgrade() {
+                                    entity.update(cx, |s, _| s.dispatching_synthetic = true);
+                                    window.dispatch_event(
+                                        MouseMoveEvent {
+                                            position: pointer_pos,
+                                            pressed_button: Some(MouseButton::Left),
+                                            modifiers: window.modifiers(),
+                                        }
+                                        .to_platform_input(),
+                                        cx,
+                                    );
+                                    entity.update(cx, |s, _| s.dispatching_synthetic = false);
+                                }
+                            });
+                        });
+                    });
+                });
+            }
+        });
+
+        window.on_mouse_event({
+            let state = state.clone();
+            move |event: &MouseUpEvent, phase, _, cx| {
+                if phase.capture() && event.button == MouseButton::Left && state.read(cx).dragging {
+                    state.update(cx, |s, _| s.stop());
+                }
+            }
+        });
+
+        window.on_mouse_event({
+            let state = state.clone();
+            move |_: &MouseExitEvent, phase, _, cx| {
+                if phase.capture() && state.read(cx).dragging {
+                    state.update(cx, |s, _| s.stop());
+                }
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use gpui_kit::AppContext;
     use gpui_kit::component::diff::{DiffFile, DiffMode, DiffState};
     use std::path::Path;
+
+    #[test]
+    fn horizontal_auto_scroll_delta_has_dead_zone_and_ramps_at_edges() {
+        let left = super::px(100.0);
+        let right = super::px(500.0);
+
+        // Inside dead zone: no scrolling.
+        assert_eq!(
+            super::compute_horizontal_auto_scroll_delta(super::px(250.0), left, right),
+            None
+        );
+
+        // Near / past right edge: positive delta that increases with distance.
+        let near_right = super::compute_horizontal_auto_scroll_delta(super::px(490.0), left, right)
+            .expect("near right edge triggers scroll right");
+        let far_right = super::compute_horizontal_auto_scroll_delta(super::px(560.0), left, right)
+            .expect("past right edge triggers faster scroll right");
+        assert!(near_right > super::px(0.0));
+        assert!(far_right > near_right);
+
+        // Near / past left edge: negative delta that increases in magnitude with distance.
+        let near_left = super::compute_horizontal_auto_scroll_delta(super::px(120.0), left, right)
+            .expect("near left edge triggers scroll left");
+        let far_left = super::compute_horizontal_auto_scroll_delta(super::px(40.0), left, right)
+            .expect("past left edge triggers faster scroll left");
+        assert!(near_left < super::px(0.0));
+        assert!(far_left < near_left);
+
+        // Too narrow pane: disabled safely.
+        assert_eq!(
+            super::compute_horizontal_auto_scroll_delta(
+                super::px(110.0),
+                super::px(100.0),
+                super::px(140.0),
+            ),
+            None
+        );
+    }
 
     #[test]
     fn empty_file_additions_and_deletions_are_accepted_by_native_diff() {

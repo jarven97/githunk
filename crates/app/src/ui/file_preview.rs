@@ -140,6 +140,7 @@ pub(crate) fn render_file_preview(
                                     on_line_click(pos, window, cx);
                                 }),
                         )
+                        .child(crate::ui::diff_viewer::horizontal_selection_auto_scroll(false))
                         .children(props.search_overlays)
                         .into_any_element()
                 }
