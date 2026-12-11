@@ -505,9 +505,10 @@ impl GitHunk {
                     is_resizing: std::rc::Rc::new({
                         let app = app_weak.clone();
                         move |cx| {
-                            app.upgrade().is_some_and(|app| {
-                                app.read(cx).graph_ui.commit_graph_resize_origin.is_some()
-                            })
+                            cx.has_active_drag()
+                                && app.upgrade().is_some_and(|app| {
+                                    app.read(cx).graph_ui.commit_graph_resize_origin.is_some()
+                                })
                         }
                     }),
                     on_select_working_tree: std::rc::Rc::new({
@@ -594,7 +595,8 @@ impl GitHunk {
                 let column_order = self.graph_ui.commit_graph_column_order;
                 let hidden_columns = self.graph_ui.commit_graph_hidden_columns.clone();
                 let column_drag_indicator = self.graph_ui.commit_graph_column_drag_indicator;
-                let is_resizing = self.graph_ui.commit_graph_resize_origin.is_some();
+                let is_resizing = self.graph_ui.commit_graph_resize_origin.is_some()
+                    && cx.has_active_drag();
                 let commit_search_input = self.search_inputs.commit_search_input.clone();
                 let commit_search_open = self.search_inputs.commit_search_open;
                 let bisect_banner = self.render_bisect_banner(&tab, cx);

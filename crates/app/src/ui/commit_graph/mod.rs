@@ -965,6 +965,7 @@ fn column_resize_handle(
         )
     });
 
+    let on_end_resize_out = on_end_resize.clone();
     div()
         .absolute()
         .left(left)
@@ -985,6 +986,9 @@ fn column_resize_handle(
                 .on_drag(DraggedColumn, |_, _, _, cx| cx.new(|_| Empty))
                 .on_mouse_up(gpui_kit::MouseButton::Left, move |_, _, cx| {
                     on_end_resize(cx);
+                })
+                .on_mouse_up_out(gpui_kit::MouseButton::Left, move |_, _, cx| {
+                    on_end_resize_out(cx);
                 })
                 .on_double_click(move |_, _, cx| {
                     on_reset_column_width(column, cx);
