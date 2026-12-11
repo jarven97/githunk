@@ -1646,18 +1646,22 @@ impl Render for GitHunk {
                 };
                 if self.bottom_panel.log_panel_open {
                     let bottom_panel = self.render_workspace_log_panel(window, cx);
+                    let bottom_height = self
+                        .settings_form
+                        .settings
+                        .dock
+                        .bottom_height
+                        .map(px)
+                        .unwrap_or_else(|| {
+                            rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(window.rem_size())
+                        });
                     div()
                         .flex_1()
                         .min_h_0()
                         .flex()
                         .flex_col()
                         .child(div().flex_1().min_h_0().flex().flex_col().child(page))
-                        .child(
-                            div()
-                                .h(rems(ui::LOG_PANEL_DEFAULT_HEIGHT))
-                                .flex_shrink_0()
-                                .child(bottom_panel),
-                        )
+                        .child(div().h(bottom_height).flex_shrink_0().child(bottom_panel))
                         .into_any_element()
                 } else {
                     page

@@ -111,7 +111,12 @@ impl GitHunk {
 
         let id = self.tab_state.next_tab_id;
         self.tab_state.next_tab_id += 1;
-        let placeholder = cx.new(|_| RepoTab::new(id, path.clone()));
+        let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
+        let placeholder = cx.new(|_| {
+            let mut tab = RepoTab::new(id, path.clone());
+            tab.set_sidebar_collapsed(sidebar_collapsed);
+            tab
+        });
         self.tab_state
             .tabs
             .push(AppTab::repository(id, placeholder));
@@ -179,7 +184,12 @@ impl GitHunk {
             }
             let id = self.tab_state.next_tab_id;
             self.tab_state.next_tab_id += 1;
-            let tab = cx.new(|_| RepoTab::new(id, path.clone()));
+            let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
+            let tab = cx.new(|_| {
+                let mut tab = RepoTab::new(id, path.clone());
+                tab.set_sidebar_collapsed(sidebar_collapsed);
+                tab
+            });
             self.tab_state.tabs.push(AppTab::repository(id, tab));
             let index = self.tab_state.tabs.len() - 1;
             first_index.get_or_insert(index);

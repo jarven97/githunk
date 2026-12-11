@@ -129,6 +129,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     ),
                     custom_commands: Vec::new(),
                     diff_mode: DiffMode::Split,
+                    dock: DockSettings::default(),
                 };
                 save(&path, &settings).expect("save settings");
                 assert_eq!(AppSettings::load(&path), settings);
@@ -211,6 +212,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         branch_grouping_separator: BranchGroupingRules::migrated("::"),
         custom_commands: Vec::new(),
         diff_mode: DiffMode::Unified,
+        dock: DockSettings::default(),
     };
 
     save(&path, &settings).expect("save settings");
@@ -370,6 +372,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
             },
         ],
         diff_mode: DiffMode::Split,
+        dock: DockSettings::default(),
     };
     save(&path, &expected).expect("save custom commands");
     let loaded = AppSettings::load(&path);
@@ -382,4 +385,34 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
             .collect::<Vec<_>>(),
         ["first", "second"]
     );
+}
+
+#[test]
+fn dock_settings_round_trip_and_sanitize_invalid_values() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    let settings = AppSettings {
+        dock: DockSettings {
+            left_width: Some(312.5),
+            left_collapsed: true,
+            right_width: Some(340.0),
+            right_collapsed: true,
+            bottom_height: Some(680.0),
+            bottom_open: true,
+            bottom_tab: BottomPanelTab::Terminal,
+        },
+        ..AppSettings::default()
+    };
+    save(&path, &settings).expect("save dock settings");
+    assert_eq!(AppSettings::load(&path), settings);
+
+    let raw = r#"{"dock":{"left_width":-10,"right_width":0,"bottom_height":520.5,"bottom_open":true,"bottom_tab":"unknown"}}"#;
+    fs::write(&path, raw.as_bytes()).expect("write dock settings");
+    let loaded = AppSettings::load(&path);
+    assert_eq!(loaded.dock.left_width, None);
+    assert_eq!(loaded.dock.right_width, None);
+    assert_eq!(loaded.dock.bottom_height, Some(520.5));
+    assert!(loaded.dock.bottom_open);
+    assert_eq!(loaded.dock.bottom_tab, BottomPanelTab::RepoLog);
 }

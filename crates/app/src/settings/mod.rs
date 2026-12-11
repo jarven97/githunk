@@ -8,6 +8,7 @@ use gpui_kit::component::diff::DiffMode;
 use regex::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::BottomPanelTab;
 use crate::custom_commands::CustomCommand;
 
 const FILE_NAME: &str = "settings.json";
@@ -221,7 +222,38 @@ where
     rules.rules().serialize(serializer)
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct DockSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) left_width: Option<f32>,
+    #[serde(default)]
+    pub(crate) left_collapsed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) right_width: Option<f32>,
+    #[serde(default)]
+    pub(crate) right_collapsed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) bottom_height: Option<f32>,
+    #[serde(default)]
+    pub(crate) bottom_open: bool,
+    #[serde(
+        default,
+        serialize_with = "serialize_bottom_panel_tab",
+        deserialize_with = "deserialize_bottom_panel_tab"
+    )]
+    pub(crate) bottom_tab: BottomPanelTab,
+}
+
+impl DockSettings {
+    fn sanitized(mut self) -> Self {
+        self.left_width = sanitize_positive_f32(self.left_width);
+        self.right_width = sanitize_positive_f32(self.right_width);
+        self.bottom_height = sanitize_positive_f32(self.bottom_height);
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "settings_version")]
     pub(crate) version: u8,
@@ -240,6 +272,8 @@ pub(crate) struct AppSettings {
     /// the window and the file the reader happened to toggle it on.
     #[serde(default, serialize_with = "serialize_diff_mode")]
     pub(crate) diff_mode: DiffMode,
+    #[serde(default)]
+    pub(crate) dock: DockSettings,
 }
 
 #[derive(Deserialize)]
@@ -256,6 +290,8 @@ struct AppSettingsWire {
     custom_commands: Vec<CustomCommand>,
     #[serde(default)]
     diff_mode: Option<String>,
+    #[serde(default)]
+    dock: DockSettings,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -277,6 +313,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             branch_grouping_separator,
             custom_commands: wire.custom_commands,
             diff_mode: diff_mode_from_wire(wire.diff_mode.as_deref()),
+            dock: wire.dock.sanitized(),
         })
     }
 }
@@ -290,6 +327,7 @@ impl Default for AppSettings {
             branch_grouping_separator: BranchGroupingRules::default(),
             custom_commands: Vec::new(),
             diff_mode: DiffMode::Unified,
+            dock: DockSettings::default(),
         }
     }
 }
@@ -409,6 +447,37 @@ fn diff_mode_from_wire(value: Option<&str>) -> DiffMode {
             DiffMode::Unified
         }
     }
+}
+
+fn sanitize_positive_f32(value: Option<f32>) -> Option<f32> {
+    value.filter(|v| v.is_finite() && *v > 0.0)
+}
+
+fn serialize_bottom_panel_tab<S>(tab: &BottomPanelTab, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_str(match tab {
+        BottomPanelTab::Terminal => "terminal",
+        BottomPanelTab::RepoLog => "repo_log",
+        BottomPanelTab::AppLog => "app_log",
+    })
+}
+
+fn deserialize_bottom_panel_tab<'de, D>(deserializer: D) -> Result<BottomPanelTab, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        Some("terminal") => BottomPanelTab::Terminal,
+        Some("app_log") => BottomPanelTab::AppLog,
+        Some("repo_log") => BottomPanelTab::RepoLog,
+        _ => {
+            log::warn!("Unknown bottom panel tab {value}; using repo_log");
+            BottomPanelTab::RepoLog
+        }
+    })
 }
 
 fn create_unique_file(

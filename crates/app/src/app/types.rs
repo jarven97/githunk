@@ -56,9 +56,10 @@ pub(crate) enum AppTabId {
     Settings,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum BottomPanelTab {
     Terminal,
+    #[default]
     RepoLog,
     AppLog,
 }

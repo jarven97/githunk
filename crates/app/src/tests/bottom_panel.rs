@@ -395,3 +395,64 @@ fn bottom_panel_switches_between_terminal_repo_log_and_app_log_with_isolated_ses
         run_bottom_panel_switches_between_terminal_repo_log_and_app_log,
     );
 }
+
+fn run_log_panel_height_is_unrestricted_and_persists_dock_settings(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::BottomPanelTab;
+    use gpui_kit::component::dock::DockPlacement;
+
+    let repo = test_repo();
+    let settings_path = repo.path.join(".githunk-dock-settings-test.json");
+    let (app, cx) = mount_repo(cx, &repo);
+    app.update(cx, |app, _| {
+        app.settings_form.settings_path = Some(settings_path.clone());
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    // Open log panel, switch to Terminal tab, collapse inspector, and set a
+    // bottom height well above the previous 28rem (448px) cap.
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.set_log_panel_open(true, window, cx);
+            app.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
+            app.set_inspector_collapsed(true, window, cx);
+            app.workspace_dock
+                .set_bottom_height_for_test(gpui_kit::px(640.0), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    let bottom_size = with_app(cx, |cx| {
+        app.read(cx)
+            .workspace_dock
+            .dock_size(DockPlacement::Bottom, cx)
+    });
+    assert_eq!(
+        bottom_size,
+        Some(gpui_kit::px(640.0)),
+        "bottom log panel height should not be capped"
+    );
+
+    let saved = crate::settings::AppSettings::load(&settings_path);
+    assert!(saved.dock.bottom_open);
+    assert_eq!(saved.dock.bottom_tab, BottomPanelTab::Terminal);
+    assert_eq!(saved.dock.bottom_height, Some(640.0));
+    assert!(saved.dock.right_collapsed);
+}
+
+#[test]
+fn log_panel_height_is_unrestricted_and_persists_dock_settings() {
+    with_test_context(
+        "log_panel_height_is_unrestricted_and_persists_dock_settings",
+        run_log_panel_height_is_unrestricted_and_persists_dock_settings,
+    );
+}
