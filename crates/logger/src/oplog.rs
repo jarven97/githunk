@@ -333,7 +333,7 @@ pub fn clear_command_pid(id: u64) {
     lock(running_pids()).remove(&id);
 }
 
-/// Terminates a running command (and its process group on Unix) by log entry ID.
+/// Terminates a running command (and its entire process group on Unix) by log entry ID.
 pub fn cancel_command(id: u64) -> bool {
     let pid = lock(running_pids()).get(&id).copied();
     let Some(pid) = pid else {
@@ -341,12 +341,12 @@ pub fn cancel_command(id: u64) -> bool {
     };
     #[cfg(unix)]
     {
-        let pid_str = pid.to_string();
-        let _ = std::process::Command::new("pkill")
-            .args(["-TERM", "-P", &pid_str])
+        let pgid = format!("-{pid}");
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", "--", &pgid])
             .status();
         let _ = std::process::Command::new("kill")
-            .args(["-TERM", &pid_str])
+            .args(["-KILL", "--", &pgid])
             .status();
         true
     }
