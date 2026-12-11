@@ -107,3 +107,17 @@ pub enum RewriteError {
     #[error("history rewriting failed: {0}")]
     Io(#[from] io::Error),
 }
+
+#[derive(Debug, Error)]
+pub enum ActivityError {
+    #[error(transparent)]
+    Cli(#[from] CliError),
+    #[error(transparent)]
+    Context(#[from] ContextError),
+    #[error(transparent)]
+    Git(#[from] gix::Error),
+    #[error("invalid activity record from git log")]
+    InvalidRecord,
+    #[error("invalid git reference: {0}")]
+    InvalidRef(String),
+}

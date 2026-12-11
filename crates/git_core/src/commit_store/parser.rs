@@ -342,7 +342,7 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-pub(super) fn parse_oid(value: &str) -> Option<[u8; 20]> {
+pub(crate) fn parse_oid(value: &str) -> Option<[u8; 20]> {
     let bytes = value.as_bytes();
     if bytes.len() != 40 {
         return None;

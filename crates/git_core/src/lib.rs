@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod cli_runner;
 pub mod commit_actions;
 pub mod commit_store;
@@ -32,6 +33,14 @@ pub use rewrite::{Rewrite, RewriteError, abort_rebase, rebase_in_progress, rewri
 pub use status::{ChangeKind, FileChange, list_changes, list_tracked_changes};
 pub use watcher::{WatchEvent, spawn_watcher};
 
+pub use activity::{
+    ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
+    ActivityRepoStatus, CommitLineStats, RangeAuthorInfo, RangeAuthorSummary, RawActivityAuthor,
+    RepoActivityHeaderScan, compute_activity_refs_fingerprint, default_review_base_branch,
+    is_ancestor_oid, load_activity_commits_summary, load_range_author_summary, merge_base_oid,
+    read_configured_user_emails, resolve_activity_repositories, scan_repo_activity_headers,
+    scan_repo_line_stats_for_oids, scan_repo_line_stats_since,
+};
 pub use cli_runner::{
     CliError, GitCli, ShellEnvironment, capture_login_shell_environment, init_process_spawner,
 };
@@ -42,12 +51,12 @@ pub use commit_actions::{
 pub use commit_store::{
     CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HistoryError,
     HistoryVisibility, VisibilityTarget, head_oid, load_commit_files, load_commit_pair_files,
-    load_history, load_history_for, load_history_page, load_history_page_at_head,
-    load_history_at_head_with_visibility, load_history_page_for,
-    load_history_page_with_visibility, load_history_with_visibility,
-    matching_commit_indexes, oid_hex,
+    load_history, load_history_at_head_with_visibility, load_history_for, load_history_page,
+    load_history_page_at_head, load_history_page_for, load_history_page_with_visibility,
+    load_history_with_visibility, matching_commit_indexes, oid_hex,
 };
 pub use context::{ContextError, RepoContext};
+pub use error::ActivityError;
 pub use fuzzy::{fuzzy_match_ranges, fuzzy_matches, oid_prefix_match_range};
 pub use operations::{
     PullMode, ResetMode, add_remote, add_submodule, add_worktree, apply_patch, checkout_branch,
