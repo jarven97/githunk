@@ -28,7 +28,6 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::resizable::{resizable_panel, v_resizable};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::toolbar::Toolbar;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{TreeEvent, TreeState};
 use gpui_kit::component::{
     ActiveTheme, Disableable, Icon, IndexPath, Selectable, Sizable, TitleBar,

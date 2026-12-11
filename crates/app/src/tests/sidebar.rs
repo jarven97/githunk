@@ -2210,6 +2210,8 @@ fn run_remote_and_graph_double_click_checkout_and_status_dismiss(
     });
 
     tab.update(cx, |tab, cx| {
+        tab.notice = Some("Saved".into());
+        tab.busy = Some("Working".into());
         tab.error = Some("fatal: simulated git error".into());
         cx.notify();
     });
@@ -2219,17 +2221,7 @@ fn run_remote_and_graph_double_click_checkout_and_status_dismiss(
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    assert!(cx.debug_bounds("status-bar-status-message").is_some());
-    let dismiss_bounds = cx
-        .debug_bounds("status-bar-dismiss-status")
-        .expect("dismiss status button shown when error is active");
-    cx.simulate_click(dismiss_bounds.center(), gpui_kit::Modifiers::default());
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    with_app(cx, |cx| assert!(tab.read(cx).error.is_none()));
+    assert!(cx.debug_bounds("status-bar-status-message").is_none());
     assert!(cx.debug_bounds("status-bar-dismiss-status").is_none());
 }
 
