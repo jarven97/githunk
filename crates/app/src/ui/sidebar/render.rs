@@ -274,6 +274,21 @@ pub(super) fn render_groups<V: Render>(
                 ))
                 .flex_1()
                 .max_h(max_height);
+        } else if !collapsed {
+            let colors = cx.theme().colors;
+            section = section
+                .flex_none()
+                .child(
+                    div()
+                        .h(row_px)
+                        .pl(rems(TREE_BASE_LEAF_INDENT))
+                        .pr_2()
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(colors.muted_foreground.opacity(0.75))
+                        .child(crate::t!("sidebar.empty_group").to_string()),
+                );
         } else {
             section = section.flex_none();
         }

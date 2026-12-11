@@ -661,15 +661,29 @@ impl GitHunk {
             {
                 self.render_active_commit_detail(cx)
             }
-            Some(ActiveDiff::Worktree { .. }) | None => v_resizable("review-inspector")
-                .child(resizable_panel().child(self.render_active_file_tree(cx)))
-                .child(
-                    resizable_panel()
-                        .size(rems(11.).to_pixels(window.rem_size()))
-                        .size_range(
-                            rems(9.).to_pixels(window.rem_size())
-                                ..rems(32.).to_pixels(window.rem_size()),
-                        )
+            Some(ActiveDiff::Worktree { .. }) | None => {
+                let rem_size = window.rem_size();
+                let min_height = rems(9.).to_pixels(rem_size);
+                let max_height = rems(32.).to_pixels(rem_size);
+                let commit_box_height = self
+                    .settings_form
+                    .settings
+                    .dock
+                    .commit_box_height
+                    .map(gpui_kit::px)
+                    .unwrap_or_else(|| rems(11.).to_pixels(rem_size))
+                    .clamp(min_height, max_height);
+                v_resizable("review-inspector")
+                    .on_resize(cx.listener(|app, state: &Entity<gpui_kit::component::resizable::ResizableState>, _, cx| {
+                        if let Some(&height) = state.read(cx).sizes().get(1) {
+                            app.save_commit_box_height(height);
+                        }
+                    }))
+                    .child(resizable_panel().child(self.render_active_file_tree(cx)))
+                    .child(
+                        resizable_panel()
+                            .size(commit_box_height)
+                            .size_range(min_height..max_height)
                         .child(if let Some(tab) = self.active_tab() {
                             let tab_ref = tab.read(cx);
                             let id = tab_ref.id;
@@ -717,7 +731,8 @@ impl GitHunk {
                             div().into_any_element()
                         }),
                 )
-                .into_any_element(),
+                .into_any_element()
+            }
             Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
                 self.render_active_commit_detail(cx)
             }

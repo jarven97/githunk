@@ -365,6 +365,8 @@ pub(crate) struct DockSettings {
         deserialize_with = "deserialize_bottom_panel_tab"
     )]
     pub(crate) bottom_tab: BottomPanelTab,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit_box_height: Option<f32>,
 }
 
 impl DockSettings {
@@ -372,6 +374,7 @@ impl DockSettings {
         self.left_width = sanitize_positive_f32(self.left_width);
         self.right_width = sanitize_positive_f32(self.right_width);
         self.bottom_height = sanitize_positive_f32(self.bottom_height);
+        self.commit_box_height = sanitize_positive_f32(self.commit_box_height);
         self
     }
 }
