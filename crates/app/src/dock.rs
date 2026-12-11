@@ -21,6 +21,16 @@ pub(crate) struct RecentMenuEntry {
     pub(crate) path: PathBuf,
 }
 
+#[cfg(target_os = "macos")]
+fn is_app_bundle_executable(path: &Path) -> bool {
+    path.ancestors().any(|ancestor| {
+        ancestor
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    })
+}
+
 /// Applies the bundled PNG as the runtime macOS `NSApplication` icon so `cargo run`
 /// (and unbundled invocations) show GitHunk's icon in the Dock and Cmd+Tab switcher
 /// instead of the generic terminal/executable icon.
@@ -30,6 +40,12 @@ pub(crate) fn apply_runtime_app_icon() {
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::NSData;
 
+    if std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| is_app_bundle_executable(&exe))
+    {
+        return;
+    }
     let Some(mtm) = MainThreadMarker::new() else {
         log::warn!("Skipping runtime app icon setup: not on main thread");
         return;
