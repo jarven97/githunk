@@ -1162,6 +1162,24 @@ impl GitHunk {
                         .ok();
                     }
                 }),
+                on_stash_action: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |reference, action, window, cx| {
+                        app.update(cx, |app, cx| {
+                            if let Some(tab) = app.active_tab() {
+                                let worktree = tab.read(cx).active_worktree.clone();
+                                app.run_sidebar_git_action(
+                                    tab,
+                                    ui::sidebar::SidebarGitAction::Stash { reference, action },
+                                    worktree,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        })
+                        .ok();
+                    }
+                }),
                 on_close: std::rc::Rc::new(move |cx| {
                     app_weak
                         .update(cx, |app, cx| app.select_working_tree(cx))

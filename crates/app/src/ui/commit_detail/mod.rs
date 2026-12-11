@@ -24,6 +24,8 @@ pub(crate) type CommitPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub(crate) type CommitActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type CommitFileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub(crate) type CommitBoolCallback = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type CommitStashActionCallback =
+    Rc<dyn Fn(String, crate::ui::sidebar::SidebarStashAction, &mut Window, &mut App)>;
 
 pub(crate) struct CommitDetailProps<'a> {
     pub(crate) tab: Entity<RepoTab>,
@@ -41,6 +43,7 @@ pub(crate) struct CommitDetailCallbacks {
     pub(crate) on_set_file_tree_view: CommitFileTreeViewCallback,
     pub(crate) on_set_all_expanded: CommitBoolCallback,
     pub(crate) on_toggle_files_collapsed: CommitActionCallback,
+    pub(crate) on_stash_action: CommitStashActionCallback,
     pub(crate) on_close: CommitActionCallback,
 }
 
@@ -135,6 +138,12 @@ fn render_single_commit(
     let ref_metadata = RefSlotMetadata::from_snapshot(tab_state.snapshot.as_ref());
     let files = tab_state.commit_files(oid).unwrap_or_default();
     let loading = tab_state.commit_files_loading(oid);
+    let busy = tab_state.busy.is_some();
+    let stash_ref = tab_state
+        .snapshot
+        .as_ref()
+        .and_then(|s| s.stashes.iter().find(|st| st.oid == oid))
+        .map(|st| st.reference.clone());
     let colors = cx.theme().colors;
     let all_expanded =
         githunk_file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
@@ -162,7 +171,72 @@ fn render_single_commit(
                     &ref_metadata,
                     colors.info,
                     colors,
-                )),
+                ))
+                .when_some(stash_ref, |card, reference| {
+                    let on_apply = callbacks.on_stash_action.clone();
+                    let on_pop = callbacks.on_stash_action.clone();
+                    let on_drop = callbacks.on_stash_action.clone();
+                    let ref_apply = reference.clone();
+                    let ref_pop = reference.clone();
+                    let ref_drop = reference;
+                    card.child(
+                        div()
+                            .debug_selector(|| "stash-detail-actions".into())
+                            .pt_1()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Button::new("stash-detail-apply")
+                                    .label(
+                                        crate::t!("sidebar_menu.apply_stash", reference = "")
+                                            .trim()
+                                            .to_string(),
+                                    )
+                                    .secondary()
+                                    .compact()
+                                    .disabled(busy)
+                                    .on_click(move |_, window, cx| {
+                                        on_apply(
+                                            ref_apply.clone(),
+                                            crate::ui::sidebar::SidebarStashAction::Apply,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            )
+                            .child(
+                                Button::new("stash-detail-pop")
+                                    .label(crate::t!("toolbar.pop").to_string())
+                                    .primary()
+                                    .compact()
+                                    .disabled(busy)
+                                    .on_click(move |_, window, cx| {
+                                        on_pop(
+                                            ref_pop.clone(),
+                                            crate::ui::sidebar::SidebarStashAction::Pop,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            )
+                            .child(
+                                Button::new("stash-detail-drop")
+                                    .label(crate::t!("sidebar_menu.drop_stash").to_string())
+                                    .ghost()
+                                    .compact()
+                                    .disabled(busy)
+                                    .on_click(move |_, window, cx| {
+                                        on_drop(
+                                            ref_drop.clone(),
+                                            crate::ui::sidebar::SidebarStashAction::Drop,
+                                            window,
+                                            cx,
+                                        );
+                                    }),
+                            ),
+                    )
+                }),
         )
         .child(file_tree_section(
             CommitFilesSection {
