@@ -37,6 +37,7 @@ pub(crate) struct CommitDetailCallbacks {
     pub(crate) on_swap_comparison: CommitActionCallback,
     pub(crate) on_set_file_tree_view: CommitFileTreeViewCallback,
     pub(crate) on_set_all_expanded: CommitBoolCallback,
+    pub(crate) on_close: CommitActionCallback,
 }
 
 pub(crate) fn render(
@@ -71,6 +72,7 @@ pub(crate) fn render(
         crate::t!("commit_detail.title").to_string()
     };
 
+    let has_selection = target.is_some() || anchor.is_some() || commit.is_some();
     let content: AnyElement = if target.is_some() || anchor.is_some() {
         render_comparison(&props, &callbacks, target, pair, anchor, cx)
     } else if let Some(commit) = commit {
@@ -78,6 +80,7 @@ pub(crate) fn render(
     } else {
         empty_state(colors)
     };
+    let on_close = callbacks.on_close.clone();
 
     div()
         .size_full()
@@ -92,6 +95,8 @@ pub(crate) fn render(
                 .px_3()
                 .flex()
                 .items_center()
+                .justify_between()
+                .gap_2()
                 .border_b_1()
                 .border_color(colors.sidebar_border)
                 .child(
@@ -100,7 +105,18 @@ pub(crate) fn render(
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(title),
-                ),
+                )
+                .when(has_selection, |header| {
+                    header.child(
+                        Button::new("close-commit-detail")
+                            .debug_selector(|| "close-commit-detail".into())
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(IconName::Close).size_3p5())
+                            .tooltip(crate::t!("commit_detail.close").to_string())
+                            .on_click(move |_, _, cx| on_close(cx)),
+                    )
+                }),
         )
         .child(content)
 }

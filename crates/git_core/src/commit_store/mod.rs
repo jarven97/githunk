@@ -34,6 +34,7 @@ pub struct CommitInfo {
     pub author_email: Arc<str>,
     pub authored_at: String,
     pub subject: String,
+    pub body: String,
     pub refs: Vec<String>,
 }
 
@@ -78,7 +79,7 @@ impl CommitPair {
 /// avoids walking the entire object graph before the history view is usable.
 pub const HISTORY_FIRST_PAGE_SIZE: usize = 200;
 
-const HISTORY_FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%D%x1e";
+const HISTORY_FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1f%D%x1e";
 
 pub fn load_history(context: &RepoContext, cli: &GitCli) -> Result<CommitHistory, HistoryError> {
     let empty = HistoryVisibility::default();

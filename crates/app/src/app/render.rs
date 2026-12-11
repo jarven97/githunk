@@ -565,11 +565,18 @@ impl GitHunk {
                             .ok();
                     }
                 }),
-                on_set_all_expanded: std::rc::Rc::new(move |expanded, cx| {
-                    app_weak
-                        .update(cx, |app, cx| {
+                on_set_all_expanded: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |expanded, cx| {
+                        app.update(cx, |app, cx| {
                             app.set_all_commit_file_items_expanded(expanded, cx)
                         })
+                        .ok();
+                    }
+                }),
+                on_close: std::rc::Rc::new(move |cx| {
+                    app_weak
+                        .update(cx, |app, cx| app.select_working_tree(cx))
                         .ok();
                 }),
             },
@@ -697,10 +704,12 @@ impl GitHunk {
                                 .filter(|change| change.is_staged())
                                 .count();
                             let busy = tab_ref.busy.clone();
+                            let commit_summary_input = self.search_inputs.commit_summary_input.clone();
                             let commit_input = self.search_inputs.commit_input.clone();
                             ui::render_commit_box(
                                 ui::CommitBoxProps {
                                     tab_id: id,
+                                    commit_summary_input: &commit_summary_input,
                                     commit_input: &commit_input,
                                     can_commit,
                                     no_verify,
@@ -1556,6 +1565,30 @@ impl Render for GitHunk {
                 .or_else(|| tab.notice.clone().map(|notice| (notice, colors.success)))
         });
         let has_repository_tab = self.active_tab().is_some();
+        let has_commit_selection = self.active_tab().is_some_and(|tab| {
+            let tab = tab.read(cx);
+            tab.selected_commit().is_some()
+                || tab.comparison_target().is_some()
+                || !tab.selected_commits().is_empty()
+        });
+        if has_repository_tab
+            && (window.focused(cx).is_none()
+                || (has_commit_selection
+                    && (self
+                        .search_inputs
+                        .commit_summary_input
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                        || self
+                            .search_inputs
+                            .commit_input
+                            .read(cx)
+                            .focus_handle(cx)
+                            .is_focused(window))))
+        {
+            self.focus_handle.focus(window, cx);
+        }
 
         div()
             .size_full()
@@ -1581,11 +1614,16 @@ impl Render for GitHunk {
                 if dismissed {
                     return;
                 }
-                if app
-                    .active_tab()
-                    .is_some_and(|tab| tab.read(cx).center_view() == CenterView::Diff)
-                {
-                    app.show_graph(cx);
+                if let Some(tab) = app.active_tab() {
+                    let tab_ref = tab.read(cx);
+                    if tab_ref.center_view() == CenterView::Diff {
+                        app.show_graph(cx);
+                    } else if tab_ref.selected_commit().is_some()
+                        || tab_ref.comparison_target().is_some()
+                        || !tab_ref.selected_commits().is_empty()
+                    {
+                        app.select_working_tree(cx);
+                    }
                 }
             }))
             .on_action(cx.listener(|app, _: &FocusCommitSearch, window, cx| {

@@ -300,6 +300,7 @@ impl FileTreeDiffState {
 }
 
 pub(crate) struct SearchInputState {
+    pub(crate) commit_summary_input: Entity<InputState>,
     pub(crate) commit_input: Entity<TextareaState>,
     pub(crate) commit_input_scope: Option<(u64, PathBuf)>,
     pub(crate) commit_search_input: Entity<InputState>,
@@ -316,6 +317,7 @@ pub(crate) struct SearchInputState {
         HashMap<(u64, PathBuf), Entity<BranchSwitcherComboboxState>>,
     pub(crate) branch_switcher_subscriptions: HashMap<(u64, PathBuf), Subscription>,
     pub(crate) branch_switcher_branches: HashMap<(u64, PathBuf), Vec<String>>,
+    pub(crate) _commit_summary_subscription: Subscription,
     pub(crate) _commit_subscription: Subscription,
     pub(crate) _commit_search_subscription: Subscription,
     pub(crate) _sidebar_search_subscription: Subscription,
@@ -323,30 +325,49 @@ pub(crate) struct SearchInputState {
 
 impl SearchInputState {
     fn new(window: &mut Window, cx: &mut Context<GitHunk>) -> Self {
+        let commit_summary_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("commit.summary_placeholder").to_string())
+        });
         let commit_input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(t!("commit.message_label").to_string())
+                .placeholder(t!("commit.description_placeholder").to_string())
                 .soft_wrap(true)
         });
-        let _commit_subscription = cx.subscribe(&commit_input, |app, input, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                let message = input.read(cx).value().to_string();
-                if let Some(tab) = app.active_tab() {
-                    let (id, active_worktree) = {
-                        let tab = tab.read(cx);
-                        (tab.id, tab.active_worktree.clone())
-                    };
-                    if app.search_inputs.commit_input_scope == Some((id, active_worktree.clone()))
-                        && let Some(tab) = app.repository_tabs().find(|tab| tab.read(cx).id == id)
-                    {
-                        tab.update(cx, |tab, cx| {
-                            if tab.active_worktree == active_worktree {
-                                tab.set_commit_message(message);
-                                cx.notify();
-                            }
-                        });
-                    }
+        let sync_from_inputs = |app: &mut GitHunk, cx: &mut Context<GitHunk>| {
+            let summary = app
+                .search_inputs
+                .commit_summary_input
+                .read(cx)
+                .value()
+                .to_string();
+            let description = app.search_inputs.commit_input.read(cx).value().to_string();
+            let message = ui::join_commit_message(&summary, &description);
+            if let Some(tab) = app.active_tab() {
+                let (id, active_worktree) = {
+                    let tab = tab.read(cx);
+                    (tab.id, tab.active_worktree.clone())
+                };
+                if app.search_inputs.commit_input_scope == Some((id, active_worktree.clone()))
+                    && let Some(tab) = app.repository_tabs().find(|tab| tab.read(cx).id == id)
+                {
+                    tab.update(cx, |tab, cx| {
+                        if tab.active_worktree == active_worktree {
+                            tab.set_commit_message(message);
+                            cx.notify();
+                        }
+                    });
                 }
+            }
+        };
+        let _commit_summary_subscription =
+            cx.subscribe(&commit_summary_input, move |app, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    sync_from_inputs(app, cx);
+                }
+            });
+        let _commit_subscription = cx.subscribe(&commit_input, move |app, _, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                sync_from_inputs(app, cx);
             }
         });
         let commit_search_input = cx.new(|cx| {
@@ -370,6 +391,7 @@ impl SearchInputState {
                 }
             });
         Self {
+            commit_summary_input,
             commit_input,
             commit_input_scope: None,
             commit_search_input,
@@ -384,6 +406,7 @@ impl SearchInputState {
             branch_switcher_comboboxes: HashMap::new(),
             branch_switcher_subscriptions: HashMap::new(),
             branch_switcher_branches: HashMap::new(),
+            _commit_summary_subscription,
             _commit_subscription,
             _commit_search_subscription,
             _sidebar_search_subscription,

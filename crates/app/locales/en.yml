@@ -49,6 +49,10 @@ commit.action: Commit
 commit.amend: Amend
 commit.amend_action: Amend
 commit.staged_count: "%{count} staged"
+commit.summary_label: Commit summary
+commit.summary_placeholder: Commit summary
+commit.description_label: Description
+commit.description_placeholder: Description
 commit.message_label: Commit message
 commit.no_verify: Skip Git hook
 commit.amend_draft_kept: Existing draft kept; HEAD message was not loaded.
@@ -94,6 +98,7 @@ commit_detail.changed_files: Changed files
 commit_detail.loading_files: Loading files…
 commit_detail.no_changed_files: No changed files
 commit_detail.select_commit: Select a commit to inspect it
+commit_detail.close: Close commit details
 sidebar.tags: Tags
 sidebar.stashes: Stashes
 sidebar.remote: Remote

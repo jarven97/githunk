@@ -685,12 +685,25 @@ impl GitHunk {
                 )
             })
             .unwrap_or_default();
+        let current_summary = self
+            .search_inputs
+            .commit_summary_input
+            .read(cx)
+            .value()
+            .to_string();
+        let current_description = self.search_inputs.commit_input.read(cx).value().to_string();
         if self.search_inputs.commit_input_scope != scope
-            || self.search_inputs.commit_input.read(cx).value().as_ref() != message.as_str()
+            || ui::join_commit_message(&current_summary, &current_description) != message
         {
             self.search_inputs.commit_input_scope = scope;
+            let (summary, description) = ui::split_commit_message(&message);
+            self.search_inputs
+                .commit_summary_input
+                .update(cx, |input, cx| {
+                    input.set_value(summary, window, cx);
+                });
             self.search_inputs.commit_input.update(cx, |input, cx| {
-                input.set_value(message, window, cx);
+                input.set_value(description, window, cx);
             });
         }
     }

@@ -12,7 +12,9 @@ mod sidebar_branches;
 mod welcome;
 mod workspace_dock;
 
-pub(crate) use commit_box::{CommitBoxProps, render as render_commit_box};
+pub(crate) use commit_box::{
+    CommitBoxProps, join_commit_message, render as render_commit_box, split_commit_message,
+};
 pub(crate) use commit_detail::{
     CommitDetailCallbacks, CommitDetailProps, render as render_commit_detail,
 };

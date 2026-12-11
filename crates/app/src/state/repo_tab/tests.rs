@@ -101,6 +101,7 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
                 author_email: "a@example.invalid".into(),
                 authored_at: "2026-01-01T00:00:00Z".into(),
                 subject: "first page".into(),
+                body: String::new(),
                 refs: Vec::new(),
             }],
             truncated: false,
@@ -122,6 +123,7 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
                     author_email: "a@example.invalid".into(),
                     authored_at: "2026-01-01T00:00:00Z".into(),
                     subject: "first page".into(),
+                    body: String::new(),
                     refs: Vec::new(),
                 },
                 githunk_git_core::CommitInfo {
@@ -131,6 +133,7 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
                     author_email: "b@example.invalid".into(),
                     authored_at: "2026-01-01T00:00:00Z".into(),
                     subject: "full history".into(),
+                    body: String::new(),
                     refs: Vec::new(),
                 },
             ],
@@ -473,6 +476,7 @@ fn file_selection_opens_only_the_matching_authoritative_diff() {
                 author_email: "ada@example.com".into(),
                 authored_at: "2026-11-29T00:00:00Z".into(),
                 subject: "Change a".into(),
+                body: String::new(),
                 refs: Vec::new(),
             }],
             truncated: false,
@@ -525,6 +529,7 @@ fn search_history() -> CommitHistory {
                 author_email: "ada@example.com".into(),
                 authored_at: "2026-11-29T00:00:00Z".into(),
                 subject: "Review graph layout".into(),
+                body: String::new(),
                 refs: Vec::new(),
             },
             githunk_git_core::CommitInfo {
@@ -534,6 +539,7 @@ fn search_history() -> CommitHistory {
                 author_email: "grace@example.com".into(),
                 authored_at: "2026-11-29T00:00:00Z".into(),
                 subject: "Fix graph scrolling".into(),
+                body: String::new(),
                 refs: Vec::new(),
             },
             githunk_git_core::CommitInfo {
@@ -543,6 +549,7 @@ fn search_history() -> CommitHistory {
                 author_email: "linus@example.com".into(),
                 authored_at: "2026-11-29T00:00:00Z".into(),
                 subject: "Review file tree".into(),
+                body: String::new(),
                 refs: Vec::new(),
             },
         ],
@@ -617,6 +624,7 @@ fn author_filter_history() -> CommitHistory {
         author_email: email.into(),
         authored_at: "2026-11-29T00:00:00Z".into(),
         subject: format!("Commit {oid:?}"),
+        body: String::new(),
         refs: Vec::new(),
     })
     .collect();
@@ -1344,6 +1352,7 @@ fn commit_by_oid_and_index_lookup_matches_history_and_resets_on_reload() {
         author_email: format!("{author}@example.com").into(),
         authored_at: "2026-11-29T00:00:00Z".into(),
         subject: subject.into(),
+        body: String::new(),
         refs: Vec::new(),
     };
     let mut tab = RepoTab::new(1, PathBuf::from("/repo"));

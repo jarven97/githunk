@@ -306,6 +306,11 @@ pub(super) fn parse_commit_with_interner(
     let author_email = intern(fields.next().ok_or(HistoryError::InvalidRecord)?);
     let authored_at = fields.next().ok_or(HistoryError::InvalidRecord)?.to_owned();
     let subject = fields.next().ok_or(HistoryError::InvalidRecord)?.to_owned();
+    let body = fields
+        .next()
+        .ok_or(HistoryError::InvalidRecord)?
+        .trim_end()
+        .to_owned();
     let refs = fields
         .next()
         .ok_or(HistoryError::InvalidRecord)?
@@ -323,6 +328,7 @@ pub(super) fn parse_commit_with_interner(
         author_email,
         authored_at,
         subject,
+        body,
         refs,
     })
 }

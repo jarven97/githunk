@@ -110,6 +110,7 @@ mod tests {
             author_email: "".into(),
             authored_at: String::new(),
             subject: String::new(),
+            body: String::new(),
             refs: vec![
                 "tag: v1".into(),
                 "origin/main".into(),

@@ -49,6 +49,10 @@ commit.action: 提交
 commit.amend: 修改上次提交
 commit.amend_action: 修改提交
 commit.staged_count: 已暂存 %{count} 个
+commit.summary_label: 提交摘要
+commit.summary_placeholder: 提交摘要
+commit.description_label: 详细描述
+commit.description_placeholder: 详细描述（可选）
 commit.message_label: 提交信息
 commit.no_verify: 跳过 Git hook
 commit.amend_draft_kept: 已保留现有草稿，未载入 HEAD 提交信息。
@@ -94,6 +98,7 @@ commit_detail.changed_files: 改动文件
 commit_detail.loading_files: 正在加载文件…
 commit_detail.no_changed_files: 没有改动文件
 commit_detail.select_commit: 选择提交以查看详情
+commit_detail.close: 关闭提交详情
 sidebar.tags: 标签
 sidebar.stashes: Stash
 sidebar.remote: 远程
