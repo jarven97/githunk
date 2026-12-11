@@ -1,0 +1,1654 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use chrono::{Datelike, Days, Local, NaiveDate, TimeZone, Timelike, Weekday};
+use githunk_git_core::{CommitLineStats, RepoActivityHeaderScan};
+use githunk_review_ledger::{ReviewRecord, ReviewSeverity, ReviewVerdict};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActivityDimension {
+    #[default]
+    AllRepositories,
+    Repository,
+    Author,
+    MonthlyReport,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ActivityTimeRange {
+    #[default]
+    Last12Months,
+    Year(i32),
+    Month {
+        year: i32,
+        month: u32,
+    },
+    Last90Days,
+    Last30Days,
+}
+
+impl ActivityTimeRange {
+    pub fn resolve_bounds(self, today: NaiveDate) -> (NaiveDate, NaiveDate) {
+        match self {
+            Self::Last12Months => {
+                let start = today.checked_sub_days(Days::new(364)).unwrap_or(today);
+                (start, today)
+            }
+            Self::Year(year) => {
+                let start = NaiveDate::from_ymd_opt(year, 1, 1).unwrap_or(today);
+                let end = NaiveDate::from_ymd_opt(year, 12, 31).unwrap_or(today);
+                (start, end)
+            }
+            Self::Month { year, month } => month_bounds(year, month).unwrap_or((today, today)),
+            Self::Last90Days => {
+                let start = today.checked_sub_days(Days::new(89)).unwrap_or(today);
+                (start, today)
+            }
+            Self::Last30Days => {
+                let start = today.checked_sub_days(Days::new(29)).unwrap_or(today);
+                (start, today)
+            }
+        }
+    }
+}
+
+pub fn month_bounds(year: i32, month: u32) -> Option<(NaiveDate, NaiveDate)> {
+    let start = NaiveDate::from_ymd_opt(year, month, 1)?;
+    let (next_y, next_m) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let next_start = NaiveDate::from_ymd_opt(next_y, next_m, 1)?;
+    let end = next_start.pred_opt()?;
+    Some((start, end))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ActivityMetric {
+    #[default]
+    Commits,
+    Lines,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ActivityWeekStart {
+    #[default]
+    Sunday,
+    Monday,
+}
+
+impl ActivityWeekStart {
+    pub fn first_weekday(self) -> Weekday {
+        match self {
+            Self::Sunday => Weekday::Sun,
+            Self::Monday => Weekday::Mon,
+        }
+    }
+
+    pub fn last_weekday(self) -> Weekday {
+        match self {
+            Self::Sunday => Weekday::Sat,
+            Self::Monday => Weekday::Sun,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ActivityDateBasis {
+    #[default]
+    AuthorDate,
+    CommitterDate,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ActivityLeaderboardSort {
+    #[default]
+    Commits,
+    Insertions,
+    TotalLines,
+    ActiveDays,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorAliasGroupConfig {
+    pub id: String,
+    pub display_name: String,
+    pub emails: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AliasEmailConflict {
+    pub group_id: String,
+    pub email: String,
+    pub winning_group_id: String,
+    pub winning_group_name: String,
+}
+
+pub fn parse_alias_emails(raw: &str) -> Vec<String> {
+    let mut unique = Vec::new();
+    for token in raw.split(|ch: char| ch == ',' || ch == ';' || ch.is_whitespace()) {
+        let normalized = token.trim().to_lowercase();
+        if !normalized.is_empty() && !unique.contains(&normalized) {
+            unique.push(normalized);
+        }
+    }
+    unique
+}
+
+pub fn validate_alias_groups(groups: &[AuthorAliasGroupConfig]) -> Vec<AliasEmailConflict> {
+    let mut claimed: HashMap<String, (String, String)> = HashMap::new();
+    let mut conflicts = Vec::new();
+    for group in groups {
+        for raw_email in &group.emails {
+            let email = raw_email.trim().to_lowercase();
+            if email.is_empty() {
+                continue;
+            }
+            if let Some((win_id, win_name)) = claimed.get(&email) {
+                conflicts.push(AliasEmailConflict {
+                    group_id: group.id.clone(),
+                    email,
+                    winning_group_id: win_id.clone(),
+                    winning_group_name: win_name.clone(),
+                });
+            } else {
+                claimed.insert(email, (group.id.clone(), group.display_name.clone()));
+            }
+        }
+    }
+    conflicts
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedAuthorKey {
+    pub canonical_id: String,
+    pub preferred_display_name: Option<String>,
+    pub alias_group_id: Option<String>,
+    pub is_me: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AuthorIdentityResolver {
+    email_to_group: HashMap<String, usize>,
+    groups: Vec<AuthorAliasGroupConfig>,
+    self_emails: HashSet<String>,
+    self_group_ids: HashSet<String>,
+}
+
+impl AuthorIdentityResolver {
+    pub fn new(alias_groups: &[AuthorAliasGroupConfig], self_emails: &HashSet<String>) -> Self {
+        let normalized_self = self_emails
+            .iter()
+            .map(|email| email.trim().to_lowercase())
+            .filter(|email| !email.is_empty())
+            .collect::<HashSet<_>>();
+        let mut email_to_group = HashMap::new();
+        let mut groups = Vec::with_capacity(alias_groups.len());
+        let mut self_group_ids = HashSet::new();
+
+        for group in alias_groups {
+            let idx = groups.len();
+            let mut has_self = false;
+            for raw_email in &group.emails {
+                let email = raw_email.trim().to_lowercase();
+                if email.is_empty() {
+                    continue;
+                }
+                if !email_to_group.contains_key(&email) {
+                    email_to_group.insert(email.clone(), idx);
+                    if normalized_self.contains(&email) {
+                        has_self = true;
+                    }
+                }
+            }
+            if has_self {
+                self_group_ids.insert(group.id.clone());
+            }
+            groups.push(group.clone());
+        }
+
+        Self {
+            email_to_group,
+            groups,
+            self_emails: normalized_self,
+            self_group_ids,
+        }
+    }
+
+    pub fn base_identity(name: &str, email: &str) -> String {
+        let normalized_email = email.trim().to_lowercase();
+        if normalized_email.is_empty() {
+            format!("name:{}", name.trim().to_lowercase())
+        } else {
+            format!("email:{normalized_email}")
+        }
+    }
+
+    pub fn resolve(&self, name: &str, email: &str) -> ResolvedAuthorKey {
+        let normalized_email = email.trim().to_lowercase();
+        if !normalized_email.is_empty()
+            && let Some(&group_ix) = self.email_to_group.get(&normalized_email)
+        {
+            let group = &self.groups[group_ix];
+            let display_name = (!group.display_name.trim().is_empty())
+                .then(|| group.display_name.trim().to_owned());
+            return ResolvedAuthorKey {
+                canonical_id: format!("alias:{}", group.id),
+                preferred_display_name: display_name,
+                alias_group_id: Some(group.id.clone()),
+                is_me: self.self_group_ids.contains(&group.id),
+            };
+        }
+
+        let is_me = !normalized_email.is_empty() && self.self_emails.contains(&normalized_email);
+        ResolvedAuthorKey {
+            canonical_id: Self::base_identity(name, &normalized_email),
+            preferred_display_name: None,
+            alias_group_id: None,
+            is_me,
+        }
+    }
+
+    pub fn me_canonical_ids(&self) -> HashSet<String> {
+        let mut ids = HashSet::new();
+        for email in &self.self_emails {
+            if let Some(&group_ix) = self.email_to_group.get(email) {
+                ids.insert(format!("alias:{}", self.groups[group_ix].id));
+            } else {
+                ids.insert(format!("email:{email}"));
+            }
+        }
+        for group_id in &self.self_group_ids {
+            ids.insert(format!("alias:{group_id}"));
+        }
+        ids
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HeatmapLevel {
+    Zero,
+    Low,
+    Medium,
+    High,
+    Max,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeatmapCellKind {
+    InRange,
+    OutOfRange,
+    Future,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeatmapCell {
+    pub date: NaiveDate,
+    pub kind: HeatmapCellKind,
+    pub commit_count: u32,
+    pub insertions: u64,
+    pub deletions: u64,
+    pub level: HeatmapLevel,
+    pub top_breakdown: Vec<(String, u32)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HeatmapMonthLabel {
+    pub week_ix: usize,
+    pub month: u32,
+    pub year: i32,
+}
+
+#[derive(Clone, Debug)]
+pub struct HeatmapGrid {
+    pub start_date: NaiveDate,
+    pub end_date: NaiveDate,
+    pub week_start: ActivityWeekStart,
+    pub weeks: Vec<[HeatmapCell; 7]>,
+    pub month_labels: Vec<HeatmapMonthLabel>,
+    pub thresholds: [u64; 3],
+}
+
+pub fn quantize_heatmap_level(
+    value: u64,
+    metric: ActivityMetric,
+    non_zero_sorted: &[u64],
+) -> (HeatmapLevel, [u64; 3]) {
+    let thresholds = compute_thresholds(metric, non_zero_sorted);
+    if value == 0 {
+        return (HeatmapLevel::Zero, thresholds);
+    }
+    let level = if value <= thresholds[0] {
+        HeatmapLevel::Low
+    } else if value <= thresholds[1] {
+        HeatmapLevel::Medium
+    } else if value <= thresholds[2] {
+        HeatmapLevel::High
+    } else {
+        HeatmapLevel::Max
+    };
+    (level, thresholds)
+}
+
+fn compute_thresholds(metric: ActivityMetric, non_zero_sorted: &[u64]) -> [u64; 3] {
+    let Some(&max_val) = non_zero_sorted.last() else {
+        return [1, 2, 3];
+    };
+    if metric == ActivityMetric::Commits && max_val <= 4 {
+        return [1, 2, 3];
+    }
+    let q1 = percentile(non_zero_sorted, 25).max(1);
+    let q2 = percentile(non_zero_sorted, 50).max(q1);
+    let q3 = percentile(non_zero_sorted, 75).max(q2);
+    [q1, q2, q3]
+}
+
+fn percentile(sorted: &[u64], pct: usize) -> u64 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    let idx = ((sorted.len() - 1) * pct) / 100;
+    sorted[idx]
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StreakSummary {
+    pub current_days: u32,
+    pub current_includes_today: bool,
+    pub longest_days: u32,
+    pub longest_start: Option<NaiveDate>,
+    pub longest_end: Option<NaiveDate>,
+}
+
+pub fn compute_streaks(
+    active_dates: &BTreeSet<NaiveDate>,
+    range_start: NaiveDate,
+    range_end: NaiveDate,
+    today: NaiveDate,
+) -> StreakSummary {
+    let effective_end = range_end.min(today);
+    if effective_end < range_start {
+        return StreakSummary::default();
+    }
+
+    let (current_days, current_includes_today) = if active_dates.contains(&effective_end) {
+        (
+            walk_streak_backwards(active_dates, effective_end, range_start),
+            effective_end == today,
+        )
+    } else if effective_end == today
+        && let Some(yesterday) = today.pred_opt()
+        && yesterday >= range_start
+        && active_dates.contains(&yesterday)
+    {
+        (
+            walk_streak_backwards(active_dates, yesterday, range_start),
+            false,
+        )
+    } else {
+        (0, false)
+    };
+
+    let mut longest_days = 0_u32;
+    let mut longest_start = None;
+    let mut longest_end = None;
+    let mut run_start: Option<NaiveDate> = None;
+    let mut prev_date: Option<NaiveDate> = None;
+    let mut run_len = 0_u32;
+
+    for &date in active_dates.range(range_start..=effective_end) {
+        if let Some(prev) = prev_date
+            && prev.succ_opt() == Some(date)
+        {
+            run_len += 1;
+        } else {
+            run_start = Some(date);
+            run_len = 1;
+        }
+        prev_date = Some(date);
+        if run_len >= longest_days {
+            longest_days = run_len;
+            longest_start = run_start;
+            longest_end = Some(date);
+        }
+    }
+
+    StreakSummary {
+        current_days,
+        current_includes_today,
+        longest_days,
+        longest_start,
+        longest_end,
+    }
+}
+
+fn walk_streak_backwards(
+    active_dates: &BTreeSet<NaiveDate>,
+    mut cursor: NaiveDate,
+    floor: NaiveDate,
+) -> u32 {
+    let mut count = 0_u32;
+    while cursor >= floor && active_dates.contains(&cursor) {
+        count += 1;
+        let Some(prev) = cursor.pred_opt() else {
+            break;
+        };
+        cursor = prev;
+    }
+    count
+}
+
+#[derive(Clone, Debug)]
+pub struct RepoActivityInput<'a> {
+    pub common_dir: &'a Path,
+    pub work_dir: &'a Path,
+    pub display_name: &'a str,
+    pub scan: &'a RepoActivityHeaderScan,
+    pub line_stats: &'a HashMap<[u8; 20], CommitLineStats>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ActivityFilter {
+    pub dimension: ActivityDimension,
+    pub time_range: ActivityTimeRange,
+    pub metric: ActivityMetric,
+    pub week_start: ActivityWeekStart,
+    pub date_basis: ActivityDateBasis,
+    pub include_merges: bool,
+    pub selected_repos: Option<HashSet<PathBuf>>,
+    pub selected_authors: Option<HashSet<String>>,
+    pub selected_date: Option<NaiveDate>,
+    pub today: NaiveDate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CanonicalAuthorInfo {
+    pub canonical_id: String,
+    pub display_name: String,
+    pub emails: Vec<String>,
+    pub commit_count: u64,
+    pub is_me: bool,
+    pub alias_group_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoRankItem {
+    pub common_dir: PathBuf,
+    pub work_dir: PathBuf,
+    pub display_name: String,
+    pub commit_count: u64,
+    pub insertions: u64,
+    pub deletions: u64,
+    pub active_days: u32,
+    pub latest_ts: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorRankItem {
+    pub canonical_id: String,
+    pub display_name: String,
+    pub emails: Vec<String>,
+    pub is_me: bool,
+    pub alias_group_id: Option<String>,
+    pub commit_count: u64,
+    pub insertions: u64,
+    pub deletions: u64,
+    pub active_days: u32,
+    pub latest_ts: Option<i64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrendBucket {
+    pub label: String,
+    pub commits: u64,
+    pub insertions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WeekdayBucket {
+    pub weekday_ix: usize, // 0 = Monday .. 6 = Sunday
+    pub commits: u64,
+    pub insertions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HourBucket {
+    pub hour: u32,
+    pub commits: u64,
+    pub insertions: u64,
+    pub deletions: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DayCommitRef {
+    pub repo_common_dir: PathBuf,
+    pub repo_work_dir: PathBuf,
+    pub repo_name: String,
+    pub oid: [u8; 20],
+    pub author_id: String,
+    pub author_name: String,
+    pub timestamp: i64,
+    pub insertions: u32,
+    pub deletions: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct AggregatedActivity {
+    pub range_start: NaiveDate,
+    pub range_end: NaiveDate,
+    pub total_commits: u64,
+    pub total_insertions: u64,
+    pub total_deletions: u64,
+    pub total_files_changed: u64,
+    pub active_days: u32,
+    pub elapsed_days: u32,
+    pub streaks: StreakSummary,
+    pub peak_day: Option<(NaiveDate, u32)>,
+    pub heatmap: HeatmapGrid,
+    pub repo_ranks: Vec<RepoRankItem>,
+    pub author_ranks: Vec<AuthorRankItem>,
+    pub all_authors: Vec<CanonicalAuthorInfo>,
+    pub available_years: Vec<i32>,
+    pub trend_buckets: Vec<TrendBucket>,
+    pub weekday_buckets: [WeekdayBucket; 7],
+    pub hour_buckets: [HourBucket; 24],
+    pub day_commits: HashMap<NaiveDate, Vec<DayCommitRef>>,
+    pub line_stats_complete: bool,
+    pub line_stats_covered_commits: usize,
+    pub line_stats_total_commits: usize,
+}
+
+#[derive(Default)]
+struct DayAccumulator {
+    commits: u32,
+    insertions: u64,
+    deletions: u64,
+    breakdown: HashMap<String, u32>,
+    commit_refs: Vec<DayCommitRef>,
+}
+
+#[derive(Default)]
+struct EntityRankAccum {
+    display_name: String,
+    emails: BTreeSet<String>,
+    is_me: bool,
+    alias_group_id: Option<String>,
+    commits: u64,
+    insertions: u64,
+    deletions: u64,
+    active_dates: BTreeSet<NaiveDate>,
+    latest_ts: Option<i64>,
+}
+
+#[derive(Default)]
+struct TrendAccum {
+    commits: u64,
+    insertions: u64,
+    deletions: u64,
+}
+
+#[derive(Default)]
+struct AuthorCatalogEntry {
+    display_name: String,
+    emails: BTreeSet<String>,
+    commit_count: u64,
+    is_me: bool,
+    alias_group_id: Option<String>,
+}
+
+pub fn aggregate_activity(
+    inputs: &[RepoActivityInput<'_>],
+    resolver: &AuthorIdentityResolver,
+    filter: &ActivityFilter,
+) -> AggregatedActivity {
+    let (range_start, range_end) = filter.time_range.resolve_bounds(filter.today);
+    let mut available_years_set = BTreeSet::new();
+
+    // Pre-resolve every raw author entry per repository once.
+    let mut author_catalog: HashMap<String, AuthorCatalogEntry> = HashMap::new();
+
+    let mut day_map: HashMap<NaiveDate, DayAccumulator> = HashMap::new();
+    let mut repo_map: HashMap<PathBuf, (PathBuf, String, EntityRankAccum)> = HashMap::new();
+    let mut author_rank_map: HashMap<String, EntityRankAccum> = HashMap::new();
+    let mut trend_map: BTreeMap<String, TrendAccum> = BTreeMap::new();
+    let mut weekday_buckets: [WeekdayBucket; 7] = std::array::from_fn(|ix| WeekdayBucket {
+        weekday_ix: ix,
+        commits: 0,
+        insertions: 0,
+        deletions: 0,
+    });
+    let mut hour_buckets: [HourBucket; 24] = std::array::from_fn(|hour| HourBucket {
+        hour: hour as u32,
+        commits: 0,
+        insertions: 0,
+        deletions: 0,
+    });
+
+    let mut total_commits = 0_u64;
+    let mut total_insertions = 0_u64;
+    let mut total_deletions = 0_u64;
+    let mut total_files_changed = 0_u64;
+    let mut active_dates = BTreeSet::new();
+    let mut line_stats_covered_commits = 0_usize;
+    let mut line_stats_total_commits = 0_usize;
+
+    let daily_trend = match filter.time_range {
+        ActivityTimeRange::Last30Days | ActivityTimeRange::Month { .. } => true,
+        ActivityTimeRange::Last90Days
+        | ActivityTimeRange::Last12Months
+        | ActivityTimeRange::Year(_) => false,
+    };
+    let weekly_trend = matches!(filter.time_range, ActivityTimeRange::Last90Days);
+
+    if let Some(selected_repos) = &filter.selected_repos {
+        for input in inputs {
+            if selected_repos.contains(input.common_dir) {
+                repo_map
+                    .entry(input.common_dir.to_path_buf())
+                    .or_insert_with(|| {
+                        (
+                            input.work_dir.to_path_buf(),
+                            input.display_name.to_owned(),
+                            EntityRankAccum::default(),
+                        )
+                    });
+            }
+        }
+    } else {
+        for input in inputs {
+            repo_map
+                .entry(input.common_dir.to_path_buf())
+                .or_insert_with(|| {
+                    (
+                        input.work_dir.to_path_buf(),
+                        input.display_name.to_owned(),
+                        EntityRankAccum::default(),
+                    )
+                });
+        }
+    }
+
+    for input in inputs {
+        let resolved_authors = input
+            .scan
+            .authors
+            .iter()
+            .map(|raw| {
+                let key = resolver.resolve(&raw.name, &raw.email);
+                let display_name = key.preferred_display_name.clone().unwrap_or_else(|| {
+                    if raw.name.trim().is_empty() {
+                        raw.email.trim().to_owned()
+                    } else {
+                        raw.name.trim().to_owned()
+                    }
+                });
+                (key, display_name, raw.email.trim().to_lowercase())
+            })
+            .collect::<Vec<_>>();
+
+        let repo_selected = filter
+            .selected_repos
+            .as_ref()
+            .is_none_or(|set| set.contains(input.common_dir));
+
+        for commit in &input.scan.commits {
+            if commit.is_merge && !filter.include_merges {
+                continue;
+            }
+            let ts = match filter.date_basis {
+                ActivityDateBasis::AuthorDate => commit.authored_ts,
+                ActivityDateBasis::CommitterDate => commit.committed_ts,
+            };
+            let Some((date, hour)) = local_date_and_hour(ts) else {
+                continue;
+            };
+            available_years_set.insert(date.year());
+
+            if date < range_start || date > range_end {
+                continue;
+            }
+
+            let Some((resolved, author_display, normalized_email)) =
+                resolved_authors.get(commit.author_ix as usize)
+            else {
+                continue;
+            };
+
+            if repo_selected {
+                let entry = author_catalog
+                    .entry(resolved.canonical_id.clone())
+                    .or_insert_with(|| AuthorCatalogEntry {
+                        display_name: author_display.clone(),
+                        emails: BTreeSet::new(),
+                        commit_count: 0,
+                        is_me: resolved.is_me,
+                        alias_group_id: resolved.alias_group_id.clone(),
+                    });
+                if !normalized_email.is_empty() {
+                    entry.emails.insert(normalized_email.clone());
+                }
+                entry.commit_count += 1;
+            }
+
+            if !repo_selected {
+                continue;
+            }
+
+            let stats = input.line_stats.get(&commit.oid);
+            let (ins, del, files) = stats
+                .map(|s| {
+                    (
+                        u64::from(s.insertions),
+                        u64::from(s.deletions),
+                        u64::from(s.files_changed),
+                    )
+                })
+                .unwrap_or((0, 0, 0));
+
+            let author_matches = filter
+                .selected_authors
+                .as_ref()
+                .is_none_or(|set| set.contains(&resolved.canonical_id));
+            if !author_matches {
+                continue;
+            }
+
+            line_stats_total_commits += 1;
+            if stats.is_some() {
+                line_stats_covered_commits += 1;
+            }
+
+            total_commits += 1;
+            total_insertions = total_insertions.saturating_add(ins);
+            total_deletions = total_deletions.saturating_add(del);
+            total_files_changed = total_files_changed.saturating_add(files);
+            active_dates.insert(date);
+
+            // Daily bucket
+            let breakdown_label = match filter.dimension {
+                ActivityDimension::Repository => author_display.clone(),
+                _ => input.display_name.to_owned(),
+            };
+            let day_entry = day_map.entry(date).or_default();
+            day_entry.commits = day_entry.commits.saturating_add(1);
+            day_entry.insertions = day_entry.insertions.saturating_add(ins);
+            day_entry.deletions = day_entry.deletions.saturating_add(del);
+            *day_entry.breakdown.entry(breakdown_label).or_insert(0) += 1;
+            day_entry.commit_refs.push(DayCommitRef {
+                repo_common_dir: input.common_dir.to_path_buf(),
+                repo_work_dir: input.work_dir.to_path_buf(),
+                repo_name: input.display_name.to_owned(),
+                oid: commit.oid,
+                author_id: resolved.canonical_id.clone(),
+                author_name: author_display.clone(),
+                timestamp: ts,
+                insertions: stats.map(|s| s.insertions).unwrap_or(0),
+                deletions: stats.map(|s| s.deletions).unwrap_or(0),
+            });
+
+            // Repo rank
+            if let Some((_, _, repo_acc)) = repo_map.get_mut(input.common_dir) {
+                repo_acc.commits += 1;
+                repo_acc.insertions = repo_acc.insertions.saturating_add(ins);
+                repo_acc.deletions = repo_acc.deletions.saturating_add(del);
+                repo_acc.active_dates.insert(date);
+                repo_acc.latest_ts = Some(repo_acc.latest_ts.map_or(ts, |prev| prev.max(ts)));
+            }
+
+            // Author rank
+            let author_acc = author_rank_map
+                .entry(resolved.canonical_id.clone())
+                .or_insert_with(|| EntityRankAccum {
+                    display_name: author_display.clone(),
+                    emails: BTreeSet::new(),
+                    is_me: resolved.is_me,
+                    alias_group_id: resolved.alias_group_id.clone(),
+                    ..Default::default()
+                });
+            if !normalized_email.is_empty() {
+                author_acc.emails.insert(normalized_email.clone());
+            }
+            author_acc.commits += 1;
+            author_acc.insertions = author_acc.insertions.saturating_add(ins);
+            author_acc.deletions = author_acc.deletions.saturating_add(del);
+            author_acc.active_dates.insert(date);
+            author_acc.latest_ts = Some(author_acc.latest_ts.map_or(ts, |prev| prev.max(ts)));
+
+            // Trend buckets
+            let trend_key = if daily_trend {
+                format!("{:02}-{:02}", date.month(), date.day())
+            } else if weekly_trend {
+                let iso = date.iso_week();
+                format!("{:04}-W{:02}", iso.year(), iso.week())
+            } else {
+                format!("{:04}-{:02}", date.year(), date.month())
+            };
+            let trend_entry = trend_map.entry(trend_key).or_default();
+            trend_entry.commits += 1;
+            trend_entry.insertions = trend_entry.insertions.saturating_add(ins);
+            trend_entry.deletions = trend_entry.deletions.saturating_add(del);
+
+            // Weekday & Hour
+            let wd_ix = date.weekday().num_days_from_monday() as usize;
+            let wd_bucket = &mut weekday_buckets[wd_ix];
+            wd_bucket.commits += 1;
+            wd_bucket.insertions = wd_bucket.insertions.saturating_add(ins);
+            wd_bucket.deletions = wd_bucket.deletions.saturating_add(del);
+
+            let hr_bucket = &mut hour_buckets[hour as usize];
+            hr_bucket.commits += 1;
+            hr_bucket.insertions = hr_bucket.insertions.saturating_add(ins);
+            hr_bucket.deletions = hr_bucket.deletions.saturating_add(del);
+        }
+    }
+
+    // Seed zero-value trend buckets for contiguous charts
+    seed_trend_buckets(
+        &mut trend_map,
+        range_start,
+        range_end,
+        daily_trend,
+        weekly_trend,
+    );
+    let trend_buckets = trend_map
+        .into_iter()
+        .map(|(label, acc)| TrendBucket {
+            label,
+            commits: acc.commits,
+            insertions: acc.insertions,
+            deletions: acc.deletions,
+        })
+        .collect();
+
+    let mut day_commits = HashMap::with_capacity(day_map.len());
+    let mut non_zero_values = Vec::new();
+    let mut peak_day: Option<(NaiveDate, u32)> = None;
+
+    for (date, mut acc) in day_map {
+        acc.commit_refs
+            .sort_by_key(|item| std::cmp::Reverse(item.timestamp));
+        day_commits.insert(date, acc.commit_refs);
+        if acc.commits > 0
+            && peak_day.is_none_or(|(best_date, best)| {
+                acc.commits > best || (acc.commits == best && date > best_date)
+            })
+        {
+            peak_day = Some((date, acc.commits));
+        }
+        let metric_val = match filter.metric {
+            ActivityMetric::Commits => u64::from(acc.commits),
+            ActivityMetric::Lines => acc.insertions.saturating_add(acc.deletions),
+        };
+        if metric_val > 0 {
+            non_zero_values.push(metric_val);
+        }
+    }
+    non_zero_values.sort_unstable();
+
+    // Build heatmap grid using precomputed day metrics
+    let heatmap = build_heatmap_grid(
+        range_start,
+        range_end,
+        filter.today,
+        filter.week_start,
+        filter.metric,
+        &non_zero_values,
+        &day_commits,
+        filter.dimension,
+    );
+
+    let effective_end = range_end.min(filter.today);
+    let elapsed_days = if effective_end >= range_start {
+        (effective_end - range_start).num_days() as u32 + 1
+    } else {
+        0
+    };
+    let streaks = compute_streaks(&active_dates, range_start, range_end, filter.today);
+
+    let mut repo_ranks = repo_map
+        .into_iter()
+        .map(|(common_dir, (work_dir, display_name, acc))| RepoRankItem {
+            common_dir,
+            work_dir,
+            display_name,
+            commit_count: acc.commits,
+            insertions: acc.insertions,
+            deletions: acc.deletions,
+            active_days: acc.active_dates.len() as u32,
+            latest_ts: acc.latest_ts,
+        })
+        .collect::<Vec<_>>();
+    repo_ranks.sort_by(|left, right| {
+        right.commit_count.cmp(&left.commit_count).then_with(|| {
+            left.display_name
+                .to_lowercase()
+                .cmp(&right.display_name.to_lowercase())
+        })
+    });
+
+    let mut author_ranks = author_rank_map
+        .into_iter()
+        .map(|(canonical_id, acc)| AuthorRankItem {
+            canonical_id,
+            display_name: acc.display_name,
+            emails: acc.emails.into_iter().collect(),
+            is_me: acc.is_me,
+            alias_group_id: acc.alias_group_id,
+            commit_count: acc.commits,
+            insertions: acc.insertions,
+            deletions: acc.deletions,
+            active_days: acc.active_dates.len() as u32,
+            latest_ts: acc.latest_ts,
+        })
+        .collect::<Vec<_>>();
+    author_ranks.sort_by(|left, right| {
+        right.commit_count.cmp(&left.commit_count).then_with(|| {
+            left.display_name
+                .to_lowercase()
+                .cmp(&right.display_name.to_lowercase())
+        })
+    });
+
+    let mut all_authors = author_catalog
+        .into_iter()
+        .map(|(canonical_id, entry)| CanonicalAuthorInfo {
+            canonical_id,
+            display_name: entry.display_name,
+            emails: entry.emails.into_iter().collect(),
+            commit_count: entry.commit_count,
+            is_me: entry.is_me,
+            alias_group_id: entry.alias_group_id,
+        })
+        .collect::<Vec<_>>();
+    all_authors.sort_by(|left, right| {
+        right
+            .is_me
+            .cmp(&left.is_me)
+            .then_with(|| right.commit_count.cmp(&left.commit_count))
+            .then_with(|| {
+                left.display_name
+                    .to_lowercase()
+                    .cmp(&right.display_name.to_lowercase())
+            })
+    });
+
+    let mut available_years = available_years_set.into_iter().collect::<Vec<_>>();
+    available_years.sort_by(|left, right| right.cmp(left));
+
+    AggregatedActivity {
+        range_start,
+        range_end,
+        total_commits,
+        total_insertions,
+        total_deletions,
+        total_files_changed,
+        active_days: active_dates.len() as u32,
+        elapsed_days,
+        streaks,
+        peak_day,
+        heatmap,
+        repo_ranks,
+        author_ranks,
+        all_authors,
+        available_years,
+        trend_buckets,
+        weekday_buckets,
+        hour_buckets,
+        day_commits,
+        line_stats_complete: line_stats_covered_commits == line_stats_total_commits,
+        line_stats_covered_commits,
+        line_stats_total_commits,
+    }
+}
+
+fn seed_trend_buckets(
+    trend_map: &mut BTreeMap<String, TrendAccum>,
+    range_start: NaiveDate,
+    range_end: NaiveDate,
+    daily_trend: bool,
+    weekly_trend: bool,
+) {
+    let mut cursor = range_start;
+    while cursor <= range_end {
+        let key = if daily_trend {
+            format!("{:02}-{:02}", cursor.month(), cursor.day())
+        } else if weekly_trend {
+            let iso = cursor.iso_week();
+            format!("{:04}-W{:02}", iso.year(), iso.week())
+        } else {
+            format!("{:04}-{:02}", cursor.year(), cursor.month())
+        };
+        trend_map.entry(key).or_default();
+        if daily_trend || weekly_trend {
+            let Some(next) = cursor.succ_opt() else {
+                break;
+            };
+            cursor = next;
+        } else {
+            let (ny, nm) = if cursor.month() == 12 {
+                (cursor.year() + 1, 1)
+            } else {
+                (cursor.year(), cursor.month() + 1)
+            };
+            let Some(next) = NaiveDate::from_ymd_opt(ny, nm, 1) else {
+                break;
+            };
+            cursor = next;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_heatmap_grid(
+    range_start: NaiveDate,
+    range_end: NaiveDate,
+    today: NaiveDate,
+    week_start: ActivityWeekStart,
+    metric: ActivityMetric,
+    non_zero_sorted: &[u64],
+    day_commits: &HashMap<NaiveDate, Vec<DayCommitRef>>,
+    dimension: ActivityDimension,
+) -> HeatmapGrid {
+    let mut grid_start = range_start;
+    while grid_start.weekday() != week_start.first_weekday() {
+        let Some(prev) = grid_start.pred_opt() else {
+            break;
+        };
+        grid_start = prev;
+    }
+
+    let mut grid_end = range_end;
+    while grid_end.weekday() != week_start.last_weekday() {
+        let Some(next) = grid_end.succ_opt() else {
+            break;
+        };
+        grid_end = next;
+    }
+
+    let (_, thresholds) = quantize_heatmap_level(0, metric, non_zero_sorted);
+    let mut weeks = Vec::new();
+    let mut cursor = grid_start;
+
+    while cursor <= grid_end {
+        let week_cells: [HeatmapCell; 7] = std::array::from_fn(|_| {
+            let date = cursor;
+            cursor = cursor.succ_opt().unwrap_or(cursor);
+
+            let kind = if date < range_start || date > range_end {
+                HeatmapCellKind::OutOfRange
+            } else if date > today {
+                HeatmapCellKind::Future
+            } else {
+                HeatmapCellKind::InRange
+            };
+
+            if kind != HeatmapCellKind::InRange {
+                return HeatmapCell {
+                    date,
+                    kind,
+                    commit_count: 0,
+                    insertions: 0,
+                    deletions: 0,
+                    level: HeatmapLevel::Zero,
+                    top_breakdown: Vec::new(),
+                };
+            }
+
+            let Some(commits) = day_commits.get(&date) else {
+                return HeatmapCell {
+                    date,
+                    kind,
+                    commit_count: 0,
+                    insertions: 0,
+                    deletions: 0,
+                    level: HeatmapLevel::Zero,
+                    top_breakdown: Vec::new(),
+                };
+            };
+
+            let commit_count = commits.len() as u32;
+            let mut insertions = 0_u64;
+            let mut deletions = 0_u64;
+            let mut counts: HashMap<String, u32> = HashMap::new();
+            for item in commits {
+                insertions = insertions.saturating_add(u64::from(item.insertions));
+                deletions = deletions.saturating_add(u64::from(item.deletions));
+                let key = match dimension {
+                    ActivityDimension::Repository => item.author_name.clone(),
+                    _ => item.repo_name.clone(),
+                };
+                *counts.entry(key).or_insert(0) += 1;
+            }
+            let mut top_breakdown = counts.into_iter().collect::<Vec<_>>();
+            top_breakdown
+                .sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+            top_breakdown.truncate(3);
+
+            let val = match metric {
+                ActivityMetric::Commits => u64::from(commit_count),
+                ActivityMetric::Lines => insertions.saturating_add(deletions),
+            };
+            let (level, _) = quantize_heatmap_level(val, metric, non_zero_sorted);
+
+            HeatmapCell {
+                date,
+                kind,
+                commit_count,
+                insertions,
+                deletions,
+                level,
+                top_breakdown,
+            }
+        });
+        weeks.push(week_cells);
+        if cursor <= weeks.last().expect("non-empty week")[6].date {
+            break;
+        }
+    }
+
+    let mut month_labels = Vec::new();
+    for (week_ix, week) in weeks.iter().enumerate() {
+        if let Some(first_of_month) = week
+            .iter()
+            .find(|cell| cell.kind != HeatmapCellKind::OutOfRange && cell.date.day() == 1)
+        {
+            month_labels.push(HeatmapMonthLabel {
+                week_ix,
+                month: first_of_month.date.month(),
+                year: first_of_month.date.year(),
+            });
+        }
+    }
+    // Prepend start month on column 0 only if it does not collide with the next month label.
+    if let Some(first_in_range) = weeks.first().and_then(|week| {
+        week.iter()
+            .find(|cell| cell.kind != HeatmapCellKind::OutOfRange)
+    }) {
+        let first_label_col = month_labels.first().map(|label| label.week_ix);
+        if first_label_col.is_none_or(|col| col >= 3) {
+            month_labels.insert(
+                0,
+                HeatmapMonthLabel {
+                    week_ix: 0,
+                    month: first_in_range.date.month(),
+                    year: first_in_range.date.year(),
+                },
+            );
+        }
+    }
+
+    HeatmapGrid {
+        start_date: range_start,
+        end_date: range_end,
+        week_start,
+        weeks,
+        month_labels,
+        thresholds,
+    }
+}
+
+fn local_date_and_hour(ts: i64) -> Option<(NaiveDate, u32)> {
+    let dt = Local.timestamp_opt(ts, 0).single()?;
+    Some((dt.date_naive(), dt.hour()))
+}
+
+#[derive(Clone, Debug)]
+pub struct MonthlyReportFilter {
+    pub year: i32,
+    pub month: u32,
+    pub include_merges: bool,
+    pub date_basis: ActivityDateBasis,
+    pub large_commit_threshold: u64,
+    pub selected_repos: Option<HashSet<PathBuf>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonthlyMemberRepoBreakdown {
+    pub common_dir: PathBuf,
+    pub work_dir: PathBuf,
+    pub repo_name: String,
+    pub commit_count: u64,
+    pub insertions: u64,
+    pub deletions: u64,
+    pub files_changed: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonthlyLargeCommitRef {
+    pub repo_common_dir: PathBuf,
+    pub repo_work_dir: PathBuf,
+    pub repo_name: String,
+    pub oid: [u8; 20],
+    pub date: NaiveDate,
+    pub insertions: u32,
+    pub deletions: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MonthlyReportRow {
+    pub canonical_id: String,
+    pub display_name: String,
+    pub emails: Vec<String>,
+    pub is_me: bool,
+    pub commit_count: u64,
+    pub insertions: u64,
+    pub deletions: u64,
+    pub files_changed: u64,
+    pub active_days: u32,
+    pub large_commit_count: u32,
+    pub reviewed_count: u32,
+    pub approved_count: u32,
+    pub approval_rate: Option<f32>,
+    pub blockers: u32,
+    pub majors: u32,
+    pub suggestions: u32,
+    pub notes: u32,
+    pub reviews_given_count: u32,
+    pub reviews_given_files: u64,
+    pub reviews_given_lines: u64,
+    pub repo_breakdown: Vec<MonthlyMemberRepoBreakdown>,
+    pub large_commits: Vec<MonthlyLargeCommitRef>,
+    pub received_reviews: Vec<ReviewRecord>,
+    pub given_reviews: Vec<ReviewRecord>,
+    pub daily_commits: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MonthlyReportSummary {
+    pub member_count: usize,
+    pub total_commits: u64,
+    pub total_insertions: u64,
+    pub total_deletions: u64,
+    pub total_reviews: u32,
+    pub total_blockers: u32,
+    pub total_majors: u32,
+    pub total_suggestions: u32,
+    pub overall_approval_rate: Option<f32>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MonthlyReport {
+    pub year: i32,
+    pub month: u32,
+    pub days_in_month: usize,
+    pub summary: MonthlyReportSummary,
+    pub rows: Vec<MonthlyReportRow>,
+}
+
+#[derive(Default)]
+struct MonthlyMemberAccum {
+    display_name: String,
+    emails: BTreeSet<String>,
+    is_me: bool,
+    commit_count: u64,
+    insertions: u64,
+    deletions: u64,
+    files_changed: u64,
+    active_dates: BTreeSet<NaiveDate>,
+    large_commit_count: u32,
+    reviewed_count: u32,
+    approved_count: u32,
+    blockers: u32,
+    majors: u32,
+    suggestions: u32,
+    notes: u32,
+    reviews_given_count: u32,
+    reviews_given_files: u64,
+    reviews_given_lines: u64,
+    repo_map: HashMap<PathBuf, MonthlyMemberRepoBreakdown>,
+    large_commits: Vec<MonthlyLargeCommitRef>,
+    received_reviews: Vec<ReviewRecord>,
+    given_reviews: Vec<ReviewRecord>,
+    daily_commits: Vec<u32>,
+}
+
+impl MonthlyMemberAccum {
+    fn ensure_len(&mut self, days_in_month: usize) {
+        if self.daily_commits.len() != days_in_month {
+            self.daily_commits.resize(days_in_month, 0);
+        }
+    }
+}
+
+pub fn build_monthly_report(
+    inputs: &[RepoActivityInput<'_>],
+    review_records: &[ReviewRecord],
+    resolver: &AuthorIdentityResolver,
+    filter: &MonthlyReportFilter,
+) -> MonthlyReport {
+    let Some((month_start, month_end)) = month_bounds(filter.year, filter.month) else {
+        return MonthlyReport {
+            year: filter.year,
+            month: filter.month,
+            days_in_month: 0,
+            summary: MonthlyReportSummary::default(),
+            rows: Vec::new(),
+        };
+    };
+    let days_in_month = (month_end - month_start).num_days() as usize + 1;
+    let mut members: HashMap<String, MonthlyMemberAccum> = HashMap::new();
+
+    for input in inputs {
+        if let Some(selected) = &filter.selected_repos
+            && !selected.contains(input.common_dir)
+        {
+            continue;
+        }
+        let resolved_authors = input
+            .scan
+            .authors
+            .iter()
+            .map(|raw| {
+                let key = resolver.resolve(&raw.name, &raw.email);
+                let display_name = key.preferred_display_name.clone().unwrap_or_else(|| {
+                    if raw.name.trim().is_empty() {
+                        raw.email.trim().to_owned()
+                    } else {
+                        raw.name.trim().to_owned()
+                    }
+                });
+                (key, display_name, raw.email.trim().to_lowercase())
+            })
+            .collect::<Vec<_>>();
+
+        for commit in &input.scan.commits {
+            if commit.is_merge && !filter.include_merges {
+                continue;
+            }
+            let ts = match filter.date_basis {
+                ActivityDateBasis::AuthorDate => commit.authored_ts,
+                ActivityDateBasis::CommitterDate => commit.committed_ts,
+            };
+            let Some((date, _)) = local_date_and_hour(ts) else {
+                continue;
+            };
+            if date < month_start || date > month_end {
+                continue;
+            }
+            let Some((resolved, display_name, email)) =
+                resolved_authors.get(commit.author_ix as usize)
+            else {
+                continue;
+            };
+
+            let member = members
+                .entry(resolved.canonical_id.clone())
+                .or_insert_with(|| MonthlyMemberAccum {
+                    display_name: display_name.clone(),
+                    is_me: resolved.is_me,
+                    ..Default::default()
+                });
+            member.ensure_len(days_in_month);
+            if !email.is_empty() {
+                member.emails.insert(email.clone());
+            }
+
+            let stats = input
+                .line_stats
+                .get(&commit.oid)
+                .copied()
+                .unwrap_or_default();
+            let ins = u64::from(stats.insertions);
+            let del = u64::from(stats.deletions);
+            let files = u64::from(stats.files_changed);
+
+            member.commit_count += 1;
+            member.insertions = member.insertions.saturating_add(ins);
+            member.deletions = member.deletions.saturating_add(del);
+            member.files_changed = member.files_changed.saturating_add(files);
+            member.active_dates.insert(date);
+
+            let day_ix = (date - month_start).num_days() as usize;
+            if let Some(slot) = member.daily_commits.get_mut(day_ix) {
+                *slot = slot.saturating_add(1);
+            }
+
+            if ins.saturating_add(del) > filter.large_commit_threshold {
+                member.large_commit_count += 1;
+                member.large_commits.push(MonthlyLargeCommitRef {
+                    repo_common_dir: input.common_dir.to_path_buf(),
+                    repo_work_dir: input.work_dir.to_path_buf(),
+                    repo_name: input.display_name.to_owned(),
+                    oid: commit.oid,
+                    date,
+                    insertions: stats.insertions,
+                    deletions: stats.deletions,
+                });
+            }
+
+            let repo_entry = member
+                .repo_map
+                .entry(input.common_dir.to_path_buf())
+                .or_insert_with(|| MonthlyMemberRepoBreakdown {
+                    common_dir: input.common_dir.to_path_buf(),
+                    work_dir: input.work_dir.to_path_buf(),
+                    repo_name: input.display_name.to_owned(),
+                    commit_count: 0,
+                    insertions: 0,
+                    deletions: 0,
+                    files_changed: 0,
+                });
+            repo_entry.commit_count += 1;
+            repo_entry.insertions = repo_entry.insertions.saturating_add(ins);
+            repo_entry.deletions = repo_entry.deletions.saturating_add(del);
+            repo_entry.files_changed = repo_entry.files_changed.saturating_add(files);
+        }
+    }
+
+    let mut total_reviews = 0_u32;
+    let mut total_approved = 0_u32;
+    let mut total_reviewee_slots = 0_u32;
+
+    for record in review_records {
+        if let Some(selected) = &filter.selected_repos
+            && !selected.contains(&record.repo_common_dir)
+        {
+            continue;
+        }
+        let Some((date, _)) = local_date_and_hour(record.created_at) else {
+            continue;
+        };
+        if date < month_start || date > month_end {
+            continue;
+        }
+
+        total_reviews += 1;
+        let is_approved = record.verdict == ReviewVerdict::Approved;
+
+        // Reviewees (deduplicated per record by canonical_id)
+        let mut seen_reviewees = HashSet::new();
+        for reviewee in &record.reviewees {
+            let resolved = resolver.resolve(&reviewee.name, &reviewee.email);
+            if !seen_reviewees.insert(resolved.canonical_id.clone()) {
+                continue;
+            }
+            let display_name = resolved.preferred_display_name.unwrap_or_else(|| {
+                if reviewee.name.trim().is_empty() {
+                    reviewee.email.trim().to_owned()
+                } else {
+                    reviewee.name.trim().to_owned()
+                }
+            });
+            let member =
+                members
+                    .entry(resolved.canonical_id)
+                    .or_insert_with(|| MonthlyMemberAccum {
+                        display_name,
+                        is_me: resolved.is_me,
+                        ..Default::default()
+                    });
+            member.ensure_len(days_in_month);
+            let email = reviewee.email.trim().to_lowercase();
+            if !email.is_empty() {
+                member.emails.insert(email);
+            }
+            member.reviewed_count += 1;
+            total_reviewee_slots += 1;
+            if is_approved {
+                member.approved_count += 1;
+                total_approved += 1;
+            }
+            member.received_reviews.push(record.clone());
+        }
+
+        // Issues attributed to target_author (or single reviewee fallback)
+        for comment in &record.comments {
+            let target_ref = comment
+                .target_author
+                .as_ref()
+                .or_else(|| (record.reviewees.len() == 1).then(|| &record.reviewees[0]));
+            let Some(target) = target_ref else {
+                continue;
+            };
+            let resolved = resolver.resolve(&target.name, &target.email);
+            let display_name = resolved.preferred_display_name.unwrap_or_else(|| {
+                if target.name.trim().is_empty() {
+                    target.email.trim().to_owned()
+                } else {
+                    target.name.trim().to_owned()
+                }
+            });
+            let member =
+                members
+                    .entry(resolved.canonical_id)
+                    .or_insert_with(|| MonthlyMemberAccum {
+                        display_name,
+                        is_me: resolved.is_me,
+                        ..Default::default()
+                    });
+            member.ensure_len(days_in_month);
+            match comment.severity {
+                ReviewSeverity::Blocker => member.blockers += 1,
+                ReviewSeverity::Major => member.majors += 1,
+                ReviewSeverity::Suggestion => member.suggestions += 1,
+                ReviewSeverity::Note => member.notes += 1,
+            }
+        }
+
+        // Reviewer credit
+        let rev_resolved = resolver.resolve(&record.reviewer.name, &record.reviewer.email);
+        let rev_display = rev_resolved.preferred_display_name.unwrap_or_else(|| {
+            if record.reviewer.name.trim().is_empty() {
+                record.reviewer.email.trim().to_owned()
+            } else {
+                record.reviewer.name.trim().to_owned()
+            }
+        });
+        let reviewer_member =
+            members
+                .entry(rev_resolved.canonical_id)
+                .or_insert_with(|| MonthlyMemberAccum {
+                    display_name: rev_display,
+                    is_me: rev_resolved.is_me,
+                    ..Default::default()
+                });
+        reviewer_member.ensure_len(days_in_month);
+        let rev_email = record.reviewer.email.trim().to_lowercase();
+        if !rev_email.is_empty() {
+            reviewer_member.emails.insert(rev_email);
+        }
+        reviewer_member.reviews_given_count += 1;
+        reviewer_member.reviews_given_files = reviewer_member
+            .reviews_given_files
+            .saturating_add(u64::from(record.reviewed_files));
+        reviewer_member.reviews_given_lines = reviewer_member.reviews_given_lines.saturating_add(
+            record
+                .covered_insertions
+                .saturating_add(record.covered_deletions),
+        );
+        reviewer_member.given_reviews.push(record.clone());
+    }
+
+    let mut summary = MonthlyReportSummary {
+        member_count: members.len(),
+        total_reviews,
+        overall_approval_rate: (total_reviewee_slots > 0)
+            .then(|| (total_approved as f32 / total_reviewee_slots as f32) * 100.0),
+        ..Default::default()
+    };
+
+    let mut rows = members
+        .into_iter()
+        .map(|(canonical_id, mut acc)| {
+            acc.ensure_len(days_in_month);
+            let mut repo_breakdown = acc.repo_map.into_values().collect::<Vec<_>>();
+            repo_breakdown.sort_by(|left, right| {
+                right
+                    .commit_count
+                    .cmp(&left.commit_count)
+                    .then_with(|| left.repo_name.cmp(&right.repo_name))
+            });
+            acc.large_commits.sort_by(|left, right| {
+                right.date.cmp(&left.date).then_with(|| {
+                    (right.insertions + right.deletions).cmp(&(left.insertions + left.deletions))
+                })
+            });
+            acc.received_reviews
+                .sort_by_key(|record| std::cmp::Reverse(record.created_at));
+            acc.given_reviews
+                .sort_by_key(|record| std::cmp::Reverse(record.created_at));
+
+            summary.total_commits += acc.commit_count;
+            summary.total_insertions = summary.total_insertions.saturating_add(acc.insertions);
+            summary.total_deletions = summary.total_deletions.saturating_add(acc.deletions);
+            summary.total_blockers += acc.blockers;
+            summary.total_majors += acc.majors;
+            summary.total_suggestions += acc.suggestions;
+
+            MonthlyReportRow {
+                canonical_id,
+                display_name: acc.display_name,
+                emails: acc.emails.into_iter().collect(),
+                is_me: acc.is_me,
+                commit_count: acc.commit_count,
+                insertions: acc.insertions,
+                deletions: acc.deletions,
+                files_changed: acc.files_changed,
+                active_days: acc.active_dates.len() as u32,
+                large_commit_count: acc.large_commit_count,
+                reviewed_count: acc.reviewed_count,
+                approved_count: acc.approved_count,
+                approval_rate: (acc.reviewed_count > 0)
+                    .then(|| (acc.approved_count as f32 / acc.reviewed_count as f32) * 100.0),
+                blockers: acc.blockers,
+                majors: acc.majors,
+                suggestions: acc.suggestions,
+                notes: acc.notes,
+                reviews_given_count: acc.reviews_given_count,
+                reviews_given_files: acc.reviews_given_files,
+                reviews_given_lines: acc.reviews_given_lines,
+                repo_breakdown,
+                large_commits: acc.large_commits,
+                received_reviews: acc.received_reviews,
+                given_reviews: acc.given_reviews,
+                daily_commits: acc.daily_commits,
+            }
+        })
+        .collect::<Vec<_>>();
+
+    rows.sort_by(|left, right| {
+        right
+            .commit_count
+            .cmp(&left.commit_count)
+            .then_with(|| {
+                (right.reviewed_count + right.reviews_given_count)
+                    .cmp(&(left.reviewed_count + left.reviews_given_count))
+            })
+            .then_with(|| {
+                left.display_name
+                    .to_lowercase()
+                    .cmp(&right.display_name.to_lowercase())
+            })
+    });
+
+    MonthlyReport {
+        year: filter.year,
+        month: filter.month,
+        days_in_month,
+        summary,
+        rows,
+    }
+}

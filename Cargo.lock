@@ -2348,9 +2348,11 @@ dependencies = [
  "chrono",
  "embed-resource",
  "futures",
+ "githunk-activity",
  "githunk-file-tree",
  "githunk-git-core",
  "githunk-logger",
+ "githunk-review-ledger",
  "githunk-review-model",
  "githunk-terminal",
  "githunk-updater",
@@ -2364,6 +2366,22 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tray-icon",
+]
+
+[[package]]
+name = "githunk-activity"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "futures",
+ "githunk-git-core",
+ "githunk-logger",
+ "githunk-review-ledger",
+ "gpui-kit",
+ "log",
+ "parking_lot 0.13.0",
+ "serde",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -2394,6 +2412,18 @@ version = "0.0.1"
 dependencies = [
  "chrono",
  "log",
+]
+
+[[package]]
+name = "githunk-review-ledger"
+version = "0.0.1"
+dependencies = [
+ "chrono",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

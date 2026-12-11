@@ -1,0 +1,311 @@
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use githunk_git_core::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
+use sha2::{Digest, Sha256};
+
+const CACHE_MAGIC: &[u8; 8] = b"GHACT001";
+const HEADER_BYTES: usize = 16;
+const RECORD_BYTES: usize = 32;
+
+static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DiskCacheSummary {
+    pub files: usize,
+    pub commits: usize,
+    pub total_bytes: u64,
+}
+
+pub fn default_activity_cache_dir() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("dev.GitHunk.GitHunk")
+        })
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(target_os = "windows")]
+    let base = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("GitHunk");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let base = std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".githunk"))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("cache").join("activity")
+}
+
+pub fn repo_cache_file_path(cache_dir: &Path, common_dir: &Path) -> PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(common_dir.to_string_lossy().as_bytes());
+    let digest = hasher.finalize();
+    let mut prefix = String::with_capacity(16);
+    for byte in &digest[..8] {
+        prefix.push_str(&format!("{byte:02x}"));
+    }
+    cache_dir.join(format!("{prefix}.bin"))
+}
+
+pub fn load_line_stats_cache(
+    cache_dir: &Path,
+    common_dir: &Path,
+) -> HashMap<[u8; 20], CommitLineStats> {
+    let path = repo_cache_file_path(cache_dir, common_dir);
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return HashMap::new(),
+        Err(error) => {
+            log::warn!("Could not open activity cache {}: {error}", path.display());
+            return HashMap::new();
+        }
+    };
+    let mut bytes = Vec::new();
+    if let Err(error) = file.read_to_end(&mut bytes) {
+        log::warn!("Could not read activity cache {}: {error}", path.display());
+        return HashMap::new();
+    }
+    decode_line_stats_bytes(&bytes).unwrap_or_else(|| {
+        log::warn!(
+            "Corrupt or outdated activity cache {}, rebuilding on demand",
+            path.display()
+        );
+        HashMap::new()
+    })
+}
+
+fn decode_line_stats_bytes(bytes: &[u8]) -> Option<HashMap<[u8; 20], CommitLineStats>> {
+    if bytes.len() < HEADER_BYTES || &bytes[..8] != CACHE_MAGIC {
+        return None;
+    }
+    let count = u64::from_le_bytes(bytes[8..16].try_into().ok()?) as usize;
+    let expected_len = HEADER_BYTES.checked_add(count.checked_mul(RECORD_BYTES)?)?;
+    if bytes.len() != expected_len {
+        return None;
+    }
+    let mut map = HashMap::with_capacity(count);
+    let (chunks, _) = bytes[HEADER_BYTES..].as_chunks::<RECORD_BYTES>();
+    for chunk in chunks {
+        let oid: [u8; 20] = chunk[0..20].try_into().ok()?;
+        let insertions = u32::from_le_bytes(chunk[20..24].try_into().ok()?);
+        let deletions = u32::from_le_bytes(chunk[24..28].try_into().ok()?);
+        let files_changed = u32::from_le_bytes(chunk[28..32].try_into().ok()?);
+        map.insert(
+            oid,
+            CommitLineStats {
+                insertions,
+                deletions,
+                files_changed,
+            },
+        );
+    }
+    Some(map)
+}
+
+pub fn save_line_stats_cache(
+    cache_dir: &Path,
+    common_dir: &Path,
+    stats: &HashMap<[u8; 20], CommitLineStats>,
+) -> io::Result<()> {
+    let path = repo_cache_file_path(cache_dir, common_dir);
+    let parent = path.parent().unwrap_or(cache_dir);
+    fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Cache path has no file name"))?;
+    let (temp_path, mut file) = create_unique_file(parent, file_name, "tmp")?;
+    let temp = TempFileGuard::new(temp_path);
+
+    let mut buffer = Vec::with_capacity(HEADER_BYTES + stats.len() * RECORD_BYTES);
+    buffer.extend_from_slice(CACHE_MAGIC);
+    buffer.extend_from_slice(&(stats.len() as u64).to_le_bytes());
+    for (oid, entry) in stats {
+        buffer.extend_from_slice(oid);
+        buffer.extend_from_slice(&entry.insertions.to_le_bytes());
+        buffer.extend_from_slice(&entry.deletions.to_le_bytes());
+        buffer.extend_from_slice(&entry.files_changed.to_le_bytes());
+    }
+
+    file.write_all(&buffer)?;
+    file.sync_all()?;
+    drop(file);
+    replace_file(&temp.path, &path)?;
+    Ok(())
+}
+
+pub fn clear_line_stats_cache(cache_dir: &Path) -> io::Result<usize> {
+    let entries = match fs::read_dir(cache_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) == Some("bin") {
+            fs::remove_file(&path)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+pub fn line_stats_cache_summary(cache_dir: &Path) -> DiskCacheSummary {
+    let entries = match fs::read_dir(cache_dir) {
+        Ok(entries) => entries,
+        Err(_) => return DiskCacheSummary::default(),
+    };
+    let mut summary = DiskCacheSummary::default();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("bin") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let bytes = meta.len();
+        summary.files += 1;
+        summary.total_bytes = summary.total_bytes.saturating_add(bytes);
+        if bytes >= HEADER_BYTES as u64 {
+            summary.commits += ((bytes - HEADER_BYTES as u64) / RECORD_BYTES as u64) as usize;
+        }
+    }
+    summary
+}
+
+#[derive(Default)]
+pub struct ActivityMemoryCache {
+    headers: HashMap<(PathBuf, ActivityBranchScope, bool), RepoActivityHeaderScan>,
+    line_stats: HashMap<PathBuf, HashMap<[u8; 20], CommitLineStats>>,
+}
+
+impl ActivityMemoryCache {
+    pub fn get_headers(
+        &self,
+        common_dir: &Path,
+        scope: &ActivityBranchScope,
+        use_mailmap: bool,
+        refs_fingerprint: u64,
+    ) -> Option<&RepoActivityHeaderScan> {
+        let key = (common_dir.to_path_buf(), scope.clone(), use_mailmap);
+        self.headers
+            .get(&key)
+            .filter(|scan| scan.refs_fingerprint == refs_fingerprint)
+    }
+
+    pub fn get_headers_fingerprint(
+        &self,
+        common_dir: &Path,
+        scope: &ActivityBranchScope,
+        use_mailmap: bool,
+    ) -> Option<u64> {
+        let key = (common_dir.to_path_buf(), scope.clone(), use_mailmap);
+        self.headers.get(&key).map(|scan| scan.refs_fingerprint)
+    }
+
+    pub fn get_headers_any_fp(
+        &self,
+        common_dir: &Path,
+        scope: &ActivityBranchScope,
+        use_mailmap: bool,
+    ) -> Option<&RepoActivityHeaderScan> {
+        let key = (common_dir.to_path_buf(), scope.clone(), use_mailmap);
+        self.headers.get(&key)
+    }
+
+    pub fn put_headers(
+        &mut self,
+        scope: ActivityBranchScope,
+        use_mailmap: bool,
+        scan: RepoActivityHeaderScan,
+    ) {
+        let key = (scan.common_dir.clone(), scope, use_mailmap);
+        self.headers.insert(key, scan);
+    }
+
+    pub fn line_stats_for(&self, common_dir: &Path) -> Option<&HashMap<[u8; 20], CommitLineStats>> {
+        self.line_stats.get(common_dir)
+    }
+
+    pub fn merge_line_stats(
+        &mut self,
+        common_dir: &Path,
+        stats: HashMap<[u8; 20], CommitLineStats>,
+    ) {
+        self.line_stats
+            .entry(common_dir.to_path_buf())
+            .or_default()
+            .extend(stats);
+    }
+
+    pub fn invalidate_repo(&mut self, common_dir: &Path) {
+        self.headers.retain(|(dir, _, _), _| dir != common_dir);
+    }
+
+    pub fn clear(&mut self) {
+        self.headers.clear();
+        self.line_stats.clear();
+    }
+}
+
+fn create_unique_file(
+    parent: &Path,
+    file_name: &std::ffi::OsStr,
+    extension: &str,
+) -> io::Result<(PathBuf, File)> {
+    loop {
+        let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let mut name = file_name.to_os_string();
+        name.push(format!(".{}.{id}.{extension}", std::process::id()));
+        let path = parent.join(name);
+
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn replace_file(temporary: &Path, path: &Path) -> io::Result<()> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        fs::rename(temporary, path)
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        match fs::rename(temporary, path) {
+            Ok(()) => Ok(()),
+            Err(error) if path.exists() => {
+                let _ = fs::remove_file(path);
+                fs::rename(temporary, path).map_err(|_| error)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+struct TempFileGuard {
+    path: PathBuf,
+}
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
