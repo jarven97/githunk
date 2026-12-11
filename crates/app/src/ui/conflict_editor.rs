@@ -429,13 +429,15 @@ fn populate_missing_base_hunks(segments: &mut [ConflictSegment], base_text: &str
     let mut base_cursor = 0usize;
     let len = segments.len();
     for idx in 0..len {
+        base_cursor = base_cursor.min(base_lines.len());
         if let ConflictSegment::Common { lines, .. } = &segments[idx] {
             if let Some(pos) = find_subslice(&base_lines, base_cursor, lines) {
-                base_cursor = pos + lines.len();
+                base_cursor = (pos + lines.len()).min(base_lines.len());
             } else if let Some(last) = lines.last()
-                && let Some(rel) = base_lines[base_cursor..].iter().position(|l| l == last)
+                && let Some(tail) = base_lines.get(base_cursor..)
+                && let Some(rel) = tail.iter().position(|l| l == last)
             {
-                base_cursor += rel + 1;
+                base_cursor = (base_cursor + rel + 1).min(base_lines.len());
             }
             continue;
         }
@@ -456,16 +458,17 @@ fn populate_missing_base_hunks(segments: &mut [ConflictSegment], base_text: &str
         let end_in_base = match next_common_lines {
             Some(next_lines) => find_subslice(&base_lines, base_cursor, next_lines)
                 .or_else(|| {
+                    let tail = base_lines.get(base_cursor..)?;
                     next_lines.first().and_then(|first| {
-                        base_lines[base_cursor..]
-                            .iter()
+                        tail.iter()
                             .position(|l| l == first)
                             .map(|rel| base_cursor + rel)
                     })
                 })
                 .unwrap_or(base_lines.len()),
             None => base_lines.len(),
-        };
+        }
+        .clamp(base_cursor, base_lines.len());
 
         if let ConflictSegment::Conflict(hunk) = &mut segments[idx] {
             hunk.base_lines = Some(base_lines[base_cursor..end_in_base].to_vec());
@@ -1163,5 +1166,23 @@ mod tests {
         assert_eq!(model.next_unresolved(true), Some(1));
         model.set_choice(1, ConflictHunkChoice::Incoming);
         assert_eq!(model.next_unresolved(true), None);
+    }
+
+    #[test]
+    fn base_alignment_clamps_cursor_when_common_segment_exceeds_base_length() {
+        let working = concat!(
+            "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\n",
+            "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feat\n",
+            "tail\n",
+        );
+        let base = "prefix\na\nb\nc\nd\ne\nf\n";
+        let stages = ConflictStages {
+            base: Some(Arc::new(base.to_owned())),
+            current: None,
+            incoming: None,
+            working: Arc::new(working.to_owned()),
+        };
+        let model = ThreeWayConflictModel::parse(working, Some(&stages));
+        assert_eq!(model.total_conflicts(), 1);
     }
 }
