@@ -732,11 +732,7 @@ impl GitHunk {
                             let app = app_weak.clone();
                             move |cx| {
                                 app.update(cx, |app, cx| {
-                                    app.graph_ui
-                                        .commit_graph_scroll
-                                        .set_offset(point(px(0.0), px(0.0)));
-                                    app.graph_ui.commit_graph_offset_y = 0.0;
-                                    cx.notify();
+                                    app.handle_commit_graph_header_double_click(cx);
                                 })
                                 .ok();
                             }
