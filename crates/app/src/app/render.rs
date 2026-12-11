@@ -516,6 +516,13 @@ impl GitHunk {
                             app.update(cx, |app, cx| app.select_working_tree(cx)).ok();
                         }
                     }),
+                    on_toggle_working_tree_selection: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |cx| {
+                            app.update(cx, |app, cx| app.toggle_working_tree_selection(cx))
+                                .ok();
+                        }
+                    }),
                     on_checkout_local_branch: std::rc::Rc::new({
                         let app = app_weak.clone();
                         move |branch, cx| {

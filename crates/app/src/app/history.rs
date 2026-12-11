@@ -344,6 +344,39 @@ impl GitHunk {
         cx.notify();
     }
 
+    /// Cmd/Ctrl+clicking the uncommitted (WIP) node toggles a comparison
+    /// between the currently selected commit and the working tree.
+    pub(crate) fn toggle_working_tree_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (comparison, selected) = {
+            let tab_ref = tab.read(cx);
+            (tab_ref.comparison_target(), tab_ref.selected_commit())
+        };
+        match comparison {
+            Some(Comparison::Worktree { oid }) => {
+                self.select_commit(oid, cx);
+            }
+            _ => {
+                if let Some(oid) = selected {
+                    tab.update(cx, |tab, cx| {
+                        tab.select_commit_single(oid);
+                        tab.compare_commit_with_worktree(oid);
+                        cx.notify();
+                    });
+                    let target = Comparison::Worktree { oid };
+                    self.sync_commit_file_tree(cx);
+                    self.load_comparison_files(tab.clone(), target, cx);
+                    self.load_comparison_diff(tab, cx);
+                    cx.notify();
+                } else {
+                    self.select_working_tree(cx);
+                }
+            }
+        }
+    }
+
     pub(crate) fn toggle_commit_selection(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
         self.select_commit_for_comparison(oid, cx);
     }
@@ -352,6 +385,28 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        let wip_currently_selected = {
+            let tab_ref = tab.read(cx);
+            tab_ref.selected_commit().is_none()
+                && tab_ref.comparison_target().is_none()
+                && !tab_ref.changes().is_empty()
+        };
+        if wip_currently_selected {
+            tab.update(cx, |tab, cx| {
+                tab.select_commit_single(oid);
+                tab.compare_commit_with_worktree(oid);
+                cx.notify();
+            });
+            let target = Comparison::Worktree { oid };
+            if let Some((index, _, _)) = self.commit_row_position(oid, cx) {
+                self.reveal_commit_lane(index, cx);
+            }
+            self.sync_commit_file_tree(cx);
+            self.load_comparison_files(tab.clone(), target, cx);
+            self.load_comparison_diff(tab, cx);
+            cx.notify();
+            return;
+        }
         let pair = tab.update(cx, |tab, cx| {
             let pair = tab.toggle_commit_selection(oid);
             cx.notify();
