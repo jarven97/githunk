@@ -304,10 +304,22 @@ impl GitHunk {
         cx.notify();
     }
 
+    fn terminal_labels() -> ui::TerminalLabels {
+        ui::TerminalLabels {
+            spawn_failed: std::rc::Rc::new(|error| {
+                t!("terminal.spawn_failed", error = error).to_string()
+            }),
+            exited: std::rc::Rc::new(|code| t!("terminal.exited", code = code).to_string()),
+            exited_unknown: std::rc::Rc::new(|| t!("terminal.exited_unknown").to_string()),
+            restart: std::rc::Rc::new(|| t!("terminal.restart").to_string()),
+        }
+    }
+
     pub(crate) fn active_terminal_view(
         &mut self,
         cx: &mut Context<Self>,
     ) -> Entity<ui::TerminalView> {
+        let labels = Self::terminal_labels();
         if let Some(tab) = self.active_tab() {
             let (tab_id, worktree) = {
                 let tab = tab.read(cx);
@@ -317,7 +329,9 @@ impl GitHunk {
                 .bottom_panel
                 .terminal_sessions
                 .entry((tab_id, worktree.clone()))
-                .or_insert_with(|| cx.new(|cx| ui::TerminalView::new(worktree, cx)))
+                .or_insert_with(|| {
+                    cx.new(|cx| ui::TerminalView::with_labels(worktree, labels.clone(), cx))
+                })
                 .clone();
         }
         if let Some(existing) = &self.bottom_panel.fallback_terminal_session {
@@ -329,7 +343,7 @@ impl GitHunk {
             .filter(|dir| dir.is_dir())
             .or_else(|| std::env::current_dir().ok())
             .unwrap_or_else(std::env::temp_dir);
-        let entity = cx.new(|cx| ui::TerminalView::new(default_dir, cx));
+        let entity = cx.new(|cx| ui::TerminalView::with_labels(default_dir, labels, cx));
         self.bottom_panel.fallback_terminal_session = Some(entity.clone());
         entity
     }
