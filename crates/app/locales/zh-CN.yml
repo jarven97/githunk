@@ -133,6 +133,8 @@ diff.selection_match_count: "%{total} 处匹配"
 diff.selection_multi_count: "已选 %{selected} / %{total}"
 diff.select_next_match: 选中下一个匹配项（Cmd/Ctrl+D）
 diff.clear_selection_matches: 清除多选匹配（Esc）
+diff.search_side_before: 左侧
+diff.search_side_after: 右侧
 preview.loading: 正在加载文件…
 preview.load_failed: "无法加载文件：%{error}"
 preview.close: 关闭预览

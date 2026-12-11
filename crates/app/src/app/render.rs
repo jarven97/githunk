@@ -506,23 +506,38 @@ impl GitHunk {
                     }
                 };
                 let colors = cx.theme().colors;
+                let active_patch = active_diff.as_ref().map(|d| {
+                    if !d.full_patch.is_empty() {
+                        d.full_patch.as_str()
+                    } else {
+                        d.patch.as_str()
+                    }
+                });
                 let (span_highlights, decorations, search_overlay, search_open) = {
                     let diff_files = diff_state.read(cx).files().to_vec();
                     let diff_mode = diff_state.read(cx).mode();
                     let selected_text = diff_state.read(cx).selected_text(cx);
+                    let selected_side_hint = diff_state.read(cx).selected_lines().map(|r| r.side());
                     let fp = ui::files_fingerprint(&diff_files);
-                    self.search_inputs.diff_search.reset_for_files(fp, &diff_files);
-                    self.search_inputs
-                        .diff_search
-                        .sync_selection_text(&selected_text, &diff_files);
-                    let (spans, decos) = self
-                        .search_inputs
-                        .diff_search
-                        .build_highlights(diff_mode, colors);
+                    self.search_inputs.diff_search.sync_for_files(
+                        fp,
+                        diff_mode,
+                        active_patch,
+                        &diff_files,
+                    );
+                    self.search_inputs.diff_search.sync_selection_text(
+                        &selected_text,
+                        selected_side_hint,
+                        diff_mode,
+                        &diff_files,
+                    );
+                    let (spans, decos) = self.search_inputs.diff_search.build_highlights(colors);
                     let app_weak = cx.weak_entity();
                     let overlay = ui::render_diff_search_overlay(
                         ui::DiffSearchBarProps {
                             open: self.search_inputs.diff_search.open,
+                            split_mode: diff_mode == DiffMode::Split,
+                            search_side: self.search_inputs.diff_search.effective_search_side(),
                             input: self.search_inputs.diff_search_input.clone(),
                             options: self.search_inputs.diff_search.options,
                             match_count: self.search_inputs.diff_search.matches.len(),
@@ -540,6 +555,13 @@ impl GitHunk {
                                 .len(),
                         },
                         ui::DiffSearchBarCallbacks {
+                            on_set_side: std::rc::Rc::new({
+                                let app = app_weak.clone();
+                                move |side, _, cx| {
+                                    app.update(cx, |app, cx| app.set_diff_search_side(side, cx))
+                                        .ok();
+                                }
+                            }),
                             on_toggle_case_sensitive: std::rc::Rc::new({
                                 let app = app_weak.clone();
                                 move |_, _, cx| {
@@ -665,6 +687,20 @@ impl GitHunk {
                             let app = app_weak.clone();
                             move |_, window, cx| {
                                 app.update(cx, |app, cx| app.toggle_diff_search(window, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_text_hover: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |pos, _, cx| {
+                                app.update(cx, |app, _| app.record_diff_text_hover(pos))
+                                    .ok();
+                            }
+                        }),
+                        on_line_click: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |pos, _, cx| {
+                                app.update(cx, |app, cx| app.record_diff_line_click(pos, cx))
                                     .ok();
                             }
                         }),

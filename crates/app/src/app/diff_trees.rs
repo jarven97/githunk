@@ -969,13 +969,88 @@ impl GitHunk {
             && !(has_image && self.file_tree_diff.diff_visual_mode)
     }
 
+    pub(crate) fn active_diff_patch(&self, cx: &App) -> Option<String> {
+        let tab = self.active_tab()?;
+        let tab = tab.read(cx);
+        let diff = match tab.active_diff_target() {
+            Some(ActiveDiff::Comparison { .. }) => tab.comparison_diff(),
+            _ => tab.diff(),
+        }?;
+        if !diff.full_patch.is_empty() {
+            Some(diff.full_patch.clone())
+        } else {
+            Some(diff.patch.clone())
+        }
+    }
+
+    pub(crate) fn record_diff_text_hover(
+        &mut self,
+        pos: &gpui_kit::component::diff::DiffTextPosition,
+    ) {
+        self.search_inputs
+            .diff_search
+            .record_pointer_position(pos.position().clone(), pos.offset());
+    }
+
+    pub(crate) fn record_diff_line_click(
+        &mut self,
+        pos: &gpui_kit::component::diff::DiffLinePosition,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = self
+            .active_diff_state(cx)
+            .map(|s| s.read(cx).mode())
+            .unwrap_or(self.file_tree_diff.diff_mode);
+        let prev_side = self.search_inputs.diff_search.effective_search_side();
+        self.search_inputs
+            .diff_search
+            .record_clicked_position(pos.clone(), mode);
+        if mode == DiffMode::Split
+            && self.search_inputs.diff_search.open
+            && prev_side != self.search_inputs.diff_search.effective_search_side()
+        {
+            self.recompute_and_scroll_diff_search(cx);
+        }
+    }
+
+    pub(crate) fn set_diff_search_side(
+        &mut self,
+        side: gpui_kit::component::diff::DiffSide,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_inputs.diff_search.search_side == Some(side) {
+            return;
+        }
+        self.search_inputs.diff_search.search_side = Some(side);
+        self.search_inputs.diff_search.active_index = None;
+        self.recompute_and_scroll_diff_search(cx);
+    }
+
     pub(crate) fn open_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_showing_text_diff(cx) {
             return;
         }
         self.search_inputs.diff_search.open = true;
+        let patch = self.active_diff_patch(cx);
         if let Some(state) = self.active_diff_state(cx) {
+            let mode = state.read(cx).mode();
             let selected = state.read(cx).selected_text(cx);
+            let selected_side = state
+                .read(cx)
+                .selected_lines()
+                .map(|r| r.side())
+                .or_else(|| {
+                    self.search_inputs
+                        .diff_search
+                        .last_pointer_pos
+                        .as_ref()
+                        .map(|(p, _)| p.side())
+                });
+            if mode == DiffMode::Split
+                && let Some(side) = selected_side
+            {
+                self.search_inputs.diff_search.search_side = Some(side);
+            }
             if let Some(term) = ui::normalize_selection_term(&selected) {
                 let term = term.to_owned();
                 self.search_inputs.diff_search.query = term.clone();
@@ -985,9 +1060,14 @@ impl GitHunk {
             }
             let files = state.read(cx).files().to_vec();
             let fp = ui::files_fingerprint(&files);
-            self.search_inputs.diff_search.reset_for_files(fp, &files);
-            self.search_inputs.diff_search.recompute_search(&files);
-            if let Some(pos) = self.search_inputs.diff_search.active_match_position() {
+            self.search_inputs
+                .diff_search
+                .sync_for_files(fp, mode, patch.as_deref(), &files);
+            self.search_inputs.diff_search.recompute_search(mode, &files);
+            if let Some(pos) = self.search_inputs.diff_search.active_match_position()
+                && self.search_inputs.diff_search.should_scroll_to_line(pos.line())
+            {
+                self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
             }
         }
@@ -1022,14 +1102,7 @@ impl GitHunk {
         }
         self.search_inputs.diff_search.query = query;
         self.search_inputs.diff_search.active_index = None;
-        if let Some(state) = self.active_diff_state(cx) {
-            let files = state.read(cx).files().to_vec();
-            self.search_inputs.diff_search.recompute_search(&files);
-            if let Some(pos) = self.search_inputs.diff_search.active_match_position() {
-                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
-            }
-        }
-        cx.notify();
+        self.recompute_and_scroll_diff_search(cx);
     }
 
     pub(crate) fn toggle_diff_search_case(&mut self, cx: &mut Context<Self>) {
@@ -1051,10 +1124,17 @@ impl GitHunk {
     }
 
     fn recompute_and_scroll_diff_search(&mut self, cx: &mut Context<Self>) {
+        let patch = self.active_diff_patch(cx);
         if let Some(state) = self.active_diff_state(cx) {
+            let mode = state.read(cx).mode();
             let files = state.read(cx).files().to_vec();
-            self.search_inputs.diff_search.recompute_search(&files);
+            let fp = ui::files_fingerprint(&files);
+            self.search_inputs
+                .diff_search
+                .sync_for_files(fp, mode, patch.as_deref(), &files);
+            self.search_inputs.diff_search.recompute_search(mode, &files);
             if let Some(pos) = self.search_inputs.diff_search.active_match_position() {
+                self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
             }
         }
@@ -1063,6 +1143,7 @@ impl GitHunk {
 
     pub(crate) fn step_diff_search(&mut self, forward: bool, cx: &mut Context<Self>) {
         if let Some(pos) = self.search_inputs.diff_search.step_search(forward) {
+            self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
             if let Some(state) = self.active_diff_state(cx) {
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
             }
@@ -1074,19 +1155,26 @@ impl GitHunk {
         if !self.is_showing_text_diff(cx) {
             return;
         }
+        let patch = self.active_diff_patch(cx);
         let Some(state) = self.active_diff_state(cx) else {
             return;
         };
+        let mode = state.read(cx).mode();
         let selected = state.read(cx).selected_text(cx);
+        let selected_side_hint = state.read(cx).selected_lines().map(|r| r.side());
         let files = state.read(cx).files().to_vec();
         let fp = ui::files_fingerprint(&files);
-        self.search_inputs.diff_search.reset_for_files(fp, &files);
-        if let Some(pos) = self
+        self.search_inputs
+            .diff_search
+            .sync_for_files(fp, mode, patch.as_deref(), &files);
+        let (changed, scroll_pos) = self
             .search_inputs
             .diff_search
-            .select_next_occurrence(&selected, &files)
-        {
-            state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+            .select_next_occurrence(&selected, selected_side_hint, mode, &files);
+        if changed {
+            if let Some(pos) = scroll_pos {
+                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+            }
             cx.notify();
         }
     }
