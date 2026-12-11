@@ -270,6 +270,7 @@ fn run_empty_startup_and_last_repository_close(cx: &mut gpui_kit::TestAppContext
     });
     assert!(cx.debug_bounds("welcome").is_some());
     assert!(cx.debug_bounds("commit-history-view").is_none());
+    assert!(cx.debug_bounds("close-welcome-tab").is_none());
 
     let repo = test_repo();
     let path = repo.snapshot.context.work_dir.clone();
@@ -1410,8 +1411,20 @@ fn run_mru_inactive_repository_parking_and_transparent_wakeup(cx: &mut gpui_kit:
     // Both repo1 (inactive, within budget=1) and repo2 (active) stay warm.
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert!(app.repository_tab(1, cx).unwrap().read(cx).snapshot.is_some());
-        assert!(app.repository_tab(2, cx).unwrap().read(cx).snapshot.is_some());
+        assert!(
+            app.repository_tab(1, cx)
+                .unwrap()
+                .read(cx)
+                .snapshot
+                .is_some()
+        );
+        assert!(
+            app.repository_tab(2, cx)
+                .unwrap()
+                .read(cx)
+                .snapshot
+                .is_some()
+        );
     });
 
     // Opening repo3 makes repo1 the oldest inactive tab -> repo1 gets parked, repo2 stays warm.
@@ -1431,7 +1444,10 @@ fn run_mru_inactive_repository_parking_and_transparent_wakeup(cx: &mut gpui_kit:
             app.tab_state.restored_tabs.contains(&1),
             "parked tab 1 should be tracked for transparent lazy reload"
         );
-        assert!(tab2.snapshot.is_some(), "MRU inactive tab 2 should stay warm");
+        assert!(
+            tab2.snapshot.is_some(),
+            "MRU inactive tab 2 should stay warm"
+        );
         assert!(tab3.snapshot.is_some(), "active tab 3 should stay warm");
     });
 
