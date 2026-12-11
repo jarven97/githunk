@@ -82,16 +82,55 @@ impl GitCli {
                 program: "git".into(),
                 source,
             })?;
+            crate::oplog::set_command_pid(log_id, child.id());
             let stdin = input.map(|bytes| {
                 let mut pipe = child.stdin.take().unwrap();
                 scope.spawn(move || {
                     let _ = io::copy(&mut &bytes[..], &mut pipe);
                 })
             });
-            let output = child.wait_with_output();
+            let output = if capture_stdout {
+                let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
+                let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+                let stdout_reader = scope.spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    while let Ok(n) = stdout_pipe.read(&mut chunk) {
+                        if n == 0 {
+                            break;
+                        }
+                        crate::oplog::append_command_output(log_id, false, &chunk[..n]);
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    buf
+                });
+                let stderr_reader = scope.spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    while let Ok(n) = stderr_pipe.read(&mut chunk) {
+                        if n == 0 {
+                            break;
+                        }
+                        crate::oplog::append_command_output(log_id, true, &chunk[..n]);
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    buf
+                });
+                let status = child.wait();
+                let stdout = stdout_reader.join().unwrap_or_default();
+                let stderr = stderr_reader.join().unwrap_or_default();
+                status.map(|status| Output {
+                    status,
+                    stdout,
+                    stderr,
+                })
+            } else {
+                child.wait_with_output()
+            };
             if let Some(task) = stdin {
                 let _ = task.join();
             }
+            crate::oplog::clear_command_pid(log_id);
             output.map_err(|source| CliError::Output {
                 program: "git".into(),
                 source,
@@ -336,6 +375,7 @@ impl GitCli {
             // error in stderr instead.
             command.env("GIT_TERMINAL_PROMPT", "0");
             command.env("GCM_INTERACTIVE", "never");
+            command.env("SSH_ASKPASS_REQUIRE", "never");
             let has_custom_ssh = self.environment.0.keys().any(|key| {
                 key.eq_ignore_ascii_case("GIT_SSH_COMMAND") || key.eq_ignore_ascii_case("GIT_SSH")
             }) || std::env::var_os("GIT_SSH_COMMAND").is_some()
@@ -343,7 +383,7 @@ impl GitCli {
             if !has_custom_ssh {
                 command.env(
                     "GIT_SSH_COMMAND",
-                    "ssh -o BatchMode=yes -o ConnectTimeout=15",
+                    "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3",
                 );
             }
         }
