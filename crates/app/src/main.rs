@@ -5,7 +5,7 @@ macro_rules! t {
 }
 pub(crate) use t;
 
-mod app_log;
+pub(crate) use logging::app_log;
 mod custom_commands;
 mod drag_drop;
 mod events;

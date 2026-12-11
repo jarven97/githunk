@@ -1,6 +1,6 @@
 //! Append-only record of what GitHunk asked Git to do.
 //!
-//! Every command that goes through [`GitCli`](crate::GitCli) lands here with its
+//! Every command that goes through `GitCli` lands here with its
 //! working directory, argument vector, exit status, duration and error output,
 //! so a state change in a repository can be traced back to the action that
 //! caused it. The log is off until the application enables it, which keeps test
@@ -239,7 +239,7 @@ pub fn append_line(line: &str) {
     write_with_timestamp(&timestamp, format_args!("{}", clip(line)));
 }
 
-pub(crate) fn command(
+pub fn command(
     directory: &Path,
     program: &str,
     arguments: &str,
