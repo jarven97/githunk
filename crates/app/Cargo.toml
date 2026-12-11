@@ -8,9 +8,11 @@ license.workspace = true
 [dependencies]
 git-core = { path = "../git_core" }
 review-model = { path = "../review_model" }
-gpui-kit = "=0.11.0"
+alacritty_terminal.workspace = true
+gpui-kit.workspace = true
 lru.workspace = true
 anyhow.workspace = true
+chrono.workspace = true
 futures.workspace = true
 log.workspace = true
 serde.workspace = true
@@ -22,11 +24,11 @@ sha2.workspace = true
 image.workspace = true
 tray-icon = { version = "0.27", default-features = false }
 
-[build-dependencies]
+[target.'cfg(target_os = "windows")'.build-dependencies]
 embed-resource = "3"
 
 [dev-dependencies]
-gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+gpui-kit = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true

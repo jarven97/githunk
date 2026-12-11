@@ -43,30 +43,47 @@ fn branch_ref_name(reference: &str) -> Option<&str> {
     }
 }
 
-pub fn commit_url_from_remote(remote: &str, oid: &[u8; 20]) -> Option<String> {
+fn parse_remote_host_path(remote: &str) -> Option<(String, String)> {
     let remote = remote.trim();
-    let (host, path) = if let Some(rest) = remote.strip_prefix("git@") {
+    let (scheme, host, path) = if let Some(rest) = remote.strip_prefix("git@") {
         let (host, path) = rest.split_once(':')?;
-        (host, path)
+        ("https", host, path)
     } else {
-        let rest = remote
-            .strip_prefix("https://")
-            .or_else(|| remote.strip_prefix("http://"))
-            .or_else(|| remote.strip_prefix("ssh://"))?;
+        let (scheme, rest) = if let Some(rest) = remote.strip_prefix("https://") {
+            ("https", rest)
+        } else if let Some(rest) = remote.strip_prefix("http://") {
+            ("http", rest)
+        } else {
+            let rest = remote.strip_prefix("ssh://")?;
+            ("https", rest)
+        };
         let authority_end = rest.find('/')?;
         let authority = &rest[..authority_end];
         let host = authority.rsplit('@').next().unwrap_or(authority);
         let host = host.split(':').next().unwrap_or(host);
-        (host, &rest[authority_end + 1..])
+        (scheme, host, &rest[authority_end + 1..])
     };
     let host = host.to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
     let path = path
         .trim_end_matches('/')
         .strip_suffix(".git")
-        .unwrap_or(path);
+        .unwrap_or(path)
+        .trim_end_matches('/');
     if path.is_empty() {
         return None;
     }
+    Some((format!("{scheme}://{host}/{path}"), host))
+}
+
+pub fn remote_web_url(remote: &str) -> Option<String> {
+    parse_remote_host_path(remote).map(|(url, _)| url)
+}
+
+pub fn commit_url_from_remote(remote: &str, oid: &[u8; 20]) -> Option<String> {
+    let (base_url, host) = parse_remote_host_path(remote)?;
     let commit_path = if host == "github.com" || host.contains("github.") {
         "commit"
     } else if host == "gitlab.com" || host.contains("gitlab.") {
@@ -78,10 +95,7 @@ pub fn commit_url_from_remote(remote: &str, oid: &[u8; 20]) -> Option<String> {
     } else {
         return None;
     };
-    Some(format!(
-        "https://{host}/{path}/{commit_path}/{}",
-        crate::oid_hex(oid)
-    ))
+    Some(format!("{base_url}/{commit_path}/{}", crate::oid_hex(oid)))
 }
 
 pub fn load_remote_url(context: &RepoContext, cli: &GitCli) -> Result<Option<String>, CliError> {
@@ -188,8 +202,8 @@ mod tests {
         let mut commit = CommitInfo {
             oid: [0; 20],
             parents: Default::default(),
-            author_name: String::new(),
-            author_email: String::new(),
+            author_name: "".into(),
+            author_email: "".into(),
             authored_at: String::new(),
             subject: String::new(),
             refs: vec![
@@ -220,6 +234,27 @@ mod tests {
             Some(format!("https://bitbucket.org/team/repo/commits/{sha}").as_str())
         );
         assert!(commit_url_from_remote("/tmp/repo.git", &oid).is_none());
+    }
+
+    #[test]
+    fn remote_web_url_normalizes_ssh_and_http_remotes() {
+        assert_eq!(
+            remote_web_url("git@github.com:owner/repo.git").as_deref(),
+            Some("https://github.com/owner/repo")
+        );
+        assert_eq!(
+            remote_web_url("https://gitlab.com/group/sub/repo.git/").as_deref(),
+            Some("https://gitlab.com/group/sub/repo")
+        );
+        assert_eq!(
+            remote_web_url("ssh://git@git.company.internal:2222/team/app.git").as_deref(),
+            Some("https://git.company.internal/team/app")
+        );
+        assert_eq!(
+            remote_web_url("http://user@code.local/org/repo").as_deref(),
+            Some("http://code.local/org/repo")
+        );
+        assert!(remote_web_url("/tmp/bare-repo.git").is_none());
     }
 
     #[test]

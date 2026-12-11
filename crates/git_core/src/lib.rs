@@ -3,8 +3,11 @@ pub mod commit_actions;
 pub mod commit_store;
 pub mod context;
 pub mod diff_tree;
+pub mod fuzzy;
 pub mod operations;
+pub mod oplog;
 pub mod repository;
+pub mod rewrite;
 pub mod status;
 pub mod watcher;
 
@@ -13,22 +16,33 @@ pub use diff_tree::{
     load_commit_worktree_file_diff, load_file_diff, load_staged_file_diff,
 };
 pub use notify::Watcher as RepositoryWatcher;
-pub use repository::{RepoSnapshot, SnapshotError, StashInfo, WorktreeInfo, load_snapshot};
-pub use status::{ChangeKind, FileChange, list_changes};
+pub use oplog::{OpLogEntry, OpLogKind};
+pub use repository::{
+    RemoteInfo, RepoSnapshot, SnapshotError, StashInfo, WorktreeInfo, load_snapshot,
+    load_snapshot_fast, load_snapshot_with_parents, load_working_tree_snapshot,
+};
+pub use rewrite::{Rewrite, RewriteError, abort_rebase, rebase_in_progress, rewrite};
+pub use status::{ChangeKind, FileChange, list_changes, list_tracked_changes};
 pub use watcher::{WatchEvent, spawn_watcher};
 
 pub use cli_runner::{CliError, GitCli, ShellEnvironment, capture_login_shell_environment};
 pub use commit_actions::{
     CommitActionError, CommitPatchKind, commit_branch_name, commit_url_from_remote,
-    commit_worktree_files, load_commit_patch, load_remote_url,
+    commit_worktree_files, load_commit_patch, load_remote_url, remote_web_url,
 };
 pub use commit_store::{
-    CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HistoryError, head_oid,
-    load_commit_files, load_commit_pair_files, load_history, load_history_page,
+    CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HistoryError,
+    HistoryVisibility, VisibilityTarget, head_oid, load_commit_files, load_commit_pair_files,
+    load_history, load_history_for, load_history_page, load_history_page_at_head,
+    load_history_page_for, load_history_page_with_visibility, load_history_with_visibility,
     matching_commit_indexes, oid_hex,
 };
 pub use context::{ContextError, RepoContext};
+pub use fuzzy::{fuzzy_match_ranges, fuzzy_matches, oid_prefix_match_range};
 pub use operations::{
-    ResetMode, checkout_commit, cherry_pick_commit, commit, create_branch, create_tag,
-    head_commit_message, reset_commit, revert_commit, stage_file, unstage_file,
+    ResetMode, add_remote, add_worktree, apply_patch, checkout_branch, checkout_commit,
+    checkout_remote_branch, cherry_pick_commit, commit, create_branch, create_tag, delete_branch,
+    delete_remote_branch, edit_remote, fetch_remote, head_commit_message, pull, push,
+    remove_remote, rename_branch, reset_commit, revert_commit, set_upstream, stage_file,
+    unstage_file,
 };

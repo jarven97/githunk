@@ -36,7 +36,7 @@ class PackagingTests(unittest.TestCase):
     def run_manifest(self, version="1.2.3-beta.1"):
         return subprocess.run(
             [sys.executable, str(SCRIPTS / "release-manifest.py"), "--dir", str(self.directory),
-             "--version", version, "--repo", "jarven97/githunk"],
+             "--version", version, "--repo", "example/githunk"],
             text=True, capture_output=True,
         )
 
@@ -65,7 +65,7 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual(asset["size"], len(data))
             self.assertEqual(asset["sha256"], hashlib.sha256(data).hexdigest())
             self.assertEqual(asset["sha256"], sums[name])
-            self.assertTrue(asset["url"].startswith("https://github.com/jarven97/githunk/releases/download/v1.2.3-beta.1/"))
+            self.assertTrue(asset["url"].startswith("https://github.com/example/githunk/releases/download/v1.2.3-beta.1/"))
         self.assertEqual(sums["latest.json"], hashlib.sha256((self.directory / "latest.json").read_bytes()).hexdigest())
 
     def test_manifest_rejects_missing_duplicate_and_empty_assets(self):

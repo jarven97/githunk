@@ -5,18 +5,20 @@ resolver = "2"
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
-rust-version = "1.99.1"
+rust-version = "1.100.0"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-gpui-kit = "=0.11.0"
-gix = { version = "=0.90.0", default-features = false, features = ["revision", "max-performance", "sha1", "status", "worktree-mutation", "blob-diff"] }
-notify = "6.1"
-lru = "0.12"
-smallvec = "1.13"
-parking_lot = "0.12"
+alacritty_terminal = "0.25.1"
+gpui-kit = "=0.12.0"
+gix = { version = "=0.91.0", default-features = false, features = ["revision", "max-performance", "sha1", "status", "worktree-mutation", "blob-diff"] }
+notify = "9.0"
+lru = "0.19"
+smallvec = "1.16"
+parking_lot = "0.13"
 thiserror = "2.0"
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures = "0.3"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }

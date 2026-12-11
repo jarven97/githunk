@@ -53,6 +53,15 @@ impl RepoContext {
         Ok(context)
     }
 
+    pub fn open_with_parents(
+        path: impl AsRef<Path>,
+        parent_stack: Vec<PathBuf>,
+    ) -> Result<Self, ContextError> {
+        let mut context = Self::open(path)?;
+        context.parent_stack = parent_stack;
+        Ok(context)
+    }
+
     pub fn enter_submodule(mut self, path: impl AsRef<Path>) -> Result<Self, ContextError> {
         let submodule_path = self.work_dir.join(path);
         let child = Self::open(&submodule_path)?;

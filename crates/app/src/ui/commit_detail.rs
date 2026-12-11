@@ -35,13 +35,8 @@ pub fn render(
         })
         .or_else(|| tab.read(cx).selected_commits().first().copied());
     let selected = tab.read(cx).selected_commit();
-    let commit = tab
-        .read(cx)
-        .history()
-        .and_then(|history| {
-            selected
-                .and_then(|selected| history.commits.iter().find(|commit| commit.oid == selected))
-        })
+    let commit = selected
+        .and_then(|selected| tab.read(cx).commit_by_oid(selected))
         .cloned();
     let colors = cx.theme().colors;
     let title = if matches!(target, Some(Comparison::Worktree { .. })) {
@@ -145,13 +140,8 @@ fn render_comparison(
     _window: &mut gpui_kit::Window,
 ) -> AnyElement {
     let colors = cx.theme().colors;
-    let history = tab.read(cx).history().cloned();
-    let find_commit = |oid: [u8; 20]| {
-        history
-            .as_ref()
-            .and_then(|history| history.commits.iter().find(|commit| commit.oid == oid))
-            .cloned()
-    };
+    let tab_state = tab.read(cx);
+    let find_commit = |oid: [u8; 20]| tab_state.commit_by_oid(oid).cloned();
     let files_tree = {
         let view = app.commit_file_tree_view;
         let tab_state = tab.read(cx);
@@ -322,7 +312,7 @@ fn commit_card(
     let meta = crate::t!(
         "commit_detail.compact_meta",
         date = commit.authored_at.clone(),
-        author = commit.author_name.clone()
+        author = commit.author_name.as_ref()
     )
     .to_string();
 

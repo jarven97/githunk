@@ -89,6 +89,7 @@ impl GitCli {
         args: &[impl AsRef<OsStr>],
         input: Option<&[u8]>,
     ) -> Result<Output, CliError> {
+        let started = std::time::Instant::now();
         let mut command = self.command(dir, args);
         command.stdin(if input.is_some() {
             Stdio::piped()
@@ -96,7 +97,7 @@ impl GitCli {
             Stdio::null()
         });
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        thread::scope(|scope| {
+        let output = thread::scope(|scope| {
             let mut child = command.spawn().map_err(|source| CliError::Spawn {
                 program: "git".into(),
                 source,
@@ -115,11 +116,70 @@ impl GitCli {
                 program: "git".into(),
                 source,
             })
-        })
+        });
+        match &output {
+            Ok(output) => crate::oplog::command(
+                dir,
+                "git",
+                display_args(args).as_str(),
+                started,
+                Some(output.status),
+                &output.stderr,
+                output.stdout.len(),
+            ),
+            Err(_) => crate::oplog::command(
+                dir,
+                "git",
+                display_args(args).as_str(),
+                started,
+                None,
+                &[],
+                0,
+            ),
+        }
+        output
     }
 
     pub fn run(&self, dir: &Path, args: &[impl AsRef<OsStr>]) -> Result<(), CliError> {
         self.output(dir, args, None).map(|_| ())
+    }
+
+    /// Runs git with environment variables layered on top of the shell
+    /// environment. History rewriting uses this to install its own editors.
+    pub fn run_with_environment(
+        &self,
+        dir: &Path,
+        args: &[impl AsRef<OsStr>],
+        environment: &[(&str, &str)],
+    ) -> Result<(), CliError> {
+        let started = std::time::Instant::now();
+        let mut command = self.command(dir, args);
+        command
+            .envs(environment.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let output = command.output().map_err(|source| CliError::Spawn {
+            program: "git".into(),
+            source,
+        })?;
+        crate::oplog::command(
+            dir,
+            "git",
+            display_args(args).as_str(),
+            started,
+            Some(output.status),
+            &output.stderr,
+            output.stdout.len(),
+        );
+        if !output.status.success() {
+            return Err(CliError::Failed {
+                program: format!("git {}", display_args(args)),
+                status: output.status,
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            });
+        }
+        Ok(())
     }
 
     /// Runs git and hands its stdout to `consume` chunk by chunk.
@@ -133,6 +193,7 @@ impl GitCli {
         args: &[impl AsRef<OsStr>],
         mut consume: impl FnMut(&[u8]),
     ) -> Result<(), CliError> {
+        let started = std::time::Instant::now();
         let mut child = self
             .command(dir, args)
             .stdin(Stdio::null())
@@ -165,6 +226,15 @@ impl GitCli {
                 program: "git".into(),
                 source,
             })?;
+        crate::oplog::command(
+            dir,
+            "git",
+            display_args(args).as_str(),
+            started,
+            Some(output.status),
+            &output.stderr,
+            0,
+        );
         if !output.status.success() {
             return Err(CliError::Failed {
                 program: format!("git {}", display_args(args)),
@@ -183,6 +253,7 @@ impl GitCli {
         program: &str,
         args: &[impl AsRef<OsStr>],
     ) -> Result<(), CliError> {
+        let started = std::time::Instant::now();
         let output = self
             .command_with_program(dir, program, args)
             .stdin(Stdio::null())
@@ -193,6 +264,15 @@ impl GitCli {
                 program: program.to_string(),
                 source,
             })?;
+        crate::oplog::command(
+            dir,
+            program,
+            display_args(args).as_str(),
+            started,
+            Some(output.status),
+            &output.stderr,
+            output.stdout.len(),
+        );
         if !output.status.success() {
             return Err(CliError::Failed {
                 program: program.to_string(),

@@ -105,11 +105,11 @@ sidebar.collapse_group: 收起
 sidebar.expand_group: 展开
 sidebar.group_action: "%{action}%{title}"
 sidebar.show_group: "显示%{title}（%{count}）"
+sidebar.search_placeholder: 搜索分支、标签…
+sidebar.search_no_results: 未找到匹配项
+sidebar.more_actions: 更多操作
+sidebar.add_remote: "添加远程仓库…"
 sidebar_menu.context_action: "%{name}，右键菜单"
-sidebar_menu.creating_branch: 正在创建分支…
-sidebar_menu.branch_created: "已创建分支 %{name}"
-sidebar_menu.deleting_branch: 正在删除分支…
-sidebar_menu.branch_deleted: "已删除分支 %{name}"
 sidebar_menu.deleting_tag: 正在删除标签…
 sidebar_menu.tag_deleted: "已删除标签 %{name}"
 sidebar_menu.applying_stash: 正在应用 stash…
@@ -121,11 +121,6 @@ sidebar_menu.removing_worktree: 正在移除工作树…
 sidebar_menu.worktree_removed: 已移除工作树
 sidebar_menu.updating_submodule: 正在更新子模块…
 sidebar_menu.submodule_updated: 已更新子模块
-sidebar_menu.delete_remote_branch_title: 删除远程分支？
-sidebar_menu.delete_remote_branch_description: "从远程删除 %{name}？其他用户也将无法使用该分支。"
-sidebar_menu.delete_branch_title: 删除分支？
-sidebar_menu.delete_branch_description: "强制删除本地分支 %{name}，包括尚未合并的提交。"
-sidebar_menu.delete_branch: 删除分支
 sidebar_menu.delete_tag_title: 删除标签？
 sidebar_menu.delete_tag_description: "从当前仓库删除标签 %{name}。"
 sidebar_menu.delete_tag: 删除标签
@@ -135,10 +130,6 @@ sidebar_menu.drop_stash: 丢弃 stash
 sidebar_menu.remove_worktree_title: 移除工作树？
 sidebar_menu.remove_worktree_description: "移除位于 %{path} 的工作树？Git 会拒绝移除有改动或锁定的工作树。"
 sidebar_menu.remove_worktree: 移除工作树
-sidebar_menu.checkout_branch: "检出 %{name}"
-sidebar_menu.new_branch_from: "从 %{name} 新建分支…"
-sidebar_menu.pull_branch: "拉取 %{name}"
-sidebar_menu.push_branch: "推送 %{name}"
 sidebar_menu.checkout_tag: "检出 %{name}"
 sidebar_menu.view_tag_commit: "查看 %{name} 的提交"
 sidebar_menu.apply_stash: "应用 %{reference}"
@@ -149,6 +140,41 @@ sidebar_menu.path_copied: 已复制路径
 sidebar_menu.open_submodule: "打开 %{path}"
 sidebar_menu.update_submodule: "初始化或更新 %{path}"
 sidebar_menu.invalid_ref: "无法将 %{reference} 解析为提交"
+sidebar_menu.fetch_remote: "拉取 %{name}"
+sidebar_menu.edit_remote: "编辑 %{name}…"
+sidebar_menu.remove_remote: "移除 %{name}…"
+sidebar_menu.copy_remote_link: "复制远程链接：%{name}"
+sidebar_menu.remote_link_copied: 已复制远程链接
+sidebar_menu.fetching_remote: "正在拉取 %{name}…"
+sidebar_menu.remote_fetched: "已拉取 %{name}"
+sidebar_menu.adding_remote: "正在添加远程 %{name}…"
+sidebar_menu.remote_added: "已添加远程 %{name}"
+sidebar_menu.editing_remote: "正在更新远程 %{name}…"
+sidebar_menu.remote_updated: "已更新远程 %{name}"
+sidebar_menu.removing_remote: "正在移除远程 %{name}…"
+sidebar_menu.remote_removed: "已移除远程 %{name}"
+sidebar_menu.remove_remote_title: "移除远程仓库 %{name}？"
+sidebar_menu.remove_remote_description: "将移除 %{name} 的本地远程配置及其远程跟踪分支，远端服务器不受影响。"
+sidebar_menu.remove_remote_confirm: 移除
+sidebar_menu.hide: 隐藏
+sidebar_menu.show: 显示
+sidebar_menu.solo: Solo
+sidebar_menu.stop_solo: 退出 Solo
+remote_dialog.add_title: 添加远程仓库
+remote_dialog.edit_title: "编辑远程仓库 %{name}"
+remote_dialog.name_label: 名称
+remote_dialog.name_placeholder: origin
+remote_dialog.fetch_url_label: 拉取地址（Fetch URL）
+remote_dialog.fetch_url_placeholder: "https://github.com/org/repo.git"
+remote_dialog.push_url_label: 推送地址（Push URL，选填）
+remote_dialog.push_url_placeholder: 留空则与拉取地址相同
+remote_dialog.add_submit: 添加
+remote_dialog.save_submit: 保存
+remote_dialog.name_required: 请输入远程仓库名称。
+remote_dialog.name_invalid: "远程名称不能包含空格或以 '-' 开头。"
+remote_dialog.name_exists: "远程仓库 %{name} 已存在。"
+remote_dialog.fetch_url_required: 请输入拉取地址。
+remote_dialog.url_invalid: "地址不能以 '-' 开头。"
 graph.no_commits: 暂无提交
 graph.loading_history: 正在加载历史…
 graph.history_not_loaded: 提交历史尚未加载
@@ -168,6 +194,9 @@ graph.author_commit_count: "%{name} · %{count} 次提交"
 graph.author_one_commit_detail: "%{name} · %{email} · 1 次提交"
 graph.author_detail: "%{name} · %{email} · %{count} 次提交"
 graph.clear_author_filter: 清除作者筛选
+graph.solo_banner: "Solo：%{name}"
+graph.hidden_banner: "已隐藏：%{name}"
+graph.visibility_more: "%{names} 等 +%{count}"
 graph.column_ref: 引用
 graph.column_description: 描述
 graph.column_date: 日期
@@ -224,6 +253,7 @@ common.refresh: 刷新
 welcome.tab: 欢迎
 navigation.switch_worktree: 切换工作树
 navigation.switch_branch: 切换分支
+navigation.search_branch: 搜索分支
 titlebar.close_tab: "关闭%{name}"
 toolbar.pull: 拉取
 toolbar.pull_tooltip: 从远程拉取改动
@@ -250,12 +280,86 @@ commit.cannot_parse_diff: "无法解析差异：%{error}"
 commit.file_watcher: "文件监听：%{error}"
 common.cancel: 取消
 common.create: 创建
-commit_menu.commit: "提交 %{oid}"
-commit_menu.branch_actions: 分支操作
-commit_menu.checkout: 检出此提交（分离 HEAD）
+commit_menu.checkout: 检出
 commit_menu.create_branch: 在此创建分支
+commit_menu.delete_branch: 删除分支
+commit_menu.delete_branch_named: "删除 %{name}"
+commit_menu.delete_branch_title: "删除分支 %{name}？"
+commit_menu.delete_branch_description: "将从仓库中删除本地分支 %{name}。GitHunk 无法为你恢复它。"
+commit_menu.delete_branch_is_current: 删除分支（当前检出的分支不能删除）
+commit_menu.delete_branch_no_local: 删除分支（此提交没有本地分支）
+commit_menu.deleting_branch: 正在删除分支…
+commit_menu.branch_deleted: "已删除分支 %{name}"
 commit_menu.cherry_pick: Cherry pick 此提交
 commit_menu.reset: 重置到此提交
+commit_menu.reset_named: "把 %{name} 重置到这个提交"
+commit_menu.pull: 拉取（仅快进）
+commit_menu.push: 推送
+commit_menu.set_upstream: 设置上游分支
+commit_menu.checkout_named: "检出 %{name}"
+commit_menu.checkout_detached: 检出此提交（分离 HEAD）
+commit_menu.worktree: 从此创建 worktree
+commit_menu.worktree_named: "基于 %{name}"
+commit_menu.worktree_commit: 基于此提交
+commit_menu.worktree_title: 创建 worktree
+commit_menu.worktree_path_label: 目录
+commit_menu.worktree_path_required: 请输入目录路径。
+commit_menu.worktree_branch_label: 新分支名（留空则分离 HEAD）
+commit_menu.worktree_branch_placeholder: feature/my-worktree
+commit_menu.edit_message: 修改提交信息
+commit_menu.edit_message_title: "修改 %{oid} 的提交信息"
+commit_menu.edit_message_description: 只改写这条提交的信息，其后的提交会重放到新的哈希上。
+commit_menu.commit_message_label: 提交信息
+commit_menu.commit_message_placeholder: 说明这次改动的原因
+commit_menu.text_required: 请输入内容。
+commit_menu.drop_commit: 删除此提交（Drop）
+commit_menu.move_down: 下移一层
+commit_menu.apply_patch: 应用补丁（从剪贴板）
+commit_menu.rename_branch: 重命名分支
+commit_menu.rename_named: "重命名 %{name}"
+commit_menu.rename_branch_title: "重命名分支 %{name}"
+commit_menu.rename_branch_description: 只改本地分支名，远程分支不受影响。
+commit_menu.rename_branch_label: 新名称
+commit_menu.rename_branch_unavailable: 重命名分支（此提交没有其它本地分支）
+commit_menu.delete_remote_branch: 删除远程分支
+commit_menu.delete_remote_branch_unavailable: 删除远程分支（此提交没有远程分支）
+commit_menu.delete_remote_branch_title: "删除远程分支 %{name}？"
+commit_menu.delete_remote_branch_description: "将在 %{remote} 上删除分支 %{name}，其他协作者会立刻受到影响。"
+commit_menu.delete_both: 删除本地与远程分支
+commit_menu.delete_both_named: "删除 %{name} 和 %{remote}"
+commit_menu.delete_both_unavailable: 删除本地与远程分支（没有同名的远程分支）
+commit_menu.delete_both_title: "删除 %{name} 及其远程分支？"
+commit_menu.delete_both_description: "将同时删除本地分支 %{name} 和远程分支 %{remote}。"
+commit_menu.solo: Solo
+commit_menu.solo_named: "只看 %{name}"
+commit_menu.solo_stop_named: "取消只看 %{name}"
+commit_menu.solo_with_remote: "只看 %{branch} + %{remote}"
+commit_menu.solo_more_hint: 可在左侧搜索栏中查找其它分支
+commit_menu.solo_exit: 退出 Solo
+commit_menu.hide: 隐藏
+commit_menu.hide_named: "隐藏 %{name}"
+commit_menu.show_named: "显示 %{name}"
+commit_menu.abort_rebase: 中止 Rebase
+commit_menu.aborting_rebase: 正在中止 Rebase…
+commit_menu.rebase_aborted: 已中止 Rebase
+commit_menu.deleting_remote_branch: 正在删除远程分支…
+commit_menu.renaming_branch: 正在重命名分支…
+commit_menu.setting_upstream: 正在设置上游分支…
+commit_menu.creating_worktree: 正在创建 worktree…
+commit_menu.applying_patch: 正在应用补丁…
+commit_menu.editing_message: 正在改写提交信息…
+commit_menu.dropping_commit: 正在删除提交…
+commit_menu.moving_commit: 正在下移提交…
+commit_menu.branch_checked_out: "已切换到分支 %{name}"
+commit_menu.branch_renamed: "已将 %{from} 重命名为 %{to}"
+commit_menu.remote_branch_deleted: "已删除远程分支 %{name}"
+commit_menu.branch_deleted_everywhere: "已删除 %{name} 和 %{remote}"
+commit_menu.upstream_set: "已设置上游 %{name}"
+commit_menu.worktree_created: "已创建 worktree %{path}"
+commit_menu.patch_applied: 已应用补丁
+commit_menu.message_edited: 已改写提交信息
+commit_menu.commit_dropped: 已删除该提交
+commit_menu.commit_moved: 已下移该提交
 commit_menu.reset_soft: Soft — 保留全部改动
 commit_menu.reset_mixed: Mixed — 保留工作区改动，重置暂存区
 commit_menu.reset_hard: Hard — 丢弃全部改动
@@ -326,3 +430,46 @@ commit_menu.short_sha_copied: 已复制短 SHA
 commit_menu.link_copied: 已复制提交链接
 commit_menu.format_patch_copied: format-patch 已复制到剪贴板
 commit_menu.patch_copied: 相对父提交的补丁已复制到剪贴板
+graph.loading_repository: 正在加载仓库…
+graph.wip_label: // WIP
+log_panel.button: 日志
+log_panel.tooltip: 切换终端与日志面板
+log_panel.title: 执行日志
+log_panel.tab_terminal: 终端
+log_panel.tab_repo: 仓库日志
+log_panel.tab_app: APP 日志
+log_panel.filter_all: 全部
+log_panel.filter_errors: 仅失败
+log_panel.app_filter_alerts: 警告/错误
+log_panel.copy_all: 复制全部
+log_panel.copied: 日志已复制到剪贴板
+log_panel.entry_copied: 日志条目已复制到剪贴板
+log_panel.clear: 清空
+log_panel.close: 关闭日志面板
+log_panel.empty: 当前仓库尚无执行日志。
+log_panel.empty_errors: 当前仓库没有失败的命令。
+log_panel.app_empty: 尚无应用运行日志。
+log_panel.app_empty_alerts: 尚无警告或错误日志。
+log_panel.no_repo: 请先打开一个仓库以查看仓库执行日志。
+log_panel.status_action: 操作
+log_panel.status_ok: 成功
+log_panel.status_exit: "退出 %{code}"
+log_panel.status_failed: 失败
+terminal.restart: 重启
+terminal.clear: 清屏
+terminal.exited: "终端已退出（状态码 %{code}）"
+terminal.exited_unknown: 终端已退出
+terminal.spawn_failed: "无法启动终端：%{error}"
+common.dismiss: 关闭
+worktree.main: 主工作树
+worktree.linked: 关联工作树
+worktree.breadcrumb_main: "主工作树"
+worktree.breadcrumb_linked: "工作树：%{name}"
+worktree.status_uncommitted: "%{count} 个未提交变更"
+worktree.status_ahead: "领先 %{count} 个提交"
+worktree.status_behind: "落后 %{count} 个提交"
+dock.sidebar: 侧边栏
+dock.history: 提交历史
+dock.inspector: 检查器
+inspector.collapse: 收起检查器
+inspector.expand: 展开检查器
