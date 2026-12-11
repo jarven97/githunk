@@ -329,14 +329,20 @@ impl CommitTextCache {
     pub(super) fn get_or_fit_wip_label(
         &mut self,
         change_count: usize,
+        is_merging: bool,
         column_widths: [f32; 6],
         rem_size: gpui_kit::Pixels,
         color: gpui_kit::Hsla,
         window: &mut gpui_kit::Window,
     ) -> &FittedText {
+        let prefix = if is_merging {
+            crate::t!("graph.merge_wip_label")
+        } else {
+            crate::t!("graph.wip_label")
+        };
         let label = format!(
             "{}  ·  {}",
-            crate::t!("graph.wip_label"),
+            prefix,
             crate::t!("footer.changed", count = change_count)
         );
         let max_width = column_text_width(column_widths, CommitGraphColumn::Description, rem_size);

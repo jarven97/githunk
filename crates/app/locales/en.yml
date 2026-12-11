@@ -561,6 +561,7 @@ commit_menu.format_patch_copied: format-patch copied to clipboard
 commit_menu.patch_copied: Parent-relative patch copied to clipboard
 graph.loading_repository: Loading repository…
 graph.wip_label: // WIP
+graph.merge_wip_label: // Merging
 log_panel.button: Log
 log_panel.tooltip: Toggle terminal and log panel
 log_panel.title: Execution Log

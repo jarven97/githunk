@@ -124,19 +124,30 @@ const COMMIT_GRAPH_TOOLTIP_PRIORITY: usize = gpui_kit::base::POPUP_PRIORITY + 10
 const COMMIT_TEXT_CACHE_CAPACITY: usize = 96;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MergeParentState {
+    pub(crate) commit_index: usize,
+    pub(crate) lane: LaneIndex,
+    pub(crate) color: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WipRowState {
     pub(crate) head_commit_index: usize,
     pub(crate) lane: LaneIndex,
     pub(crate) color: usize,
     pub(crate) change_count: usize,
+    /// Second parent commit from `.git/MERGE_HEAD` during a merge or pull
+    /// conflict, drawn with a dashed connector into the WIP node (GitKraken-style).
+    pub(crate) merge_parent: Option<MergeParentState>,
 }
 
 pub(crate) fn wip_row_for(
     history: &githunk_git_core::CommitHistory,
     layout: &GraphLayout,
     working_tree_change_count: usize,
+    merge_head: Option<[u8; 20]>,
 ) -> Option<WipRowState> {
-    if working_tree_change_count == 0 {
+    if working_tree_change_count == 0 && merge_head.is_none() {
         return None;
     }
     let head = history.head?;
@@ -145,11 +156,24 @@ pub(crate) fn wip_row_for(
         .iter()
         .position(|commit| commit.oid == head)?;
     let row = layout.rows.get(head_commit_index)?;
+    let merge_parent = merge_head.filter(|oid| *oid != head).and_then(|merge_oid| {
+        let commit_index = history
+            .commits
+            .iter()
+            .position(|commit| commit.oid == merge_oid)?;
+        let merge_row = layout.rows.get(commit_index)?;
+        Some(MergeParentState {
+            commit_index,
+            lane: merge_row.lane,
+            color: usize::from(merge_row.color),
+        })
+    });
     Some(WipRowState {
         head_commit_index,
         lane: row.lane,
         color: usize::from(row.color),
         change_count: working_tree_change_count,
+        merge_parent,
     })
 }
 
@@ -160,7 +184,7 @@ pub(crate) fn commit_row_offset_for_tab(tab: &RepoTab) -> usize {
     let Some(layout) = tab.graph_layout() else {
         return 0;
     };
-    usize::from(wip_row_for(history, layout, tab.changes().len()).is_some())
+    usize::from(wip_row_for(history, layout, tab.changes().len(), tab.merge_head()).is_some())
 }
 
 struct DraggedColumn;
@@ -276,13 +300,21 @@ pub(crate) fn render(
                 }
             }
 
-            let (tab_id, worktree, ref_metadata, working_tree_change_count, working_tree_selected) = {
+            let (
+                tab_id,
+                worktree,
+                ref_metadata,
+                working_tree_change_count,
+                merge_head,
+                working_tree_selected,
+            ) = {
                 let tab = tab.read(cx);
                 (
                     tab.id,
                     tab.active_worktree.clone(),
                     Arc::new(RefSlotMetadata::from_snapshot(tab.snapshot.as_ref())),
                     tab.changes().len(),
+                    tab.merge_head(),
                     tab.selected_commit().is_none() && tab.comparison_target().is_none(),
                 )
             };
@@ -309,6 +341,7 @@ pub(crate) fn render(
                     author_filter_matches,
                     ref_metadata,
                     working_tree_change_count,
+                    merge_head,
                     working_tree_selected,
                     visible_columns: visible_columns.clone(),
                     raw_column_widths,

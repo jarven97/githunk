@@ -6,9 +6,7 @@ pub use crate::remote::RemoteInfo;
 
 use std::path::PathBuf;
 
-#[cfg(test)]
-use refs::parse_oid_hex;
-use refs::{branch_name, remotes, sidebar_fingerprint, sidebar_refs, stashes};
+use refs::{branch_name, parse_oid_hex, remotes, sidebar_fingerprint, sidebar_refs, stashes};
 use worktrees::{submodules, worktrees};
 
 use crate::cli_runner::GitCli;
@@ -38,6 +36,8 @@ pub struct RepoSnapshot {
     pub context: RepoContext,
     pub branch: String,
     pub head: Option<[u8; 20]>,
+    /// Commit OID from `.git/MERGE_HEAD` when a merge or pull is in progress.
+    pub merge_head: Option<[u8; 20]>,
     pub branches: Vec<String>,
     pub remote_branches: Vec<String>,
     pub tags: Vec<String>,
@@ -188,6 +188,7 @@ pub fn load_working_tree_snapshot(
     {
         current.uncommitted_changes = current_changes;
     }
+    snapshot.merge_head = read_merge_head(&snapshot.context.git_dir);
     snapshot.changes = changes;
     snapshot.remote_url = remote_url;
     snapshot.stashes = stash_list;
@@ -211,10 +212,12 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
     }
     let remotes = remotes(&repo);
     let refs_fingerprint = sidebar_refs.fingerprint;
+    let merge_head = read_merge_head(&context.git_dir);
     let mut snapshot = RepoSnapshot {
         context,
         branch,
         head,
+        merge_head,
         branches: sidebar_refs.branches,
         remote_branches: sidebar_refs.remote_branches,
         tags: sidebar_refs.tags,
@@ -232,6 +235,12 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
     };
     snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
     Ok(snapshot)
+}
+
+fn read_merge_head(git_dir: &std::path::Path) -> Option<[u8; 20]> {
+    let content = std::fs::read_to_string(git_dir.join("MERGE_HEAD")).ok()?;
+    let first_line = content.lines().find(|line| !line.trim().is_empty())?;
+    parse_oid_hex(first_line.trim())
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ pub(super) fn sidebar_fingerprint(snapshot: &RepoSnapshot) -> u64 {
     let mut hasher = DefaultHasher::new();
     snapshot.refs_fingerprint.hash(&mut hasher);
     snapshot.branch.hash(&mut hasher);
+    snapshot.merge_head.hash(&mut hasher);
     snapshot.branches.hash(&mut hasher);
     snapshot.remote_branches.hash(&mut hasher);
     snapshot.tags.hash(&mut hasher);

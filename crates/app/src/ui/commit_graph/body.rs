@@ -198,6 +198,7 @@ pub(super) struct CommitGraphBodyState {
     pub(super) author_filter_matches: Arc<HashSet<[u8; 20]>>,
     pub(super) ref_metadata: Arc<RefSlotMetadata>,
     pub(super) working_tree_change_count: usize,
+    pub(super) merge_head: Option<[u8; 20]>,
     pub(super) working_tree_selected: bool,
     pub(super) visible_columns: Vec<CommitGraphColumn>,
     pub(super) raw_column_widths: [f32; 6],
@@ -218,6 +219,7 @@ impl CommitGraphBodyState {
             && Arc::ptr_eq(&self.author_filter_matches, &other.author_filter_matches)
             && self.ref_metadata.fingerprint == other.ref_metadata.fingerprint
             && self.working_tree_change_count == other.working_tree_change_count
+            && self.merge_head == other.merge_head
             && self.working_tree_selected == other.working_tree_selected
             && self.visible_columns == other.visible_columns
             && self.raw_column_widths.map(f32::to_bits) == other.raw_column_widths.map(f32::to_bits)
@@ -485,7 +487,12 @@ impl gpui_kit::Render for CommitGraphBodyView {
 
         let viewport = self.scroll_handle.bounds();
         let paint_offset_y = f32::from((-self.scroll_handle.offset().y).max(px(0.0)));
-        let wip_row = wip_row_for(&commits, &layout, state.working_tree_change_count);
+        let wip_row = wip_row_for(
+            &commits,
+            &layout,
+            state.working_tree_change_count,
+            state.merge_head,
+        );
         let wip_offset = usize::from(wip_row.is_some());
         let working_tree_selected = state.working_tree_selected;
         let paint_hovered_wip = self.hover.hovered_wip(
