@@ -122,7 +122,7 @@ pub(crate) fn render_diff(
             div().into_any_element()
         }
     } else if showing_markdown_preview {
-        render_markdown_preview(markdown_before.as_deref(), markdown_preview.as_deref(), colors)
+        render_markdown_preview(markdown_before.as_ref(), markdown_preview.as_ref(), colors)
     } else if has_diff {
         div()
             .flex_1()
@@ -738,15 +738,46 @@ fn render_image_diff(image: &ImageDiff, colors: ThemeColor) -> AnyElement {
         .into_any_element()
 }
 
+struct CachedSharedMarkdown {
+    ptr: usize,
+    len: usize,
+    shared: SharedString,
+}
+
+thread_local! {
+    static MARKDOWN_SHARED_CACHE: RefCell<Vec<CachedSharedMarkdown>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn cached_shared_markdown(text: &Arc<String>) -> SharedString {
+    let ptr = Arc::as_ptr(text) as usize;
+    let len = text.len();
+    MARKDOWN_SHARED_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache.iter().find(|e| e.ptr == ptr && e.len == len) {
+            return entry.shared.clone();
+        }
+        let shared = SharedString::from(text.as_ref().clone());
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push(CachedSharedMarkdown {
+            ptr,
+            len,
+            shared: shared.clone(),
+        });
+        shared
+    })
+}
+
 fn render_markdown_preview(
-    before: Option<&String>,
-    after: Option<&String>,
+    before: Option<&Arc<String>>,
+    after: Option<&Arc<String>>,
     colors: ThemeColor,
 ) -> AnyElement {
     let pane = |selector: &'static str,
                 body_id: &'static str,
                 label: String,
-                content: Option<&String>,
+                content: Option<&Arc<String>>,
                 accent: gpui_kit::Hsla| {
         div()
             .debug_selector(move || selector.into())
@@ -779,11 +810,14 @@ fn render_markdown_preview(
                 Some(markdown) => div()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scrollbar()
-                    .p_5()
+                    .min_w_0()
+                    .overflow_hidden()
                     .child(
-                        TextView::markdown(body_id, SharedString::from(markdown.to_owned()))
-                            .selectable(true),
+                        TextView::markdown(body_id, cached_shared_markdown(markdown))
+                            .scrollable(true)
+                            .selectable(true)
+                            .size_full()
+                            .p_5(),
                     )
                     .into_any_element(),
                 None => div()
@@ -982,8 +1016,8 @@ mod tests {
                         colors,
                     ),
                     ResourceFixture::Markdown => {
-                        let before = "# Old Title\n\nOld body".to_owned();
-                        let after = "# New Title\n\nNew body".to_owned();
+                        let before = super::Arc::new("# Old Title\n\nOld body".to_owned());
+                        let after = super::Arc::new("# New Title\n\nNew body".to_owned());
                         super::render_markdown_preview(Some(&before), Some(&after), colors)
                     }
                 };

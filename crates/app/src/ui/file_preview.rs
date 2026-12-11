@@ -84,15 +84,18 @@ pub(crate) fn render_file_preview(
                         .debug_selector(|| "file-preview-markdown".into())
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scrollbar()
-                        .p_6()
+                        .min_w_0()
+                        .overflow_hidden()
                         .bg(colors.background)
                         .child(
                             TextView::markdown(
                                 "file-preview-markdown-body",
-                                SharedString::from(text.as_ref().clone()),
+                                crate::ui::diff_viewer::cached_shared_markdown(text),
                             )
-                            .selectable(true),
+                            .scrollable(true)
+                            .selectable(true)
+                            .size_full()
+                            .p_6(),
                         )
                         .into_any_element()
                 } else {
