@@ -3778,6 +3778,18 @@ impl Render for GitHunk {
         };
         let pill_group = || div().flex().items_center().gap_0p5().flex_shrink_0();
         let has_active_tab = self.active_tab().is_some();
+        let (can_stash, can_pop_stash) = self
+            .active_tab()
+            .map(|tab| {
+                let tab = tab.read(cx);
+                let has_changes = !tab.changes().is_empty();
+                let has_stashes = tab
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| !snapshot.stashes.is_empty());
+                (has_changes, has_stashes)
+            })
+            .unwrap_or((false, false));
         let (can_undo, undo_tooltip, can_redo, redo_tooltip) = self
             .active_tab()
             .map(|tab| {
@@ -3989,7 +4001,7 @@ impl Render for GitHunk {
                             .icon(Icon::new(AssetIconName::Archive).size_3p5())
                             .label(t!("toolbar.stash").to_string())
                             .tooltip(t!("toolbar.stash_tooltip").to_string())
-                            .disabled(busy || !has_active_tab)
+                            .disabled(busy || !has_active_tab || !can_stash)
                             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                 app.stash_changes(false, cx);
                             })),
@@ -4003,7 +4015,7 @@ impl Render for GitHunk {
                             .icon(Icon::new(AssetIconName::ArchiveRestore).size_3p5())
                             .label(t!("toolbar.pop").to_string())
                             .tooltip(t!("toolbar.pop_tooltip").to_string())
-                            .disabled(busy || !has_active_tab)
+                            .disabled(busy || !has_active_tab || !can_pop_stash)
                             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                 app.stash_changes(true, cx);
                             })),
