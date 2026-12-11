@@ -202,11 +202,11 @@ fn commit_menu_says_why_delete_branch_is_disabled() {
             window.draw(cx).clear(cx);
         });
 
-        // The parent commit has no local branch pointing at it.
+        // The parent commit has no local branch pointing at it, so branch deletion is omitted.
         right_click_graph_row(cx, 1);
         assert!(
-            menu_has_label(cx, crate::t!("commit_menu.delete_branch_no_local").as_ref()),
-            "a commit no local branch points at says so"
+            !menu_has_label(cx, crate::t!("commit_menu.delete_branch_no_local").as_ref()),
+            "a commit no local branch points at omits branch deletion"
         );
     });
 }
@@ -820,19 +820,19 @@ fn run_graph_column_resize_and_reset_through_the_ui(cx: &mut gpui_kit::TestAppCo
         .debug_bounds("commit-history-scroll")
         .expect("graph viewport is laid out");
     let handle = gpui_kit::point(
-        viewport.origin.x + gpui_kit::px(176.0),
+        viewport.origin.x + gpui_kit::px(160.0),
         viewport.origin.y + gpui_kit::px(18.0),
     );
 
     drag(cx, handle, gpui_kit::px(40.0));
     with_app(cx, |cx| {
         let widths = app.read(cx).graph_ui.commit_graph_column_widths;
-        assert_eq!(widths[0], 216.0);
-        assert_eq!(widths[1], 260.0);
+        assert_eq!(widths[0], 200.0);
+        assert_eq!(widths[1], 200.0);
         assert_eq!(widths[2], 0.0);
-        assert_eq!(widths[3], 80.0);
-        assert_eq!(widths[4], 100.0);
-        assert_eq!(widths[5], 52.0);
+        assert_eq!(widths[3], 112.0);
+        assert_eq!(widths[4], 120.0);
+        assert_eq!(widths[5], 76.0);
     });
 
     cx.update(|window, cx| window.double_click("commit-ref-resize-body", cx));
@@ -840,7 +840,7 @@ fn run_graph_column_resize_and_reset_through_the_ui(cx: &mut gpui_kit::TestAppCo
     cx.update(|window, cx| window.render_frame(cx));
     with_app(cx, |cx| {
         let widths = app.read(cx).graph_ui.commit_graph_column_widths;
-        assert_eq!(widths[0], 176.0);
+        assert_eq!(widths[0], 160.0);
         assert_eq!(widths[2], 0.0);
     });
 }
@@ -2035,7 +2035,7 @@ fn run_stash_changes_uses_commit_draft_message_and_clears_it(cx: &mut gpui_kit::
         assert_eq!(
             app.read(cx)
                 .search_inputs
-                .commit_input
+                .commit_summary_input
                 .read(cx)
                 .value()
                 .as_ref(),

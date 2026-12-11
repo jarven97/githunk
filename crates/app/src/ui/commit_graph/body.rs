@@ -18,6 +18,7 @@ pub(crate) struct CommitGraphBodyHost {
     pub(crate) on_stash_changes: GraphActionFn,
     pub(crate) on_stage_all: GraphActionFn,
     pub(crate) on_unstage_all: GraphActionFn,
+    pub(crate) on_discard_all: GraphActionFn,
     pub(crate) sidebar_host: crate::ui::sidebar::SidebarHost,
 }
 
@@ -818,6 +819,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         context_host.on_stash_changes.clone(),
                         context_host.on_stage_all.clone(),
                         context_host.on_unstage_all.clone(),
+                        context_host.on_discard_all.clone(),
                         context_tab.clone(),
                         cx,
                     );

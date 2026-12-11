@@ -301,6 +301,12 @@ impl GitHunk {
                             app.update(cx, |app, cx| app.unstage_all(cx)).ok();
                         }
                     }),
+                    on_discard_all: std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |cx| {
+                            app.update(cx, |app, cx| app.discard_all(cx)).ok();
+                        }
+                    }),
                     sidebar_host,
                 };
                 let body_view = self.graph_ui.commit_graph_view.clone();
@@ -1729,20 +1735,19 @@ impl Render for GitHunk {
                 || !tab.selected_commits().is_empty()
         });
         if has_repository_tab
-            && (window.focused(cx).is_none()
-                || (has_commit_selection
-                    && (self
-                        .search_inputs
-                        .commit_summary_input
-                        .read(cx)
-                        .focus_handle(cx)
-                        .is_focused(window)
-                        || self
-                            .search_inputs
-                            .commit_input
-                            .read(cx)
-                            .focus_handle(cx)
-                            .is_focused(window))))
+            && has_commit_selection
+            && (self
+                .search_inputs
+                .commit_summary_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+                || self
+                    .search_inputs
+                    .commit_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window))
         {
             self.focus_handle.focus(window, cx);
         }
