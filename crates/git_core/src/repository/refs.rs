@@ -7,6 +7,21 @@ use crate::cli_runner::GitCli;
 use crate::error::SnapshotError;
 use crate::remote::RemoteInfo;
 
+#[derive(Clone, Debug, Default)]
+pub struct LocalRefsSnapshot {
+    pub branches: Vec<String>,
+    pub branch_tips: Vec<(String, [u8; 20])>,
+    pub branch_upstreams: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RemoteAndTagRefsSnapshot {
+    pub remote_branches: Vec<String>,
+    pub remote_branch_tips: Vec<(String, [u8; 20])>,
+    pub tags: Vec<String>,
+    pub tag_tips: Vec<(String, [u8; 20])>,
+}
+
 #[derive(Default)]
 pub(super) struct SidebarRefs {
     pub(super) branches: Vec<String>,
@@ -16,6 +31,151 @@ pub(super) struct SidebarRefs {
     pub(super) tag_tips: Vec<(String, [u8; 20])>,
     pub(super) branch_upstreams: Vec<(String, String)>,
     pub(super) fingerprint: u64,
+}
+
+/// Streams local branch refs (`refs/heads/*`) in a single `git for-each-ref`
+/// pass, avoiding per-ref config probes and ignoring remote/tag refs on
+/// repositories with 100k+ references.
+pub fn load_local_refs(
+    context: &crate::context::RepoContext,
+    cli: &GitCli,
+) -> Result<LocalRefsSnapshot, SnapshotError> {
+    let mut snapshot = LocalRefsSnapshot::default();
+    let mut pending = String::new();
+    let args = [
+        "for-each-ref",
+        "--format=%(refname)%09%(objectname)%09%(upstream:short)",
+        "refs/heads",
+    ];
+    cli.stream_stdout(&context.work_dir, &args, |chunk| {
+        pending.push_str(&String::from_utf8_lossy(chunk));
+        while let Some(newline) = pending.find('\n') {
+            let line = pending[..newline].trim_end_matches('\r');
+            parse_local_ref_line(line, &mut snapshot);
+            pending.drain(..=newline);
+        }
+    })?;
+    if !pending.trim().is_empty() {
+        parse_local_ref_line(pending.trim_end_matches('\r'), &mut snapshot);
+    }
+    snapshot.branches.sort_unstable();
+    snapshot.branches.dedup();
+    snapshot.branch_tips.sort_unstable();
+    snapshot.branch_tips.dedup();
+    snapshot.branch_upstreams.sort_unstable();
+    snapshot.branch_upstreams.dedup();
+    Ok(snapshot)
+}
+
+fn parse_local_ref_line(line: &str, out: &mut LocalRefsSnapshot) {
+    let mut parts = line.splitn(3, '\t');
+    let Some(refname) = parts.next() else {
+        return;
+    };
+    let Some(name) = refname.strip_prefix("refs/heads/") else {
+        return;
+    };
+    if name.is_empty() {
+        return;
+    }
+    let name_owned = name.to_owned();
+    if let Some(oid_hex) = parts.next()
+        && let Some(oid) = parse_oid_hex(oid_hex)
+    {
+        out.branch_tips.push((name_owned.clone(), oid));
+    }
+    if let Some(upstream) = parts.next() {
+        let trimmed = upstream.trim();
+        if !trimmed.is_empty() {
+            out.branch_upstreams
+                .push((name_owned.clone(), trimmed.to_owned()));
+        }
+    }
+    out.branches.push(name_owned);
+}
+
+/// Streams remote branches (`refs/remotes/*`) and tags (`refs/tags/*`) in a
+/// single `git for-each-ref` pass. Git reads `packed-refs` natively in C and
+/// provides pre-peeled tag commit OIDs via `%(*objectname)` without opening
+/// individual tag objects.
+pub fn load_remote_and_tag_refs(
+    context: &crate::context::RepoContext,
+    cli: &GitCli,
+) -> Result<RemoteAndTagRefsSnapshot, SnapshotError> {
+    let mut snapshot = RemoteAndTagRefsSnapshot::default();
+    let mut pending = String::new();
+    let args = [
+        "for-each-ref",
+        "--format=%(refname)%09%(objectname)%09%(*objectname)",
+        "refs/remotes",
+        "refs/tags",
+    ];
+    cli.stream_stdout(&context.work_dir, &args, |chunk| {
+        pending.push_str(&String::from_utf8_lossy(chunk));
+        while let Some(newline) = pending.find('\n') {
+            let line = pending[..newline].trim_end_matches('\r');
+            parse_remote_or_tag_ref_line(line, &mut snapshot);
+            pending.drain(..=newline);
+        }
+    })?;
+    if !pending.trim().is_empty() {
+        parse_remote_or_tag_ref_line(pending.trim_end_matches('\r'), &mut snapshot);
+    }
+    snapshot.remote_branches.sort_unstable();
+    snapshot.remote_branches.dedup();
+    snapshot.remote_branch_tips.sort_unstable();
+    snapshot.remote_branch_tips.dedup();
+    snapshot.tags.sort_unstable();
+    snapshot.tags.dedup();
+    snapshot.tag_tips.sort_unstable();
+    snapshot.tag_tips.dedup();
+    Ok(snapshot)
+}
+
+fn parse_remote_or_tag_ref_line(line: &str, out: &mut RemoteAndTagRefsSnapshot) {
+    let mut parts = line.splitn(3, '\t');
+    let Some(refname) = parts.next() else {
+        return;
+    };
+    let object_hex = parts.next().unwrap_or_default();
+    let peeled_hex = parts.next().unwrap_or_default();
+
+    if let Some(name) = refname.strip_prefix("refs/remotes/") {
+        if !name.is_empty() && !name.ends_with("/HEAD") {
+            let name_owned = name.to_owned();
+            if let Some(oid) = parse_oid_hex(object_hex) {
+                out.remote_branch_tips.push((name_owned.clone(), oid));
+            }
+            out.remote_branches.push(name_owned);
+        }
+    } else if let Some(name) = refname.strip_prefix("refs/tags/")
+        && !name.is_empty()
+    {
+        let name_owned = name.to_owned();
+        let resolved_hex = if !peeled_hex.trim().is_empty() {
+            peeled_hex.trim()
+        } else {
+            object_hex.trim()
+        };
+        if let Some(oid) = parse_oid_hex(resolved_hex) {
+            out.tag_tips.push((name_owned.clone(), oid));
+        }
+        out.tags.push(name_owned);
+    }
+}
+
+pub(super) fn compute_snapshot_refs_fingerprint(snapshot: &RepoSnapshot) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    snapshot.branches.hash(&mut hasher);
+    snapshot.remote_branches.hash(&mut hasher);
+    snapshot.tags.hash(&mut hasher);
+    snapshot.branch_tips.hash(&mut hasher);
+    snapshot.tag_tips.hash(&mut hasher);
+    if let Ok(stash_log) = std::fs::read(snapshot.context.common_dir.join("logs/refs/stash")) {
+        b"logs/refs/stash".hash(&mut hasher);
+        stash_log.hash(&mut hasher);
+    }
+    hasher.finish()
 }
 
 pub(super) fn sidebar_fingerprint(snapshot: &RepoSnapshot) -> u64 {
