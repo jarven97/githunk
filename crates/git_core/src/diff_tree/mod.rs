@@ -210,8 +210,8 @@ pub fn load_commit_file_diff(
     let repo = gix::open(&context.work_dir)?;
     let commit = repo.find_object(*oid)?.try_into_commit()?;
     let path = &change.path;
-    let after = read_tree_blob(&repo, commit.tree()?.id, path)?;
-    let before = commit
+    let mut after = read_tree_blob(&repo, commit.tree()?.id, path)?;
+    let mut before = commit
         .parent_ids()
         .next()
         .map(|parent| {
@@ -223,6 +223,19 @@ pub fn load_commit_file_diff(
         })
         .transpose()?
         .unwrap_or(BlobSource::Missing);
+    // Support viewing untracked files saved inside a 3-parent Git stash (`stash -u`).
+    if after.is_missing() && before.is_missing() {
+        let parents: Vec<_> = commit.parent_ids().collect();
+        if parents.len() == 3
+            && let Ok(p3_obj) = parents[2].object()
+            && let Ok(p3_commit) = p3_obj.try_into_commit()
+            && p3_commit.parent_ids().count() == 0
+            && let Ok(p3_tree) = p3_commit.tree()
+        {
+            after = read_tree_blob(&repo, p3_tree.id, path)?;
+            before = BlobSource::Missing;
+        }
+    }
     if let Some(size) = before.large_size().or_else(|| after.large_size()) {
         return Ok(skipped_diff(path, size, &before, &after));
     }

@@ -419,7 +419,9 @@ pub fn load_commit_files(
         None,
     )?;
     if output.status.success() {
-        return parse_commit_files(&output.stdout);
+        let mut files = parse_commit_files(&output.stdout)?;
+        append_stash_untracked_files(context, cli, &oid, &mut files);
+        return Ok(files);
     }
 
     // Preserve compatibility and error details on Git versions without this option.
@@ -456,7 +458,82 @@ pub fn load_commit_files(
             None,
         )?
     };
-    parse_commit_files(&output.stdout)
+    let mut files = parse_commit_files(&output.stdout)?;
+    append_stash_untracked_files(context, cli, &oid, &mut files);
+    Ok(files)
+}
+
+/// If `oid` is a Git stash commit created with `--include-untracked` (`-u`),
+/// its 3rd parent (`<oid>^3`) is a root commit whose tree holds the stashed
+/// untracked files. Append them so stash preview shows all stashed files.
+fn append_stash_untracked_files(
+    context: &RepoContext,
+    cli: &GitCli,
+    oid_hex: &str,
+    files: &mut Vec<FileChange>,
+) {
+    let Ok(parents_out) = cli.output_unchecked(
+        &context.work_dir,
+        &["rev-list", "--parents", "-n", "1", oid_hex],
+        None,
+    ) else {
+        return;
+    };
+    if !parents_out.status.success() {
+        return;
+    }
+    let tokens: Vec<String> = String::from_utf8_lossy(&parents_out.stdout)
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    // Commit + 3 parents: HEAD (^1), index (^2), untracked (^3).
+    if tokens.len() != 4 {
+        return;
+    }
+    let third_parent = &tokens[3];
+    // Verify 3rd parent is a root commit (no parents), distinguishing a stash
+    // untracked tree from an octopus merge.
+    let Ok(p3_parents) = cli.output_unchecked(
+        &context.work_dir,
+        &["rev-list", "--parents", "-n", "1", third_parent],
+        None,
+    ) else {
+        return;
+    };
+    if !p3_parents.status.success()
+        || String::from_utf8_lossy(&p3_parents.stdout)
+            .split_whitespace()
+            .count()
+            != 1
+    {
+        return;
+    }
+    let Ok(ls_out) = cli.output_unchecked(
+        &context.work_dir,
+        &["ls-tree", "-r", "--name-only", "-z", third_parent],
+        None,
+    ) else {
+        return;
+    };
+    if !ls_out.status.success() {
+        return;
+    }
+    let existing: HashSet<std::path::PathBuf> = files.iter().map(|f| f.path.clone()).collect();
+    for raw in ls_out.stdout.split(|&b| b == 0) {
+        if raw.is_empty() {
+            continue;
+        }
+        let path_str = String::from_utf8_lossy(raw);
+        let path = std::path::PathBuf::from(path_str.as_ref());
+        if !existing.contains(&path) {
+            files.push(FileChange {
+                path,
+                old_path: None,
+                staged: Some(crate::status::ChangeKind::Added),
+                unstaged: None,
+            });
+        }
+    }
 }
 
 pub fn load_commit_pair_files(
