@@ -338,10 +338,21 @@ mod tests {
         }
     }
 
+    fn test_repo_path(name: &str) -> PathBuf {
+        #[cfg(windows)]
+        {
+            PathBuf::from(format!(r"C:\repos\{name}"))
+        }
+        #[cfg(not(windows))]
+        {
+            PathBuf::from(format!("/repos/{name}"))
+        }
+    }
+
     #[test]
     fn records_are_deduplicated_and_the_active_repository_restores_last() {
-        let first = PathBuf::from("/repos/first");
-        let second = PathBuf::from("/repos/second");
+        let first = test_repo_path("first");
+        let second = test_repo_path("second");
         let mut record = RecentRepositories::default();
         record.record(&first);
         record.record(&second);
@@ -354,8 +365,8 @@ mod tests {
 
     #[test]
     fn tab_order_is_independent_from_recent_repository_order() {
-        let first = PathBuf::from("/repos/first");
-        let second = PathBuf::from("/repos/second");
+        let first = test_repo_path("first");
+        let second = test_repo_path("second");
         let mut record = RecentRepositories::default();
         record.record(&first);
         record.record(&second);
@@ -368,7 +379,7 @@ mod tests {
 
     #[test]
     fn an_explicitly_empty_tab_order_does_not_restore_recent_repositories() {
-        let path = PathBuf::from("/repos/first");
+        let path = test_repo_path("first");
         let mut record = RecentRepositories::default();
         record.record(&path);
         assert_eq!(record.tab_paths(), vec![path]);
@@ -379,8 +390,8 @@ mod tests {
     #[test]
     fn saving_and_loading_round_trips_and_removes_stale_entries() {
         let path = TestPath::new();
-        let first = PathBuf::from("/repos/first");
-        let second = PathBuf::from("/repos/second");
+        let first = test_repo_path("first");
+        let second = test_repo_path("second");
         let mut record = RecentRepositories::default();
         record.record(&first);
         record.record(&second);
@@ -414,7 +425,7 @@ mod tests {
     #[test]
     fn session_tabs_preserve_tool_tabs_order_and_active_tab() {
         let path = TestPath::new();
-        let repo = PathBuf::from("/repos/first");
+        let repo = test_repo_path("first");
         let mut record = RecentRepositories::default();
         record.record(&repo);
         let tabs = vec![
