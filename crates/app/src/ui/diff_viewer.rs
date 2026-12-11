@@ -69,6 +69,7 @@ pub(crate) struct DiffViewerProps {
     pub(crate) markdown_before: Option<Arc<String>>,
     pub(crate) patch: Option<String>,
     pub(crate) overview_patch: Option<String>,
+    pub(crate) active_hunk_index: usize,
     pub(crate) split_ratio: f32,
     pub(crate) markdown_preview_active: bool,
     pub(crate) full_context: bool,
@@ -143,6 +144,7 @@ pub(crate) type DiffSubmoduleCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App
 pub(crate) type DiffTextHoverCallback = Rc<dyn Fn(&DiffTextPosition, &mut Window, &mut App)>;
 pub(crate) type DiffLineClickCallback = Rc<dyn Fn(&DiffLinePosition, &mut Window, &mut App)>;
 pub(crate) type DiffSaveResolvedCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
+pub(crate) type DiffSelectHunkCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_set_mode: DiffModeCallback,
@@ -157,6 +159,10 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_enter_submodule: DiffSubmoduleCallback,
     pub(crate) on_toggle_viewed: DiffClickCallback,
     pub(crate) on_stage_selected: DiffClickCallback,
+    pub(crate) on_select_hunk: DiffSelectHunkCallback,
+    pub(crate) on_stage_patch: DiffPatchCallback,
+    pub(crate) on_unstage_patch: DiffPatchCallback,
+    pub(crate) on_discard_patch: DiffPatchCallback,
     pub(crate) on_save_resolved: DiffSaveResolvedCallback,
     pub(crate) on_close: DiffClickCallback,
     pub(crate) image_view: ImageViewCallbacks,
@@ -187,6 +193,7 @@ pub(crate) fn render_diff(
         markdown_before,
         patch,
         overview_patch,
+        active_hunk_index,
         split_ratio,
         markdown_preview_active,
         full_context,
@@ -950,7 +957,328 @@ pub(crate) fn render_diff(
                 ),
         )
         .children(conflict_bar)
+        .children(
+            (is_worktree
+                && has_change
+                && !is_conflict_view
+                && showing_text_diff
+                && !showing_blame_view)
+                .then(|| {
+                    render_hunk_action_bar(
+                        patch.as_deref(),
+                        selected_path.as_deref(),
+                        active_hunk_index,
+                        change_is_staged,
+                        busy,
+                        &diff_state,
+                        &callbacks.on_select_hunk,
+                        &callbacks.on_stage_patch,
+                        &callbacks.on_unstage_patch,
+                        &callbacks.on_discard_patch,
+                        colors,
+                        cx,
+                    )
+                })
+                .flatten(),
+        )
         .child(content)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_hunk_action_bar(
+    patch: Option<&str>,
+    selected_path: Option<&Path>,
+    active_hunk_index: usize,
+    change_is_staged: bool,
+    busy: bool,
+    diff_state: &Entity<DiffState>,
+    on_select_hunk: &DiffSelectHunkCallback,
+    on_stage_patch: &DiffPatchCallback,
+    on_unstage_patch: &DiffPatchCallback,
+    on_discard_patch: &DiffPatchCallback,
+    colors: ThemeColor,
+    cx: &App,
+) -> Option<AnyElement> {
+    let patch_str = patch?;
+    let parsed = githunk_git_core::parse_single_file_patch(patch_str)?;
+    let total_hunks = parsed.hunks.len();
+    if total_hunks == 0 {
+        return None;
+    }
+    let hunk_idx = active_hunk_index.min(total_hunks - 1);
+    let active_hunk = &parsed.hunks[hunk_idx];
+    let hunk_patch = githunk_git_core::build_hunk_patch(&parsed, hunk_idx)?;
+
+    let path_str = selected_path
+        .map(|p| p.display().to_string())
+        .or_else(|| {
+            diff_state
+                .read(cx)
+                .files()
+                .first()
+                .map(|f| f.path().to_string())
+        })
+        .unwrap_or_default();
+
+    let jump_to_hunk = |target_ix: usize| {
+        let target = &parsed.hunks[target_ix];
+        let (side, line) = if let Some(l) = target.first_new_change {
+            (DiffSide::Modified, l)
+        } else if let Some(l) = target.first_old_change {
+            (DiffSide::Original, l)
+        } else {
+            (DiffSide::Modified, target.new_start.max(1))
+        };
+        DiffLinePosition::new(path_str.clone(), side, line)
+    };
+
+    let prev_ix = if hunk_idx == 0 {
+        total_hunks - 1
+    } else {
+        hunk_idx - 1
+    };
+    let next_ix = (hunk_idx + 1) % total_hunks;
+    let prev_pos = jump_to_hunk(prev_ix);
+    let next_pos = jump_to_hunk(next_ix);
+
+    let selected_range = diff_state.read(cx).selected_lines();
+    let line_selection = selected_range.and_then(|range| {
+        let side = match range.side() {
+            DiffSide::Original => githunk_git_core::PatchSelectionSide::Original,
+            DiffSide::Modified => githunk_git_core::PatchSelectionSide::Modified,
+        };
+        let lo = range.start().min(range.end());
+        let hi = range.start().max(range.end());
+        if change_is_staged {
+            let unstage_p = githunk_git_core::build_line_selection_patch(
+                &parsed,
+                side,
+                lo,
+                hi,
+                githunk_git_core::PartialPatchMode::Reverse,
+            )?;
+            Some((lo, hi, Some(unstage_p), None))
+        } else {
+            let stage_p = githunk_git_core::build_line_selection_patch(
+                &parsed,
+                side,
+                lo,
+                hi,
+                githunk_git_core::PartialPatchMode::Forward,
+            );
+            let discard_p = githunk_git_core::build_line_selection_patch(
+                &parsed,
+                side,
+                lo,
+                hi,
+                githunk_git_core::PartialPatchMode::Reverse,
+            );
+            if stage_p.is_none() && discard_p.is_none() {
+                None
+            } else {
+                Some((lo, hi, stage_p, discard_p))
+            }
+        }
+    });
+
+    let on_select_prev = on_select_hunk.clone();
+    let on_select_next = on_select_hunk.clone();
+    let state_prev = diff_state.clone();
+    let state_next = diff_state.clone();
+    let on_stage_hunk = on_stage_patch.clone();
+    let on_unstage_hunk = on_unstage_patch.clone();
+    let on_discard_hunk = on_discard_patch.clone();
+    let on_stage_lines = on_stage_patch.clone();
+    let on_unstage_lines = on_unstage_patch.clone();
+    let on_discard_lines = on_discard_patch.clone();
+    let hunk_patch_for_stage = hunk_patch.clone();
+    let hunk_patch_for_discard = hunk_patch;
+    let heading = active_hunk.heading.clone();
+
+    Some(
+        div()
+            .debug_selector(|| "diff-hunk-bar".into())
+            .flex_shrink_0()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(colors.border)
+            .bg(colors.sidebar.opacity(0.65))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .when(total_hunks > 1, |row| {
+                        row.child(
+                            Button::new("diff-hunk-prev")
+                                .debug_selector(|| "diff-hunk-prev".into())
+                                .icon(Icon::new(AssetIconName::ChevronUp).size_3())
+                                .ghost()
+                                .compact()
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    on_select_prev(prev_ix, window, cx);
+                                    state_prev.update(cx, |s, cx| {
+                                        s.scroll_to_line(prev_pos.clone(), cx)
+                                    });
+                                }),
+                        )
+                    })
+                    .child(
+                        div()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(
+                                crate::t!(
+                                    "diff.hunk_counter",
+                                    current = hunk_idx + 1,
+                                    total = total_hunks
+                                )
+                                .to_string(),
+                            ),
+                    )
+                    .when(total_hunks > 1, |row| {
+                        row.child(
+                            Button::new("diff-hunk-next")
+                                .debug_selector(|| "diff-hunk-next".into())
+                                .icon(Icon::new(AssetIconName::ChevronDown).size_3())
+                                .ghost()
+                                .compact()
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    on_select_next(next_ix, window, cx);
+                                    state_next.update(cx, |s, cx| {
+                                        s.scroll_to_line(next_pos.clone(), cx)
+                                    });
+                                }),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .text_color(colors.success)
+                            .child(format!("+{}", active_hunk.added)),
+                    )
+                    .child(
+                        div()
+                            .text_color(colors.danger)
+                            .child(format!("−{}", active_hunk.removed)),
+                    ),
+            )
+            .when(!heading.is_empty(), |bar| {
+                bar.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(colors.muted_foreground)
+                        .child(heading),
+                )
+            })
+            .when(active_hunk.heading.is_empty(), |bar| {
+                bar.child(div().flex_1())
+            })
+            .when(change_is_staged, |bar| {
+                let p = hunk_patch_for_stage.clone();
+                bar.child(
+                    Button::new("diff-unstage-hunk")
+                        .debug_selector(|| "diff-unstage-hunk".into())
+                        .label(crate::t!("diff.unstage_hunk").to_string())
+                        .secondary()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| on_unstage_hunk(p.clone(), window, cx)),
+                )
+            })
+            .when(!change_is_staged, |bar| {
+                let p_stage = hunk_patch_for_stage;
+                let p_discard = hunk_patch_for_discard;
+                bar.child(
+                    Button::new("diff-stage-hunk")
+                        .debug_selector(|| "diff-stage-hunk".into())
+                        .label(crate::t!("diff.stage_hunk").to_string())
+                        .secondary()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| on_stage_hunk(p_stage.clone(), window, cx)),
+                )
+                .child(
+                    Button::new("diff-discard-hunk")
+                        .debug_selector(|| "diff-discard-hunk".into())
+                        .label(crate::t!("diff.discard_hunk").to_string())
+                        .ghost()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| {
+                            on_discard_hunk(p_discard.clone(), window, cx)
+                        }),
+                )
+            })
+            .when_some(line_selection, |bar, (lo, hi, primary_p, discard_p)| {
+                if change_is_staged {
+                    bar.when_some(primary_p, |bar, p| {
+                        bar.child(
+                            Button::new("diff-unstage-lines")
+                                .debug_selector(|| "diff-unstage-lines".into())
+                                .label(
+                                    crate::t!("diff.unstage_lines", start = lo, end = hi)
+                                        .to_string(),
+                                )
+                                .primary()
+                                .compact()
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    on_unstage_lines(p.clone(), window, cx)
+                                }),
+                        )
+                    })
+                } else {
+                    bar.when_some(primary_p, |bar, p| {
+                        bar.child(
+                            Button::new("diff-stage-lines")
+                                .debug_selector(|| "diff-stage-lines".into())
+                                .label(
+                                    crate::t!("diff.stage_lines", start = lo, end = hi).to_string(),
+                                )
+                                .primary()
+                                .compact()
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    on_stage_lines(p.clone(), window, cx)
+                                }),
+                        )
+                    })
+                    .when_some(discard_p, |bar, p| {
+                        bar.child(
+                            Button::new("diff-discard-lines")
+                                .debug_selector(|| "diff-discard-lines".into())
+                                .label(
+                                    crate::t!("diff.discard_lines", start = lo, end = hi)
+                                        .to_string(),
+                                )
+                                .ghost()
+                                .compact()
+                                .disabled(busy)
+                                .on_click(move |_, window, cx| {
+                                    on_discard_lines(p.clone(), window, cx)
+                                }),
+                        )
+                    })
+                }
+            })
+            .into_any_element(),
+    )
 }
 
 fn active_blame_highlight_oid(blame: &BlameViewLayer) -> Option<[u8; 20]> {
@@ -3367,6 +3695,7 @@ mod tests {
                             markdown_before: None,
                             patch: None,
                             overview_patch: None,
+                            active_hunk_index: 0,
                             split_ratio: self.split_ratio,
                             markdown_preview_active: false,
                             full_context: false,
@@ -3402,6 +3731,10 @@ mod tests {
                             on_enter_submodule: super::Rc::new(|_, _, _| {}),
                             on_toggle_viewed: super::Rc::new(|_, _, _| {}),
                             on_stage_selected: super::Rc::new(|_, _, _| {}),
+                            on_select_hunk: super::Rc::new(|_, _, _| {}),
+                            on_stage_patch: super::Rc::new(|_, _, _| {}),
+                            on_unstage_patch: super::Rc::new(|_, _, _| {}),
+                            on_discard_patch: super::Rc::new(|_, _, _| {}),
                             on_save_resolved: super::Rc::new(|_, _, _, _| {}),
                             on_close: super::Rc::new(|_, _, _| {}),
                             image_view: super::ImageViewCallbacks {
@@ -3591,6 +3924,7 @@ mod tests {
                             markdown_before: None,
                             patch: None,
                             overview_patch: None,
+                            active_hunk_index: 0,
                             split_ratio: 0.5,
                             markdown_preview_active: false,
                             full_context: false,
@@ -3616,6 +3950,10 @@ mod tests {
                             on_enter_submodule: super::Rc::new(|_, _, _| {}),
                             on_toggle_viewed: super::Rc::new(|_, _, _| {}),
                             on_stage_selected: super::Rc::new(|_, _, _| {}),
+                            on_select_hunk: super::Rc::new(|_, _, _| {}),
+                            on_stage_patch: super::Rc::new(|_, _, _| {}),
+                            on_unstage_patch: super::Rc::new(|_, _, _| {}),
+                            on_discard_patch: super::Rc::new(|_, _, _| {}),
                             on_save_resolved: super::Rc::new(|_, _, _, _| {}),
                             on_close: super::Rc::new(|_, _, _| {}),
                             image_view: super::ImageViewCallbacks {

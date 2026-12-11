@@ -926,3 +926,13 @@ log_panel.restore: 展开控制台
 terminal.close_running_title: 终端仍有运行中的任务，确认关闭控制台？
 terminal.close_running_description: "当前有 %{count} 个终端任务正在运行（%{commands}）。直接关闭控制台会同时终止终端任务；如需保留任务运行，可将控制台最小化到底部头部。"
 terminal.close_running_confirm: 关闭并终止任务
+diff.hunk_counter: "变更块 %{current} / %{total}"
+diff.stage_hunk: 暂存此块
+diff.unstage_hunk: 取消暂存此块
+diff.discard_hunk: 丢弃此块
+diff.stage_lines: "暂存选中行 (L%{start}–L%{end})"
+diff.unstage_lines: "取消暂存选中行 (L%{start}–L%{end})"
+diff.discard_lines: "丢弃选中行 (L%{start}–L%{end})"
+diff.stage_hunk_busy: 正在暂存变更块...
+diff.unstage_hunk_busy: 正在取消暂存变更块...
+diff.discard_hunk_busy: 正在丢弃变更块...

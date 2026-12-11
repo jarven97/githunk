@@ -926,3 +926,13 @@ log_panel.restore: Expand Console
 terminal.close_running_title: Close Console and terminate running tasks?
 terminal.close_running_description: "There are %{count} running terminal task(s) (%{commands}). Closing Console will terminate them. Minimize Console instead to keep them running."
 terminal.close_running_confirm: Close & Terminate
+diff.hunk_counter: "Hunk %{current} / %{total}"
+diff.stage_hunk: Stage Hunk
+diff.unstage_hunk: Unstage Hunk
+diff.discard_hunk: Discard Hunk
+diff.stage_lines: "Stage Lines (L%{start}–L%{end})"
+diff.unstage_lines: "Unstage Lines (L%{start}–L%{end})"
+diff.discard_lines: "Discard Lines (L%{start}–L%{end})"
+diff.stage_hunk_busy: Staging hunk...
+diff.unstage_hunk_busy: Unstaging hunk...
+diff.discard_hunk_busy: Discarding hunk...

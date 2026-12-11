@@ -7,6 +7,7 @@ pub mod context;
 pub mod diff_tree;
 pub mod error;
 pub mod fuzzy;
+pub mod hunk_patch;
 pub mod operations;
 pub mod path_safety;
 pub use githunk_logger::oplog;
@@ -17,6 +18,10 @@ pub mod status;
 pub mod watcher;
 
 pub use blame::{BlameLine, FileBlame, load_file_blame, parse_line_porcelain};
+pub use hunk_patch::{
+    ParsedPatch, PartialPatchMode, PatchHunk, PatchLine, PatchLineKind, PatchSelectionSide,
+    build_hunk_patch, build_line_selection_patch, parse_single_file_patch,
+};
 pub use path_safety::{resolve_worktree_open_target, resolve_worktree_path};
 
 pub use diff_tree::{
@@ -70,11 +75,11 @@ pub use operations::{
     checkout_branch, checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit,
     clone_repository, commit, continue_merge, create_branch, create_tag, delete_branch,
     delete_remote_branch, delete_tag, delete_worktree_file, discard_all_changes,
-    discard_file_changes, edit_remote, fetch_all, fetch_remote, head_commit_message,
-    ignore_pattern, ignore_patterns_for_path, infer_repo_name_from_url, init_repository,
-    list_repository_files, merge_branch, pull, pull_branch, pull_with_mode, push, push_branch,
-    remove_remote, remove_worktree, rename_branch, reset_branch_to_remote, reset_commit,
-    revert_commit, set_upstream, stage_all_changes, stage_file, stash_apply, stash_drop,
-    stash_file, stash_pop, stash_push, unstage_all_changes, unstage_file, update_submodule,
-    write_resolved_file,
+    discard_file_changes, discard_patch, edit_remote, fetch_all, fetch_remote,
+    head_commit_message, ignore_pattern, ignore_patterns_for_path, infer_repo_name_from_url,
+    init_repository, list_repository_files, merge_branch, pull, pull_branch, pull_with_mode,
+    push, push_branch, remove_remote, remove_worktree, rename_branch, reset_branch_to_remote,
+    reset_commit, revert_commit, set_upstream, stage_all_changes, stage_file, stage_patch,
+    stash_apply, stash_drop, stash_file, stash_pop, stash_push, unstage_all_changes,
+    unstage_file, unstage_patch, update_submodule, write_resolved_file,
 };
