@@ -31,7 +31,7 @@ impl CommitGraphColumn {
             Self::Ref => 320.0,
             Self::Graph => f32::INFINITY,
             Self::Description => 1200.0,
-            Self::Date => 160.0,
+            Self::Date => 240.0,
             Self::Author => 240.0,
             Self::Commit => 120.0,
         }
