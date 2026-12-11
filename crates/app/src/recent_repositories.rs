@@ -125,12 +125,21 @@ impl RecentRepositories {
 }
 
 pub(crate) fn default_path() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    let base = std::env::var_os("HOME")
+        .map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("dev.GitHunk.GitHunk")
+        })
+        .unwrap_or_else(std::env::temp_dir);
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("GitHunk");
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     let base = std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join(".githunk"))
         .unwrap_or_else(std::env::temp_dir);
