@@ -1,0 +1,253 @@
+use gix::bstr::ByteSlice;
+use gix::config::AsBStr;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use super::{RepoSnapshot, StashInfo};
+use crate::cli_runner::GitCli;
+use crate::error::SnapshotError;
+use crate::remote::RemoteInfo;
+
+#[derive(Default)]
+pub(super) struct SidebarRefs {
+    pub(super) branches: Vec<String>,
+    pub(super) remote_branches: Vec<String>,
+    pub(super) tags: Vec<String>,
+    pub(super) branch_tips: Vec<(String, [u8; 20])>,
+    pub(super) tag_tips: Vec<(String, [u8; 20])>,
+    pub(super) branch_upstreams: Vec<(String, String)>,
+    pub(super) fingerprint: u64,
+}
+
+pub(super) fn sidebar_fingerprint(snapshot: &RepoSnapshot) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    snapshot.refs_fingerprint.hash(&mut hasher);
+    snapshot.branch.hash(&mut hasher);
+    snapshot.branches.hash(&mut hasher);
+    snapshot.remote_branches.hash(&mut hasher);
+    snapshot.tags.hash(&mut hasher);
+    snapshot.branch_upstreams.hash(&mut hasher);
+    snapshot.remotes.hash(&mut hasher);
+    snapshot.stashes.hash(&mut hasher);
+    for worktree in &snapshot.worktrees {
+        worktree.path.hash(&mut hasher);
+        worktree.branch.hash(&mut hasher);
+        worktree.is_current.hash(&mut hasher);
+        worktree.is_main.hash(&mut hasher);
+        worktree.ahead.hash(&mut hasher);
+        worktree.behind.hash(&mut hasher);
+    }
+    snapshot.submodules.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub(super) fn branch_name(repo: &gix::Repository) -> Result<String, SnapshotError> {
+    Ok(repo
+        .head_name()?
+        .and_then(|name| {
+            name.as_bstr()
+                .strip_prefix(b"refs/heads/")
+                .map(|branch| branch.to_str_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "HEAD".to_owned()))
+}
+
+pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, SnapshotError> {
+    let mut refs = SidebarRefs::default();
+    let mut hasher = DefaultHasher::new();
+    for reference in repo.references()?.all()? {
+        let reference = reference?;
+        let Some(name) = reference.name().as_bstr().to_str().ok() else {
+            continue;
+        };
+        if name.starts_with("refs/heads/")
+            || name.starts_with("refs/remotes/")
+            || name.starts_with("refs/tags/")
+            || name == "refs/stash"
+        {
+            name.hash(&mut hasher);
+            reference.target().hash(&mut hasher);
+        }
+        if let Some(name) = name.strip_prefix("refs/heads/") {
+            let name = name.to_owned();
+            if let Some(Ok(tracking)) =
+                reference.remote_tracking_ref_name(gix::remote::Direction::Fetch)
+                && let Some(short_tracking) = tracking
+                    .as_bstr()
+                    .strip_prefix(b"refs/remotes/")
+                    .and_then(|bytes| bytes.to_str().ok())
+            {
+                refs.branch_upstreams
+                    .push((name.clone(), short_tracking.to_owned()));
+            }
+            refs.branch_tips
+                .extend(reference_tip(&reference).map(|oid| (name.clone(), oid)));
+            refs.branches.push(name);
+        } else if let Some(name) = name.strip_prefix("refs/remotes/") {
+            if !name.ends_with("/HEAD") {
+                let name = name.to_owned();
+                refs.branch_tips
+                    .extend(reference_tip(&reference).map(|oid| (name.clone(), oid)));
+                refs.remote_branches.push(name);
+            }
+        } else if let Some(name) = name.strip_prefix("refs/tags/") {
+            let name = name.to_owned();
+            // A tag ref may point at a tag object; the row it belongs to in the
+            // graph is the commit it peels to. Resolving that here costs one
+            // object read for annotated tags and lets a click on the sidebar
+            // select the commit without another git call.
+            let mut peeled = reference.clone();
+            if let Some(oid) = peeled.peel_to_id().ok().and_then(|id| oid_bytes(&id)) {
+                refs.tag_tips.push((name.clone(), oid));
+            }
+            refs.tags.push(name);
+        }
+    }
+    if let Ok(stash_log) = std::fs::read(repo.common_dir().join("logs/refs/stash")) {
+        b"logs/refs/stash".hash(&mut hasher);
+        stash_log.hash(&mut hasher);
+    }
+    refs.fingerprint = hasher.finish();
+    for names in [
+        &mut refs.branches,
+        &mut refs.remote_branches,
+        &mut refs.tags,
+    ] {
+        names.sort();
+        names.dedup();
+    }
+    refs.branch_tips.sort();
+    refs.branch_tips.dedup();
+    refs.tag_tips.sort();
+    refs.tag_tips.dedup();
+    refs.branch_upstreams.sort();
+    refs.branch_upstreams.dedup();
+    Ok(refs)
+}
+
+pub(super) fn remotes(repo: &gix::Repository) -> Vec<RemoteInfo> {
+    let config = repo.config_snapshot();
+    let mut list = repo
+        .remote_names()
+        .into_iter()
+        .filter_map(|name| {
+            let name_str = name.to_str().ok()?.to_owned();
+            if name_str.is_empty() {
+                return None;
+            }
+            let fetch_url = config
+                .string_by("remote", Some(name.as_bstr()), "url")
+                .map(|value| value.to_str_lossy().into_owned())
+                .unwrap_or_default();
+            let push_url = config
+                .string_by("remote", Some(name.as_bstr()), "pushurl")
+                .map(|value| value.to_str_lossy().into_owned())
+                .filter(|value| !value.is_empty());
+            Some(RemoteInfo {
+                name: name_str,
+                fetch_url,
+                push_url,
+            })
+        })
+        .collect::<Vec<_>>();
+    list.sort_by(|left, right| left.name.cmp(&right.name));
+    list.dedup_by(|left, right| left.name == right.name);
+    list
+}
+
+fn reference_tip(reference: &gix::Reference<'_>) -> Option<[u8; 20]> {
+    let target = reference.target();
+    oid_bytes(target.try_id()?)
+}
+
+fn oid_bytes(id: &gix::oid) -> Option<[u8; 20]> {
+    id.as_bytes().try_into().ok()
+}
+
+pub(super) fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
+    let bytes = hex.as_bytes();
+    if bytes.len() != 40 {
+        return None;
+    }
+    let hex_nibble = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    };
+    let mut oid = [0u8; 20];
+    let (chunks, []) = bytes.as_chunks::<2>() else {
+        return None;
+    };
+    for (slot, chunk) in oid.iter_mut().zip(chunks) {
+        *slot = (hex_nibble(chunk[0])? << 4) | hex_nibble(chunk[1])?;
+    }
+    Some(oid)
+}
+
+pub(super) fn stashes(
+    repo: &gix::Repository,
+    cli: &GitCli,
+    dir: &std::path::Path,
+) -> Result<Vec<StashInfo>, SnapshotError> {
+    if repo.try_find_reference("refs/stash")?.is_none() {
+        return Ok(Vec::new());
+    }
+    let output = cli.output(dir, &["stash", "list", "--format=%H%x00%gd%x00%gs"], None)?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text
+        .lines()
+        .filter_map(|line| {
+            let (oid_hex, rest) = line.split_once('\0')?;
+            let (reference, subject) = rest.split_once('\0')?;
+            let oid = parse_oid_hex(oid_hex.trim())?;
+            Some(StashInfo {
+                oid,
+                reference: reference.to_owned(),
+                subject: subject.to_owned(),
+            })
+        })
+        .collect())
+}
+
+pub(super) fn branch_ahead_behind(
+    repo: &gix::Repository,
+    branch: &str,
+    branch_tips: &[(String, [u8; 20])],
+    branch_upstreams: &[(String, String)],
+) -> (usize, usize) {
+    let Some((_, tracking)) = branch_upstreams.iter().find(|(local, _)| local == branch) else {
+        return (0, 0);
+    };
+    let Some(local_oid) = branch_tips
+        .iter()
+        .find(|(name, _)| name == branch)
+        .map(|(_, oid)| *oid)
+    else {
+        return (0, 0);
+    };
+    let Some(upstream_oid) = branch_tips
+        .iter()
+        .find(|(name, _)| name == tracking)
+        .map(|(_, oid)| *oid)
+    else {
+        return (0, 0);
+    };
+    if local_oid == upstream_oid {
+        return (0, 0);
+    }
+    let local_id = gix::ObjectId::from(local_oid);
+    let upstream_id = gix::ObjectId::from(upstream_oid);
+    let ahead = repo
+        .rev_walk([local_id])
+        .with_hidden([upstream_id])
+        .all()
+        .map(|walk| walk.filter(Result::is_ok).count())
+        .unwrap_or(0);
+    let behind = repo
+        .rev_walk([upstream_id])
+        .with_hidden([local_id])
+        .all()
+        .map(|walk| walk.filter(Result::is_ok).count())
+        .unwrap_or(0);
+    (ahead, behind)
+}

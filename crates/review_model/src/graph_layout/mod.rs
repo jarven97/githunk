@@ -372,19 +372,17 @@ fn pop_or_alloc_lane(
     lane
 }
 
-fn layout_graph_with_options<'a>(
-    commits: impl IntoIterator<Item = GraphCommit<'a>>,
+struct HeadReservation {
+    head_row_index: Option<usize>,
+    reserve_lane_zero: bool,
+    first_head_stash_index: Option<usize>,
+}
+
+fn find_head_reservation(
+    commits: &[GraphCommit<'_>],
     reserved_head: Option<[u8; 20]>,
-    keep_missing_parents: bool,
     reserve_wip_lane: bool,
-    pinned_colors: Option<&HashMap<[u8; 20], usize>>,
-) -> GraphLayout {
-    let commits: Vec<_> = commits.into_iter().collect();
-    let known_commits: HashSet<[u8; 20]> = if keep_missing_parents {
-        HashSet::new()
-    } else {
-        commits.iter().map(|(oid, _, _)| **oid).collect()
-    };
+) -> HeadReservation {
     let head_row_index = reserved_head.and_then(|head_oid| {
         commits
             .iter()
@@ -402,20 +400,180 @@ fn layout_graph_with_options<'a>(
             })
         })
         .flatten();
-    let mut lane_states: Vec<LaneState> = Vec::new();
-    let mut free_lanes: BinaryHeap<Reverse<usize>> = BinaryHeap::new();
-    let mut parent_lanes: HashMap<[u8; 20], Vec<(usize, usize)>> = HashMap::new();
-    let mut lane_colors = Vec::new();
-    let mut active_lane_colors = Vec::new();
-    let mut next_color = 0;
-    if reserve_lane_zero {
-        // Reserve lane 0 for HEAD so branches ahead of HEAD sit on lanes >= 1
-        // and the dirty working-tree line (or first stash on HEAD when clean) drops straight down lane 0.
-        lane_states.push(LaneState::Retired);
-        lane_colors.push(0);
-        active_lane_colors.push(0);
-        next_color = 1 % GRAPH_COLOR_COUNT;
+    HeadReservation {
+        head_row_index,
+        reserve_lane_zero,
+        first_head_stash_index,
     }
+}
+
+fn record_checkpoint(
+    lane_states: &[LaneState],
+    active_lane_colors: &[usize],
+    checkpoint_lanes: &mut Vec<LaneIndex>,
+    checkpoint_lane_colors: &mut Vec<LaneIndex>,
+    checkpoint_offsets: &mut Vec<usize>,
+) {
+    checkpoint_offsets.push(checkpoint_lanes.len());
+    for (lane, state) in lane_states.iter().enumerate() {
+        if *state == LaneState::Active {
+            checkpoint_lanes.push(lane as LaneIndex);
+            checkpoint_lane_colors.push(active_lane_colors[lane] as LaneIndex);
+        }
+    }
+}
+
+struct LaneAllocator {
+    lane_states: Vec<LaneState>,
+    free_lanes: BinaryHeap<Reverse<usize>>,
+    lane_colors: Vec<usize>,
+    active_lane_colors: Vec<usize>,
+    next_color: usize,
+}
+
+impl LaneAllocator {
+    fn new(reserve_lane_zero: bool) -> Self {
+        let mut allocator = Self {
+            lane_states: Vec::new(),
+            free_lanes: BinaryHeap::new(),
+            lane_colors: Vec::new(),
+            active_lane_colors: Vec::new(),
+            next_color: 0,
+        };
+        if reserve_lane_zero {
+            // Reserve lane 0 for HEAD so branches ahead of HEAD sit on lanes >= 1
+            // and the dirty working-tree line (or first stash on HEAD when clean) drops straight down lane 0.
+            allocator.lane_states.push(LaneState::Retired);
+            allocator.lane_colors.push(0);
+            allocator.active_lane_colors.push(0);
+            allocator.next_color = 1 % GRAPH_COLOR_COUNT;
+        }
+        allocator
+    }
+
+    fn pop_or_alloc(&mut self) -> usize {
+        pop_or_alloc_lane(
+            &mut self.lane_states,
+            &mut self.free_lanes,
+            &mut self.lane_colors,
+            &mut self.active_lane_colors,
+            &mut self.next_color,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn route_parents(
+        &mut self,
+        lane: usize,
+        lane_color: usize,
+        parents: &[[u8; 20]],
+        keep_missing_parents: bool,
+        known_commits: &HashSet<[u8; 20]>,
+        pinned_colors: Option<&HashMap<[u8; 20], usize>>,
+        parent_lanes: &mut HashMap<[u8; 20], Vec<(usize, usize)>>,
+    ) -> (LaneList, LaneList) {
+        let mut outgoing_lanes = LaneList::new();
+        let mut outgoing_colors = LaneList::new();
+        for (parent_index_in_commit, parent) in parents.iter().enumerate() {
+            if !keep_missing_parents && !known_commits.contains(parent) {
+                continue;
+            }
+            let parent_lane = if parent_index_in_commit == 0 {
+                lane
+            } else {
+                self.pop_or_alloc()
+            };
+            let edge_color = if parent_index_in_commit == 0 {
+                lane_color
+            } else {
+                pinned_colors
+                    .and_then(|colors| colors.get(parent).copied())
+                    .map(|color| color % GRAPH_COLOR_COUNT)
+                    .unwrap_or(self.lane_colors[parent_lane])
+            };
+            self.lane_states[parent_lane] = LaneState::Active;
+            self.active_lane_colors[parent_lane] = edge_color;
+            parent_lanes
+                .entry(*parent)
+                .or_default()
+                .push((parent_lane, edge_color));
+            outgoing_lanes.push(parent_lane as LaneIndex);
+            outgoing_colors.push(edge_color as LaneIndex);
+        }
+        if self.lane_states[lane] != LaneState::Active {
+            self.lane_states[lane] = LaneState::Retired;
+        }
+        (outgoing_lanes, outgoing_colors)
+    }
+}
+
+fn update_dashed_lanes(
+    dashed_lanes: &mut HashSet<usize>,
+    incoming_entries: &[(usize, usize)],
+    outgoing_lanes: &LaneList,
+    lane: usize,
+    is_stash: bool,
+) -> (LaneList, LaneList, LaneList) {
+    // A stash is history the user set aside, so its line is drawn dashed.
+    // The dash starts on the stash commit's outgoing edges, follows every
+    // through-row along those lanes, and stops cleanly when entering the
+    // commit it joins (even if both share the same lane).
+    let mut row_dashed_lanes = LaneList::new();
+    let mut dashed_incoming_lanes = LaneList::new();
+    let mut dashed_outgoing_lanes = LaneList::new();
+    for &(incoming, _) in incoming_entries {
+        if dashed_lanes.contains(&incoming) {
+            let incoming_lane = incoming as LaneIndex;
+            dashed_incoming_lanes.push(incoming_lane);
+            row_dashed_lanes.push(incoming_lane);
+        }
+    }
+    for &(incoming, _) in incoming_entries {
+        dashed_lanes.remove(&incoming);
+    }
+    for &active_dashed in dashed_lanes.iter() {
+        let active_lane = active_dashed as LaneIndex;
+        if !row_dashed_lanes.contains(&active_lane) {
+            row_dashed_lanes.push(active_lane);
+        }
+    }
+    if is_stash {
+        if !row_dashed_lanes.contains(&(lane as LaneIndex)) {
+            row_dashed_lanes.push(lane as LaneIndex);
+        }
+        for &outgoing in outgoing_lanes {
+            if !dashed_outgoing_lanes.contains(&outgoing) {
+                dashed_outgoing_lanes.push(outgoing);
+            }
+            if !row_dashed_lanes.contains(&outgoing) {
+                row_dashed_lanes.push(outgoing);
+            }
+            dashed_lanes.insert(usize::from(outgoing));
+        }
+    }
+    (
+        row_dashed_lanes,
+        dashed_incoming_lanes,
+        dashed_outgoing_lanes,
+    )
+}
+
+fn layout_graph_with_options<'a>(
+    commits: impl IntoIterator<Item = GraphCommit<'a>>,
+    reserved_head: Option<[u8; 20]>,
+    keep_missing_parents: bool,
+    reserve_wip_lane: bool,
+    pinned_colors: Option<&HashMap<[u8; 20], usize>>,
+) -> GraphLayout {
+    let commits: Vec<_> = commits.into_iter().collect();
+    let known_commits: HashSet<[u8; 20]> = if keep_missing_parents {
+        HashSet::new()
+    } else {
+        commits.iter().map(|(oid, _, _)| **oid).collect()
+    };
+    let reservation = find_head_reservation(&commits, reserved_head, reserve_wip_lane);
+    let mut allocator = LaneAllocator::new(reservation.reserve_lane_zero);
+    let mut parent_lanes: HashMap<[u8; 20], Vec<(usize, usize)>> = HashMap::new();
     let mut rows = Vec::with_capacity(commits.len());
     let mut checkpoint_lanes = Vec::new();
     let mut checkpoint_lane_colors = Vec::new();
@@ -428,18 +586,19 @@ fn layout_graph_with_options<'a>(
 
     for (row_index, (oid, parents, refs)) in commits.iter().enumerate() {
         if row_index % THROUGH_CHECKPOINT_STRIDE == 0 {
-            checkpoint_offsets.push(checkpoint_lanes.len());
-            for (lane, state) in lane_states.iter().enumerate() {
-                if *state == LaneState::Active {
-                    checkpoint_lanes.push(lane as LaneIndex);
-                    checkpoint_lane_colors.push(active_lane_colors[lane] as LaneIndex);
-                }
-            }
+            record_checkpoint(
+                &allocator.lane_states,
+                &allocator.active_lane_colors,
+                &mut checkpoint_lanes,
+                &mut checkpoint_lane_colors,
+                &mut checkpoint_offsets,
+            );
         }
 
         let incoming_entries = parent_lanes.remove(*oid).unwrap_or_default();
-        let force_lane_zero = reserve_lane_zero
-            && (head_row_index == Some(row_index) || first_head_stash_index == Some(row_index));
+        let force_lane_zero = reservation.reserve_lane_zero
+            && (reservation.head_row_index == Some(row_index)
+                || reservation.first_head_stash_index == Some(row_index));
         let lane = if force_lane_zero {
             0
         } else if let Some(&(min_incoming, _)) =
@@ -447,23 +606,17 @@ fn layout_graph_with_options<'a>(
         {
             min_incoming
         } else {
-            let allocated = pop_or_alloc_lane(
-                &mut lane_states,
-                &mut free_lanes,
-                &mut lane_colors,
-                &mut active_lane_colors,
-                &mut next_color,
-            );
+            let allocated = allocator.pop_or_alloc();
             // Keep `allocated` available in `free_lanes` until a first parent
             // actually claims it, matching missing-first-parent merge behavior.
-            free_lanes.push(Reverse(allocated));
+            allocator.free_lanes.push(Reverse(allocated));
             allocated
         };
         let mut incoming_lanes = LaneList::with_capacity(incoming_entries.len());
         let mut incoming_colors = LaneList::with_capacity(incoming_entries.len());
         for &(incoming, incoming_color) in &incoming_entries {
-            lane_states[incoming] = LaneState::Free;
-            free_lanes.push(Reverse(incoming));
+            allocator.lane_states[incoming] = LaneState::Free;
+            allocator.free_lanes.push(Reverse(incoming));
             incoming_lanes.push(incoming as LaneIndex);
             incoming_colors.push(incoming_color as LaneIndex);
         }
@@ -471,84 +624,26 @@ fn layout_graph_with_options<'a>(
         let lane_color = pinned_colors
             .and_then(|colors| colors.get(*oid).copied())
             .map(|color| color % GRAPH_COLOR_COUNT)
-            .unwrap_or(lane_colors[lane]);
+            .unwrap_or(allocator.lane_colors[lane]);
 
-        let mut outgoing_lanes = LaneList::new();
-        let mut outgoing_colors = LaneList::new();
-        for (parent_index_in_commit, parent) in parents.iter().enumerate() {
-            if !keep_missing_parents && !known_commits.contains(parent) {
-                continue;
-            }
-            let parent_lane = if parent_index_in_commit == 0 {
-                lane
-            } else {
-                pop_or_alloc_lane(
-                    &mut lane_states,
-                    &mut free_lanes,
-                    &mut lane_colors,
-                    &mut active_lane_colors,
-                    &mut next_color,
-                )
-            };
-            let edge_color = if parent_index_in_commit == 0 {
-                lane_color
-            } else {
-                pinned_colors
-                    .and_then(|colors| colors.get(parent).copied())
-                    .map(|color| color % GRAPH_COLOR_COUNT)
-                    .unwrap_or(lane_colors[parent_lane])
-            };
-            lane_states[parent_lane] = LaneState::Active;
-            active_lane_colors[parent_lane] = edge_color;
-            parent_lanes
-                .entry(*parent)
-                .or_default()
-                .push((parent_lane, edge_color));
-            outgoing_lanes.push(parent_lane as LaneIndex);
-            outgoing_colors.push(edge_color as LaneIndex);
-        }
-        if lane_states[lane] != LaneState::Active {
-            lane_states[lane] = LaneState::Retired;
-        }
+        let (outgoing_lanes, outgoing_colors) = allocator.route_parents(
+            lane,
+            lane_color,
+            parents,
+            keep_missing_parents,
+            &known_commits,
+            pinned_colors,
+            &mut parent_lanes,
+        );
 
-        // A stash is history the user set aside, so its line is drawn dashed.
-        // The dash starts on the stash commit's outgoing edges, follows every
-        // through-row along those lanes, and stops cleanly when entering the
-        // commit it joins (even if both share the same lane).
         let is_stash = refs.iter().any(|reference| is_stash_ref(reference));
-        let mut row_dashed_lanes = LaneList::new();
-        let mut dashed_incoming_lanes = LaneList::new();
-        let mut dashed_outgoing_lanes = LaneList::new();
-        for &(incoming, _) in &incoming_entries {
-            if dashed_lanes.contains(&incoming) {
-                let incoming_lane = incoming as LaneIndex;
-                dashed_incoming_lanes.push(incoming_lane);
-                row_dashed_lanes.push(incoming_lane);
-            }
-        }
-        for &(incoming, _) in &incoming_entries {
-            dashed_lanes.remove(&incoming);
-        }
-        for &active_dashed in &dashed_lanes {
-            let active_lane = active_dashed as LaneIndex;
-            if !row_dashed_lanes.contains(&active_lane) {
-                row_dashed_lanes.push(active_lane);
-            }
-        }
-        if is_stash {
-            if !row_dashed_lanes.contains(&(lane as LaneIndex)) {
-                row_dashed_lanes.push(lane as LaneIndex);
-            }
-            for &outgoing in &outgoing_lanes {
-                if !dashed_outgoing_lanes.contains(&outgoing) {
-                    dashed_outgoing_lanes.push(outgoing);
-                }
-                if !row_dashed_lanes.contains(&outgoing) {
-                    row_dashed_lanes.push(outgoing);
-                }
-                dashed_lanes.insert(usize::from(outgoing));
-            }
-        }
+        let (row_dashed_lanes, dashed_incoming_lanes, dashed_outgoing_lanes) = update_dashed_lanes(
+            &mut dashed_lanes,
+            &incoming_entries,
+            &outgoing_lanes,
+            lane,
+            is_stash,
+        );
 
         rows.push(GraphRow {
             lane: lane as LaneIndex,
@@ -566,9 +661,9 @@ fn layout_graph_with_options<'a>(
 
     GraphLayout {
         rows,
-        lane_count: lane_colors.len(),
+        lane_count: allocator.lane_colors.len(),
         color_count: GRAPH_COLOR_COUNT,
-        lane_colors,
+        lane_colors: allocator.lane_colors,
         checkpoint_lanes,
         checkpoint_lane_colors,
         checkpoint_offsets,
