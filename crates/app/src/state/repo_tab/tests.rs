@@ -60,6 +60,7 @@ fn diff_at(path: &Path, content: &str) -> FileDiff {
         image: None,
         markdown_preview: None,
         markdown_before: None,
+        conflict_stages: None,
     }
 }
 

@@ -30,6 +30,7 @@ fn directory_diffs_combine_patches_files_and_statistics() {
         image: None,
         markdown_preview: None,
         markdown_before: None,
+        conflict_stages: None,
     };
     let second = FileDiff {
         path: "src/nested/two.rs".into(),
@@ -59,6 +60,7 @@ fn directory_diffs_combine_patches_files_and_statistics() {
         image: None,
         markdown_preview: None,
         markdown_before: None,
+        conflict_stages: None,
     };
     let target = ActiveDiff::Worktree { path: "src".into() };
     let diffs = vec![first, second];
@@ -778,6 +780,7 @@ fn stale_worktree_diff_completion_allows_the_same_file_to_reload() {
                 image: None,
                 markdown_preview: None,
                 markdown_before: None,
+                conflict_stages: None,
             };
             app.update(cx, |app, cx| {
                 app.finish_diff_load_timed(

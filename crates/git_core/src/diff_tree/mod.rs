@@ -60,6 +60,18 @@ pub struct ImageDiff {
     pub after: Option<ImageDiffSide>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictStages {
+    /// Stage 1: Common ancestor (Base), if present in the Git index.
+    pub base: Option<Arc<String>>,
+    /// Stage 2: Current (Ours), if present in the Git index.
+    pub current: Option<Arc<String>>,
+    /// Stage 3: Incoming (Theirs), if present in the Git index.
+    pub incoming: Option<Arc<String>>,
+    /// Working tree text containing conflict markers.
+    pub working: Arc<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct FileDiff {
     pub path: PathBuf,
@@ -73,6 +85,7 @@ pub struct FileDiff {
     pub image: Option<ImageDiff>,
     pub markdown_preview: Option<Arc<String>>,
     pub markdown_before: Option<Arc<String>>,
+    pub conflict_stages: Option<ConflictStages>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -353,6 +366,39 @@ pub fn load_repo_file_content(
     })
 }
 
+/// Loads the 3-way Git index stages (`:1:` base, `:2:` ours/current, `:3:` theirs/incoming)
+/// alongside the working tree text for a conflicted file.
+pub fn load_conflict_stages(
+    context: &RepoContext,
+    path: &Path,
+) -> Result<ConflictStages, DiffError> {
+    let working = match read_worktree(&context.work_dir, path)? {
+        BlobSource::Content { content, .. } => {
+            Arc::new(String::from_utf8_lossy(&content).into_owned())
+        }
+        _ => Arc::new(String::new()),
+    };
+    let repo = gix::open(&context.work_dir)?;
+    let index = repo.index_or_empty()?;
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let lookup_stage = |stage: gix::index::entry::Stage| -> Option<Arc<String>> {
+        let entry =
+            index.entry_by_path_and_stage(gix::bstr::BStr::new(normalized.as_bytes()), stage)?;
+        let blob = read_blob(&repo, entry.id, entry.mode.bits()).ok()?;
+        let bytes = blob.as_deref()?;
+        if bytes.contains(&0) {
+            return None;
+        }
+        Some(Arc::new(String::from_utf8_lossy(bytes).into_owned()))
+    };
+    Ok(ConflictStages {
+        base: lookup_stage(gix::index::entry::Stage::Base),
+        current: lookup_stage(gix::index::entry::Stage::Ours),
+        incoming: lookup_stage(gix::index::entry::Stage::Theirs),
+        working,
+    })
+}
+
 fn read_tree_blob(
     repo: &Repository,
     tree: gix::ObjectId,
@@ -403,6 +449,7 @@ pub fn diff_contents(path: &Path, before: &[u8], after: &[u8]) -> Result<FileDif
         image,
         markdown_preview,
         markdown_before,
+        conflict_stages: None,
     })
 }
 
@@ -472,6 +519,7 @@ fn diff_sources(
         image,
         markdown_preview,
         markdown_before,
+        conflict_stages: None,
     })
 }
 
@@ -536,6 +584,7 @@ fn submodule_diff(path: &Path, before: &BlobSource, after: &BlobSource) -> FileD
         image: None,
         markdown_preview: None,
         markdown_before: None,
+        conflict_stages: None,
     }
 }
 
@@ -610,6 +659,7 @@ fn skipped_diff(path: &Path, size: u64, before: &BlobSource, after: &BlobSource)
         image: None,
         markdown_preview: None,
         markdown_before: None,
+        conflict_stages: None,
     }
 }
 

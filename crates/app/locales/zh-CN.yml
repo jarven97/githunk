@@ -938,6 +938,30 @@ conflict.aborting_merge: 正在中止合并…
 conflict.merge_aborted: 已中止合并
 conflict.completing_merge: 正在完成合并…
 conflict.merge_completed: 合并已完成
+conflict.mode_inline: 行内
+conflict.mode_2plus1: 2+1
+conflict.mode_3col: 三栏
+conflict.show_base: Base 对照
+conflict.show_base_tooltip: 显示/隐藏共同祖先（Base）对照
+conflict.prev_unresolved: 上一处未解决冲突
+conflict.next_unresolved: 下一处未解决冲突
+conflict.queue_badge: "剩余 %{remaining} 个冲突文件"
+conflict.pane_current: 当前更改 (Ours)
+conflict.pane_incoming: 传入更改 (Theirs)
+conflict.pane_result: 合并结果（可编辑）
+conflict.accept_current: 采用当前
+conflict.accepted_current: 已采用当前 ✓
+conflict.accept_incoming: 采用传入
+conflict.accepted_incoming: 已采用传入 ✓
+conflict.both_current_first: 保留双方 (C→I)
+conflict.both_incoming_first: 保留双方 (I→C)
+conflict.base_ancestor: 共同祖先 (Base)
+conflict.base_empty: （Base 中为空）
+conflict.empty_side: （空）
+conflict.manual_edited: 已手动编辑
+conflict.sync_from_choices: 恢复为勾选结果
+conflict.rebase_banner_conflicts: "正在变基 · %{count} 个冲突文件"
+conflict.rebase_banner_ready: "冲突已全部解决，可以继续变基"
 welcome.clone: 克隆仓库
 welcome.init: 初始化仓库
 repo_dialog.browse: 浏览…

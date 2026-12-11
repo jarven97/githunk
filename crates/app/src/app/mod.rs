@@ -250,6 +250,14 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) repo_file_tree: Entity<TreeState>,
     pub(crate) diff_states: LruCache<(u64, PathBuf, ActiveDiff), Entity<DiffState>>,
     pub(crate) diff_mode: DiffMode,
+    pub(crate) conflict_view_mode: settings::ConflictViewMode,
+    pub(crate) conflict_show_base: bool,
+    pub(crate) conflict_model_key: Option<(u64, PathBuf, PathBuf, u64)>,
+    pub(crate) conflict_model: Option<ui::ThreeWayConflictModel>,
+    pub(crate) conflict_result_textarea: Entity<TextareaState>,
+    pub(crate) conflict_result_last_synced: String,
+    pub(crate) conflict_advance_after_resolve: bool,
+    pub(crate) _conflict_result_subscription: Subscription,
     pub(crate) diff_split_ratio: f32,
     pub(crate) diff_markdown_preview: bool,
     pub(crate) diff_full_context: bool,
@@ -292,8 +300,22 @@ pub(crate) struct FileTreeDiffState {
 }
 
 impl FileTreeDiffState {
-    fn new(settings: &AppSettings, cx: &mut Context<GitHunk>) -> Self {
+    fn new(settings: &AppSettings, window: &mut Window, cx: &mut Context<GitHunk>) -> Self {
         let diff_mode = settings.diff_mode;
+        let conflict_result_textarea = cx.new(|cx| TextareaState::new(window, cx).soft_wrap(false));
+        let _conflict_result_subscription =
+            cx.subscribe(&conflict_result_textarea, |app, input, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let value = input.read(cx).value().to_string();
+                    if value != app.file_tree_diff.conflict_result_last_synced {
+                        app.file_tree_diff.conflict_result_last_synced = value.clone();
+                        if let Some(model) = app.file_tree_diff.conflict_model.as_mut() {
+                            model.manual_override = Some(value);
+                        }
+                        cx.notify();
+                    }
+                }
+            });
         let file_tree = cx.new(|cx| TreeState::new(cx));
         let _tree_subscription = cx.subscribe(&file_tree, |app, _, event, cx| {
             match event {
@@ -410,6 +432,14 @@ impl FileTreeDiffState {
             repo_file_tree,
             diff_states: bounded_cache(DIFF_STATE_CACHE_CAPACITY),
             diff_mode,
+            conflict_view_mode: settings.conflict_view_mode,
+            conflict_show_base: settings.conflict_show_base,
+            conflict_model_key: None,
+            conflict_model: None,
+            conflict_result_textarea,
+            conflict_result_last_synced: String::new(),
+            conflict_advance_after_resolve: false,
+            _conflict_result_subscription,
             diff_split_ratio: settings
                 .diff_split_ratio
                 .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO),
@@ -1017,7 +1047,7 @@ impl GitHunk {
         ]);
 
         let settings_form = SettingsFormState::new(window, cx);
-        let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, cx);
+        let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, window, cx);
         let search_inputs = SearchInputState::new(window, cx);
         let graph_ui = CommitGraphUiState::new(cx, &settings_form.settings);
         let focus_handle = cx.focus_handle();

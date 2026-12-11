@@ -828,8 +828,91 @@ impl GitHunk {
                 }
                 let (span_highlights, decorations, search_overlays, search_open) =
                     self.prepare_code_search(&diff_state, active_patch, colors, cx);
+                let change_is_conflict = change.as_ref().is_some_and(|c| c.is_conflict());
+                let remaining_conflicted_files = tab
+                    .read(cx)
+                    .changes()
+                    .iter()
+                    .filter(|c| c.is_conflict())
+                    .count();
+                if is_worktree
+                    && change_is_conflict
+                    && let Some(diff) = active_diff.as_ref()
+                {
+                    let worktree = tab.read(cx).active_worktree.clone();
+                    self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
+                }
                 let image_view = self.file_tree_diff.image_view.clone();
                 let app_weak = cx.weak_entity();
+                let conflict_layer = (is_worktree && change_is_conflict).then(|| {
+                    let diff_state_for_nav = diff_state.clone();
+                    ui::ConflictViewLayer {
+                        mode: self.file_tree_diff.conflict_view_mode,
+                        show_base: self.file_tree_diff.conflict_show_base,
+                        remaining_conflicted_files,
+                        model: self.file_tree_diff.conflict_model.clone(),
+                        result_textarea: self.file_tree_diff.conflict_result_textarea.clone(),
+                        on_set_mode: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |mode, _, cx| {
+                                app.update(cx, |app, cx| app.set_conflict_view_mode(mode, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_toggle_show_base: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |_, _, cx| {
+                                app.update(cx, |app, cx| app.toggle_conflict_show_base(cx))
+                                    .ok();
+                            }
+                        }),
+                        on_step_unresolved: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |forward, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.conflict_step_unresolved(&diff_state_for_nav, forward, cx)
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_toggle_side: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |hunk_ix, side, window, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.conflict_toggle_hunk_side(hunk_ix, side, window, cx)
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_set_choice: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |hunk_ix, choice, window, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.conflict_set_hunk_choice(hunk_ix, choice, window, cx)
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_apply_all: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |choice, window, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.conflict_apply_all_choice(choice, window, cx)
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_sync_result_from_choices: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |_, window, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.conflict_sync_result_from_choices(window, cx)
+                                })
+                                .ok();
+                            }
+                        }),
+                    }
+                });
                 ui::render_diff(
                     ui::DiffViewerProps {
                         selected_path,
@@ -838,7 +921,7 @@ impl GitHunk {
                         is_worktree,
                         has_change: change.is_some(),
                         change_is_staged: change.as_ref().is_some_and(|c| c.is_staged()),
-                        change_is_conflict: change.as_ref().is_some_and(|c| c.is_conflict()),
+                        change_is_conflict,
                         added,
                         removed,
                         diff_state,
@@ -868,6 +951,7 @@ impl GitHunk {
                         review: self.review_diff_layer(cx),
                         blame: Some(self.blame_view_layer(cx)),
                         file_history: Some(self.file_history_view_layer(cx)),
+                        conflict: conflict_layer,
                     },
                     ui::DiffViewerCallbacks {
                         on_set_mode: std::rc::Rc::new({
@@ -1558,8 +1642,12 @@ impl GitHunk {
         let tab = self.active_tab()?;
         let tab_ref = tab.read(cx);
         let merge_in_progress = tab_ref.merge_head().is_some();
+        let rebase_in_progress = tab_ref
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| githunk_git_core::rebase_in_progress(&s.context));
         let conflict_count = tab_ref.changes().iter().filter(|c| c.is_conflict()).count();
-        if !merge_in_progress && conflict_count == 0 {
+        if !merge_in_progress && !rebase_in_progress && conflict_count == 0 {
             return None;
         }
         let busy = tab_ref.busy.is_some();
@@ -1569,11 +1657,20 @@ impl GitHunk {
         } else {
             colors.success
         };
-        let title = if conflict_count > 0 {
+        let title = if rebase_in_progress {
+            if conflict_count > 0 {
+                t!("conflict.rebase_banner_conflicts", count = conflict_count).to_string()
+            } else {
+                t!("conflict.rebase_banner_ready").to_string()
+            }
+        } else if conflict_count > 0 {
             t!("conflict.merge_banner_conflicts", count = conflict_count).to_string()
         } else {
             t!("conflict.merge_banner_ready").to_string()
         };
+        let rebase_tab_abort = tab.clone();
+        let rebase_tab_skip = tab.clone();
+        let rebase_tab_continue = tab.clone();
         Some(
             div()
                 .debug_selector(|| "inspector-merge-banner".into())
@@ -1625,6 +1722,44 @@ impl GitHunk {
                                     .disabled(busy || conflict_count > 0)
                                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                         app.continue_merge(cx);
+                                    })),
+                            ),
+                    )
+                })
+                .when(rebase_in_progress && !merge_in_progress, |banner| {
+                    banner.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Button::new("rebase-banner-abort")
+                                    .label(t!("commit_menu.abort_rebase").to_string())
+                                    .danger()
+                                    .compact()
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                        app.abort_rebase(&rebase_tab_abort, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("rebase-banner-skip")
+                                    .label(t!("rebase.skip_action").to_string())
+                                    .ghost()
+                                    .compact()
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                        app.skip_rebase_tab(&rebase_tab_skip, cx);
+                                    })),
+                            )
+                            .child(
+                                Button::new("rebase-banner-continue")
+                                    .label(t!("rebase.continue_action").to_string())
+                                    .primary()
+                                    .compact()
+                                    .disabled(busy || conflict_count > 0)
+                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                        app.continue_rebase_tab(&rebase_tab_continue, cx);
                                     })),
                             ),
                     )
