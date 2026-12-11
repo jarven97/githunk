@@ -83,7 +83,7 @@ pub(crate) use types::*;
 /// Default number of inactive repository tabs kept warm in memory alongside
 /// the active tab. Older idle repositories are parked to bound memory and
 /// file-descriptor usage and transparently reloaded when re-activated.
-pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 3;
+pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 1;
 
 pub(crate) struct TabState {
     pub(crate) tabs: Vec<AppTab>,
@@ -166,6 +166,7 @@ pub(crate) struct CommitGraphUiState {
     /// (its row was not in the loaded history): retried once the history
     /// finishes loading.
     pub(crate) pending_reveal: Option<(u64, [u8; 20])>,
+    pub(crate) bisect_last_message: Option<String>,
 }
 
 impl CommitGraphUiState {
@@ -195,6 +196,7 @@ impl CommitGraphUiState {
             commit_graph_column_drag_indicator: None,
             commit_graph_resize_origin: None,
             pending_reveal: None,
+            bisect_last_message: None,
         }
     }
 
@@ -222,7 +224,7 @@ pub(crate) enum BlameCacheEntry {
     Failed(String),
 }
 
-const BLAME_CACHE_CAPACITY: usize = 64;
+const BLAME_CACHE_CAPACITY: usize = 6;
 
 pub(crate) type FileHistoryCacheKey = (u64, PathBuf, PathBuf, Option<(usize, usize)>);
 
@@ -233,7 +235,7 @@ pub(crate) enum FileHistoryCacheEntry {
     Failed(String),
 }
 
-const FILE_HISTORY_CACHE_CAPACITY: usize = 32;
+const FILE_HISTORY_CACHE_CAPACITY: usize = 8;
 
 pub(crate) struct FileTreeDiffState {
     pub(crate) file_tree: Entity<TreeState>,

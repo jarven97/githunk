@@ -78,6 +78,7 @@ pub(crate) struct LogPanelCallbacks {
     pub(crate) on_clear_repo_log: ClearRepoLogCallback,
     pub(crate) on_set_app_log_filter: SelectAppLogFilterCallback,
     pub(crate) on_clear_app_log: ClearAppLogCallback,
+    pub(crate) on_open_reflog: LogWindowCallback,
 }
 
 fn directory_label(entry: &OpLogEntry) -> Option<String> {
@@ -297,6 +298,8 @@ pub(crate) fn render(
     let on_select_tab = callbacks.on_select_tab;
     let on_toggle_minimize = callbacks.on_toggle_minimize;
     let on_close = callbacks.on_close;
+    let on_open_reflog = callbacks.on_open_reflog;
+    let has_repo = repo_tab.is_some();
 
     let tab_bar = TabBar::new("bottom-panel-tabs")
         .segmented()
@@ -361,6 +364,19 @@ pub(crate) fn render(
                 .flex()
                 .items_center()
                 .gap_1()
+                .when(has_repo, |actions| {
+                    actions.child(
+                        Button::new("log-panel-open-reflog")
+                            .debug_selector(|| "log-panel-open-reflog".into())
+                            .label(crate::t!("reflog.button").to_string())
+                            .tooltip(crate::t!("reflog.tooltip").to_string())
+                            .small()
+                            .ghost()
+                            .on_click(move |_, window, cx| {
+                                on_open_reflog(window, cx);
+                            }),
+                    )
+                })
                 .child(
                     div().debug_selector(|| "log-panel-minimize".into()).child(
                         Button::new("log-panel-minimize")

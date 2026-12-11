@@ -202,6 +202,8 @@ mod tests {
         run(&["init", "-b", "main"]);
         run(&["config", "user.name", "Alice"]);
         run(&["config", "user.email", "alice@example.com"]);
+        run(&["config", "core.autocrlf", "false"]);
+        run(&["config", "commit.gpgsign", "false"]);
 
         std::fs::write(dir.path().join("old.rs"), "fn a() {}\nfn b() {}\n").unwrap();
         run(&["add", "old.rs"]);

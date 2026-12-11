@@ -391,6 +391,8 @@ mod tests {
         run(&["init", "-b", "main"]);
         run(&["config", "user.name", "Test"]);
         run(&["config", "user.email", "test@example.com"]);
+        run(&["config", "core.autocrlf", "false"]);
+        run(&["config", "commit.gpgsign", "false"]);
         std::fs::write(dir.path().join("demo.txt"), content).unwrap();
         run(&["add", "demo.txt"]);
         run(&["commit", "-m", "initial"]);

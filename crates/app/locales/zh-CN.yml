@@ -962,3 +962,24 @@ rebase.continuing: 正在继续变基…
 rebase.continued: 已继续变基
 rebase.skipping: 正在跳过当前变基提交…
 rebase.skipped: 已跳过当前变基提交
+reflog.button: Reflog
+reflog.tooltip: 打开 Git Reflog 浏览器以恢复丢失提交
+reflog.title: Git Reflog（HEAD 恢复日志）
+reflog.description: "最近的 HEAD 变更记录（共 %{count} 条）。可通过检出、创建恢复分支或重置找回丢失的提交。"
+reflog.empty: 当前仓库暂无 Reflog 记录。
+reflog.loading: 正在加载 Reflog…
+reflog.checkout: 检出
+reflog.create_branch: 建分支
+reflog.reset_mixed: 重置
+reflog.recovering: 正在从 Reflog 恢复…
+reflog.recovered: 已从 Reflog 恢复提交
+bisect.menu_start_good: "开始二分排错（标记为 Good）"
+bisect.banner_title: "正在二分排错 @ %{oid}"
+bisect.good: 正常 (Good)
+bisect.bad: 异常 (Bad)
+bisect.skip: 跳过 (Skip)
+bisect.reset: 结束排错
+bisect.starting: 正在启动 Bisect…
+bisect.marking: 正在标记 Bisect 状态…
+bisect.resetting: 正在结束 Bisect…
+bisect.reset_done: 已结束 Bisect 会话

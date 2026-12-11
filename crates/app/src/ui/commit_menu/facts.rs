@@ -7,6 +7,7 @@ pub(crate) type CommitRunOpFn =
     Rc<dyn Fn(Entity<RepoTab>, [u8; 20], CommitHistoryAction, &mut App) -> bool>;
 pub(crate) type CommitAbortRebaseFn = Rc<dyn Fn(&Entity<RepoTab>, &mut App)>;
 pub(crate) type CommitInteractiveRebaseFn = Rc<dyn Fn(Entity<RepoTab>, [u8; 20], &mut Window, &mut App)>;
+pub(crate) type CommitBisectStartFn = Rc<dyn Fn(Entity<RepoTab>, [u8; 20], &mut App)>;
 pub(crate) type CommitContextMenuFn =
     Rc<dyn Fn(&Entity<RepoTab>, githunk_git_core::CommitInfo, PopupMenu, &mut App) -> PopupMenu>;
 pub(crate) type CommitRunCustomCmdFn =
@@ -25,6 +26,7 @@ pub(crate) struct CommitMenuHost {
     pub(crate) continue_rebase: CommitAbortRebaseFn,
     pub(crate) skip_rebase: CommitAbortRebaseFn,
     pub(crate) open_interactive_rebase: CommitInteractiveRebaseFn,
+    pub(crate) start_bisect_good: CommitBisectStartFn,
     pub(crate) append_commit_context_menu: CommitContextMenuFn,
     pub(crate) run_custom_command: CommitRunCustomCmdFn,
     pub(crate) add_solo_targets: CommitAddSoloFn,

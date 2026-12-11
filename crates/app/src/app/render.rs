@@ -66,6 +66,13 @@ impl GitHunk {
                     .ok();
                 }
             }),
+            start_bisect_good: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, good_oid, cx| {
+                    app.update(cx, |app, cx| app.start_bisect_good(tab, good_oid, cx))
+                        .ok();
+                }
+            }),
             append_commit_context_menu: std::rc::Rc::new({
                 let app = app.clone();
                 move |tab, commit, menu, cx| {
@@ -564,6 +571,7 @@ impl GitHunk {
                 let is_resizing = self.graph_ui.commit_graph_resize_origin.is_some();
                 let commit_search_input = self.search_inputs.commit_search_input.clone();
                 let commit_search_open = self.search_inputs.commit_search_open;
+                let bisect_banner = self.render_bisect_banner(&tab, cx);
                 ui::render_commit_graph(
                     ui::CommitGraphProps {
                         tab,
@@ -581,6 +589,7 @@ impl GitHunk {
                         commit_search_input: &commit_search_input,
                         commit_search_open,
                         author_filter,
+                        bisect_banner,
                     },
                     ui::CommitGraphCallbacks {
                         body_host,
@@ -1900,13 +1909,20 @@ impl GitHunk {
                         .ok();
                     }
                 }),
-                on_clear_app_log: std::rc::Rc::new(move |cx| {
-                    crate::app_log::clear();
-                    app_weak
-                        .update(cx, |app, cx| {
+                on_clear_app_log: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        crate::app_log::clear();
+                        app.update(cx, |app, cx| {
                             app.bottom_panel.app_log_last_revision = crate::app_log::revision();
                             cx.notify();
                         })
+                        .ok();
+                    }
+                }),
+                on_open_reflog: std::rc::Rc::new(move |window, cx| {
+                    app_weak
+                        .update(cx, |app, cx| app.open_reflog_browser(window, cx))
                         .ok();
                 }),
             },
