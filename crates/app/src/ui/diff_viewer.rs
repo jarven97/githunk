@@ -17,8 +17,8 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClickEvent, Element, ElementId, Entity, GlobalElementId,
-    InputEvent as _, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseExitEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Position, ScrollDelta, ScrollEvent, SharedString,
+    InputEvent as _, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Position, ScrollDelta, ScrollEvent, SharedString,
     Style, Window, div, point, px, relative, size,
 };
 
@@ -1418,21 +1418,22 @@ pub(crate) fn compute_vertical_auto_scroll_delta(
 ) -> Option<Pixels> {
     const MIN_SPEED: f32 = 10.0;
     const MAX_SPEED: f32 = 56.0;
-    const INNER_ZONE: f32 = 24.0;
+    const TOP_INNER_ZONE: f32 = 24.0;
+    const BOTTOM_INNER_ZONE: f32 = 36.0;
     const OUTER_RAMP: f32 = 80.0;
 
-    if viewport_bottom - viewport_top <= px(INNER_ZONE * 2.0 + 4.0) {
+    if viewport_bottom - viewport_top <= px(TOP_INNER_ZONE + BOTTOM_INNER_ZONE + 4.0) {
         return None;
     }
 
-    let bottom_trigger = viewport_bottom - px(INNER_ZONE);
-    let top_trigger = viewport_top + px(INNER_ZONE);
+    let bottom_trigger = viewport_bottom - px(BOTTOM_INNER_ZONE);
+    let top_trigger = viewport_top + px(TOP_INNER_ZONE);
 
     if y > bottom_trigger {
-        let t = ((y - bottom_trigger) / px(INNER_ZONE + OUTER_RAMP)).min(1.0);
+        let t = ((y - bottom_trigger) / px(BOTTOM_INNER_ZONE + OUTER_RAMP)).min(1.0);
         Some(px(MIN_SPEED + t * (MAX_SPEED - MIN_SPEED)))
     } else if y < top_trigger {
-        let t = ((top_trigger - y) / px(INNER_ZONE + OUTER_RAMP)).min(1.0);
+        let t = ((top_trigger - y) / px(TOP_INNER_ZONE + OUTER_RAMP)).min(1.0);
         Some(px(-(MIN_SPEED + t * (MAX_SPEED - MIN_SPEED))))
     } else {
         None
@@ -1541,7 +1542,7 @@ impl Element for SelectionAutoScroll {
         window.on_mouse_event({
             let state = state.clone();
             move |event: &MouseMoveEvent, phase, window, cx| {
-                if !phase.bubble() {
+                if !phase.capture() {
                     return;
                 }
                 let (dispatching, dragging, pane_x) = {
@@ -1632,15 +1633,6 @@ impl Element for SelectionAutoScroll {
             let state = state.clone();
             move |event: &MouseUpEvent, phase, _, cx| {
                 if phase.capture() && event.button == MouseButton::Left && state.read(cx).dragging {
-                    state.update(cx, |s, _| s.stop());
-                }
-            }
-        });
-
-        window.on_mouse_event({
-            let state = state.clone();
-            move |_: &MouseExitEvent, phase, _, cx| {
-                if phase.capture() && state.read(cx).dragging {
                     state.update(cx, |s, _| s.stop());
                 }
             }
