@@ -1093,7 +1093,7 @@ impl GitHunk {
                     move |cx| {
                         app.update(cx, |app, cx| {
                             if let Some(tab) = app.active_tab() {
-                                app.refresh_tab(tab, cx);
+                                app.refresh_tab_manual(tab, cx);
                             }
                         })
                         .ok();
@@ -2172,7 +2172,7 @@ impl Render for GitHunk {
                                 .disabled(busy || !has_active_tab)
                                 .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                     if let Some(tab) = app.active_tab() {
-                                        app.refresh_tab(tab, cx);
+                                        app.refresh_tab_manual(tab, cx);
                                     }
                                 })),
                         ),
@@ -2237,7 +2237,7 @@ impl Render for GitHunk {
             )
             .on_action(cx.listener(|app, _: &Refresh, _, cx| {
                 if let Some(tab) = app.active_tab() {
-                    app.refresh_tab(tab, cx);
+                    app.refresh_tab_manual(tab, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &CommitActive, _, cx| app.commit_active(cx)))

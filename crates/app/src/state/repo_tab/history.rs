@@ -129,6 +129,15 @@ impl RepoTab {
         review.history_generation += 1;
     }
 
+    /// Marks the commit graph history stale for a manual refresh while keeping
+    /// the previously rendered commits and layout visible until the new load lands.
+    pub(crate) fn invalidate_history_for_refresh(&mut self) {
+        let review = self.review_mut();
+        review.history_loaded = false;
+        review.history_loading = false;
+        review.history_generation += 1;
+    }
+
     /// Apply a complete history result and end the load session.
     #[cfg(test)]
     pub(crate) fn apply_history(&mut self, history: CommitHistory, graph_layout: GraphLayout) {

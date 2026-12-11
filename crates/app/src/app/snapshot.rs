@@ -281,7 +281,17 @@ impl GitHunk {
     }
 
     pub(crate) fn refresh_tab(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
-        self.refresh_tab_inner(tab, cx, true, false);
+        self.refresh_tab_inner(tab, cx, true, false, false);
+    }
+
+    /// Explicit user-triggered refresh (toolbar button / shortcut): always
+    /// reloads the commit graph history (without flashing empty) and refreshes
+    /// the repository file tree if it has been loaded.
+    pub(crate) fn refresh_tab_manual(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        if tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
+            self.load_repo_files(tab.clone(), cx);
+        }
+        self.refresh_tab_inner(tab, cx, true, false, true);
     }
 
     /// Reloads a tab after a Git command failed. The command may still have
@@ -294,7 +304,7 @@ impl GitHunk {
         tab: Entity<RepoTab>,
         cx: &mut Context<Self>,
     ) {
-        self.refresh_tab_inner(tab, cx, true, true);
+        self.refresh_tab_inner(tab, cx, true, true, false);
     }
 
     pub(crate) fn refresh_tab_inner(
@@ -303,6 +313,7 @@ impl GitHunk {
         cx: &mut Context<Self>,
         invalidate_generation: bool,
         keep_messages: bool,
+        force_history_reload: bool,
     ) {
         let (id, path, parent_stack, generation) = tab.update(cx, |tab, _| {
             if invalidate_generation {
@@ -323,6 +334,14 @@ impl GitHunk {
             }
             if invalidate_generation {
                 tab.clear_commit_files_loading();
+                if force_history_reload {
+                    tab.invalidate_history_for_refresh();
+                } else if tab.history_loading() {
+                    // Incrementing `tab.generation` above rejects any in-flight
+                    // history load; clear `history_loading` so the follow-up
+                    // `history_needs_load()` check is never stranded.
+                    tab.finish_history_load();
+                }
             }
             cx.notify();
         });
