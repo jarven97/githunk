@@ -349,8 +349,51 @@ where
 #[serde(rename_all = "snake_case")]
 pub(crate) enum SidebarPanel {
     #[default]
-    GitRefs,
+    #[serde(alias = "git_refs")]
+    Local,
+    Remote,
+    Stashes,
+    Tags,
+    Worktrees,
+    Submodules,
     FileTree,
+}
+
+impl SidebarPanel {
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Local,
+        Self::Remote,
+        Self::Stashes,
+        Self::Tags,
+        Self::Worktrees,
+        Self::Submodules,
+        Self::FileTree,
+    ];
+
+    pub(crate) const fn sidebar_group(self) -> Option<crate::state::repo_tab::SidebarGroup> {
+        use crate::state::repo_tab::SidebarGroup;
+        match self {
+            Self::Local => Some(SidebarGroup::Local),
+            Self::Remote => Some(SidebarGroup::Remote),
+            Self::Stashes => Some(SidebarGroup::Stashes),
+            Self::Tags => Some(SidebarGroup::Tags),
+            Self::Worktrees => Some(SidebarGroup::Worktrees),
+            Self::Submodules => Some(SidebarGroup::Submodules),
+            Self::FileTree => None,
+        }
+    }
+
+    pub(crate) const fn activity_bar_id(self) -> &'static str {
+        match self {
+            Self::Local => "activity-bar-local",
+            Self::Remote => "activity-bar-remote",
+            Self::Stashes => "activity-bar-stashes",
+            Self::Tags => "activity-bar-tags",
+            Self::Worktrees => "activity-bar-worktrees",
+            Self::Submodules => "activity-bar-submodules",
+            Self::FileTree => "activity-bar-file-tree",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

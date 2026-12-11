@@ -6,6 +6,7 @@ fn key(tab: &RepoTab) -> SidebarKey {
         tab_id: tab.id,
         worktree: tab.active_worktree.clone(),
         revision: tab.sidebar_revision(),
+        active_group: SidebarGroup::Local,
         collapsed_groups: GROUPS.map(|group| tab.is_sidebar_group_collapsed(group)),
         sidebar_collapsed: tab.is_sidebar_collapsed(),
         rem_size: px(16.),

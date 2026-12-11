@@ -71,8 +71,7 @@ pub(crate) struct WorkspaceDockRenderProps {
     pub(crate) sidebar_collapsed: bool,
     pub(crate) sidebar_expanded_width: Pixels,
     pub(crate) sidebar_panel: crate::settings::SidebarPanel,
-    pub(crate) git_refs_tooltip: String,
-    pub(crate) file_tree_tooltip: String,
+    pub(crate) activity_tooltips: [String; 7],
     pub(crate) log_panel_open: bool,
     pub(crate) inspector_collapsed: bool,
     pub(crate) on_notify: DockNotifyCallback,
@@ -312,8 +311,7 @@ impl WorkspaceDock {
         let activity_bar = render_activity_bar(
             props.sidebar_panel,
             sidebar_rail,
-            props.git_refs_tooltip,
-            props.file_tree_tooltip,
+            props.activity_tooltips,
             props.on_select_sidebar_panel,
             cx,
         );
@@ -334,12 +332,10 @@ impl WorkspaceDock {
                 ))
         } else {
             let panel_content: AnyElement = match props.sidebar_panel {
-                crate::settings::SidebarPanel::GitRefs => {
-                    self.sidebar_view.clone().into_any_element()
-                }
                 crate::settings::SidebarPanel::FileTree => {
                     render_collapsed_sidebar(window, cx)
                 }
+                _ => self.sidebar_view.clone().into_any_element(),
             };
             div()
                 .id("workspace-sidebar-slot")
@@ -382,62 +378,33 @@ impl WorkspaceDock {
     }
 }
 
+fn activity_bar_icon(panel: crate::settings::SidebarPanel) -> gpui_kit::assets::IconName {
+    use crate::settings::SidebarPanel;
+    use gpui_kit::assets::IconName as AssetIconName;
+    match panel {
+        SidebarPanel::Local => AssetIconName::GitBranch,
+        SidebarPanel::Remote => AssetIconName::Cloud,
+        SidebarPanel::Stashes => AssetIconName::ArchiveRestore,
+        SidebarPanel::Tags => AssetIconName::Tag,
+        SidebarPanel::Worktrees => AssetIconName::FolderGit2,
+        SidebarPanel::Submodules => AssetIconName::Boxes,
+        SidebarPanel::FileTree => AssetIconName::FolderTree,
+    }
+}
+
 fn render_activity_bar(
     active_panel: crate::settings::SidebarPanel,
     collapsed: bool,
-    git_refs_tooltip: String,
-    file_tree_tooltip: String,
+    tooltips: [String; 7],
     on_select: DockSidebarPanelCallback,
     cx: &App,
 ) -> AnyElement {
-    use gpui_kit::assets::IconName as AssetIconName;
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::component::{Icon, Sizable};
     use gpui_kit::prelude::FluentBuilder as _;
 
     let colors = cx.theme().colors;
-    let item = |id: &'static str,
-                panel: crate::settings::SidebarPanel,
-                icon: AssetIconName,
-                tooltip: String| {
-        let is_active = !collapsed && active_panel == panel;
-        let on_select = on_select.clone();
-        div()
-            .relative()
-            .w_full()
-            .h_10()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(is_active, |slot| {
-                slot.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top_1p5()
-                        .bottom_1p5()
-                        .w(px(2.0))
-                        .bg(colors.primary),
-                )
-            })
-            .child(
-                Button::new(id)
-                    .debug_selector(move || id.into())
-                    .icon(Icon::new(icon).size_4())
-                    .ghost()
-                    .small()
-                    .tooltip(tooltip.clone())
-                    .accessibility_label(tooltip)
-                    .text_color(if is_active {
-                        colors.foreground
-                    } else {
-                        colors.muted_foreground
-                    })
-                    .on_click(move |_, window, cx| on_select(panel, window, cx)),
-            )
-    };
-
-    div()
+    let mut bar = div()
         .id("workspace-activity-bar")
         .debug_selector(|| "workspace-activity-bar".into())
         .flex_none()
@@ -450,18 +417,52 @@ fn render_activity_bar(
         .flex_col()
         .items_center()
         .py_1()
-        .gap_1()
-        .child(item(
-            "activity-bar-git-refs",
-            crate::settings::SidebarPanel::GitRefs,
-            AssetIconName::GitBranch,
-            git_refs_tooltip,
-        ))
-        .child(item(
-            "activity-bar-file-tree",
-            crate::settings::SidebarPanel::FileTree,
-            AssetIconName::FolderTree,
-            file_tree_tooltip,
-        ))
-        .into_any_element()
+        .gap_1();
+
+    for (panel, tooltip) in crate::settings::SidebarPanel::ALL
+        .into_iter()
+        .zip(tooltips)
+    {
+        let id = panel.activity_bar_id();
+        let icon = activity_bar_icon(panel);
+        let is_active = !collapsed && active_panel == panel;
+        let on_select = on_select.clone();
+        bar = bar.child(
+            div()
+                .relative()
+                .w_full()
+                .h_9()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(is_active, |slot| {
+                    slot.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .top_1p5()
+                            .bottom_1p5()
+                            .w(px(2.0))
+                            .bg(colors.primary),
+                    )
+                })
+                .child(
+                    Button::new(id)
+                        .debug_selector(move || id.into())
+                        .icon(Icon::new(icon).size_4())
+                        .ghost()
+                        .small()
+                        .tooltip(tooltip.clone())
+                        .accessibility_label(tooltip)
+                        .text_color(if is_active {
+                            colors.foreground
+                        } else {
+                            colors.muted_foreground
+                        })
+                        .on_click(move |_, window, cx| on_select(panel, window, cx)),
+                ),
+        );
+    }
+
+    bar.into_any_element()
 }

@@ -948,6 +948,8 @@ impl GitHunk {
             } else {
                 self.sync_repo_file_tree(cx);
             }
+        } else {
+            self.sidebar_view.update(cx, |_, cx| cx.notify());
         }
         cx.notify();
     }

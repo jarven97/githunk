@@ -1016,7 +1016,7 @@ fn run_submodule_entry_requires_double_click(cx: &mut gpui_kit::TestAppContext) 
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
 
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Submodules"), cx));
+    cx.update(|window, cx| window.click("activity-bar-submodules", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);

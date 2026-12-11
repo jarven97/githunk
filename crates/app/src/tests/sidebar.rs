@@ -5,12 +5,19 @@ fn run_sidebar_collapse_and_expand(cx: &mut gpui_kit::TestAppContext) {
     let (app, cx) = mount_repo(cx, &repo);
     let sidebar_before = width(cx, "workspace-sidebar");
     let activity_bar_before = width(cx, "workspace-activity-bar");
-    let tab_id = with_app(cx, |cx| {
-        app.read(cx).active_tab().expect("sidebar tab").read(cx).id
-    });
+
     let center_before = width(cx, "workspace-center");
-    assert!(element_exists(cx, "activity-bar-git-refs".into()));
-    assert!(element_exists(cx, "activity-bar-file-tree".into()));
+    for id in [
+        "activity-bar-local",
+        "activity-bar-remote",
+        "activity-bar-stashes",
+        "activity-bar-tags",
+        "activity-bar-worktrees",
+        "activity-bar-submodules",
+        "activity-bar-file-tree",
+    ] {
+        assert!(element_exists(cx, id.into()), "missing {id}");
+    }
 
     cx.update(|window, cx| {
         window.click("status-bar-sidebar-toggle", cx);
@@ -24,7 +31,7 @@ fn run_sidebar_collapse_and_expand(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(width(cx, "workspace-activity-bar"), activity_bar_before);
     assert_eq!(width(cx, "workspace-sidebar"), 0.0);
     assert!((width(cx, "workspace-center") - center_before - sidebar_before).abs() < 1.0);
-    assert!(!element_exists(cx, sidebar_header(tab_id, "Tags")));
+    assert!(cx.debug_bounds("sidebar-header-local").is_none());
     with_app(cx, |cx| {
         assert!(
             app.read(cx)
@@ -43,7 +50,7 @@ fn run_sidebar_collapse_and_expand(cx: &mut gpui_kit::TestAppContext) {
     });
     assert_eq!(width(cx, "workspace-sidebar"), sidebar_before);
     assert_eq!(width(cx, "workspace-center"), center_before);
-    assert!(element_exists(cx, sidebar_header(tab_id, "Tags")));
+    assert!(cx.debug_bounds("sidebar-header-local").is_some());
     with_app(cx, |cx| {
         let tab = app.read(cx).active_tab().expect("sidebar tab").read(cx);
         assert!(!tab.is_sidebar_collapsed());
@@ -81,8 +88,8 @@ fn run_activity_bar_switches_panels_and_collapses_on_reclick(
     assert!(cx.debug_bounds("workspace-sidebar").is_some());
     assert!(cx.debug_bounds("repo-file-tree-panel").is_none());
 
-    // Clicking the active GitRefs icon collapses the side panel.
-    cx.update(|window, cx| window.click("activity-bar-git-refs", cx));
+    // Clicking the active Local icon collapses the side panel.
+    cx.update(|window, cx| window.click("activity-bar-local", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -112,20 +119,37 @@ fn run_activity_bar_switches_panels_and_collapses_on_reclick(
         assert!(!app.active_tab().unwrap().read(cx).is_sidebar_collapsed());
     });
 
-    // Clicking GitRefs switches back to the Git refs panel.
-    cx.update(|window, cx| window.click("activity-bar-git-refs", cx));
+    // Clicking Remote switches to the Remote panel.
+    cx.update(|window, cx| window.click("activity-bar-remote", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
     assert!(cx.debug_bounds("repo-file-tree-panel").is_none());
+    assert!(cx.debug_bounds("sidebar-header-remote").is_some());
     assert_eq!(width(cx, "workspace-sidebar"), sidebar_before);
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert_eq!(
             app.active_sidebar_panel,
-            crate::settings::SidebarPanel::GitRefs
+            crate::settings::SidebarPanel::Remote
+        );
+    });
+
+    // Clicking Local switches back to the Local branches panel.
+    cx.update(|window, cx| window.click("activity-bar-local", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("sidebar-header-local").is_some());
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert_eq!(
+            app.active_sidebar_panel,
+            crate::settings::SidebarPanel::Local
         );
     });
 }
@@ -375,44 +399,33 @@ fn run_sidebar_groups_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         window.draw(cx).clear(cx);
     });
 
-    let headers = [
-        (SidebarGroup::Local, "Local"),
-        (SidebarGroup::Remote, "Remote"),
-        (SidebarGroup::Stashes, "Stashes"),
-        (SidebarGroup::Tags, "Tags"),
-        (SidebarGroup::Worktrees, "Worktrees"),
-        (SidebarGroup::Submodules, "Submodules"),
-    ];
     let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
     let tab_id = with_app(cx, |cx| tab.read(cx).id);
-    let mut previous_y = None;
-    for (group, title) in headers {
-        let expanded = !group.collapsed_by_default();
-        let label = if expanded {
-            format!("Collapse {title}")
-        } else {
-            format!("Expand {title}")
-        };
-        let header =
-            cx.update(|window, _| window.find(sidebar_header(tab_id, &format!("{group:?}"))));
-        assert!(header.visible(), "{title} header is visible");
-        let origin_y = header.bounds().origin.y;
-        if let Some(prev_y) = previous_y {
-            assert!(prev_y < origin_y, "{title} header follows previous group");
-        }
-        previous_y = Some(origin_y);
-        assert_eq!(header.label(), Some(label.as_str()));
-        assert_eq!(header.expanded(), Some(expanded));
-        with_app(cx, |cx| {
-            assert_eq!(
-                tab.read(cx).is_sidebar_group_collapsed(group),
-                group.collapsed_by_default(),
-                "{title} matches default collapsed state"
-            );
-        });
-    }
-    assert!(!element_exists(cx, sidebar_header(tab_id, "Branches")));
 
+    // Each Git section has its own fixed icon in the left activity bar and renders its dedicated panel.
+    for (activity_id, selector) in [
+        ("activity-bar-local", "sidebar-header-local"),
+        ("activity-bar-remote", "sidebar-header-remote"),
+        ("activity-bar-stashes", "sidebar-header-stashes"),
+        ("activity-bar-tags", "sidebar-header-tags"),
+        ("activity-bar-worktrees", "sidebar-header-worktrees"),
+        ("activity-bar-submodules", "sidebar-header-submodules"),
+    ] {
+        if activity_id != "activity-bar-local" {
+            cx.update(|window, cx| window.click(activity_id, cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+        }
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} panel header should be visible"
+        );
+    }
+
+    // Virtual scrolling works inside the dedicated Tags panel with 100 tags.
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("sidebar tab").clone();
         tab.update(cx, |tab, cx| {
@@ -420,25 +433,16 @@ fn run_sidebar_groups_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
             snapshot.tags = (0..100).map(|index| format!("tag-{index}")).collect();
             snapshot.sidebar_fingerprint += 1;
             tab.apply_snapshot(snapshot);
-            tab.toggle_sidebar_group(SidebarGroup::Local);
-            tab.toggle_sidebar_group(SidebarGroup::Tags);
             cx.notify();
         });
         cx.notify();
     });
-    cx.run_until_parked();
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    for (group, title) in headers {
-        let header =
-            cx.update(|window, _| window.find(sidebar_header(tab_id, &format!("{group:?}"))));
-        assert!(header.visible(), "{title} header stays visible");
-    }
-
     cx.update(|window, cx| {
         window.scroll(
             gpui_kit::ElementId::Name(format!("sidebar-entry-{tab_id}-Tags-tag-0").into()),
@@ -458,41 +462,6 @@ fn run_sidebar_groups_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         cx,
         gpui_kit::ElementId::Name(format!("sidebar-entry-{tab_id}-Tags-tag-99").into())
     ));
-    assert!(element_exists(cx, sidebar_header(tab_id, "Tags")));
-    assert!(element_exists(cx, sidebar_header(tab_id, "Submodules")));
-    let submodules_header =
-        cx.update(|window, _| window.find(sidebar_header(tab_id, "Submodules")));
-    assert!(submodules_header.visible());
-    assert_eq!(submodules_header.label(), Some("Expand Submodules"));
-    assert_eq!(submodules_header.expanded(), Some(false));
-
-    cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    with_app(cx, |cx| {
-        let tab = tab.read(cx);
-        let snapshot = tab.snapshot.as_ref().unwrap();
-        assert_eq!(snapshot.tags.len(), 100);
-        assert_eq!(snapshot.tags[0], "tag-0");
-        assert_eq!(snapshot.tags[99], "tag-99");
-        assert_eq!(snapshot.stashes.len(), 1);
-        assert_eq!(snapshot.remote_branches, ["origin/main"]);
-        assert_eq!(snapshot.branches, ["feature/review", "main"]);
-    });
-
-    let tags_header = sidebar_header(tab_id, "Tags");
-    cx.update(|window, cx| window.click(tags_header, cx));
-    cx.run_until_parked();
-    with_app(cx, |cx| {
-        let tab = tab.read(cx);
-        assert!(!tab.is_sidebar_collapsed());
-        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Tags));
-        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Stashes));
-        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Remote));
-        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Local));
-        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Worktrees));
-        assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Submodules));
-    });
 }
 
 #[test]
@@ -535,13 +504,7 @@ fn run_sidebar_right_click_opens_the_menu_on_the_first_press(cx: &mut gpui_kit::
         "the menu starts closed"
     );
 
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Stashes"), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -566,6 +529,8 @@ fn run_sidebar_right_click_opens_the_menu_on_the_first_press(cx: &mut gpui_kit::
     });
 
     cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.click("activity-bar-stashes", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -627,7 +592,7 @@ fn run_sidebar_context_menu_closes_and_reopens(cx: &mut gpui_kit::TestAppContext
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
     let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
 
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -691,7 +656,7 @@ fn run_sidebar_context_menu_action_reuses_the_active_app_borrow(cx: &mut gpui_ki
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
 
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -743,7 +708,7 @@ fn run_sidebar_menu_button_opens_the_context_menu(cx: &mut gpui_kit::TestAppCont
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
 
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -834,7 +799,7 @@ fn run_sidebar_menu_button_keeps_the_menu_focused(cx: &mut gpui_kit::TestAppCont
         window.draw(cx).clear(cx);
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -904,7 +869,7 @@ fn run_sidebar_right_click_on_the_row_menu_button_opens_the_menu(
         window.draw(cx).clear(cx);
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -950,27 +915,28 @@ fn run_sidebar_right_click_switches_rows_while_a_menu_is_open(cx: &mut gpui_kit:
         window.draw(cx).clear(cx);
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
 
-    let tag_checkout = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+    cx.update(|window, cx| window.click("activity-bar-local", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
     let branch_menu = crate::t!("commit_menu.create_tag").to_string();
 
-    right_click_element(cx, sidebar_entry(tab_id, "Tags", "v1.0.0"));
-    assert!(menu_has_label(cx, &tag_checkout), "the tag menu opens");
+    right_click_element(cx, sidebar_entry(tab_id, "Local", "feature/review"));
+    assert!(menu_has_label(cx, &branch_menu), "the first branch menu opens");
 
     right_click_element(cx, sidebar_entry(tab_id, "Local", "main"));
     assert!(
         menu_has_label(cx, &branch_menu),
         "a right click on another row opens its menu on the first press"
-    );
-    assert!(
-        !menu_has_label(cx, &tag_checkout),
-        "the previous menu is replaced"
     );
 }
 
@@ -995,7 +961,7 @@ fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContex
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
 
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Remote"), cx));
+    cx.update(|window, cx| window.click("activity-bar-remote", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1006,6 +972,14 @@ fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContex
         menu_has_label(cx, &crate::t!("commit_menu.create_branch")),
         "a remote branch row shows the commit menu"
     );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.click("activity-bar-local", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
 
     right_click_element(cx, sidebar_entry(tab_id, "Local", "main"));
 
@@ -1048,7 +1022,7 @@ fn run_sidebar_right_click_keeps_the_open_menu(cx: &mut gpui_kit::TestAppContext
         window.draw(cx).clear(cx);
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1096,7 +1070,7 @@ fn run_sidebar_context_menu_survives_a_scroll_without_travel(cx: &mut gpui_kit::
         window.draw(cx).clear(cx);
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Tags"), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -1328,15 +1302,14 @@ fn run_sidebar_cache_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     );
 
     let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
-    let tags_header = with_app(cx, |cx| sidebar_header(tab.read(cx).id, "Tags"));
-    cx.update(|window, cx| window.click(tags_header.clone(), cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
     let expanded_count = invalidations.get();
     assert!(expanded_count > render_count);
-    cx.update(|window, cx| window.click(tags_header.clone(), cx));
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
 
     let mut snapshot = repo.snapshot.clone();
     snapshot.tags.push("refreshed-tag".into());
@@ -1352,7 +1325,6 @@ fn run_sidebar_cache_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.update(|window, cx| window.click(tags_header, cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let tab_id = with_app(cx, |cx| tab.read(cx).id);
@@ -1411,16 +1383,14 @@ fn run_sidebar_commit_jump_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
 
     assert_sidebar_commit_jump(cx, &app, tab_id, "Local", "old-line", branch_oid);
 
-    // Tags and stashes start collapsed, so their rows only exist once the
-    // group is expanded.
-    for group in ["Tags", "Stashes"] {
-        let header = sidebar_header(tab_id, group);
-        cx.update(|window, cx| window.click(header, cx));
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-    }
-
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_sidebar_commit_jump(cx, &app, tab_id, "Tags", "v-early", tag_oid);
+
+    cx.update(|window, cx| window.click("activity-bar-stashes", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     assert_sidebar_commit_jump(cx, &app, tab_id, "Stashes", "stash@{0}", stash_oid);
 }
 
@@ -1449,8 +1419,7 @@ fn run_sidebar_visible_jump_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     let offset_before = with_app(cx, |cx| app.read(cx).graph_ui.commit_graph_offset_y);
     assert!(offset_before > 0.0, "the first jump scrolls the graph");
 
-    let header = sidebar_header(tab_id, "Tags");
-    cx.update(|window, cx| window.click(header, cx));
+    cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
@@ -1565,7 +1534,13 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
             assert!(cx.debug_bounds("sidebar-search-control").is_some());
             assert!(cx.debug_bounds("sidebar-search-count").is_none());
 
-            // Type fuzzy query targeting the collapsed Tags group ("v100" -> "v1.0.0").
+            // Switch to Tags panel and search "v100" -> "v1.0.0".
+            cx.update(|window, cx| window.click("activity-bar-tags", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
             let search_focus = with_app(cx, |cx| {
                 app.read(cx)
                     .search_inputs
@@ -1588,7 +1563,6 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
             with_app(cx, |cx| {
                 let tab = tab.read(cx);
                 assert_eq!(tab.sidebar_search_query(), "v100");
-                assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Tags));
             });
 
             // Unmatched query renders empty state.
@@ -1609,7 +1583,13 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
             });
             assert!(cx.debug_bounds("sidebar-search-count").is_none());
             assert!(cx.debug_bounds("sidebar-search-empty").is_none());
-            assert!(!element_exists(cx, tag_entry));
+            assert!(element_exists(cx, tag_entry));
+            cx.update(|window, cx| window.click("activity-bar-local", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
             assert!(element_exists(cx, feature_entry));
             with_app(cx, |cx| {
                 assert_eq!(tab.read(cx).sidebar_search_query(), "");
@@ -1684,8 +1664,31 @@ fn sidebar_remote_header_add_remote_dialog_and_validation() {
         let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
         let tab_id = with_app(cx, |cx| tab.read(cx).id);
 
+        cx.update(|window, cx| window.click("activity-bar-remote", cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
         // Right-clicking the Remote header opens the popup menu with "Add remote…".
-        right_click_element(cx, sidebar_header(tab_id, "Remote"));
+        let remote_header_bounds = cx
+            .debug_bounds("sidebar-header-remote")
+            .expect("remote header laid out");
+        cx.simulate_mouse_down(
+            remote_header_bounds.center(),
+            gpui_kit::MouseButton::Right,
+            gpui_kit::Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            remote_header_bounds.center(),
+            gpui_kit::MouseButton::Right,
+            gpui_kit::Modifiers::default(),
+        );
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
         assert!(cx.update(|window, _| window.try_find("popup-menu").is_some()));
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
@@ -1791,7 +1794,7 @@ fn sidebar_remote_host_menu_edit_copy_visibility_and_remove() {
         let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
         let tab_id = with_app(cx, |cx| tab.read(cx).id);
 
-        cx.update(|window, cx| window.click(sidebar_header(tab_id, "Remote"), cx));
+        cx.update(|window, cx| window.click("activity-bar-remote", cx));
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -1998,7 +2001,7 @@ fn run_graph_stash_context_menu_matches_sidebar_and_menus_omit_top_title(
     let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
     let tab_id = with_app(cx, |cx| tab.read(cx).id);
 
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Stashes"), cx));
+    cx.update(|window, cx| window.click("activity-bar-stashes", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -2092,7 +2095,7 @@ fn run_remote_and_graph_double_click_checkout_and_status_dismiss(
     let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
     let tab_id = with_app(cx, |cx| tab.read(cx).id);
 
-    cx.update(|window, cx| window.click(sidebar_header(tab_id, "Remote"), cx));
+    cx.update(|window, cx| window.click("activity-bar-remote", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);

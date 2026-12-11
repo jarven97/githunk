@@ -5,6 +5,7 @@ pub(super) struct SidebarKey {
     pub(super) tab_id: u64,
     pub(super) worktree: PathBuf,
     pub(super) revision: u64,
+    pub(super) active_group: SidebarGroup,
     pub(super) collapsed_groups: [bool; 6],
     pub(super) sidebar_collapsed: bool,
     pub(super) rem_size: Pixels,
@@ -17,11 +18,17 @@ pub(super) struct SidebarKey {
 }
 
 impl SidebarKey {
-    pub(super) fn new(tab: &RepoTab, separator: &str, cx: &App) -> Self {
+    pub(super) fn new(
+        tab: &RepoTab,
+        active_group: SidebarGroup,
+        separator: &str,
+        cx: &App,
+    ) -> Self {
         Self {
             tab_id: tab.id,
             worktree: tab.active_worktree.clone(),
             revision: tab.sidebar_revision(),
+            active_group,
             collapsed_groups: GROUPS.map(|group| tab.is_sidebar_group_collapsed(group)),
             sidebar_collapsed: tab.is_sidebar_collapsed(),
             rem_size: cx.theme().font_size,
@@ -34,10 +41,17 @@ impl SidebarKey {
         }
     }
 
-    pub(super) fn matches(&self, tab: &RepoTab, separator: &str, cx: &App) -> bool {
+    pub(super) fn matches(
+        &self,
+        tab: &RepoTab,
+        active_group: SidebarGroup,
+        separator: &str,
+        cx: &App,
+    ) -> bool {
         self.tab_id == tab.id
             && self.worktree == tab.active_worktree
             && self.revision == tab.sidebar_revision()
+            && self.active_group == active_group
             && self.collapsed_groups == GROUPS.map(|group| tab.is_sidebar_group_collapsed(group))
             && self.sidebar_collapsed == tab.is_sidebar_collapsed()
             && self.rem_size == cx.theme().font_size
@@ -397,6 +411,7 @@ pub(crate) struct SidebarHost {
 
 pub(crate) struct SidebarSyncProps<'a> {
     pub(crate) tab: Option<Entity<RepoTab>>,
+    pub(crate) active_group: SidebarGroup,
     pub(crate) grouping_separator: &'a str,
     pub(crate) search_input: Entity<InputState>,
     pub(crate) host: SidebarHost,
