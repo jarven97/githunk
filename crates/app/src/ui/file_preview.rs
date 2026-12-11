@@ -122,18 +122,13 @@ pub(crate) fn render_file_preview(
                                 ),
                         )
                         .into_any_element()
-                } else if let Some((blame_layer, file_blame)) = props
-                    .blame
-                    .as_ref()
-                    .filter(|b| b.enabled)
-                    .and_then(|b| b.modified.as_ref().map(|fb| (b, fb)))
-                    && !file_blame.is_empty()
-                    && let Some(path) = props.path
-                {
-                    crate::ui::diff_viewer::render_idea_blame_view(
-                        path,
-                        file_blame,
+                } else if let Some(blame_layer) = props.blame.as_ref().filter(|b| b.enabled) {
+                    crate::ui::diff_viewer::render_idea_blame_container(
+                        props.path,
                         blame_layer,
+                        &props.span_highlights,
+                        &props.decorations,
+                        props.search_overlays,
                         colors,
                     )
                 } else {
@@ -395,15 +390,6 @@ pub(crate) fn render_file_preview(
                         .debug_selector(|| "file-preview-close".into())
                         .on_click(move |event, window, cx| (callbacks.on_close)(event, window, cx)),
                 ),
-        )
-        .children(
-            showing_text_source
-                .then(|| {
-                    props.blame.as_ref().and_then(|b| {
-                        crate::ui::diff_viewer::render_blame_status_banner(b, None, colors)
-                    })
-                })
-                .flatten(),
         )
         .child(body)
 }

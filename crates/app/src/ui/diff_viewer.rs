@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -28,9 +28,7 @@ use gpui_kit::{
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
 
 pub(crate) const DIFF_BOTTOM_SPACER_ID: &str = "diff-bottom-spacer";
-pub(crate) const BLAME_DETAIL_ANNOTATION_ID: &str = "blame-detail-card";
 pub(crate) const DIFF_BOTTOM_SCROLL_SPACE: f32 = 320.0;
-const MAX_BLAME_GUTTER_MARKERS: usize = 4000;
 
 pub(crate) fn bottom_spacer_annotation(files: &[DiffFile]) -> Option<DiffAnnotation> {
     let last_file = files.last()?;
@@ -89,15 +87,13 @@ pub(crate) type BlameToggleLineCallback = Rc<dyn Fn(DiffLinePosition, &mut Windo
 pub(crate) type BlameCloseDetailCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type BlameHoverOidCallback = Rc<dyn Fn(Option<[u8; 20]>, &mut Window, &mut App)>;
 pub(crate) type BlameAnnotatePreviousCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
-pub(crate) type BlameOpenFullCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub(crate) struct BlameViewLayer {
     pub(crate) enabled: bool,
     pub(crate) loading: bool,
     pub(crate) error: Option<String>,
-    pub(crate) original: Option<Arc<githunk_git_core::FileBlame>>,
-    pub(crate) modified: Option<Arc<githunk_git_core::FileBlame>>,
+    pub(crate) file_blame: Option<Arc<githunk_git_core::FileBlame>>,
     pub(crate) expanded_line: Option<DiffLinePosition>,
     pub(crate) hovered_oid: Option<[u8; 20]>,
     pub(crate) rev_override: Option<(PathBuf, String)>,
@@ -111,18 +107,6 @@ pub(crate) struct BlameViewLayer {
     pub(crate) on_annotate_previous: BlameAnnotatePreviousCallback,
     pub(crate) on_blame_back: BlameCloseDetailCallback,
     pub(crate) on_blame_reset: BlameCloseDetailCallback,
-    pub(crate) on_open_full_blame: BlameOpenFullCallback,
-}
-
-#[derive(Clone)]
-pub(crate) struct BlameGutterMarkerMeta {
-    pub(crate) position: DiffLinePosition,
-    pub(crate) oid: Option<[u8; 20]>,
-    pub(crate) uncommitted: bool,
-    pub(crate) recency: f32,
-    pub(crate) active: bool,
-    pub(crate) same_commit_highlighted: bool,
-    pub(crate) tooltip: String,
 }
 
 /// A saved review comment projected onto a diff line.
@@ -240,6 +224,7 @@ pub(crate) fn render_diff(
     let showing_image_visual = has_diff && has_image;
     let showing_text_diff =
         has_diff && !is_submodule && !showing_markdown_preview && !showing_image_visual;
+    let showing_blame_view = showing_text_diff && blame.as_ref().is_some_and(|b| b.enabled);
 
     let conflict_bar = is_conflict_view.then(|| {
         let state_ref = diff_state.read(cx);
@@ -396,6 +381,17 @@ pub(crate) fn render_diff(
         }
     } else if showing_markdown_preview {
         render_markdown_preview(markdown_before.as_ref(), markdown_preview.as_ref(), colors)
+    } else if showing_blame_view
+        && let Some(blame_layer) = blame.as_ref()
+    {
+        render_idea_blame_container(
+            selected_path.as_deref(),
+            blame_layer,
+            &span_highlights,
+            &decorations,
+            search_overlays,
+            colors,
+        )
     } else if has_diff {
         let show_file_headers = diff_state.read(cx).files().len() > 1;
         let on_text_hover = callbacks.on_text_hover.clone();
@@ -405,74 +401,43 @@ pub(crate) fn render_diff(
             .or(patch.as_deref())
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
         let files_snapshot = diff_state.read(cx).files().to_vec();
-        let mut all_decorations = decorations;
-        if let Some(b) = blame.as_ref() {
-            all_decorations.extend(build_blame_same_commit_decorations(
-                &files_snapshot,
-                b,
-                colors,
-            ));
-        }
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
             .span_highlights(span_highlights)
-            .decorations(all_decorations);
+            .decorations(decorations);
         let spacer = bottom_spacer_annotation(&files_snapshot);
         let spacer_id = ElementId::Name(DIFF_BOTTOM_SPACER_ID.into());
-        let blame_detail_id = ElementId::Name(BLAME_DETAIL_ANNOTATION_ID.into());
 
         let mut annotations = Vec::new();
         let mut annotation_meta: HashMap<ElementId, ReviewAnnotationData> = HashMap::new();
         let mut review_delete: Option<DeleteAnnotationCallback> = None;
-        let mut review_markers_by_pos: HashMap<
-            DiffLinePosition,
-            (DiffGutterMarker, ReviewSeverity),
-        > = HashMap::new();
+        let mut review_markers: Vec<DiffGutterMarker> = Vec::new();
+        let mut review_marker_meta: HashMap<ElementId, ReviewSeverity> = HashMap::new();
 
         if let Some(layer) = review {
-            let (rev_anns, rev_markers, rev_ann_meta, rev_marker_meta) =
+            let (rev_anns, rev_markers, rev_ann_meta, rev_m_meta) =
                 build_review_annotations(layer.annotations);
             annotations.extend(rev_anns);
             annotation_meta = rev_ann_meta;
             review_delete = Some(layer.on_delete.clone());
-            for marker in rev_markers {
-                let severity = rev_marker_meta
-                    .get(marker.id())
-                    .copied()
-                    .unwrap_or(ReviewSeverity::Suggestion);
-                review_markers_by_pos.insert(marker.position().clone(), (marker, severity));
-            }
+            review_markers = rev_markers;
+            review_marker_meta = rev_m_meta;
             let on_add = layer.on_add.clone();
             diff_element = diff_element.on_add_annotation(move |range, window, cx| {
                 on_add(range, window, cx);
             });
-        }
-
-        let blame_detail = blame
-            .as_ref()
-            .and_then(|b| blame_detail_annotation(&files_snapshot, b));
-        let blame_detail_line = blame_detail.as_ref().map(|(_, line)| line.clone());
-        if let Some((ann, _)) = blame_detail {
-            annotations.push(ann);
         }
         if let Some(spacer) = spacer {
             annotations.push(spacer);
         }
 
         if !annotations.is_empty() {
-            let blame_for_ann = blame.clone();
             diff_element = diff_element.annotations(annotations).render_annotation(
                 move |annotation, _, cx| {
                     if annotation.id() == &spacer_id {
                         return render_bottom_spacer();
-                    }
-                    if annotation.id() == &blame_detail_id
-                        && let (Some(line), Some(layer)) =
-                            (blame_detail_line.as_ref(), blame_for_ann.as_ref())
-                    {
-                        return render_blame_annotation(line, layer, cx.theme().colors);
                     }
                     if let Some(on_delete) = review_delete.as_ref() {
                         let data = annotation_meta.get(annotation.id());
@@ -482,57 +447,15 @@ pub(crate) fn render_diff(
                 },
             );
         }
-
-        let (blame_markers, blame_marker_meta) = blame
-            .as_ref()
-            .map(|b| build_blame_gutter_markers(&files_snapshot, b))
-            .unwrap_or_default();
-        let mut combined_markers =
-            Vec::with_capacity(review_markers_by_pos.len() + blame_markers.len());
-        let mut combined_meta: HashMap<
-            ElementId,
-            (Option<ReviewSeverity>, Option<BlameGutterMarkerMeta>),
-        > = HashMap::new();
-
-        for marker in blame_markers {
-            let pos = marker.position().clone();
-            let rev_sev = review_markers_by_pos.remove(&pos).map(|(_, sev)| sev);
-            let b_meta = blame_marker_meta.get(marker.id()).cloned();
-            combined_meta.insert(marker.id().clone(), (rev_sev, b_meta));
-            combined_markers.push(marker);
-        }
-        for (_, (marker, sev)) in review_markers_by_pos {
-            combined_meta.insert(marker.id().clone(), (Some(sev), None));
-            combined_markers.push(marker);
-        }
-        if !combined_markers.is_empty() {
-            let on_toggle_line = blame.as_ref().map(|b| b.on_toggle_line.clone());
-            let on_hover_oid = blame.as_ref().map(|b| b.on_hover_oid.clone());
+        if !review_markers.is_empty() {
             diff_element = diff_element
-                .gutter_markers(combined_markers)
+                .gutter_markers(review_markers)
                 .render_gutter_marker(move |marker, _, cx| {
-                    let Some((rev_sev, b_meta)) = combined_meta.get(marker.id()) else {
-                        return div().into_any_element();
-                    };
-                    match (rev_sev, b_meta) {
-                        (Some(sev), Some(meta)) => render_combined_review_blame_marker(
-                            marker.id().clone(),
-                            *sev,
-                            meta,
-                            on_toggle_line.as_ref(),
-                            on_hover_oid.as_ref(),
-                            cx,
-                        ),
-                        (None, Some(meta)) => render_blame_gutter_marker(
-                            marker.id().clone(),
-                            meta,
-                            on_toggle_line.as_ref(),
-                            on_hover_oid.as_ref(),
-                            cx,
-                        ),
-                        (Some(sev), None) => render_review_gutter_marker(marker, *sev, cx),
-                        (None, None) => div().into_any_element(),
-                    }
+                    let severity = review_marker_meta
+                        .get(marker.id())
+                        .copied()
+                        .unwrap_or(ReviewSeverity::Suggestion);
+                    render_review_gutter_marker(marker, severity, cx)
                 });
         }
         div()
@@ -765,162 +688,199 @@ pub(crate) fn render_diff(
                                             on_toggle_search(event, window, cx);
                                         }),
                                 )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
+                                .when(!showing_blame_view, |toolbar| {
+                                    toolbar
                                         .child(
-                                            Button::new("diff-previous-change")
-                                                .icon(Icon::new(AssetIconName::ArrowUp))
-                                                .ghost()
-                                                .tooltip(
-                                                    crate::t!("diff.previous_change").to_string(),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    Button::new("diff-previous-change")
+                                                        .icon(Icon::new(AssetIconName::ArrowUp))
+                                                        .ghost()
+                                                        .tooltip(
+                                                            crate::t!("diff.previous_change")
+                                                                .to_string(),
+                                                        )
+                                                        .accessibility_label(
+                                                            crate::t!("diff.previous_change")
+                                                                .to_string(),
+                                                        )
+                                                        .debug_selector(|| {
+                                                            "diff-previous-change".into()
+                                                        })
+                                                        .on_click({
+                                                            let state = diff_state.clone();
+                                                            move |_: &ClickEvent, _, cx| {
+                                                                state.update(cx, |state, cx| {
+                                                                    state.previous_change(cx)
+                                                                });
+                                                            }
+                                                        }),
                                                 )
-                                                .accessibility_label(
-                                                    crate::t!("diff.previous_change").to_string(),
-                                                )
-                                                .debug_selector(|| "diff-previous-change".into())
-                                                .on_click({
-                                                    let state = diff_state.clone();
-                                                    move |_: &ClickEvent, _, cx| {
-                                                        state.update(cx, |state, cx| {
-                                                            state.previous_change(cx)
-                                                        });
-                                                    }
-                                                }),
+                                                .child(
+                                                    Button::new("diff-next-change")
+                                                        .icon(Icon::new(AssetIconName::ArrowDown))
+                                                        .ghost()
+                                                        .tooltip(
+                                                            crate::t!("diff.next_change")
+                                                                .to_string(),
+                                                        )
+                                                        .accessibility_label(
+                                                            crate::t!("diff.next_change")
+                                                                .to_string(),
+                                                        )
+                                                        .debug_selector(|| {
+                                                            "diff-next-change".into()
+                                                        })
+                                                        .on_click({
+                                                            let state = diff_state.clone();
+                                                            move |_: &ClickEvent, _, cx| {
+                                                                state.update(cx, |state, cx| {
+                                                                    state.next_change(cx)
+                                                                });
+                                                            }
+                                                        }),
+                                                ),
                                         )
                                         .child(
-                                            Button::new("diff-next-change")
-                                                .icon(Icon::new(AssetIconName::ArrowDown))
-                                                .ghost()
-                                                .tooltip(crate::t!("diff.next_change").to_string())
-                                                .accessibility_label(
-                                                    crate::t!("diff.next_change").to_string(),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    Button::new("diff-toggle-context")
+                                                        .icon(Icon::new(
+                                                            AssetIconName::ChevronsUpDown,
+                                                        ))
+                                                        .when(full_context, |b| b.secondary())
+                                                        .when(!full_context, |b| b.ghost())
+                                                        .toggled(full_context)
+                                                        .tooltip(if full_context {
+                                                            crate::t!("diff.collapse_context")
+                                                                .to_string()
+                                                        } else {
+                                                            crate::t!("diff.expand_context")
+                                                                .to_string()
+                                                        })
+                                                        .debug_selector(|| {
+                                                            "diff-toggle-context".into()
+                                                        })
+                                                        .on_click({
+                                                            let state = diff_state.clone();
+                                                            move |_: &ClickEvent, window, cx| {
+                                                                on_toggle_full_context(
+                                                                    state.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }
+                                                        }),
                                                 )
-                                                .debug_selector(|| "diff-next-change".into())
-                                                .on_click({
-                                                    let state = diff_state.clone();
-                                                    move |_: &ClickEvent, _, cx| {
-                                                        state.update(cx, |state, cx| {
-                                                            state.next_change(cx)
-                                                        });
-                                                    }
-                                                }),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(
-                                            Button::new("diff-toggle-context")
-                                                .icon(Icon::new(AssetIconName::ChevronsUpDown))
-                                                .when(full_context, |b| b.secondary())
-                                                .when(!full_context, |b| b.ghost())
-                                                .toggled(full_context)
-                                                .tooltip(if full_context {
-                                                    crate::t!("diff.collapse_context").to_string()
-                                                } else {
-                                                    crate::t!("diff.expand_context").to_string()
-                                                })
-                                                .debug_selector(|| "diff-toggle-context".into())
-                                                .on_click({
-                                                    let state = diff_state.clone();
-                                                    move |_: &ClickEvent, window, cx| {
-                                                        on_toggle_full_context(
-                                                            state.clone(),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }
-                                                }),
+                                                .child(
+                                                    Button::new("diff-toggle-inline-unit")
+                                                        .label(if char_inline { "Aa" } else { "W" })
+                                                        .when(char_inline, |b| b.secondary())
+                                                        .when(!char_inline, |b| b.ghost())
+                                                        .toggled(char_inline)
+                                                        .tooltip(if char_inline {
+                                                            crate::t!("diff.inline_word")
+                                                                .to_string()
+                                                        } else {
+                                                            crate::t!("diff.inline_char")
+                                                                .to_string()
+                                                        })
+                                                        .debug_selector(|| {
+                                                            "diff-toggle-inline-unit".into()
+                                                        })
+                                                        .on_click({
+                                                            let state = diff_state.clone();
+                                                            move |_: &ClickEvent, window, cx| {
+                                                                on_toggle_inline_unit(
+                                                                    state.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }
+                                                        }),
+                                                ),
                                         )
                                         .child(
-                                            Button::new("diff-toggle-inline-unit")
-                                                .label(if char_inline { "Aa" } else { "W" })
-                                                .when(char_inline, |b| b.secondary())
-                                                .when(!char_inline, |b| b.ghost())
-                                                .toggled(char_inline)
-                                                .tooltip(if char_inline {
-                                                    crate::t!("diff.inline_word").to_string()
-                                                } else {
-                                                    crate::t!("diff.inline_char").to_string()
-                                                })
-                                                .debug_selector(|| "diff-toggle-inline-unit".into())
-                                                .on_click({
-                                                    let state = diff_state.clone();
-                                                    move |_: &ClickEvent, window, cx| {
-                                                        on_toggle_inline_unit(
-                                                            state.clone(),
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }
-                                                }),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1()
-                                        .child(
-                                            Button::new("diff-mode-split")
-                                                .icon(Icon::new(AssetIconName::Columns2))
-                                                .when(mode == DiffMode::Split, |button| {
-                                                    button.secondary()
-                                                })
-                                                .when(mode != DiffMode::Split, |button| {
-                                                    button.ghost()
-                                                })
-                                                .toggled(mode == DiffMode::Split)
-                                                .tooltip(crate::t!("diff.mode_split").to_string())
-                                                .accessibility_label(
-                                                    crate::t!("diff.mode_split").to_string(),
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    Button::new("diff-mode-split")
+                                                        .icon(Icon::new(AssetIconName::Columns2))
+                                                        .when(mode == DiffMode::Split, |button| {
+                                                            button.secondary()
+                                                        })
+                                                        .when(mode != DiffMode::Split, |button| {
+                                                            button.ghost()
+                                                        })
+                                                        .toggled(mode == DiffMode::Split)
+                                                        .tooltip(
+                                                            crate::t!("diff.mode_split")
+                                                                .to_string(),
+                                                        )
+                                                        .accessibility_label(
+                                                            crate::t!("diff.mode_split")
+                                                                .to_string(),
+                                                        )
+                                                        .debug_selector(|| {
+                                                            "diff-mode-split".into()
+                                                        })
+                                                        .on_click({
+                                                            let state = diff_state.clone();
+                                                            move |_: &ClickEvent, window, cx| {
+                                                                on_set_mode_split(
+                                                                    state.clone(),
+                                                                    DiffMode::Split,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }
+                                                        }),
                                                 )
-                                                .debug_selector(|| "diff-mode-split".into())
-                                                .on_click({
-                                                    let state = diff_state.clone();
-                                                    move |_: &ClickEvent, window, cx| {
-                                                        on_set_mode_split(
-                                                            state.clone(),
-                                                            DiffMode::Split,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }
-                                                }),
+                                                .child(
+                                                    Button::new("diff-mode-unified")
+                                                        .icon(Icon::new(AssetIconName::Rows3))
+                                                        .when(
+                                                            mode == DiffMode::Unified,
+                                                            |button| button.secondary(),
+                                                        )
+                                                        .when(
+                                                            mode != DiffMode::Unified,
+                                                            |button| button.ghost(),
+                                                        )
+                                                        .toggled(mode == DiffMode::Unified)
+                                                        .tooltip(
+                                                            crate::t!("diff.mode_unified")
+                                                                .to_string(),
+                                                        )
+                                                        .accessibility_label(
+                                                            crate::t!("diff.mode_unified")
+                                                                .to_string(),
+                                                        )
+                                                        .debug_selector(|| {
+                                                            "diff-mode-unified".into()
+                                                        })
+                                                        .on_click({
+                                                            let state = diff_state.clone();
+                                                            move |_: &ClickEvent, window, cx| {
+                                                                on_set_mode_unified(
+                                                                    state.clone(),
+                                                                    DiffMode::Unified,
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            }
+                                                        }),
+                                                ),
                                         )
-                                        .child(
-                                            Button::new("diff-mode-unified")
-                                                .icon(Icon::new(AssetIconName::Rows3))
-                                                .when(mode == DiffMode::Unified, |button| {
-                                                    button.secondary()
-                                                })
-                                                .when(mode != DiffMode::Unified, |button| {
-                                                    button.ghost()
-                                                })
-                                                .toggled(mode == DiffMode::Unified)
-                                                .tooltip(crate::t!("diff.mode_unified").to_string())
-                                                .accessibility_label(
-                                                    crate::t!("diff.mode_unified").to_string(),
-                                                )
-                                                .debug_selector(|| "diff-mode-unified".into())
-                                                .on_click({
-                                                    let state = diff_state.clone();
-                                                    move |_: &ClickEvent, window, cx| {
-                                                        on_set_mode_unified(
-                                                            state.clone(),
-                                                            DiffMode::Unified,
-                                                            window,
-                                                            cx,
-                                                        );
-                                                    }
-                                                }),
-                                        ),
-                                )
+                                })
                         })
                         .when_some(
                             (!has_image).then(|| patch.clone()).flatten(),
@@ -989,89 +949,7 @@ pub(crate) fn render_diff(
                 ),
         )
         .children(conflict_bar)
-        .children(
-            showing_text_diff
-                .then(|| {
-                    blame.as_ref().and_then(|b| {
-                        render_blame_status_banner(b, selected_path.as_deref(), colors)
-                    })
-                })
-                .flatten(),
-        )
         .child(content)
-}
-
-pub(crate) fn render_blame_status_banner(
-    blame: &BlameViewLayer,
-    open_full_path: Option<&Path>,
-    colors: ThemeColor,
-) -> Option<AnyElement> {
-    if !blame.enabled {
-        return None;
-    }
-    let has_data = blame.original.is_some() || blame.modified.is_some();
-    let message = if blame.loading && !has_data {
-        Some(crate::t!("blame.loading").to_string())
-    } else if !has_data && blame.error.is_some() {
-        Some(crate::t!("blame.unavailable").to_string())
-    } else if has_data && open_full_path.is_some() {
-        Some(crate::t!("blame.hover_hint").to_string())
-    } else {
-        None
-    }?;
-    let open_full = has_data
-        .then(|| open_full_path.map(Path::to_path_buf))
-        .flatten();
-    let on_open_full = blame.on_open_full_blame.clone();
-    Some(
-        div()
-            .debug_selector(|| "blame-status-banner".into())
-            .flex_shrink_0()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(colors.border)
-            .bg(colors.sidebar.opacity(0.6))
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_xs()
-            .text_color(colors.muted_foreground)
-            .child(div().flex_1().truncate().child(message))
-            .when_some(open_full, |bar, path| {
-                bar.child(
-                    Button::new("blame-open-full-view")
-                        .debug_selector(|| "blame-open-full-view".into())
-                        .label(crate::t!("blame.open_full_view").to_string())
-                        .secondary()
-                        .compact()
-                        .on_click(move |_, window, cx| on_open_full(path.clone(), window, cx)),
-                )
-            })
-            .into_any_element(),
-    )
-}
-
-pub(crate) fn blame_detail_annotation(
-    files: &[DiffFile],
-    blame: &BlameViewLayer,
-) -> Option<(DiffAnnotation, githunk_git_core::BlameLine)> {
-    if !blame.enabled {
-        return None;
-    }
-    let pos = blame.expanded_line.as_ref()?;
-    if !files.iter().any(|f| f.path() == pos.path()) {
-        return None;
-    }
-    let source = match pos.side() {
-        DiffSide::Original => blame.original.as_deref().or(blame.modified.as_deref()),
-        DiffSide::Modified => blame.modified.as_deref().or(blame.original.as_deref()),
-    }?;
-    let line = source.line(pos.line())?.clone();
-    Some((
-        DiffAnnotation::line(BLAME_DETAIL_ANNOTATION_ID, pos.clone()),
-        line,
-    ))
 }
 
 fn active_blame_highlight_oid(blame: &BlameViewLayer) -> Option<[u8; 20]> {
@@ -1079,48 +957,8 @@ fn active_blame_highlight_oid(blame: &BlameViewLayer) -> Option<[u8; 20]> {
         return Some(oid);
     }
     let pos = blame.expanded_line.as_ref()?;
-    let source = match pos.side() {
-        DiffSide::Original => blame.original.as_deref().or(blame.modified.as_deref()),
-        DiffSide::Modified => blame.modified.as_deref().or(blame.original.as_deref()),
-    }?;
+    let source = blame.file_blame.as_deref()?;
     source.line(pos.line())?.oid
-}
-
-pub(crate) fn build_blame_same_commit_decorations(
-    files: &[DiffFile],
-    blame: &BlameViewLayer,
-    colors: ThemeColor,
-) -> Vec<DiffDecoration> {
-    if !blame.enabled {
-        return Vec::new();
-    }
-    let Some(target_oid) = active_blame_highlight_oid(blame) else {
-        return Vec::new();
-    };
-    let highlight_bg = colors.primary.opacity(0.11);
-    let mut decorations = Vec::new();
-    for file in files {
-        for (pos, _) in file.source_lines() {
-            let source = match pos.side() {
-                DiffSide::Original => blame.original.as_deref(),
-                DiffSide::Modified => blame.modified.as_deref(),
-            };
-            if let Some(entry) = source.and_then(|s| s.line(pos.line()))
-                && entry.oid == Some(target_oid)
-            {
-                decorations.push(
-                    DiffDecoration::new(DiffLineRange::new(
-                        pos.path().clone(),
-                        pos.side(),
-                        pos.line(),
-                        pos.line(),
-                    ))
-                    .with_background(highlight_bg),
-                );
-            }
-        }
-    }
-    decorations
 }
 
 pub(crate) fn render_blame_annotation(
@@ -1236,14 +1074,66 @@ pub(crate) fn render_blame_annotation(
         .into_any_element()
 }
 
+/// Renders the full IDEA-style Blame container, handling loading, error/empty,
+/// and loaded states while always keeping search overlays mounted on top.
+pub(crate) fn render_idea_blame_container(
+    path: Option<&Path>,
+    blame: &BlameViewLayer,
+    span_highlights: &[DiffSpanHighlight],
+    _decorations: &[DiffDecoration],
+    search_overlays: Vec<AnyElement>,
+    colors: ThemeColor,
+) -> AnyElement {
+    if let (Some(path), Some(file_blame)) = (path, blame.file_blame.as_ref())
+        && !file_blame.is_empty()
+    {
+        return render_idea_blame_view(
+            path,
+            file_blame,
+            blame,
+            span_highlights,
+            search_overlays,
+            colors,
+        );
+    }
+
+    let message = if blame.loading {
+        crate::t!("blame.loading").to_string()
+    } else if let Some(err) = blame.error.as_deref() {
+        format!("{} ({err})", crate::t!("blame.unavailable"))
+    } else {
+        crate::t!("blame.unavailable").to_string()
+    };
+    div()
+        .debug_selector(|| "idea-blame-status".into())
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .min_w_0()
+        .h_full()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(colors.background)
+        .p_6()
+        .text_sm()
+        .text_color(colors.muted_foreground)
+        .child(message)
+        .children(search_overlays)
+        .into_any_element()
+}
+
 /// Renders IntelliJ IDEA-style full-file Blame view with a dedicated left
 /// Blame gutter column (Date + Author + Short SHA with consecutive same-commit
-/// coalescing, commit-age heatmap, same-commit hover highlight, and revision
-/// time-travel breadcrumb).
+/// coalescing, commit-age heatmap, same-commit hover highlight, revision
+/// time-travel breadcrumb, vertical scrollbar, and search overlays).
 pub(crate) fn render_idea_blame_view(
     path: &Path,
     file_blame: &Arc<githunk_git_core::FileBlame>,
     blame: &BlameViewLayer,
+    span_highlights: &[DiffSpanHighlight],
+    search_overlays: Vec<AnyElement>,
     colors: ThemeColor,
 ) -> AnyElement {
     let path_str = path.display().to_string();
@@ -1253,6 +1143,12 @@ pub(crate) fn render_idea_blame_view(
         .expanded_line
         .as_ref()
         .and_then(|pos| file_blame.line(pos.line()).cloned());
+    let matched_lines: Arc<HashSet<usize>> = Arc::new(
+        span_highlights
+            .iter()
+            .map(|h| h.position().line())
+            .collect(),
+    );
     let rev_bar = blame.rev_override.as_ref().map(|(rev_path, rev)| {
         let short_rev = if rev.len() > 7 { &rev[..7] } else { rev.as_str() };
         let on_back = blame.on_blame_back.clone();
@@ -1316,381 +1212,214 @@ pub(crate) fn render_idea_blame_view(
 
     div()
         .debug_selector(|| "idea-blame-view".into())
+        .relative()
         .flex_1()
         .min_h_0()
         .min_w_0()
+        .h_full()
+        .overflow_hidden()
         .flex()
         .flex_col()
         .bg(colors.background)
         .children(rev_bar)
         .children(detail_bar)
         .child(
-            div().flex_1().min_h_0().min_w_0().child(
-                gpui_kit::uniform_list("idea-blame-rows", line_count, move |range, _, cx| {
-                    let colors = cx.theme().colors;
-                    range
-                        .map(|ix| {
-                            let entry = &lines_arc.lines[ix];
-                            let prev_same = ix > 0
-                                && lines_arc.lines[ix - 1].oid == entry.oid
-                                && lines_arc.lines[ix - 1].short_oid == entry.short_oid;
-                            let recency = if lines_arc.max_time > lines_arc.min_time
-                                && entry.oid.is_some()
-                            {
-                                ((entry.author_time - lines_arc.min_time) as f32
-                                    / (lines_arc.max_time - lines_arc.min_time) as f32)
-                                    .clamp(0.0, 1.0)
-                            } else {
-                                0.7
-                            };
-                            let is_selected = expanded_line_no == Some(entry.line);
-                            let same_commit = entry.oid.is_some()
-                                && highlight_oid.is_some()
-                                && entry.oid == highlight_oid;
-                            let gutter_bg = if entry.oid.is_none() {
-                                colors.warning.opacity(if same_commit || is_selected {
-                                    0.24
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .relative()
+                .overflow_hidden()
+                .child(
+                    gpui_kit::uniform_list("idea-blame-rows", line_count, move |range, _, cx| {
+                        let colors = cx.theme().colors;
+                        range
+                            .map(|ix| {
+                                let entry = &lines_arc.lines[ix];
+                                let prev_same = ix > 0
+                                    && lines_arc.lines[ix - 1].oid == entry.oid
+                                    && lines_arc.lines[ix - 1].short_oid == entry.short_oid;
+                                let recency = if lines_arc.max_time > lines_arc.min_time
+                                    && entry.oid.is_some()
+                                {
+                                    ((entry.author_time - lines_arc.min_time) as f32
+                                        / (lines_arc.max_time - lines_arc.min_time) as f32)
+                                        .clamp(0.0, 1.0)
                                 } else {
-                                    0.12
-                                })
-                            } else if same_commit || is_selected {
-                                colors.primary.opacity(0.24)
-                            } else {
-                                colors.primary.opacity(0.04 + 0.14 * recency)
-                            };
-                            let bar_color = if entry.oid.is_none() {
-                                colors.warning
-                            } else {
-                                colors.primary.opacity(if same_commit || is_selected {
-                                    1.0
+                                    0.7
+                                };
+                                let is_selected = expanded_line_no == Some(entry.line);
+                                let is_search_match = matched_lines.contains(&entry.line);
+                                let same_commit = entry.oid.is_some()
+                                    && highlight_oid.is_some()
+                                    && entry.oid == highlight_oid;
+                                let gutter_bg = if entry.oid.is_none() {
+                                    colors.warning.opacity(if same_commit || is_selected {
+                                        0.24
+                                    } else {
+                                        0.12
+                                    })
+                                } else if same_commit || is_selected {
+                                    colors.primary.opacity(0.24)
                                 } else {
-                                    0.25 + 0.65 * recency
-                                })
-                            };
-                            let code_bg = if is_selected {
-                                colors.primary.opacity(0.14)
-                            } else if same_commit {
-                                colors.primary.opacity(0.08)
-                            } else {
-                                colors.background
-                            };
-                            let date = format_blame_date(entry.author_time);
-                            let tooltip = if entry.oid.is_some() {
-                                format!(
-                                    "{} · {} ({}) · {}",
-                                    entry.short_oid, entry.author, date, entry.summary
-                                )
-                            } else {
-                                crate::t!("blame.uncommitted").to_string()
-                            };
-                            let pos = DiffLinePosition::new(
-                                path_str.clone(),
-                                DiffSide::Modified,
-                                entry.line,
-                            );
-                            let on_toggle = on_toggle_line.clone();
-                            let on_hover = on_hover_oid.clone();
-                            let entry_oid = entry.oid;
-                            div()
-                                .id(("idea-blame-row", ix))
-                                .h(px(22.0))
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .bg(code_bg)
-                                .font_family(
-                                    "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                                )
-                                .text_xs()
-                                .child(
-                                    div()
-                                        .id(("idea-blame-gutter", ix))
-                                        .w(px(244.0))
-                                        .h_full()
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap_1p5()
-                                        .pr_2()
-                                        .bg(gutter_bg)
-                                        .border_r_1()
-                                        .border_color(colors.border)
-                                        .when(!prev_same && ix > 0, |g| {
-                                            g.border_t_1().border_color(colors.border.opacity(0.5))
-                                        })
-                                        .cursor_pointer()
-                                        .tooltip(move |window, cx| {
-                                            gpui_kit::component::tooltip::Tooltip::new(
-                                                tooltip.clone(),
-                                            )
-                                            .build(window, cx)
-                                        })
-                                        .on_hover(move |hovered, window, cx| {
-                                            on_hover(
-                                                if *hovered { entry_oid } else { None },
-                                                window,
-                                                cx,
-                                            );
-                                        })
-                                        .on_click(move |_, window, cx| {
-                                            on_toggle(pos.clone(), window, cx);
-                                        })
-                                        .child(
-                                            div()
-                                                .w(px(3.0))
-                                                .h_full()
-                                                .flex_shrink_0()
-                                                .bg(bar_color),
-                                        )
-                                        .when(!prev_same, |g| {
-                                            g.child(
-                                                div()
-                                                    .w(px(74.0))
-                                                    .flex_shrink_0()
-                                                    .text_color(colors.muted_foreground)
-                                                    .child(if entry.oid.is_some() {
-                                                        date
-                                                    } else {
-                                                        "—".to_owned()
-                                                    }),
-                                            )
+                                    colors.primary.opacity(0.04 + 0.14 * recency)
+                                };
+                                let bar_color = if entry.oid.is_none() {
+                                    colors.warning
+                                } else {
+                                    colors.primary.opacity(if same_commit || is_selected {
+                                        1.0
+                                    } else {
+                                        0.25 + 0.65 * recency
+                                    })
+                                };
+                                let code_bg = if is_search_match {
+                                    colors.warning.opacity(0.20)
+                                } else if is_selected {
+                                    colors.primary.opacity(0.14)
+                                } else if same_commit {
+                                    colors.primary.opacity(0.08)
+                                } else {
+                                    colors.background
+                                };
+                                let date = format_blame_date(entry.author_time);
+                                let tooltip = if entry.oid.is_some() {
+                                    format!(
+                                        "{} · {} ({}) · {}",
+                                        entry.short_oid, entry.author, date, entry.summary
+                                    )
+                                } else {
+                                    crate::t!("blame.uncommitted").to_string()
+                                };
+                                let pos = DiffLinePosition::new(
+                                    path_str.clone(),
+                                    DiffSide::Modified,
+                                    entry.line,
+                                );
+                                let on_toggle = on_toggle_line.clone();
+                                let on_hover = on_hover_oid.clone();
+                                let entry_oid = entry.oid;
+                                div()
+                                    .id(("idea-blame-row", ix))
+                                    .h(px(22.0))
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .bg(code_bg)
+                                    .font_family(
+                                        "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                    )
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .id(("idea-blame-gutter", ix))
+                                            .w(px(244.0))
+                                            .h_full()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .pr_2()
+                                            .bg(gutter_bg)
+                                            .border_r_1()
+                                            .border_color(colors.border)
+                                            .when(!prev_same && ix > 0, |g| {
+                                                g.border_t_1()
+                                                    .border_color(colors.border.opacity(0.5))
+                                            })
+                                            .cursor_pointer()
+                                            .tooltip(move |window, cx| {
+                                                gpui_kit::component::tooltip::Tooltip::new(
+                                                    tooltip.clone(),
+                                                )
+                                                .build(window, cx)
+                                            })
+                                            .on_hover(move |hovered, window, cx| {
+                                                on_hover(
+                                                    if *hovered { entry_oid } else { None },
+                                                    window,
+                                                    cx,
+                                                );
+                                            })
+                                            .on_click(move |_, window, cx| {
+                                                on_toggle(pos.clone(), window, cx);
+                                            })
                                             .child(
                                                 div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_color(if entry.oid.is_some() {
-                                                        colors.foreground
-                                                    } else {
-                                                        colors.warning
-                                                    })
-                                                    .child(if entry.oid.is_some() {
-                                                        entry.author.clone()
-                                                    } else {
-                                                        crate::t!("blame.uncommitted")
-                                                            .to_string()
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
+                                                    .w(px(3.0))
+                                                    .h_full()
                                                     .flex_shrink_0()
-                                                    .text_color(colors.muted_foreground)
-                                                    .child(if entry.oid.is_some() {
-                                                        entry.short_oid.clone()
-                                                    } else {
-                                                        String::new()
-                                                    }),
+                                                    .bg(bar_color),
                                             )
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(48.0))
-                                        .flex_shrink_0()
-                                        .pr_2()
-                                        .text_right()
-                                        .text_color(colors.muted_foreground)
-                                        .child(entry.line.to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .px_2()
-                                        .whitespace_nowrap()
-                                        .text_color(colors.foreground)
-                                        .child(entry.content.clone()),
-                                )
-                                .into_any_element()
-                        })
-                        .collect()
-                })
-                .size_full()
-                .track_scroll(&scroll_handle),
-            ),
-        )
-        .into_any_element()
-}
-
-pub(crate) fn build_blame_gutter_markers(
-    files: &[DiffFile],
-    blame: &BlameViewLayer,
-) -> (
-    Vec<DiffGutterMarker>,
-    HashMap<ElementId, BlameGutterMarkerMeta>,
-) {
-    if !blame.enabled || (blame.original.is_none() && blame.modified.is_none()) {
-        return (Vec::new(), HashMap::new());
-    }
-    let highlight_oid = active_blame_highlight_oid(blame);
-    let mut markers = Vec::new();
-    let mut meta = HashMap::new();
-    for file in files {
-        for (pos, _) in file.source_lines() {
-            if markers.len() >= MAX_BLAME_GUTTER_MARKERS {
-                break;
-            }
-            let source = match pos.side() {
-                DiffSide::Original => blame.original.as_deref(),
-                DiffSide::Modified => blame.modified.as_deref(),
-            };
-            let Some(source) = source else {
-                continue;
-            };
-            let Some(entry) = source.line(pos.line()) else {
-                continue;
-            };
-            let recency = if source.max_time > source.min_time && entry.oid.is_some() {
-                ((entry.author_time - source.min_time) as f32
-                    / (source.max_time - source.min_time) as f32)
-                    .clamp(0.0, 1.0)
-            } else {
-                0.7
-            };
-            let tooltip = if entry.oid.is_some() {
-                let date = format_blame_date(entry.author_time);
-                format!(
-                    "{} · {} ({}) · {}",
-                    entry.short_oid, entry.author, date, entry.summary
+                                            .when(!prev_same, |g| {
+                                                g.child(
+                                                    div()
+                                                        .w(px(74.0))
+                                                        .flex_shrink_0()
+                                                        .text_color(colors.muted_foreground)
+                                                        .child(if entry.oid.is_some() {
+                                                            date
+                                                        } else {
+                                                            "—".to_owned()
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_color(if entry.oid.is_some() {
+                                                            colors.foreground
+                                                        } else {
+                                                            colors.warning
+                                                        })
+                                                        .child(if entry.oid.is_some() {
+                                                            entry.author.clone()
+                                                        } else {
+                                                            crate::t!("blame.uncommitted")
+                                                                .to_string()
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .text_color(colors.muted_foreground)
+                                                        .child(if entry.oid.is_some() {
+                                                            entry.short_oid.clone()
+                                                        } else {
+                                                            String::new()
+                                                        }),
+                                                )
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(48.0))
+                                            .flex_shrink_0()
+                                            .pr_2()
+                                            .text_right()
+                                            .text_color(colors.muted_foreground)
+                                            .child(entry.line.to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .px_2()
+                                            .whitespace_nowrap()
+                                            .text_color(colors.foreground)
+                                            .child(entry.content.clone()),
+                                    )
+                                    .into_any_element()
+                            })
+                            .collect()
+                    })
+                    .size_full()
+                    .track_scroll(&scroll_handle),
                 )
-            } else {
-                crate::t!("blame.uncommitted").to_string()
-            };
-            let active = blame.expanded_line.as_ref() == Some(&pos);
-            let same_commit_highlighted =
-                entry.oid.is_some() && highlight_oid.is_some() && entry.oid == highlight_oid;
-            let marker_id = ElementId::Name(
-                format!(
-                    "blame-marker:{}:{:?}:{}",
-                    pos.path(),
-                    pos.side(),
-                    pos.line()
-                )
-                .into(),
-            );
-            markers.push(
-                DiffGutterMarker::new(marker_id.clone(), pos.clone()).with_label(tooltip.clone()),
-            );
-            meta.insert(
-                marker_id,
-                BlameGutterMarkerMeta {
-                    position: pos,
-                    oid: entry.oid,
-                    uncommitted: entry.oid.is_none(),
-                    recency,
-                    active,
-                    same_commit_highlighted,
-                    tooltip,
-                },
-            );
-        }
-    }
-    (markers, meta)
-}
-
-pub(crate) fn render_blame_gutter_marker(
-    id: ElementId,
-    meta: &BlameGutterMarkerMeta,
-    on_toggle_line: Option<&BlameToggleLineCallback>,
-    on_hover_oid: Option<&BlameHoverOidCallback>,
-    cx: &App,
-) -> AnyElement {
-    let colors = cx.theme().colors;
-    let emphasized = meta.active || meta.same_commit_highlighted;
-    let bar_color = if meta.uncommitted {
-        colors.warning.opacity(if emphasized { 1.0 } else { 0.85 })
-    } else {
-        colors.primary.opacity(if emphasized {
-            1.0
-        } else {
-            0.25 + 0.65 * meta.recency
-        })
-    };
-    let tooltip = meta.tooltip.clone();
-    let pos = meta.position.clone();
-    let on_toggle = on_toggle_line.cloned();
-    let on_hover = on_hover_oid.cloned();
-    let oid = meta.oid;
-    div()
-        .id(id)
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-        })
-        .when_some(on_hover, |el, cb| {
-            el.on_hover(move |hovered, window, cx| {
-                cb(if *hovered { oid } else { None }, window, cx);
-            })
-        })
-        .when_some(on_toggle, |el, cb| {
-            el.on_click(move |_, window, cx| cb(pos.clone(), window, cx))
-        })
-        .child(
-            div()
-                .w(px(if emphasized { 4.0 } else { 3.0 }))
-                .h_full()
-                .rounded_xs()
-                .bg(bar_color),
+                .vertical_scrollbar(&scroll_handle),
         )
-        .into_any_element()
-}
-
-fn render_combined_review_blame_marker(
-    id: ElementId,
-    severity: ReviewSeverity,
-    meta: &BlameGutterMarkerMeta,
-    on_toggle_line: Option<&BlameToggleLineCallback>,
-    on_hover_oid: Option<&BlameHoverOidCallback>,
-    cx: &App,
-) -> AnyElement {
-    let colors = cx.theme().colors;
-    let emphasized = meta.active || meta.same_commit_highlighted;
-    let bar_color = if meta.uncommitted {
-        colors.warning.opacity(if emphasized { 1.0 } else { 0.85 })
-    } else {
-        colors.primary.opacity(if emphasized {
-            1.0
-        } else {
-            0.25 + 0.65 * meta.recency
-        })
-    };
-    let review_color = review_severity_color(severity, colors);
-    let tooltip = meta.tooltip.clone();
-    let pos = meta.position.clone();
-    let on_toggle = on_toggle_line.cloned();
-    let on_hover = on_hover_oid.cloned();
-    let oid = meta.oid;
-    div()
-        .id(id)
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_0p5()
-        .cursor_pointer()
-        .tooltip(move |window, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-        })
-        .when_some(on_hover, |el, cb| {
-            el.on_hover(move |hovered, window, cx| {
-                cb(if *hovered { oid } else { None }, window, cx);
-            })
-        })
-        .when_some(on_toggle, |el, cb| {
-            el.on_click(move |_, window, cx| cb(pos.clone(), window, cx))
-        })
-        .child(
-            div()
-                .w(px(if emphasized { 3.0 } else { 2.0 }))
-                .h_full()
-                .rounded_xs()
-                .bg(bar_color),
-        )
-        .child(div().size(px(7.0)).rounded_full().bg(review_color))
+        .children(search_overlays)
         .into_any_element()
 }
 
@@ -3568,11 +3297,11 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn blame_gutter_markers_expand_annotation_and_coexist_with_review(
+    fn blame_switches_diff_directly_to_scrollable_idea_view_with_search(
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use gpui_kit::prelude::*;
-        use gpui_kit::{Context, Entity, Render, Window, div, px};
+        use gpui_kit::{Context, Entity, Render, ScrollDelta, ScrollStrategy, Window, div, point, px};
 
         struct Harness {
             diff_state: Entity<DiffState>,
@@ -3580,6 +3309,7 @@ mod tests {
             expanded_line: Option<super::DiffLinePosition>,
             opened_commit: Option<[u8; 20]>,
             file_blame: super::Arc<githunk_git_core::FileBlame>,
+            scroll_handle: gpui_kit::UniformListScrollHandle,
         }
 
         impl Render for Harness {
@@ -3589,13 +3319,12 @@ mod tests {
                     enabled: self.blame_enabled,
                     loading: false,
                     error: None,
-                    original: None,
-                    modified: Some(super::Arc::clone(&self.file_blame)),
+                    file_blame: Some(super::Arc::clone(&self.file_blame)),
                     expanded_line: self.expanded_line.clone(),
                     hovered_oid: None,
                     rev_override: None,
                     can_go_back: false,
-                    scroll_handle: gpui_kit::UniformListScrollHandle::new(),
+                    scroll_handle: self.scroll_handle.clone(),
                     on_toggle: super::Rc::new({
                         let entity = entity.clone();
                         move |_, _, cx| {
@@ -3648,24 +3377,18 @@ mod tests {
                     on_annotate_previous: super::Rc::new(|_, _, _, _| {}),
                     on_blame_back: super::Rc::new(|_, _| {}),
                     on_blame_reset: super::Rc::new(|_, _| {}),
-                    on_open_full_blame: super::Rc::new(|_, _, _| {}),
                 };
-                let review = super::ReviewDiffLayer {
-                    annotations: vec![super::ReviewAnnotationData {
-                        id: "c1".into(),
-                        path: "a.rs".into(),
-                        side: super::DiffSide::Modified,
-                        line: 1,
-                        severity: super::ReviewSeverity::Major,
-                        category: super::ReviewCategory::Bug,
-                        body: "Check edge case".into(),
-                    }],
-                    on_add: super::Rc::new(|_, _, _| {}),
-                    on_delete: super::Rc::new(|_, _, _| {}),
-                };
+                let mock_search_overlay = div()
+                    .debug_selector(|| "mock-blame-search-bar".into())
+                    .absolute()
+                    .top_2()
+                    .right_4()
+                    .w(px(220.0))
+                    .h(px(32.0))
+                    .into_any_element();
                 div()
                     .w(px(800.0))
-                    .h(px(400.0))
+                    .h(px(300.0))
                     .flex()
                     .child(super::render_diff(
                         super::DiffViewerProps {
@@ -3692,12 +3415,12 @@ mod tests {
                             markdown_preview_active: false,
                             full_context: false,
                             char_inline: false,
-                            search_open: false,
+                            search_open: true,
                             span_highlights: Vec::new(),
                             decorations: Vec::new(),
-                            search_overlays: Vec::new(),
+                            search_overlays: vec![mock_search_overlay],
                             image_view: super::ImageViewState::default(),
-                            review: Some(review),
+                            review: None,
                             blame: Some(blame),
                         },
                         super::DiffViewerCallbacks {
@@ -3737,9 +3460,9 @@ mod tests {
         let files = DiffFile::parse(&diff.patch).unwrap();
         let diff_state = cx.new(|cx| DiffState::new(files, cx));
         let oid = [0xAB; 20];
-        let file_blame = super::Arc::new(githunk_git_core::FileBlame {
-            lines: vec![githunk_git_core::BlameLine {
-                line: 1,
+        let lines = (1..=120)
+            .map(|line| githunk_git_core::BlameLine {
+                line,
                 oid: Some(oid),
                 short_oid: "abababa".into(),
                 author: "Alice".into(),
@@ -3748,18 +3471,26 @@ mod tests {
                 summary: "Update a.rs".into(),
                 previous_oid: None,
                 previous_filename: None,
-                content: "after".into(),
-            }],
+                content: format!("let line_{line} = {line};"),
+            })
+            .collect();
+        let file_blame = super::Arc::new(githunk_git_core::FileBlame {
+            lines,
             min_time: 1_700_000_000,
             max_time: 1_700_000_000,
         });
+        let scroll_handle = gpui_kit::UniformListScrollHandle::new();
         let expanded = super::DiffLinePosition::new("a.rs", super::DiffSide::Modified, 1);
-        let (view, vcx) = cx.add_window_view(|_, _| Harness {
-            diff_state,
-            blame_enabled: true,
-            expanded_line: Some(expanded),
-            opened_commit: None,
-            file_blame,
+        let (view, vcx) = cx.add_window_view({
+            let scroll_handle = scroll_handle.clone();
+            move |_, _| Harness {
+                diff_state,
+                blame_enabled: true,
+                expanded_line: Some(expanded),
+                opened_commit: None,
+                file_blame,
+                scroll_handle,
+            }
         });
         vcx.update(|window, cx| window.draw(cx).clear(cx));
 
@@ -3767,10 +3498,40 @@ mod tests {
             vcx.debug_bounds("diff-toggle-blame").is_some(),
             "blame toggle button should be rendered"
         );
+        let blame_bounds = vcx
+            .debug_bounds("idea-blame-view")
+            .expect("clicking Blame in Diff should switch directly to full IDEA Blame view");
+        assert!(
+            vcx.debug_bounds("mock-blame-search-bar").is_some(),
+            "search overlay must remain rendered inside Blame view"
+        );
         assert!(
             vcx.debug_bounds("blame-detail-card").is_some(),
-            "blame detail DiffAnnotation card should render alongside review annotation"
+            "blame detail bar should render when a line is selected"
         );
+
+        // Verify wheel scrolling actually moves the vertical offset on a 120-line file.
+        vcx.simulate_event(gpui_kit::ScrollEvent {
+            position: blame_bounds.center(),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-240.0))),
+            ..Default::default()
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let offset_after_wheel = scroll_handle.0.borrow().base_handle.offset().y;
+        assert!(
+            offset_after_wheel < px(0.0),
+            "blame view must scroll vertically on wheel event, got offset_y={offset_after_wheel:?}"
+        );
+
+        // Verify programmatic scroll_to_item (used by search) also scrolls.
+        scroll_handle.scroll_to_item(80, ScrollStrategy::Center);
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let offset_after_jump = scroll_handle.0.borrow().base_handle.offset().y;
+        assert!(
+            offset_after_jump < offset_after_wheel,
+            "scroll_to_item(80) must scroll further down: wheel={offset_after_wheel:?} jump={offset_after_jump:?}"
+        );
+
         let open_commit = vcx
             .debug_bounds("blame-open-commit")
             .expect("blame-open-commit button must be visible");
