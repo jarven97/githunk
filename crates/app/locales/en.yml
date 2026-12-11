@@ -119,6 +119,7 @@ diff.submodule_open: Open submodule
 diff.image_before: Before
 diff.image_after: After
 diff.image_deleted: Image deleted
+diff.not_present: Not present
 preview.loading: Loading file…
 preview.load_failed: "Could not load file: %{error}"
 preview.close: Close preview

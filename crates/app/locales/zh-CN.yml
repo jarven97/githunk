@@ -119,6 +119,7 @@ diff.submodule_open: 打开子模块
 diff.image_before: 修改前
 diff.image_after: 修改后
 diff.image_deleted: 图片已删除
+diff.not_present: 此版本不存在
 preview.loading: 正在加载文件…
 preview.load_failed: "无法加载文件：%{error}"
 preview.close: 关闭预览
