@@ -9,9 +9,9 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tree::{Tree, TreeState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Hsla, SharedString, div, px};
+use gpui_kit::{App, Entity, Hsla, SharedString, div};
 
 use crate::language_icons::file_icon_for_path;
 use crate::tree_builder::{
@@ -167,9 +167,9 @@ pub fn render_repo_files(
         .flex_col()
         .child(
             div()
-                .h_9()
                 .flex_shrink_0()
                 .px_3()
+                .py_1p5()
                 .flex()
                 .items_center()
                 .gap_1()
@@ -180,20 +180,17 @@ pub fn render_repo_files(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(labels.title.clone()),
                 )
                 .child(
                     div()
-                        .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(total.to_string()),
                 )
                 .child(
                     Button::new("repo-files-view-toggle")
                         .icon(Icon::new(view_icon))
-                        .xsmall()
                         .ghost()
                         .tooltip(view_label.clone())
                         .accessibility_label(view_label)
@@ -202,7 +199,6 @@ pub fn render_repo_files(
                 .child(
                     Button::new("repo-files-expand-toggle")
                         .icon(Icon::new(expansion_icon))
-                        .xsmall()
                         .ghost()
                         .disabled(total == 0)
                         .tooltip(expansion_label.clone())
@@ -212,7 +208,6 @@ pub fn render_repo_files(
                 .child(
                     Button::new("repo-files-refresh")
                         .icon(Icon::new(AssetIconName::RefreshCw))
-                        .xsmall()
                         .ghost()
                         .disabled(props.busy)
                         .tooltip(labels.refresh.clone())
@@ -229,11 +224,9 @@ pub fn render_repo_files(
                 .border_color(colors.sidebar_border)
                 .child(
                     Input::new(&props.search_input)
-                        .small()
                         .cleanable(true)
                         .prefix(
                             Icon::new(IconName::Search)
-                                .size_3p5()
                                 .text_color(colors.muted_foreground),
                         )
                         .aria_label(labels.search_placeholder.clone())
@@ -247,7 +240,6 @@ pub fn render_repo_files(
                 .items_center()
                 .justify_center()
                 .px_3()
-                .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(labels.empty_message.clone())
                 .into_any_element()
@@ -329,7 +321,6 @@ pub fn render_repo_files(
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_xs()
                                     .text_color(label_color)
                                     .child(item.label.clone()),
                             );
@@ -343,10 +334,9 @@ pub fn render_repo_files(
                                 div()
                                     .debug_selector(move || status_id.clone())
                                     .flex_shrink_0()
-                                    .w_3p5()
+                                    .w_4()
                                     .text_right()
                                     .text_color(change_status_color(kind, colors))
-                                    .text_size(px(11.0))
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .child(letter),
                             );
@@ -354,7 +344,7 @@ pub fn render_repo_files(
                             contents = contents.child(
                                 div()
                                     .flex_shrink_0()
-                                    .w_3p5()
+                                    .w_4()
                                     .flex()
                                     .items_center()
                                     .justify_end()
@@ -369,7 +359,6 @@ pub fn render_repo_files(
 
                         ListItem::new(id.clone())
                             .accessibility_label(item.label.to_string())
-                            .h_6()
                             .pl(padding)
                             .pr_2()
                             .when(file_path.is_some(), |row| {
