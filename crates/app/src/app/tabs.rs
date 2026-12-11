@@ -1120,6 +1120,9 @@ impl GitHunk {
             self.bottom_panel
                 .terminal_sessions
                 .retain(|(id, _), _| open_tab_ids.contains(id));
+            self.git_slots
+                .refresh_snapshot
+                .retain(|id, _| open_tab_ids.contains(id));
             if self
                 .tab_state
                 .last_active_repository
@@ -1239,10 +1242,15 @@ impl GitHunk {
                 return;
             };
             let scan_dir = workspace_dir.clone();
-            let repos = cx
-                .background_executor()
-                .spawn(async move { discover_workspace_repositories(&scan_dir) })
-                .await;
+            let Some(repos) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::RepoLoad,
+                move || discover_workspace_repositories(&scan_dir),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 if repos.is_empty() {
                     let message = t!(
@@ -1386,13 +1394,16 @@ impl GitHunk {
             let app = cx.entity();
             let cache_path = self.tab_state.shell_environment_path.clone();
             cx.spawn(async move |_, cx| {
-                let environment = cx
-                    .background_executor()
-                    .spawn({
-                        let shell = shell.clone();
-                        async move { capture_login_shell_environment(&shell) }
-                    })
-                    .await;
+                let shell_for_capture = shell.clone();
+                let Some(environment) = run_git_task(
+                    cx,
+                    githunk_git_core::GitExecutorPool::Interactive,
+                    move || capture_login_shell_environment(&shell_for_capture),
+                )
+                .await
+                else {
+                    return;
+                };
                 match environment {
                     Ok(environment) => {
                         app_log::timed(

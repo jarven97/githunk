@@ -260,10 +260,15 @@ impl GitHunk {
         let tab = tab.clone();
         let app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { load_commit_patch(&context, &cli, oid, kind) })
-                .await;
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                move || load_commit_patch(&context, &cli, oid, kind),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let current = app
                     .active_tab()
@@ -429,16 +434,21 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || {
                     if unstage {
                         unstage_file(&cli, &context, &path)
                     } else {
                         stage_file(&cli, &context, &path)
                     }
-                })
-                .await;
+                },
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -532,16 +542,21 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || {
                     if staged {
                         stage_all_changes(&cli, &context)
                     } else {
                         unstage_all_changes(&cli, &context)
                     }
-                })
-                .await;
+                },
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -616,10 +631,15 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { head_commit_message(&cli, &context) })
-                .await;
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || head_commit_message(&cli, &context),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -682,10 +702,15 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { commit(&cli, &context, &message, no_verify, amend) })
-                .await;
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || commit(&cli, &context, &message, no_verify, amend),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -782,15 +807,18 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let path = path.clone();
-                    async move {
-                        githunk_git_core::discard_file_changes(&cli, &context, &path, is_untracked)
-                    }
-                })
-                .await;
+            let path_for_op = path.clone();
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || {
+                    githunk_git_core::discard_file_changes(&cli, &context, &path_for_op, is_untracked)
+                },
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -866,10 +894,15 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { githunk_git_core::discard_all_changes(&cli, &context) })
-                .await;
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || githunk_git_core::discard_all_changes(&cli, &context),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -945,13 +978,16 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let path = path.clone();
-                    async move { githunk_git_core::stash_file(&cli, &context, &path) }
-                })
-                .await;
+            let path_for_op = path.clone();
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || githunk_git_core::stash_file(&cli, &context, &path_for_op),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -1235,10 +1271,15 @@ impl GitHunk {
         let result_name = name.clone();
         let started = Instant::now();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { cli.run_program(&background_worktree, &program, &args) })
-                .await;
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || cli.run_program(&background_worktree, &program, &args),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -1343,9 +1384,10 @@ impl GitHunk {
         let app = cx.entity();
         spawn_log_refresh_while_busy(id, operation_generation, app.clone(), cx);
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || {
                     let context = context;
                     let oid = operation_oid;
                     match action {
@@ -1448,8 +1490,12 @@ impl GitHunk {
                             )
                         }
                     }
-                })
-                .await;
+                },
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -1605,10 +1651,15 @@ impl GitHunk {
         let app = cx.entity();
         spawn_log_refresh_while_busy(id, generation, app.clone(), cx);
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { operation(&cli, &context) })
-                .await;
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || operation(&cli, &context),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -1925,9 +1976,10 @@ impl GitHunk {
         let app = cx.entity();
         let task_local = local_branch.clone();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || {
                     if reset_to_remote {
                         githunk_git_core::reset_branch_to_remote(
                             &cli,
@@ -1944,8 +1996,12 @@ impl GitHunk {
                             create_tracking,
                         )
                     }
-                })
-                .await;
+                },
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -2246,10 +2302,15 @@ impl GitHunk {
         githunk_git_core::oplog::repo_action(&worktree, "remote-op", &log_detail);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { operation(&cli, &context) })
-                .await;
+            let Some(result) = run_git_task(
+                cx,
+                githunk_git_core::GitExecutorPool::Interactive,
+                move || operation(&cli, &context),
+            )
+            .await
+            else {
+                return;
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
