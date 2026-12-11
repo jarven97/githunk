@@ -27,6 +27,28 @@ use gpui_kit::{
 
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
 
+pub(crate) const DIFF_BOTTOM_SPACER_ID: &str = "diff-bottom-spacer";
+pub(crate) const DIFF_BOTTOM_SCROLL_SPACE: f32 = 320.0;
+
+pub(crate) fn bottom_spacer_annotation(files: &[DiffFile]) -> Option<DiffAnnotation> {
+    let last_file = files.last()?;
+    if let Some((pos, _)) = last_file.source_lines().last() {
+        Some(DiffAnnotation::line(DIFF_BOTTOM_SPACER_ID, pos))
+    } else {
+        Some(DiffAnnotation::file(
+            DIFF_BOTTOM_SPACER_ID,
+            last_file.path().clone(),
+        ))
+    }
+}
+
+pub(crate) fn render_bottom_spacer() -> AnyElement {
+    div()
+        .h(px(DIFF_BOTTOM_SCROLL_SPACE))
+        .w_full()
+        .into_any_element()
+}
+
 pub(crate) struct DiffViewerProps {
     pub(crate) selected_path: Option<PathBuf>,
     pub(crate) has_diff: bool,
@@ -338,14 +360,22 @@ pub(crate) fn render_diff(
             .header_visible(show_file_headers)
             .span_highlights(span_highlights)
             .decorations(decorations);
+        let spacer = bottom_spacer_annotation(diff_state.read(cx).files());
+        let spacer_id = ElementId::Name(DIFF_BOTTOM_SPACER_ID.into());
         if let Some(layer) = review {
-            let (annotations, markers, annotation_meta, marker_meta) =
+            let (mut annotations, markers, annotation_meta, marker_meta) =
                 build_review_annotations(layer.annotations);
+            if let Some(spacer) = spacer {
+                annotations.push(spacer);
+            }
             let on_delete = layer.on_delete.clone();
             let on_add = layer.on_add.clone();
             diff_element = diff_element
                 .annotations(annotations)
                 .render_annotation(move |annotation, _, cx| {
+                    if annotation.id() == &spacer_id {
+                        return render_bottom_spacer();
+                    }
                     let data = annotation_meta.get(annotation.id());
                     render_review_annotation(annotation, data, &on_delete, cx)
                 })
@@ -360,6 +390,10 @@ pub(crate) fn render_diff(
                 .on_add_annotation(move |range, window, cx| {
                     on_add(range, window, cx);
                 });
+        } else if let Some(spacer) = spacer {
+            diff_element = diff_element
+                .annotations([spacer])
+                .render_annotation(move |_, _, _| render_bottom_spacer());
         }
         div()
             .relative()
@@ -1660,6 +1694,7 @@ fn render_markdown_preview(
                                 .child(right),
                         )
                 }))
+                .child(div().h(px(DIFF_BOTTOM_SCROLL_SPACE)).flex_shrink_0())
                 .into_any_element()
         })
         .into_any_element()
