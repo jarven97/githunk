@@ -14,7 +14,7 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::tree::{Tree, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px};
+use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div, px, rems};
 
 use crate::state::{Comparison, RepoTab};
 use crate::ui::commit_graph::{RefSlotMetadata, build_ref_slot_badges};
@@ -22,7 +22,6 @@ use githunk_file_tree::FileTreeView;
 
 pub(crate) type CommitPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub(crate) type CommitActionCallback = Rc<dyn Fn(&mut App)>;
-pub(crate) type CommitOidCallback = Rc<dyn Fn([u8; 20], &mut App)>;
 pub(crate) type CommitFileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub(crate) type CommitBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 
@@ -32,9 +31,7 @@ pub(crate) struct CommitDetailProps<'a> {
     pub(crate) comparison_file_tree: Entity<TreeState>,
     pub(crate) file_tree_view: FileTreeView,
     pub(crate) expanded_tree_items: &'a HashSet<SharedString>,
-    pub(crate) commit_message_expanded: &'a HashSet<[u8; 20]>,
     pub(crate) files_collapsed: bool,
-    pub(crate) review_bar: Option<AnyElement>,
 }
 
 pub(crate) struct CommitDetailCallbacks {
@@ -43,7 +40,6 @@ pub(crate) struct CommitDetailCallbacks {
     pub(crate) on_swap_comparison: CommitActionCallback,
     pub(crate) on_set_file_tree_view: CommitFileTreeViewCallback,
     pub(crate) on_set_all_expanded: CommitBoolCallback,
-    pub(crate) on_toggle_commit_message: CommitOidCallback,
     pub(crate) on_toggle_files_collapsed: CommitActionCallback,
     pub(crate) on_close: CommitActionCallback,
 }
@@ -125,23 +121,7 @@ pub(crate) fn render(
                     )
                 }),
         )
-        .child(
-            div()
-                .id("commit-detail-scroll")
-                .debug_selector(|| "commit-detail-scroll".into())
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .w_full()
-                        .min_h_full()
-                        .flex()
-                        .flex_col()
-                        .child(content)
-                        .children(props.review_bar),
-                ),
-        )
+        .child(content)
 }
 
 fn render_single_commit(
@@ -158,17 +138,18 @@ fn render_single_commit(
     let colors = cx.theme().colors;
     let all_expanded =
         githunk_file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
-    let message_expanded = props.commit_message_expanded.contains(&oid);
 
     div()
-        .w_full()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
         .child(
             div()
+                .id("commit-detail-card-scroll")
                 .flex_shrink_0()
+                .max_h(rems(16.0))
+                .overflow_y_scroll()
                 .p_3()
                 .flex()
                 .flex_col()
@@ -179,8 +160,6 @@ fn render_single_commit(
                     None,
                     &commit,
                     &ref_metadata,
-                    message_expanded,
-                    callbacks.on_toggle_commit_message.clone(),
                     colors.info,
                     colors,
                 )),
@@ -200,7 +179,6 @@ fn render_single_commit(
             colors,
             callbacks.on_select_commit_path.clone(),
         ))
-        .when(props.files_collapsed, |col| col.child(div().flex_1()))
         .into_any_element()
 }
 

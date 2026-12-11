@@ -16,7 +16,7 @@ use gpui_kit::{App, Entity, SharedString, div, px, relative};
 use crate::language_icons::file_icon_for_path;
 use crate::tree_builder::{
     ChangeSection, ChangeStatus, FileTreeView, all_file_items_expanded, file_action_id,
-    path_from_item_id, section_from_group_id, section_from_path_id,
+    path_from_item_id, section_from_empty_id, section_from_group_id, section_from_path_id,
 };
 
 pub type FileTreeActionCallback = Rc<dyn Fn(&mut App)>;
@@ -37,6 +37,8 @@ pub struct FileTreeLabels {
     pub discard_all: String,
     pub unstaged: String,
     pub staged: String,
+    pub empty_unstaged: String,
+    pub empty_staged: String,
     pub stage_all: String,
     pub unstage_all: String,
     pub open_file: String,
@@ -253,9 +255,13 @@ pub fn render_changed_files(
 
                             if let Some(section) = section_from_group_id(&id) {
                                 let count = section_counts[section as usize];
-                                let label = match section {
-                                    ChangeSection::Unstaged => labels.unstaged.clone(),
-                                    ChangeSection::Staged => labels.staged.clone(),
+                                let (label, accent) = match section {
+                                    ChangeSection::Unstaged => {
+                                        (labels.unstaged.clone(), colors.warning)
+                                    }
+                                    ChangeSection::Staged => {
+                                        (labels.staged.clone(), colors.success)
+                                    }
                                 };
                                 let mut actions =
                                     div().flex_shrink_0().flex().items_center().gap_1();
@@ -293,6 +299,50 @@ pub fn render_changed_files(
                                 }
                                 return ListItem::new(id)
                                     .accessibility_label(format!("{label} ({count})"))
+                                    .h_8()
+                                    .px_2()
+                                    .bg(colors.muted.opacity(0.42))
+                                    .border_y_1()
+                                    .border_color(colors.sidebar_border)
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1p5()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .child(disclosure)
+                                            .child(
+                                                div()
+                                                    .size_1p5()
+                                                    .flex_shrink_0()
+                                                    .rounded_full()
+                                                    .bg(accent),
+                                            )
+                                            .child(div().flex_1().min_w_0().truncate().child(label))
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .px_1p5()
+                                                    .py_0p5()
+                                                    .rounded_xs()
+                                                    .bg(colors.background.opacity(0.65))
+                                                    .text_xs()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(count.to_string()),
+                                            )
+                                            .child(actions),
+                                    );
+                            }
+
+                            if let Some(section) = section_from_empty_id(&id) {
+                                let empty_label = match section {
+                                    ChangeSection::Unstaged => labels.empty_unstaged.clone(),
+                                    ChangeSection::Staged => labels.empty_staged.clone(),
+                                };
+                                return ListItem::new(id)
+                                    .disabled(true)
+                                    .h_10()
                                     .pl(padding)
                                     .pr_2()
                                     .child(
@@ -300,17 +350,10 @@ pub fn render_changed_files(
                                             .w_full()
                                             .flex()
                                             .items_center()
-                                            .gap_1()
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .child(disclosure)
-                                            .child(div().flex_1().min_w_0().truncate().child(label))
-                                            .child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .text_color(colors.muted_foreground)
-                                                    .child(format!("({count})")),
-                                            )
-                                            .child(actions),
+                                            .justify_center()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground.opacity(0.8))
+                                            .child(empty_label),
                                     );
                             }
 

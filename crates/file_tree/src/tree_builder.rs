@@ -334,6 +334,9 @@ pub fn build_change_items(
                     )
                 })),
             }
+            if children.is_empty() {
+                children.push(TreeItem::new(format!("empty:{}", section.id()), ""));
+            }
             TreeItem::new(group_id.clone(), section.label())
                 .children(children)
                 .expanded(expanded.contains(&group_id))
@@ -430,6 +433,12 @@ pub(crate) fn section_from_group_id(id: &str) -> Option<ChangeSection> {
     ChangeSection::ALL
         .into_iter()
         .find(|section| id == format!("group:{}", section.id()))
+}
+
+pub(crate) fn section_from_empty_id(id: &str) -> Option<ChangeSection> {
+    ChangeSection::ALL
+        .into_iter()
+        .find(|section| id == format!("empty:{}", section.id()))
 }
 
 pub(crate) fn section_from_path_id(id: &str) -> Option<ChangeSection> {
