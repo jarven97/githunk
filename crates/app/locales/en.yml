@@ -370,6 +370,10 @@ toolbar.stash_tooltip: Stash changes in the active worktree
 toolbar.pop: Pop
 toolbar.pop_tooltip: Pop the latest stash in the active worktree
 toolbar.open: Open
+open_in.finder: Finder
+open_in.terminal: Terminal
+open_in.tooltip: Open in %{app}
+open_in.menu_label: Choose app to open repository
 footer.changed: "%{count} changed"
 graph.filter_by_author: Filter by author name or email
 commit.created: Commit created

@@ -67,8 +67,8 @@ use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CommitActive,
     DiffSelectNextMatch, FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch,
     OpenActivity, OpenRepository, PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh,
-    app_log, custom_commands, i18n, recent_repositories, settings, shell_environment, state, tray,
-    ui,
+    app_log, custom_commands, i18n, open_in, recent_repositories, settings, shell_environment,
+    state, tray, ui,
 };
 
 #[cfg(test)]

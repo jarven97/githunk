@@ -833,6 +833,9 @@ impl GitHunk {
         }
         let was_active = self.tab_state.active_tab == Some(index);
         let closed = self.tab_state.tabs.remove(index);
+        if closed.id == AppTabId::Activity {
+            self.activity_view = None;
+        }
         let return_tab = self.tab_state.tool_return_tabs.get(&closed.id).copied();
         if let Some(ref repository) = closed.repository {
             let (tab_id, closed_path) = {
@@ -990,10 +993,55 @@ impl GitHunk {
         let _ = window;
     }
 
+    pub(crate) fn open_active_repo_in_app(&mut self, app_id: &'static str, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let worktree = tab.read(cx).active_worktree.clone();
+        let target_app = open_in::resolve_selected_app(Some(app_id));
+        app_log::info(
+            "app",
+            "open-in",
+            format!("{} {}", target_app.id, worktree.display()),
+        );
+        if let Err(error) = open_in::open_directory_in_app(&target_app, &worktree) {
+            log::warn!(
+                "Could not open {} in {}: {error}",
+                worktree.display(),
+                target_app.id
+            );
+            app_log::warn(
+                "app",
+                "open-in-failed",
+                format!("{} {}: {error}", target_app.id, worktree.display()),
+            );
+        }
+    }
+
+    pub(crate) fn select_and_open_in_app(&mut self, app_id: &'static str, cx: &mut Context<Self>) {
+        if self.settings_form.settings.open_in_app.as_deref() != Some(app_id) {
+            self.settings_form.settings.open_in_app = Some(app_id.to_owned());
+            self.save_settings();
+            cx.notify();
+        }
+        self.open_active_repo_in_app(app_id, cx);
+    }
+
     /// Starts the session: brings back the repositories from the last run (or
     /// the welcome page when there are none) and refreshes the login shell
     /// environment behind it.
     pub(crate) fn start_session(&mut self, cx: &mut Context<Self>) {
+        let icon_app = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let extracted = cx
+                .background_executor()
+                .spawn(async move { open_in::warm_icon_cache_sync() })
+                .await;
+            if extracted {
+                icon_app.update(cx, |_, cx| cx.notify()).ok();
+            }
+        })
+        .detach();
         #[cfg(windows)]
         {
             self.finish_startup(cx);
