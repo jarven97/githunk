@@ -14,6 +14,7 @@ mod open_in;
 mod recent_repositories;
 mod resource_limits;
 mod settings;
+#[cfg_attr(windows, allow(dead_code))]
 mod shell_environment;
 mod state;
 mod themes;

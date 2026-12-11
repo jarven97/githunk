@@ -22,24 +22,26 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "macos")]
 use download::download_dir;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 use download::verify_file;
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(not(target_os = "macos"), test))]
 use download::work_dir;
 use download::{
     CancelToken, Cancelled, download, platform_extension, unique_staging, url_file_name,
     with_suffix,
 };
+#[cfg(any(target_os = "windows", test))]
+use installer::UPDATE_INSTALL_ARG;
 #[cfg(target_os = "windows")]
-use installer::{UPDATE_INSTALL_ARG, run_update_installer_helper};
+use installer::run_update_installer_helper;
 #[cfg(any(test, feature = "test-support"))]
 use source::Asset;
 pub use source::{Release, is_configured};
 use source::{Source, evaluate, fetch_manifest, platform_key, resolve_source};
 #[cfg(test)]
 use {
-    download::{curl_protocol_options, hex, verify_file, verify_values, work_dir},
-    installer::{InstallerArgs, UPDATE_INSTALL_ARG, installer_args, installer_script},
+    download::{curl_protocol_options, hex, verify_values},
+    installer::{InstallerArgs, installer_args, installer_script},
     source::{
         ReleaseEntry, atom_source, atom_tags, expanded_manifest_url, newest_release,
         parse_manifest, parse_repo, select_asset,
