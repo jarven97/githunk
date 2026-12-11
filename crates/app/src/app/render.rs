@@ -2413,6 +2413,7 @@ impl Render for GitHunk {
                                 let menu_app = menu_app.clone();
                                 let menu_path = path.clone();
                                 let menu_open_in_label = open_in_app_label.clone();
+                                let only_welcome_tab = total_tabs == 1 && id == AppTabId::Welcome;
                                 div()
                                     .id((container_kind, key))
                                     .group(hover_group.clone())
@@ -2498,8 +2499,9 @@ impl Render for GitHunk {
                                         let app_right = menu_app.clone();
                                         let app_left = menu_app.clone();
                                         let app_all = menu_app.clone();
-                                        let mut menu = menu
-                                            .item(
+                                        let mut menu = menu;
+                                        if !only_welcome_tab {
+                                            menu = menu.item(
                                                 PopupMenuItem::new(t!("tabs.close").to_string())
                                                     .on_click(move |_, _, cx| {
                                                         app_close
@@ -2512,7 +2514,9 @@ impl Render for GitHunk {
                                                             })
                                                             .ok();
                                                     }),
-                                            )
+                                            );
+                                        }
+                                        menu = menu
                                             .item(
                                                 PopupMenuItem::new(
                                                     t!("tabs.close_others").to_string(),
@@ -2551,8 +2555,9 @@ impl Render for GitHunk {
                                                         })
                                                         .ok();
                                                 }),
-                                            )
-                                            .item(
+                                            );
+                                        if !only_welcome_tab {
+                                            menu = menu.item(
                                                 PopupMenuItem::new(
                                                     t!("tabs.close_all").to_string(),
                                                 )
@@ -2564,6 +2569,7 @@ impl Render for GitHunk {
                                                         .ok();
                                                 }),
                                             );
+                                        }
                                         if let Some(repo_path) = menu_path.clone() {
                                             let copy_path = repo_path.clone();
                                             let reveal_path = repo_path.clone();
@@ -2649,39 +2655,46 @@ impl Render for GitHunk {
                                                 },
                                             )),
                                     )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .when(!selected, |close| {
-                                                close
-                                                    .opacity(0.)
-                                                    .group_hover(hover_group, |close| {
-                                                        close.opacity(1.)
+                                    .when(!only_welcome_tab, |tab| {
+                                        tab.child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .when(id == AppTabId::Welcome, |close| {
+                                                    close.debug_selector(|| {
+                                                        "close-welcome-tab".into()
                                                     })
-                                            })
-                                            .child(
-                                                Button::new(("close-app-tab", key))
-                                                    .icon(Icon::new(AssetIconName::X))
-                                                    .custom(tab_button_variant)
-                                                    .p_0()
-                                                    .flex_shrink_0()
-                                                    .accessibility_label(
-                                                        t!("titlebar.close_tab", name = name)
-                                                            .to_string(),
-                                                    )
-                                                    .when(selected, |tab| {
-                                                        tab.text_color(colors.accent_foreground)
-                                                    })
-                                                    .when(!selected, |tab| {
-                                                        tab.text_color(colors.muted_foreground)
-                                                    })
-                                                    .on_click(cx.listener(
-                                                        move |app, _: &ClickEvent, _, cx| {
-                                                            app.close_tab(index, cx);
-                                                        },
-                                                    )),
-                                            ),
-                                    )
+                                                })
+                                                .when(!selected, |close| {
+                                                    close
+                                                        .opacity(0.)
+                                                        .group_hover(hover_group, |close| {
+                                                            close.opacity(1.)
+                                                        })
+                                                })
+                                                .child(
+                                                    Button::new(("close-app-tab", key))
+                                                        .icon(Icon::new(AssetIconName::X))
+                                                        .custom(tab_button_variant)
+                                                        .p_0()
+                                                        .flex_shrink_0()
+                                                        .accessibility_label(
+                                                            t!("titlebar.close_tab", name = name)
+                                                                .to_string(),
+                                                        )
+                                                        .when(selected, |tab| {
+                                                            tab.text_color(colors.accent_foreground)
+                                                        })
+                                                        .when(!selected, |tab| {
+                                                            tab.text_color(colors.muted_foreground)
+                                                        })
+                                                        .on_click(cx.listener(
+                                                            move |app, _: &ClickEvent, _, cx| {
+                                                                app.close_tab(index, cx);
+                                                            },
+                                                        )),
+                                                ),
+                                        )
+                                    })
                             })
                             .collect::<Vec<_>>()
                     }),
