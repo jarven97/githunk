@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::download::get_text;
 use super::version::{Version, is_newer, needs_confirmation};
-use super::{CURRENT_VERSION, MAX_ATOM_RELEASES, MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, UpdateError};
+use super::{MAX_ATOM_RELEASES, MAX_NOTES_CHARS, MAX_PACKAGE_BYTES, UpdateError};
 
 #[derive(Clone, Debug)]
 pub(super) struct Source {
@@ -213,6 +213,7 @@ pub struct Release {
     pub(super) version: String,
     pub(super) notes: String,
     pub(super) asset: Option<Asset>,
+    pub(super) current_version: String,
 }
 
 impl Release {
@@ -233,7 +234,7 @@ impl Release {
     }
 
     pub fn needs_prerelease_confirmation(&self) -> bool {
-        needs_confirmation(CURRENT_VERSION, &self.version)
+        needs_confirmation(&self.current_version, &self.version)
     }
 }
 
@@ -278,6 +279,7 @@ pub(super) fn evaluate(manifest: Manifest, current: &str, key: &str) -> Option<R
         version: manifest.version.trim().trim_start_matches('v').to_string(),
         notes: truncate_notes(manifest.notes.trim(), MAX_NOTES_CHARS),
         asset: update_asset(&manifest, key),
+        current_version: current.to_string(),
     })
 }
 

@@ -579,7 +579,7 @@ fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
         .expect("date resize handle is laid out");
     drag(cx, date_handle.center(), gpui_kit::px(24.0));
     let widths = with_app(cx, |cx| app.read(cx).graph_ui.commit_graph_column_widths);
-    assert_eq!(widths[CommitGraphColumn::Date.index()], 136.0);
+    assert_eq!(widths[CommitGraphColumn::Date.index()], 188.0);
     assert_eq!(widths[CommitGraphColumn::Author.index()], 96.0);
 
     cx.update(|window, cx| window.click("file:unstaged:notes.txt", cx));

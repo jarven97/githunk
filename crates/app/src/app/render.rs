@@ -2186,36 +2186,66 @@ impl GitHunk {
                 )
                 .into_any_element()
         };
-        let repo_state = self.repo_switcher_state(window, cx, &current_root);
-        let root_chip = Combobox::new(&repo_state)
-            .appearance(false)
-            .menu_width(px(320.))
-            .menu_max_h(px(360.))
-            .search_placeholder(t!("navigation.search_repository").to_string())
-            .render_trigger(move |_, _, _| {
-                Button::new(("repo-crumb", tab_id))
-                    .ghost()
-                    .px_1p5()
-                    .rounded_sm()
-                    .dropdown_caret(true)
-                    .child(
-                        Icon::new(AssetIconName::FolderGit2)
-                            .size_3p5()
-                            .flex_shrink_0()
-                            .text_color(colors.muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.foreground)
-                            .child(repo_name.clone()),
-                    )
-                    .on_click(|_, _, _| {})
-                    .into_any_element()
-            })
-            .into_any_element();
+        let root_chip = if chain.len() > 1 {
+            let app = cx.weak_entity();
+            let target = chain[0].clone();
+            Button::new(("repo-crumb", tab_id))
+                .ghost()
+                .px_1p5()
+                .rounded_sm()
+                .child(
+                    Icon::new(AssetIconName::FolderGit2)
+                        .size_3p5()
+                        .flex_shrink_0()
+                        .text_color(colors.muted_foreground),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.foreground)
+                        .child(repo_name),
+                )
+                .on_click(move |_, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.switch_view(tab_id, target.clone(), Vec::new(), cx)
+                    })
+                    .ok();
+                })
+                .into_any_element()
+        } else {
+            let repo_state = self.repo_switcher_state(window, cx, &current_root);
+            Combobox::new(&repo_state)
+                .appearance(false)
+                .menu_width(px(320.))
+                .menu_max_h(px(360.))
+                .search_placeholder(t!("navigation.search_repository").to_string())
+                .render_trigger(move |_, _, _| {
+                    Button::new(("repo-crumb", tab_id))
+                        .ghost()
+                        .px_1p5()
+                        .rounded_sm()
+                        .dropdown_caret(true)
+                        .child(
+                            Icon::new(AssetIconName::FolderGit2)
+                                .size_3p5()
+                                .flex_shrink_0()
+                                .text_color(colors.muted_foreground),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(colors.foreground)
+                                .child(repo_name.clone()),
+                        )
+                        .on_click(|_, _, _| {})
+                        .into_any_element()
+                })
+                .into_any_element()
+        };
         let mut breadcrumb = div()
             .flex_shrink_0()
             .min_w_0()

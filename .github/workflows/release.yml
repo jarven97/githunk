@@ -20,6 +20,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  RUST_MIN_STACK: "16777216"
   TAG: ${{ inputs.tag || github.ref_name }}
   GITHUNK_UPDATE_REPO: jarven97/githunk
   MACOSX_DEPLOYMENT_TARGET: "13.0"
