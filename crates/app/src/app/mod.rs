@@ -131,8 +131,31 @@ pub(crate) struct TabState {
     pub(crate) tab_cancel_tokens: HashMap<u64, githunk_executor::CancellationToken>,
 }
 
+pub(crate) struct StartupConfig {
+    pub(crate) settings: AppSettings,
+    pub(crate) recent_repositories: RecentRepositories,
+    pub(crate) workspaces: WorkspaceStore,
+}
+
+impl StartupConfig {
+    pub(crate) fn load() -> Self {
+        if cfg!(test) {
+            return Self {
+                settings: AppSettings::default(),
+                recent_repositories: RecentRepositories::default(),
+                workspaces: WorkspaceStore::default(),
+            };
+        }
+        Self {
+            settings: AppSettings::load(&settings::default_path()),
+            recent_repositories: RecentRepositories::load(&recent_repositories::default_path()),
+            workspaces: WorkspaceStore::load(&workspaces::default_path()),
+        }
+    }
+}
+
 impl TabState {
-    fn new() -> Self {
+    fn new_with(recent_repositories: RecentRepositories, workspaces: WorkspaceStore) -> Self {
         Self {
             tabs: Vec::new(),
             active_tab: None,
@@ -146,17 +169,9 @@ impl TabState {
             tab_drag_indicator: None,
             tab_drag_cursor_x: None,
             tab_drag_auto_scroll_task: None,
-            recent_repositories: if cfg!(test) {
-                RecentRepositories::default()
-            } else {
-                RecentRepositories::load(&recent_repositories::default_path())
-            },
+            recent_repositories,
             recent_repositories_path: (!cfg!(test)).then(recent_repositories::default_path),
-            workspaces: if cfg!(test) {
-                WorkspaceStore::default()
-            } else {
-                WorkspaceStore::load(&workspaces::default_path())
-            },
+            workspaces,
             workspaces_path: (!cfg!(test)).then(workspaces::default_path),
             shell_environment_path: (!cfg!(test)).then(shell_environment::default_path),
             restored_tabs: HashSet::new(),
@@ -931,12 +946,7 @@ pub(crate) struct SettingsFormState {
 }
 
 impl SettingsFormState {
-    fn new(window: &mut Window, cx: &mut Context<GitHunk>) -> Self {
-        let settings = if cfg!(test) {
-            AppSettings::default()
-        } else {
-            AppSettings::load(&settings::default_path())
-        };
+    fn new_with(settings: AppSettings, window: &mut Window, cx: &mut Context<GitHunk>) -> Self {
         let mut branch_grouping_rule_inputs = Vec::new();
         let mut branch_grouping_rule_subscriptions = Vec::new();
         for rule in settings.branch_grouping_separator.rules() {
@@ -1100,6 +1110,11 @@ pub(crate) struct CurrentThemePreference(ThemePreference);
 impl Global for CurrentThemePreference {}
 
 fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme) {
+    #[cfg(target_os = "macos")]
+    {
+        theme.font_family = "Helvetica".into();
+        theme.mono_font_family = "Menlo".into();
+    }
     theme.mono_font_size = theme.font_size;
     theme.focus_ring = false;
     theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
@@ -1124,36 +1139,39 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         return;
     }
 
-    // Reset back to gpui-kit's built-in default light/dark themes when
-    // switching from a named preset back to System / Light / Dark.
+    // Reset back to gpui-kit's built-in default light/dark themes and apply
+    // mode + app defaults in a single Theme::update pass.
     let default_light = gpui_kit::component::ThemeRegistry::global(cx)
         .default_light_theme()
         .clone();
     let default_dark = gpui_kit::component::ThemeRegistry::global(cx)
         .default_dark_theme()
         .clone();
-    gpui_kit::component::Theme::update(cx, |theme| {
-        theme.light_theme = default_light;
-        theme.dark_theme = default_dark;
-    });
-
     cx.set_window_appearance(match preference {
         ThemePreference::System => None,
         ThemePreference::Light => Some(WindowAppearance::Light),
         ThemePreference::Dark => Some(WindowAppearance::Dark),
         _ => unreachable!(),
     });
-    match preference {
-        ThemePreference::System => gpui_kit::component::Theme::sync_system_appearance(window, cx),
-        ThemePreference::Light => {
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Light, window, cx)
-        }
-        ThemePreference::Dark => {
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, window, cx)
-        }
+    let target_dark = match preference {
+        ThemePreference::Light => false,
+        ThemePreference::Dark => true,
+        ThemePreference::System => matches!(
+            window
+                .as_ref()
+                .map(|w| w.appearance())
+                .unwrap_or_else(|| cx.window_appearance()),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ),
         _ => unreachable!(),
-    }
-    gpui_kit::component::Theme::update(cx, apply_app_theme_defaults);
+    };
+    gpui_kit::component::Theme::update(cx, |theme| {
+        theme.light_theme = default_light.clone();
+        theme.dark_theme = default_dark.clone();
+        let active = if target_dark { &default_dark } else { &default_light };
+        theme.apply_config(active);
+        apply_app_theme_defaults(theme);
+    });
 }
 
 #[cfg(test)]
@@ -1188,7 +1206,16 @@ pub(crate) fn layout_history_graph_with_colors(
 }
 
 impl GitHunk {
+    #[cfg(test)]
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::new_with_startup_config(StartupConfig::load(), window, cx)
+    }
+
+    pub(crate) fn new_with_startup_config(
+        startup: StartupConfig,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         diff_trees::register_extra_languages();
         cx.bind_keys([
             KeyBinding::new("cmd-o", OpenRepository, Some("GitHunk")),
@@ -1228,7 +1255,12 @@ impl GitHunk {
             KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
         ]);
 
-        let settings_form = SettingsFormState::new(window, cx);
+        let StartupConfig {
+            settings,
+            recent_repositories,
+            workspaces,
+        } = startup;
+        let settings_form = SettingsFormState::new_with(settings, window, cx);
         let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, window, cx);
         let search_inputs = SearchInputState::new(window, cx);
         let graph_ui = CommitGraphUiState::new(cx, &settings_form.settings);
@@ -1343,7 +1375,7 @@ impl GitHunk {
             )
         };
         Self {
-            tab_state: TabState::new(),
+            tab_state: TabState::new_with(recent_repositories, workspaces),
             graph_ui,
             file_tree_diff,
             search_inputs,

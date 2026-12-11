@@ -65,15 +65,9 @@ struct TrayService {
 impl Global for TrayService {}
 
 /// Create the resident icon on the GPUI main thread after decoding its PNG
-/// bytes on a background thread. `events::install()` must already have
-/// registered the native menu callback before this is called.
-pub(crate) fn init(cx: &mut App) {
-    let recent_paths = RecentRepositories::load(&recent_repositories::default_path()).paths();
-    init_with_recent(recent_paths, cx);
-}
-
-/// Same as [`init`], reusing an already-loaded list of recent repository paths
-/// to avoid reading `recent_repositories.json` again during startup.
+/// bytes on a background thread, reusing an already-loaded list of recent
+/// repository paths. `events::install()` must already have registered the
+/// native menu callback before this is called.
 pub(crate) fn init_with_recent(recent_paths: Vec<PathBuf>, cx: &mut App) {
     let bg = cx.background_executor().clone();
     cx.spawn(async move |cx| {

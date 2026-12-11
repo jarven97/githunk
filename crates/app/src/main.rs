@@ -39,7 +39,6 @@ pub(crate) use actions::*;
 pub(crate) use app::*;
 #[cfg(test)]
 use recent_repositories::RecentRepositories;
-use settings::AppSettings;
 #[cfg(test)]
 use state::repo_tab::{ActiveDiff, RepoTab};
 
@@ -55,8 +54,6 @@ impl Global for MainWindowState {}
 fn register_system_fonts(cx: &mut App) {
     use std::borrow::Cow;
 
-    use gpui_kit::component::Theme;
-
     let fonts = [
         "/System/Library/Fonts/Helvetica.ttc",
         "/System/Library/Fonts/Menlo.ttc",
@@ -67,10 +64,6 @@ fn register_system_fonts(cx: &mut App) {
     cx.text_system()
         .add_fonts(fonts)
         .expect("failed to register macOS system fonts");
-    Theme::update(cx, |theme| {
-        theme.font_family = "Helvetica".into();
-        theme.mono_font_family = "Menlo".into();
-    });
 }
 
 fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Size<Pixels> {
@@ -92,7 +85,10 @@ fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Siz
     }
 }
 
-fn create_main_window(cx: &mut App) -> (WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>) {
+fn create_main_window(
+    startup: Option<StartupConfig>,
+    cx: &mut App,
+) -> (WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>) {
     let initial_size = default_window_size(
         cx.primary_display()
             .map(|display| display.visible_bounds().size),
@@ -106,10 +102,12 @@ fn create_main_window(cx: &mut App) -> (WindowHandle<gpui_kit::base::Root>, Enti
         window_min_size: Some(size(px(960.), px(640.))),
         ..TitleBar::window_options()
     };
+    let mut startup = startup;
     let mut app_view = None;
     let handle = cx
         .open_window(options, |window, cx| {
-            let app = cx.new(|cx| GitHunk::new(window, cx));
+            let startup = startup.take().unwrap_or_else(StartupConfig::load);
+            let app = cx.new(|cx| GitHunk::new_with_startup_config(startup, window, cx));
             let app_for_drop = app.downgrade();
             let drop_target = drag_drop::install(app.clone(), window, cx, move |paths, cx| {
                 if let Some(app) = app_for_drop.upgrade() {
@@ -148,7 +146,7 @@ fn ensure_main_window(cx: &mut App) -> (WindowHandle<gpui_kit::base::Root>, Enti
         let _ = handle.update(cx, |_, window, _| window.activate_window());
         return (handle, app);
     }
-    let (handle, app) = create_main_window(cx);
+    let (handle, app) = create_main_window(None, cx);
     app.update(cx, |app, cx| app.start_session(cx));
     (handle, app)
 }
@@ -199,6 +197,9 @@ fn main() {
     githunk_git_core::init_process_spawner();
     githunk_executor::init_git_executor();
     let app_started = Instant::now();
+    // Preload small JSON config files in parallel while Cocoa/GPUI bootstraps
+    // so startup reads each file only once off the main thread.
+    let preload_config = std::thread::spawn(StartupConfig::load);
     let cli_paths = dock::paths_from_cli_args(std::env::args_os().skip(1));
     let (events, receiver) = events::install();
     let events_for_urls = events.clone();
@@ -222,12 +223,16 @@ fn main() {
             cx.set_activation_policy(gpui_kit::ActivationPolicy::Regular);
             dock::apply_runtime_app_icon();
         }
-        let startup_settings = AppSettings::load(&settings::default_path());
-        i18n::apply(startup_settings.language);
+        let startup_config = preload_config
+            .join()
+            .unwrap_or_else(|_| StartupConfig::load());
+        let startup_theme = startup_config.settings.theme;
+        let startup_recent_paths = startup_config.recent_repositories.paths();
+        i18n::apply(startup_config.settings.language);
         if let Some(directory) = settings::default_path().parent() {
             let _ = githunk_git_core::oplog::enable_with_retention(
                 directory.join("logs"),
-                startup_settings.log_retention_days,
+                startup_config.settings.log_retention_days,
             );
         }
         app_log::install_logger();
@@ -250,7 +255,7 @@ fn main() {
         }
         #[cfg(target_os = "macos")]
         register_system_fonts(cx);
-        apply_theme(startup_settings.theme, None, cx);
+        apply_theme(startup_theme, None, cx);
 
         // Global action handlers keep Dock menu and menu bar items functional
         // even when all windows are closed.
@@ -275,21 +280,17 @@ fn main() {
         events::set_tray_menu_handler(cx, tray::dispatch_menu);
         events::listen(receiver, cx);
 
-        dock::refresh(cx);
-        tray::init(cx);
+        dock::refresh_with_recent(&startup_recent_paths, cx);
+        tray::init_with_recent(startup_recent_paths, cx);
         githunk_updater::init(cx, githunk_updater::default_check_path());
         githunk_updater::set_open_window_handler(cx, update_view::open_first);
 
-        let (_, app) = create_main_window(cx);
+        let (_, app) = create_main_window(Some(startup_config), cx);
         githunk_updater::schedule_automatic_check(cx);
         app_log::timed(
             "app",
             "startup",
-            format!(
-                "locale={}, theme={:?}",
-                i18n::current(),
-                startup_settings.theme
-            ),
+            format!("locale={}, theme={:?}", i18n::current(), startup_theme),
             app_started,
         );
         app.update(cx, |app, cx| {
