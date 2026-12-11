@@ -79,6 +79,9 @@ pub(crate) fn render(
         .items_center()
         .justify_between()
         .gap_2()
+        .when(!props.collapsed, |header| {
+            header.border_b_1().border_color(colors.sidebar_border)
+        })
         .cursor_pointer()
         .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
         .on_click(on_toggle_collapsed)
@@ -144,80 +147,96 @@ pub(crate) fn render(
                 .min_h_0()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .px_3()
-                .pb_2p5()
-                .pt_0p5()
+                .pl_4()
+                .pr_2p5()
+                .py_2()
                 .child(
                     div()
-                        .id("commit-summary")
-                        .debug_selector(|| "commit-summary".into())
-                        .test_support()
-                        .flex_shrink_0()
-                        .w_full()
-                        .child(
-                            Input::new(props.commit_summary_input)
-                                .aria_label(crate::t!("commit.summary_label").to_string())
-                                .w_full()
-                                .suffix(
-                                    div().text_color(counter_color).child(remaining.to_string()),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("commit-message")
-                        .debug_selector(|| "commit-message".into())
-                        .test_support()
                         .flex_1()
-                        .min_h(rems(2.5))
-                        .w_full()
-                        .child(
-                            Textarea::new(props.commit_input)
-                                .aria_label(crate::t!("commit.description_label").to_string())
-                                .h(relative(1.))
-                                .w_full(),
-                        ),
-                )
-                .child(
-                    div()
-                        .min_h_4()
-                        .flex_shrink_0()
+                        .min_h_0()
                         .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x_3()
-                        .gap_y_1()
+                        .flex_col()
+                        .gap_2()
+                        .p_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(colors.border.opacity(0.75))
+                        .bg(colors.background.opacity(0.5))
                         .child(
-                            Checkbox::new(("no-verify", id))
-                                .label(crate::t!("commit.no_verify").to_string())
-                                .checked(props.no_verify)
-                                .disabled(props.busy)
-                                .on_change(on_no_verify_change),
+                            div()
+                                .id("commit-summary")
+                                .debug_selector(|| "commit-summary".into())
+                                .test_support()
+                                .flex_shrink_0()
+                                .w_full()
+                                .child(
+                                    Input::new(props.commit_summary_input)
+                                        .aria_label(crate::t!("commit.summary_label").to_string())
+                                        .w_full()
+                                        .suffix(
+                                            div()
+                                                .text_color(counter_color)
+                                                .child(remaining.to_string()),
+                                        ),
+                                ),
                         )
                         .child(
-                            Checkbox::new(("amend", id))
-                                .label(crate::t!("commit.amend").to_string())
-                                .checked(props.amend)
-                                .disabled(props.busy || !props.can_amend)
-                                .on_change(on_amend_change),
+                            div()
+                                .id("commit-message")
+                                .debug_selector(|| "commit-message".into())
+                                .test_support()
+                                .flex_1()
+                                .min_h(rems(2.5))
+                                .w_full()
+                                .child(
+                                    Textarea::new(props.commit_input)
+                                        .aria_label(
+                                            crate::t!("commit.description_label").to_string(),
+                                        )
+                                        .h(relative(1.))
+                                        .w_full(),
+                                ),
                         )
                         .child(
-                            Checkbox::new(("push-after-commit", id))
-                                .label(crate::t!("commit.push_after_commit").to_string())
-                                .checked(props.push_after_commit)
-                                .disabled(props.busy)
-                                .on_change(on_push_after_commit_change),
+                            div()
+                                .min_h_4()
+                                .flex_shrink_0()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_x_3()
+                                .gap_y_1()
+                                .child(
+                                    Checkbox::new(("no-verify", id))
+                                        .label(crate::t!("commit.no_verify").to_string())
+                                        .checked(props.no_verify)
+                                        .disabled(props.busy)
+                                        .on_change(on_no_verify_change),
+                                )
+                                .child(
+                                    Checkbox::new(("amend", id))
+                                        .label(crate::t!("commit.amend").to_string())
+                                        .checked(props.amend)
+                                        .disabled(props.busy || !props.can_amend)
+                                        .on_change(on_amend_change),
+                                )
+                                .child(
+                                    Checkbox::new(("push-after-commit", id))
+                                        .label(crate::t!("commit.push_after_commit").to_string())
+                                        .checked(props.push_after_commit)
+                                        .disabled(props.busy)
+                                        .on_change(on_push_after_commit_change),
+                                ),
+                        )
+                        .child(
+                            Button::new(("commit", id))
+                                .label(action)
+                                .primary()
+                                .disabled(!props.can_commit)
+                                .flex_shrink_0()
+                                .w_full()
+                                .on_click(on_commit),
                         ),
-                )
-                .child(
-                    Button::new(("commit", id))
-                        .label(action)
-                        .primary()
-                        .disabled(!props.can_commit)
-                        .flex_shrink_0()
-                        .w_full()
-                        .on_click(on_commit),
                 ),
         )
 }
