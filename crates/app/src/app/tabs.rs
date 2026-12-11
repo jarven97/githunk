@@ -1105,7 +1105,7 @@ impl GitHunk {
     }
 
     /// Returns the active cooperative cancellation token for `tab_id`.
-    pub(crate) fn tab_cancel_token(&mut self, tab_id: u64) -> githunk_git_core::CancellationToken {
+    pub(crate) fn tab_cancel_token(&mut self, tab_id: u64) -> githunk_executor::CancellationToken {
         self.tab_state
             .tab_cancel_tokens
             .entry(tab_id)
@@ -1118,11 +1118,11 @@ impl GitHunk {
     pub(crate) fn reset_tab_cancel_token(
         &mut self,
         tab_id: u64,
-    ) -> githunk_git_core::CancellationToken {
+    ) -> githunk_executor::CancellationToken {
         if let Some(previous) = self.tab_state.tab_cancel_tokens.remove(&tab_id) {
             previous.cancel();
         }
-        let next = githunk_git_core::CancellationToken::new();
+        let next = githunk_executor::CancellationToken::new();
         self.tab_state.tab_cancel_tokens.insert(tab_id, next.clone());
         next
     }
@@ -1381,7 +1381,7 @@ impl GitHunk {
             let scan_dir = workspace_dir.clone();
             let Some(repos) = run_git_task(
                 cx,
-                githunk_git_core::GitExecutorPool::RepoLoad,
+                githunk_executor::GitExecutorPool::RepoLoad,
                 move || discover_workspace_repositories(&scan_dir),
             )
             .await
@@ -1534,7 +1534,7 @@ impl GitHunk {
                 let shell_for_capture = shell.clone();
                 let Some(environment) = run_git_task(
                     cx,
-                    githunk_git_core::GitExecutorPool::Interactive,
+                    githunk_executor::GitExecutorPool::Interactive,
                     move || capture_login_shell_environment(&shell_for_capture),
                 )
                 .await

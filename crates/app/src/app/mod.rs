@@ -114,7 +114,7 @@ pub(crate) struct TabState {
     pub(crate) warm_inactive_repo_budget: usize,
     /// Cooperative cancellation token per repository tab, cancelled whenever
     /// the tab is closed, parked, switched to another worktree, or refreshed.
-    pub(crate) tab_cancel_tokens: HashMap<u64, githunk_git_core::CancellationToken>,
+    pub(crate) tab_cancel_tokens: HashMap<u64, githunk_executor::CancellationToken>,
 }
 
 impl TabState {
@@ -722,20 +722,20 @@ pub(crate) struct GitHunk {
 
 #[derive(Default)]
 pub(crate) struct GitTaskSlots {
-    pub(crate) active_diff: githunk_git_core::LatestTaskSlot,
-    pub(crate) comparison_diff: githunk_git_core::LatestTaskSlot,
-    pub(crate) commit_files: githunk_git_core::LatestTaskSlot,
-    pub(crate) comparison_files: githunk_git_core::LatestTaskSlot,
-    pub(crate) file_preview: githunk_git_core::LatestTaskSlot,
-    pub(crate) refresh_snapshot: HashMap<u64, githunk_git_core::LatestTaskSlot>,
+    pub(crate) active_diff: githunk_executor::LatestTaskSlot,
+    pub(crate) comparison_diff: githunk_executor::LatestTaskSlot,
+    pub(crate) commit_files: githunk_executor::LatestTaskSlot,
+    pub(crate) comparison_files: githunk_executor::LatestTaskSlot,
+    pub(crate) file_preview: githunk_executor::LatestTaskSlot,
+    pub(crate) refresh_snapshot: HashMap<u64, githunk_executor::LatestTaskSlot>,
 }
 
 pub(crate) async fn run_git_task<T: Send + 'static>(
     cx: &AsyncApp,
-    pool: githunk_git_core::GitExecutorPool,
+    pool: githunk_executor::GitExecutorPool,
     task: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
-    let rx = githunk_git_core::GitExecutor::global().spawn_oneshot(pool, task);
+    let rx = githunk_executor::GitExecutor::global().spawn_oneshot(pool, task);
     #[cfg(test)]
     {
         cx.background_executor()
@@ -751,11 +751,11 @@ pub(crate) async fn run_git_task<T: Send + 'static>(
 
 pub(crate) async fn run_git_latest<T: Send + 'static>(
     cx: &AsyncApp,
-    pool: githunk_git_core::GitExecutorPool,
-    slot: &githunk_git_core::LatestTaskSlot,
+    pool: githunk_executor::GitExecutorPool,
+    slot: &githunk_executor::LatestTaskSlot,
     task: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
-    let rx = githunk_git_core::GitExecutor::global().spawn_latest_oneshot(pool, slot, task);
+    let rx = githunk_executor::GitExecutor::global().spawn_latest_oneshot(pool, slot, task);
     #[cfg(test)]
     {
         cx.background_executor()

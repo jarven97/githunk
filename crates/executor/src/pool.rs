@@ -446,8 +446,9 @@ mod tests {
     fn global_executor_worker_can_run_git_subprocess() {
         let executor = init_git_executor();
         let rx = executor.spawn_oneshot(GitExecutorPool::Interactive, || {
-            let cli = crate::GitCli::default();
-            cli.output(std::path::Path::new("."), &["--version"], None)
+            std::process::Command::new("git")
+                .arg("--version")
+                .output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         });
         let version = futures::executor::block_on(rx).unwrap().unwrap();

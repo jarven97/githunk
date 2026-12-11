@@ -7,8 +7,8 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
-futures.workspace = true
 gix.workspace = true
+githunk-executor = { path = "../executor" }
 githunk-logger = { path = "../logger" }
 githunk-review-model = { path = "../review_model" }
 notify.workspace = true

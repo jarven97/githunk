@@ -90,7 +90,7 @@ fn main() {
     // onto macOS GCD queues, which block `SIGCHLD` and would otherwise hang
     // .NET credential helpers like GCM.
     githunk_git_core::init_process_spawner();
-    githunk_git_core::init_git_executor();
+    githunk_executor::init_git_executor();
     let app_started = Instant::now();
     let (events, receiver) = events::install();
     gpui_kit::application()

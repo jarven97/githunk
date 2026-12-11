@@ -530,12 +530,12 @@ impl GitHunk {
                 let page_cancel = cancel.clone();
                 let Some(Some(page)) = run_git_task(
                     cx,
-                    githunk_git_core::GitExecutorPool::RepoLoad,
+                    githunk_executor::GitExecutorPool::RepoLoad,
                     move || {
                         if page_cancel.is_cancelled() {
                             return None;
                         }
-                        Some(githunk_git_core::MutationGate::global().with_read(
+                        Some(githunk_executor::MutationGate::global().with_read(
                             &page_context.common_dir,
                             || {
                                 // The snapshot already knows `HEAD`; asking git for it
@@ -671,12 +671,12 @@ impl GitHunk {
             // prefix and the graph does not re-lay out underneath the user.
             let Some(Some(result)) = run_git_task(
                 cx,
-                githunk_git_core::GitExecutorPool::RepoLoad,
+                githunk_executor::GitExecutorPool::RepoLoad,
                 move || {
                     if cancel.is_cancelled() {
                         return None;
                     }
-                    Some(githunk_git_core::MutationGate::global().with_read(
+                    Some(githunk_executor::MutationGate::global().with_read(
                         &context.common_dir,
                         || {
                             let history = match head {

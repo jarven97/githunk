@@ -3,8 +3,8 @@
 //!
 //! When a repository tab is closed, parked, switched to another worktree, or
 //! superseded by a newer refresh, calling [`CancellationToken::cancel`] signals
-//! in-flight tasks and allows [`crate::GitCli`] to terminate running child
-//! process trees promptly instead of leaking background CPU/IO work.
+//! in-flight tasks and allows subprocess runners (`GitCli`) to terminate running
+//! child process trees promptly instead of leaking background CPU/IO work.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
