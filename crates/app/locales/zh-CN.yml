@@ -948,3 +948,17 @@ history.failed: "加载文件历史失败：%{error}"
 history.show_patch: 补丁
 history.hide_patch: 收起补丁
 history.renamed_from: "当时路径：%{path}"
+rebase.menu_action: "从此提交开始交互式变基…"
+rebase.continue_action: 继续 Rebase
+rebase.skip_action: 跳过当前 Rebase 提交
+rebase.title: "交互式变基工作台（基点 %{base}）"
+rebase.description: "调整提交顺序，或设置 pick / reword / squash / fixup / drop（共 %{count} 个提交，按时间从旧到新）。"
+rebase.new_message_placeholder: 输入新的提交信息…
+rebase.start: 开始变基
+rebase.loading_plan: 正在加载变基计划…
+rebase.running: 正在执行交互式变基…
+rebase.completed: 交互式变基已完成
+rebase.continuing: 正在继续变基…
+rebase.continued: 已继续变基
+rebase.skipping: 正在跳过当前变基提交…
+rebase.skipped: 已跳过当前变基提交

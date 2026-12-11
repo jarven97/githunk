@@ -2294,6 +2294,272 @@ impl GitHunk {
         })
         .detach();
     }
+
+    pub(crate) fn open_interactive_rebase(
+        &mut self,
+        tab: Entity<RepoTab>,
+        base_oid: [u8; 20],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let base_hex = githunk_git_core::oid_hex(&base_oid);
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        let window_handle = window.window_handle();
+        tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("rebase.loading_plan").to_string());
+            tab.error = None;
+            cx.notify();
+        });
+        cx.spawn(async move |_, cx| {
+            let base_for_load = base_hex.clone();
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || githunk_git_core::load_rebase_plan(&cli, &context, &base_for_load),
+            )
+            .await
+            else {
+                return;
+            };
+            let _ = window_handle.update(cx, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    let Some(current) = app.repository_tab(id, cx) else {
+                        return;
+                    };
+                    if current.read(cx).active_worktree != worktree {
+                        return;
+                    }
+                    current.update(cx, |tab, cx| {
+                        tab.busy = None;
+                        cx.notify();
+                    });
+                    match result {
+                        Ok(items) => {
+                            let app_weak = cx.weak_entity();
+                            let tab_for_submit = current.clone();
+                            ui::open_interactive_rebase_dialog(
+                                base_hex,
+                                items,
+                                std::rc::Rc::new(move |base, plan, cx| {
+                                    app_weak
+                                        .update(cx, |app, cx| {
+                                            app.execute_interactive_rebase_plan(
+                                                tab_for_submit.clone(),
+                                                base,
+                                                plan,
+                                                cx,
+                                            );
+                                        })
+                                        .ok();
+                                }),
+                                window,
+                                cx,
+                            );
+                        }
+                        Err(err) => {
+                            current.update(cx, |tab, cx| {
+                                tab.error = Some(err.to_string());
+                                cx.notify();
+                            });
+                        }
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn execute_interactive_rebase_plan(
+        &mut self,
+        tab: Entity<RepoTab>,
+        base_oid: String,
+        plan: Vec<githunk_git_core::RebasePlanItem>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("rebase.running").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::execute_interactive_rebase(
+                            &cli,
+                            &context,
+                            Some(&base_oid),
+                            &plan,
+                        )
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let succeeded = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed(
+                                "git",
+                                "interactive-rebase",
+                                "completed".to_string(),
+                                started,
+                            );
+                            tab.notice = Some(t!("rebase.completed").to_string());
+                            tab.finish_operation(operation_generation)
+                        }
+                        Err(err) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "interactive-rebase",
+                                err.to_string(),
+                                started,
+                            );
+                            if !tab.finish_operation(operation_generation) {
+                                return false;
+                            }
+                            tab.error = Some(err.to_string());
+                            cx.notify();
+                            false
+                        }
+                    }
+                });
+                if succeeded {
+                    app.suppress_watcher_after_internal_op();
+                    app.refresh_tab(current, cx);
+                } else {
+                    app.refresh_tab(current, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn continue_rebase_tab(&mut self, tab: &Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.run_rebase_step(tab.clone(), false, cx);
+    }
+
+    pub(crate) fn skip_rebase_tab(&mut self, tab: &Entity<RepoTab>, cx: &mut Context<Self>) {
+        self.run_rebase_step(tab.clone(), true, cx);
+    }
+
+    fn run_rebase_step(&mut self, tab: Entity<RepoTab>, skip: bool, cx: &mut Context<Self>) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let busy_label = if skip {
+            t!("rebase.skipping").to_string()
+        } else {
+            t!("rebase.continuing").to_string()
+        };
+        let done_label = if skip {
+            t!("rebase.skipped").to_string()
+        } else {
+            t!("rebase.continued").to_string()
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(busy_label);
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        if skip {
+                            githunk_git_core::skip_rebase(&cli, &context)
+                        } else {
+                            githunk_git_core::continue_rebase(&cli, &context)
+                        }
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(()) => tab.notice = Some(done_label),
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
 }
 
 fn scroll_diff_to_first_change(state: &mut DiffState, patch: &str, cx: &mut Context<DiffState>) {

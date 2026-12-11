@@ -44,6 +44,28 @@ impl GitHunk {
                     app.update(cx, |app, cx| app.abort_rebase(tab, cx)).ok();
                 }
             }),
+            continue_rebase: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, cx| {
+                    app.update(cx, |app, cx| app.continue_rebase_tab(tab, cx))
+                        .ok();
+                }
+            }),
+            skip_rebase: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, cx| {
+                    app.update(cx, |app, cx| app.skip_rebase_tab(tab, cx)).ok();
+                }
+            }),
+            open_interactive_rebase: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, base_oid, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.open_interactive_rebase(tab, base_oid, window, cx)
+                    })
+                    .ok();
+                }
+            }),
             append_commit_context_menu: std::rc::Rc::new({
                 let app = app.clone();
                 move |tab, commit, menu, cx| {

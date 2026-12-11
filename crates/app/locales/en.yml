@@ -948,3 +948,17 @@ history.failed: "Failed to load file history: %{error}"
 history.show_patch: Patch
 history.hide_patch: Hide Patch
 history.renamed_from: "at %{path}"
+rebase.menu_action: "Interactive Rebase from Here…"
+rebase.continue_action: Continue Rebase
+rebase.skip_action: Skip Rebase
+rebase.title: "Interactive Rebase (onto %{base})"
+rebase.description: "Reorder commits or choose pick / reword / squash / fixup / drop (%{count} commits, oldest first)."
+rebase.new_message_placeholder: New commit message…
+rebase.start: Start Rebase
+rebase.loading_plan: Loading rebase plan…
+rebase.running: Running interactive rebase…
+rebase.completed: Interactive rebase completed
+rebase.continuing: Continuing rebase…
+rebase.continued: Rebase continued
+rebase.skipping: Skipping rebase commit…
+rebase.skipped: Rebase commit skipped
