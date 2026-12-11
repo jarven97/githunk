@@ -1,22 +1,54 @@
-use crate::GitHunk;
+use std::rc::Rc;
+
 use crate::settings::{LanguagePreference, ThemePreference};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{ElementId, FontWeight, div, rems};
+use gpui_kit::{App, ElementId, Entity, FontWeight, Window, div, rems};
+
+pub(crate) struct CustomCommandRowProps<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) name: &'a Entity<InputState>,
+    pub(crate) program: &'a Entity<InputState>,
+    pub(crate) args: &'a Entity<InputState>,
+}
+
+pub(crate) struct BranchGroupingRuleRowProps<'a> {
+    pub(crate) id: &'a str,
+    pub(crate) pattern: &'a Entity<InputState>,
+    pub(crate) error: Option<&'a str>,
+}
+
+pub(crate) struct SettingsProps<'a> {
+    pub(crate) current_theme: ThemePreference,
+    pub(crate) current_language: LanguagePreference,
+    pub(crate) branch_grouping_rules: Vec<BranchGroupingRuleRowProps<'a>>,
+    pub(crate) custom_commands: Vec<CustomCommandRowProps<'a>>,
+}
+
+pub(crate) type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut App)>;
+pub(crate) type SetLanguageCallback = Rc<dyn Fn(LanguagePreference, &mut Window, &mut App)>;
+pub(crate) type WindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type RemoveItemCallback = Rc<dyn Fn(String, &mut App)>;
+
+pub(crate) struct SettingsCallbacks {
+    pub(crate) on_set_theme: SetThemeCallback,
+    pub(crate) on_set_language: SetLanguageCallback,
+    pub(crate) on_add_branch_rule: WindowActionCallback,
+    pub(crate) on_remove_branch_rule: RemoveItemCallback,
+    pub(crate) on_add_custom_command: WindowActionCallback,
+    pub(crate) on_remove_custom_command: RemoveItemCallback,
+}
 
 fn custom_command_row(
-    row: &crate::CustomCommandInput,
-    app_entity: &gpui_kit::WeakEntity<GitHunk>,
+    row: CustomCommandRowProps<'_>,
+    on_remove: RemoveItemCallback,
 ) -> impl IntoElement {
-    let id = row.id().to_string();
+    let id = row.id.to_string();
     let remove_id = id.clone();
-    let remove_app = app_entity.clone();
-    let field = |label: String,
-                 state: &gpui_kit::Entity<gpui_kit::component::input::InputState>,
-                 key: &str| {
+    let field = |label: String, state: &Entity<InputState>, key: &str| {
         let input_id = ElementId::Name(format!("custom-command-{key}-{id}").into());
         v_flex()
             .gap_1()
@@ -29,17 +61,17 @@ fn custom_command_row(
         .gap_2()
         .child(field(
             crate::t!("custom_command.name_label").to_string(),
-            row.name(),
+            row.name,
             "name",
         ))
         .child(field(
             crate::t!("custom_command.program_label").to_string(),
-            row.program(),
+            row.program,
             "program",
         ))
         .child(field(
             crate::t!("custom_command.args_label").to_string(),
-            row.args(),
+            row.args,
             "args",
         ))
         .child(
@@ -49,22 +81,17 @@ fn custom_command_row(
             .small()
             .ghost()
             .label(crate::t!("custom_command.remove").to_string())
-            .on_click(move |_, _, cx| {
-                remove_app
-                    .update(cx, |app, cx| app.remove_custom_command(&remove_id, cx))
-                    .ok();
-            }),
+            .on_click(move |_, _, cx| on_remove(remove_id.clone(), cx)),
         )
 }
 
 fn branch_grouping_rule_row(
-    row: &crate::BranchGroupingRuleInput,
+    row: BranchGroupingRuleRowProps<'_>,
     position: usize,
-    error: Option<&str>,
     danger: gpui_kit::Hsla,
-    app_entity: &gpui_kit::WeakEntity<GitHunk>,
+    on_remove: RemoveItemCallback,
 ) -> impl IntoElement {
-    let id = row.id().to_owned();
+    let id = row.id.to_owned();
     let input_id = ElementId::Name(format!("branch-grouping-rule-{id}").into());
     let remove_id = ElementId::Name(format!("branch-grouping-remove-{id}").into());
     let error_id = ElementId::Name(format!("branch-grouping-error-{id}").into());
@@ -73,15 +100,14 @@ fn branch_grouping_rule_row(
         position = position + 1
     )
     .to_string();
-    let remove_app = app_entity.clone();
     let remove_rule_id = id.clone();
-    let input = Input::new(row.pattern())
+    let input = Input::new(row.pattern)
         .id(input_id)
         .aria_label(label.clone())
         .small()
         .flex_1()
         .min_w_0()
-        .when(error.is_some(), |input| input.border_color(danger));
+        .when(row.error.is_some(), |input| input.border_color(danger));
 
     v_flex()
         .id(ElementId::Name(
@@ -95,16 +121,10 @@ fn branch_grouping_rule_row(
                     .small()
                     .ghost()
                     .label(crate::t!("settings.branch_grouping.remove_rule").to_string())
-                    .on_click(move |_, _, cx| {
-                        remove_app
-                            .update(cx, |app, cx| {
-                                app.remove_branch_grouping_rule(&remove_rule_id, cx)
-                            })
-                            .ok();
-                    }),
+                    .on_click(move |_, _, cx| on_remove(remove_rule_id.clone(), cx)),
             ),
         )
-        .when_some(error, |content, error| {
+        .when_some(row.error, |content, error| {
             content.child(
                 div()
                     .id(error_id)
@@ -121,20 +141,20 @@ fn branch_grouping_rule_row(
 }
 
 pub(crate) fn render(
-    app: &GitHunk,
-    cx: &mut gpui_kit::Context<GitHunk>,
-    window: &mut gpui_kit::Window,
+    props: SettingsProps<'_>,
+    callbacks: SettingsCallbacks,
+    window: &Window,
+    cx: &App,
 ) -> impl IntoElement {
     let colors = cx.theme().colors;
-    let app_entity = cx.weak_entity();
-    let current_theme = app.settings_form.settings.theme;
-    let current_language = app.settings_form.settings.language;
+    let current_theme = props.current_theme;
+    let current_language = props.current_language;
     let sidebar_width = rems(12.).to_pixels(window.rem_size());
     let content_width = rems(44.).to_pixels(window.rem_size());
 
     let theme_button =
         |id: &'static str, label: String, preference: ThemePreference, selected: bool| {
-            let app_entity = app_entity.clone();
+            let on_set_theme = callbacks.on_set_theme.clone();
             Button::new(id)
                 .label(label)
                 .small()
@@ -142,15 +162,11 @@ pub(crate) fn render(
                 .when(!selected, |button| button.ghost())
                 .selected(selected)
                 .toggled(selected)
-                .on_click(move |_, _, cx| {
-                    app_entity
-                        .update(cx, |app, cx| app.set_theme(preference, cx))
-                        .ok();
-                })
+                .on_click(move |_, _, cx| on_set_theme(preference, cx))
         };
     let language_button =
         |id: &'static str, label: String, preference: LanguagePreference, selected: bool| {
-            let app_entity = app_entity.clone();
+            let on_set_language = callbacks.on_set_language.clone();
             Button::new(id)
                 .label(label)
                 .small()
@@ -158,12 +174,15 @@ pub(crate) fn render(
                 .when(!selected, |button| button.ghost())
                 .selected(selected)
                 .toggled(selected)
-                .on_click(move |_, window, cx| {
-                    app_entity
-                        .update(cx, |app, cx| app.set_language(preference, window, cx))
-                        .ok();
-                })
+                .on_click(move |_, window, cx| on_set_language(preference, window, cx))
         };
+
+    let has_branch_rules = !props.branch_grouping_rules.is_empty();
+    let has_custom_commands = !props.custom_commands.is_empty();
+    let on_remove_branch_rule = callbacks.on_remove_branch_rule.clone();
+    let on_remove_custom_command = callbacks.on_remove_custom_command.clone();
+    let on_add_branch_rule = callbacks.on_add_branch_rule.clone();
+    let on_add_custom_command = callbacks.on_add_custom_command.clone();
 
     div()
         .id("settings-page")
@@ -335,60 +354,35 @@ pub(crate) fn render(
                                                 ),
                                         ),
                                 )
-                                .when(
-                                    !app.settings_form.branch_grouping_rule_inputs.is_empty(),
-                                    |content| {
-                                        content.child(
-                                            v_flex().gap_3().children(
-                                                app.settings_form
-                                                    .branch_grouping_rule_inputs
-                                                    .iter()
-                                                    .enumerate()
-                                                    .map(|(index, rule)| {
-                                                        branch_grouping_rule_row(
-                                                            rule,
-                                                            index,
-                                                            app.settings_form
-                                                                .settings
-                                                                .branch_grouping_separator
-                                                                .error(rule.id()),
-                                                            colors.danger,
-                                                            &app_entity,
-                                                        )
-                                                    }),
-                                            ),
-                                        )
-                                    },
-                                )
-                                .when(
-                                    app.settings_form.branch_grouping_rule_inputs.is_empty(),
-                                    |content| {
-                                        content.child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(colors.muted_foreground)
-                                                .child(
-                                                    crate::t!("settings.branch_grouping.empty")
-                                                        .to_string(),
-                                                ),
-                                        )
-                                    },
-                                )
+                                .when(has_branch_rules, move |content| {
+                                    content.child(v_flex().gap_3().children(
+                                        props.branch_grouping_rules.into_iter().enumerate().map(
+                                            move |(index, rule)| {
+                                                branch_grouping_rule_row(
+                                                    rule,
+                                                    index,
+                                                    colors.danger,
+                                                    on_remove_branch_rule.clone(),
+                                                )
+                                            },
+                                        ),
+                                    ))
+                                })
+                                .when(!has_branch_rules, |content| {
+                                    content.child(
+                                        div().text_sm().text_color(colors.muted_foreground).child(
+                                            crate::t!("settings.branch_grouping.empty").to_string(),
+                                        ),
+                                    )
+                                })
                                 .child(
                                     Button::new("branch-grouping-add-rule")
                                         .label(
                                             crate::t!("settings.branch_grouping.add_rule")
                                                 .to_string(),
                                         )
-                                        .on_click({
-                                            let app_entity = app_entity.clone();
-                                            move |_, window, cx| {
-                                                app_entity
-                                                    .update(cx, |app, cx| {
-                                                        app.add_branch_grouping_rule(window, cx)
-                                                    })
-                                                    .ok();
-                                            }
+                                        .on_click(move |_, window, cx| {
+                                            on_add_branch_rule(window, cx)
                                         }),
                                 ),
                         )
@@ -417,44 +411,30 @@ pub(crate) fn render(
                                                 ),
                                         ),
                                 )
-                                .when(
-                                    !app.settings_form.custom_command_inputs.is_empty(),
-                                    |content| {
-                                        content.child(
-                                            v_flex().gap_3().children(
-                                                app.settings_form.custom_command_inputs.iter().map(
-                                                    |row| custom_command_row(row, &app_entity),
-                                                ),
-                                            ),
-                                        )
-                                    },
-                                )
-                                .when(
-                                    app.settings_form.custom_command_inputs.is_empty(),
-                                    |content| {
-                                        content.child(
-                                            div()
-                                                .text_sm()
-                                                .text_color(colors.muted_foreground)
-                                                .child(
-                                                    crate::t!("custom_command.empty").to_string(),
-                                                ),
-                                        )
-                                    },
-                                )
+                                .when(has_custom_commands, move |content| {
+                                    content.child(v_flex().gap_3().children(
+                                        props.custom_commands.into_iter().map(move |row| {
+                                            custom_command_row(
+                                                row,
+                                                on_remove_custom_command.clone(),
+                                            )
+                                        }),
+                                    ))
+                                })
+                                .when(!has_custom_commands, |content| {
+                                    content.child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(colors.muted_foreground)
+                                            .child(crate::t!("custom_command.empty").to_string()),
+                                    )
+                                })
                                 .child(
                                     h_flex().gap_3().child(
                                         Button::new("custom-command-add")
                                             .label(crate::t!("custom_command.add").to_string())
-                                            .on_click({
-                                                let app_entity = app_entity.clone();
-                                                move |_, window, cx| {
-                                                    app_entity
-                                                        .update(cx, |app, cx| {
-                                                            app.add_custom_command(window, cx)
-                                                        })
-                                                        .ok();
-                                                }
+                                            .on_click(move |_, window, cx| {
+                                                on_add_custom_command(window, cx)
                                             }),
                                     ),
                                 )
