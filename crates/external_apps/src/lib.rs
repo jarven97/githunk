@@ -321,6 +321,12 @@ pub fn installed_apps() -> &'static [DetectedExternalApp] {
     INSTALLED_APPS.get_or_init(detect_installed_apps)
 }
 
+/// Returns the cached external applications if background discovery has already
+/// completed, without performing any filesystem I/O on the calling thread.
+pub fn try_installed_apps() -> Option<&'static [DetectedExternalApp]> {
+    INSTALLED_APPS.get().map(Vec::as_slice)
+}
+
 /// Resolves the user's preferred app ID, falling back to the best available
 /// editor / file manager / terminal.
 pub fn resolve_selected_app(preferred_id: Option<&str>) -> DetectedExternalApp {
@@ -341,6 +347,33 @@ pub fn resolve_selected_app(preferred_id: Option<&str>) -> DetectedExternalApp {
         kind: ExternalAppKind::FileManager,
         target_path: None,
     })
+}
+
+/// Non-blocking variant of [`resolve_selected_app`] for UI render paths.
+///
+/// Uses the full detected list once background discovery has completed; before
+/// that, returns a lightweight placeholder derived from the static spec table
+/// without touching the filesystem.
+pub fn resolve_selected_app_nonblocking(preferred_id: Option<&str>) -> DetectedExternalApp {
+    if INSTALLED_APPS.get().is_some() {
+        return resolve_selected_app(preferred_id);
+    }
+    if let Some(id) = preferred_id
+        && let Some(spec) = EXTERNAL_APP_SPECS.iter().find(|spec| spec.id == id)
+    {
+        return DetectedExternalApp {
+            id: spec.id,
+            default_label: spec.default_label,
+            kind: spec.kind,
+            target_path: None,
+        };
+    }
+    DetectedExternalApp {
+        id: "finder",
+        default_label: "Finder",
+        kind: ExternalAppKind::FileManager,
+        target_path: None,
+    }
 }
 
 /// Returns the platform-specific directory used to cache extracted PNG icons.

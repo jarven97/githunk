@@ -2101,11 +2101,15 @@ impl GitHunk {
     pub(crate) fn start_session(&mut self, cx: &mut Context<Self>) {
         let icon_app = cx.weak_entity();
         cx.spawn(async move |_, cx| {
-            let extracted = cx
+            let should_notify = cx
                 .background_executor()
-                .spawn(async move { open_in::warm_icon_cache_sync() })
+                .spawn(async move {
+                    let was_ready = open_in::try_installed_apps().is_some();
+                    let extracted = open_in::warm_icon_cache_sync();
+                    !was_ready || extracted
+                })
                 .await;
-            if extracted {
+            if should_notify {
                 icon_app.update(cx, |_, cx| cx.notify()).ok();
             }
         })

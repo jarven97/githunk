@@ -320,7 +320,7 @@ pub(crate) fn render(
     let colors = theme.colors;
     let is_dark = theme.is_dark();
     let busy = props.busy_message.is_some();
-    let preferred_app = open_in::resolve_selected_app(props.open_in_app);
+    let preferred_app = open_in::resolve_selected_app_nonblocking(props.open_in_app);
 
     let on_open_picker = callbacks.on_open_picker.clone();
     let on_clone_repo = callbacks.on_clone_repo.clone();
