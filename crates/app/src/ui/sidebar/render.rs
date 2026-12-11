@@ -90,7 +90,17 @@ pub(super) fn render_sidebar<V: Render>(
     let selection_view = view_entity.clone();
     let tab_loading = {
         let tab = tab_entity.read(cx);
-        tab.loading && tab.snapshot.is_none()
+        if tab.loading && tab.snapshot.is_none() {
+            true
+        } else {
+            match group {
+                SidebarGroup::Local => tab.is_local_refs_loading(),
+                SidebarGroup::Remote | SidebarGroup::Tags => tab.is_remote_refs_loading(),
+                SidebarGroup::Stashes | SidebarGroup::Worktrees | SidebarGroup::Submodules => {
+                    tab.is_working_tree_loading()
+                }
+            }
+        }
     };
     let actions = SidebarActions {
         tab: tab_entity.clone(),
