@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 const FILE_NAME: &str = "workspaces.json";
 static NEXT_WORKSPACE_ID: AtomicU64 = AtomicU64::new(0);
 
-/// Chrome-inspired tab group & workspace color tag palette.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+/// Chrome-inspired tab group & workspace color tag palette, supporting both
+/// built-in presets and arbitrary custom `#RRGGBB` colors.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub(crate) enum WorkspaceColor {
     #[default]
     Blue,
@@ -22,6 +22,40 @@ pub(crate) enum WorkspaceColor {
     Purple,
     Cyan,
     Orange,
+    Custom(u8, u8, u8),
+}
+
+impl Serialize for WorkspaceColor {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match *self {
+            Self::Blue => serializer.serialize_str("blue"),
+            Self::Red => serializer.serialize_str("red"),
+            Self::Yellow => serializer.serialize_str("yellow"),
+            Self::Green => serializer.serialize_str("green"),
+            Self::Pink => serializer.serialize_str("pink"),
+            Self::Purple => serializer.serialize_str("purple"),
+            Self::Cyan => serializer.serialize_str("cyan"),
+            Self::Orange => serializer.serialize_str("orange"),
+            Self::Custom(r, g, b) => serializer.serialize_str(&format!("#{r:02x}{g:02x}{b:02x}")),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for WorkspaceColor {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(deserializer)?;
+        Ok(match s.trim().to_ascii_lowercase().as_str() {
+            "blue" => Self::Blue,
+            "red" => Self::Red,
+            "yellow" => Self::Yellow,
+            "green" => Self::Green,
+            "pink" => Self::Pink,
+            "purple" => Self::Purple,
+            "cyan" => Self::Cyan,
+            "orange" => Self::Orange,
+            other => Self::from_hex(other).unwrap_or_default(),
+        })
+    }
 }
 
 impl WorkspaceColor {
@@ -40,17 +74,43 @@ impl WorkspaceColor {
         Self::ALL[index % Self::ALL.len()]
     }
 
-    pub(crate) fn id(self) -> &'static str {
-        match self {
-            Self::Blue => "blue",
-            Self::Red => "red",
-            Self::Yellow => "yellow",
-            Self::Green => "green",
-            Self::Pink => "pink",
-            Self::Purple => "purple",
-            Self::Cyan => "cyan",
-            Self::Orange => "orange",
+    pub(crate) fn from_hex(input: &str) -> Option<Self> {
+        let hex = input.trim().strip_prefix('#').unwrap_or(input.trim());
+        if hex.len() != 6 {
+            return None;
         }
+        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+        Some(Self::Custom(r, g, b))
+    }
+
+    pub(crate) fn to_rgb(self, is_dark: bool) -> (u8, u8, u8) {
+        if let Self::Custom(r, g, b) = self {
+            return (r, g, b);
+        }
+        let hsla = self.accent(is_dark);
+        let rgba: gpui_kit::Rgba = hsla.into();
+        (
+            (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (rgba.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (rgba.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        )
+    }
+
+    pub(crate) fn from_hsla(color: Hsla, is_dark: bool) -> Self {
+        let rgba: gpui_kit::Rgba = color.into();
+        let rgb = (
+            (rgba.r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (rgba.g.clamp(0.0, 1.0) * 255.0).round() as u8,
+            (rgba.b.clamp(0.0, 1.0) * 255.0).round() as u8,
+        );
+        for preset in Self::ALL {
+            if preset.to_rgb(is_dark) == rgb {
+                return preset;
+            }
+        }
+        Self::Custom(rgb.0, rgb.1, rgb.2)
     }
 
     pub(crate) fn label(self) -> String {
@@ -63,6 +123,7 @@ impl WorkspaceColor {
             Self::Purple => crate::t!("workspace.color.purple").to_string(),
             Self::Cyan => crate::t!("workspace.color.cyan").to_string(),
             Self::Orange => crate::t!("workspace.color.orange").to_string(),
+            Self::Custom(r, g, b) => format!("#{r:02X}{g:02X}{b:02X}"),
         }
     }
 
@@ -85,6 +146,11 @@ impl WorkspaceColor {
             (Self::Cyan, false) => hsla(192.0 / 360.0, 0.82, 0.40, 1.0),
             (Self::Orange, true) => hsla(24.0 / 360.0, 0.92, 0.66, 1.0),
             (Self::Orange, false) => hsla(24.0 / 360.0, 0.88, 0.48, 1.0),
+            (Self::Custom(r, g, b), _) => {
+                let packed =
+                    ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xff;
+                gpui_kit::rgba(packed).into()
+            }
         }
     }
 
@@ -97,6 +163,14 @@ impl WorkspaceColor {
 
     /// High-contrast foreground text on top of a filled Chrome tab group pill.
     pub(crate) fn pill_fg(self, is_dark: bool) -> Hsla {
+        if let Self::Custom(r, g, b) = self {
+            let luminance = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+            return if luminance > 150.0 {
+                hsla(0.0, 0.0, 0.08, 1.0)
+            } else {
+                hsla(0.0, 0.0, 1.0, 1.0)
+            };
+        }
         if is_dark {
             hsla(0.0, 0.0, 0.08, 1.0)
         } else {
@@ -104,6 +178,7 @@ impl WorkspaceColor {
         }
     }
 }
+
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Workspace {
@@ -371,16 +446,16 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn workspace_for_repo(&self, repo_path: &Path) -> Option<&Workspace> {
-        let canonical = normalize_path(repo_path.to_path_buf());
-        // Prefer explicit membership first, then fall back to root_path prefix.
+        // Stored paths are canonicalized on load/mutation; avoid blocking
+        // filesystem `canonicalize` syscalls during hot render lookups.
         self.workspaces
             .iter()
-            .find(|ws| ws.repositories.iter().any(|stored| stored == &canonical))
+            .find(|ws| ws.repositories.iter().any(|stored| stored == repo_path))
             .or_else(|| {
                 self.workspaces.iter().find(|ws| {
                     ws.root_path
                         .as_deref()
-                        .is_some_and(|root| canonical.starts_with(root))
+                        .is_some_and(|root| repo_path.starts_with(root))
                 })
             })
     }
@@ -399,15 +474,14 @@ impl WorkspaceStore {
         let mut ungrouped = Vec::new();
 
         for repo in all_repos {
-            let canonical = normalize_path(repo.clone());
-            if let Some(ws) = self.workspace_for_repo(&canonical) {
+            if let Some(ws) = self.workspace_for_repo(repo) {
                 if let Some(group) = groups.iter_mut().find(|g| g.workspace.id == ws.id)
-                    && !group.repositories.contains(&canonical)
+                    && !group.repositories.contains(repo)
                 {
-                    group.repositories.push(canonical);
+                    group.repositories.push(repo.clone());
                 }
-            } else if !ungrouped.contains(&canonical) {
-                ungrouped.push(canonical);
+            } else if !ungrouped.contains(repo) {
+                ungrouped.push(repo.clone());
             }
         }
 

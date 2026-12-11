@@ -1,16 +1,22 @@
+use std::sync::Arc;
+
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::{ScrollStrategy, UniformListScrollHandle, px};
+
 use super::log_viewer::{
-    LogViewerCallbacks, LogViewerFilterTab, LogViewerProps, render_log_viewer,
+    LogViewerCallbacks, LogViewerFilterTab, LogViewerProps, log_panel_skeleton, render_log_viewer,
 };
 use super::*;
 
-pub(super) fn render_app_log_view(
-    filter: AppLogFilter,
-    scroll: &ScrollHandle,
-    last_revision: &mut u64,
-    colors: ThemeColor,
-    on_set_filter: SelectAppLogFilterCallback,
-    on_clear: ClearAppLogCallback,
-) -> AnyElement {
+#[derive(Clone)]
+pub(crate) struct AppLogCache {
+    pub(crate) revision: u64,
+    pub(crate) filter: AppLogFilter,
+    pub(crate) has_any_entries: bool,
+    pub(crate) filtered: Arc<Vec<AppLogEntry>>,
+}
+
+pub(crate) fn build_app_log_cache(revision: u64, filter: AppLogFilter) -> AppLogCache {
     let raw_entries = app_log::entries();
     let has_any_entries = !raw_entries.is_empty();
     let filtered: Vec<AppLogEntry> = raw_entries
@@ -21,99 +27,135 @@ pub(super) fn render_app_log_view(
             AppLogFilter::Errors => entry.level == AppLogLevel::Error,
         })
         .collect();
-
-    let current_revision = app_log::revision();
-    if current_revision != *last_revision {
-        *last_revision = current_revision;
-        if let Some(last_index) = filtered.len().checked_sub(1) {
-            scroll.scroll_to_item(last_index);
-        }
+    AppLogCache {
+        revision,
+        filter,
+        has_any_entries,
+        filtered: Arc::new(filtered),
     }
+}
 
-    let copy_all_text = filtered
-        .iter()
-        .map(app_log::format_entry)
-        .collect::<Vec<_>>()
-        .join("\n");
+pub(super) fn render_app_log_view(
+    filter: AppLogFilter,
+    scroll: &UniformListScrollHandle,
+    last_revision: &mut u64,
+    cache: &mut Option<AppLogCache>,
+    colors: ThemeColor,
+    on_set_filter: SelectAppLogFilterCallback,
+    on_clear: ClearAppLogCallback,
+) -> AnyElement {
+    let is_loading = cache.is_none();
+    let (has_any_entries, filtered) = if let Some(cached) = cache.as_ref() {
+        if cached.revision != *last_revision {
+            *last_revision = cached.revision;
+            if let Some(last_index) = cached.filtered.len().checked_sub(1) {
+                scroll.scroll_to_item(last_index, ScrollStrategy::Bottom);
+            }
+        }
+        (cached.has_any_entries, Arc::clone(&cached.filtered))
+    } else {
+        (false, Arc::new(Vec::new()))
+    };
+    let count = filtered.len();
 
-    let rows: Vec<AnyElement> = filtered
-        .iter()
-        .map(|entry| {
-            let badge_color = match entry.level {
-                AppLogLevel::Info => colors.info,
-                AppLogLevel::Warn => colors.warning,
-                AppLogLevel::Error => colors.danger,
-            };
-            let summary = if entry.detail.is_empty() {
-                entry.action.clone()
-            } else {
-                format!("{} · {}", entry.action, entry.detail)
-            };
-            let duration_chip = entry.duration_ms.map(|ms| {
-                let color = if ms >= 500 {
-                    colors.warning
-                } else {
-                    colors.muted_foreground
-                };
-                (format!("{ms}ms"), color)
-            });
-            let formatted = app_log::format_entry(entry);
-            div()
-                .id(("app-log-entry", entry.id))
-                .px_1p5()
-                .py_0p5()
-                .rounded_sm()
-                .cursor_pointer()
-                .flex()
-                .items_center()
-                .gap_2()
-                .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
-                .on_click(move |_, _, cx| {
-                    copy_text(formatted.clone(), cx);
+    let entries_for_list = Arc::clone(&filtered);
+    let body = if is_loading {
+        log_panel_skeleton("app-log-loading")
+    } else {
+        div()
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .relative()
+            .overflow_hidden()
+            .child(
+                gpui_kit::uniform_list("app-log-list", count, move |range, _, _| {
+                    range
+                        .map(|ix| {
+                            let entry = &entries_for_list[ix];
+                            let badge_color = match entry.level {
+                                AppLogLevel::Info => colors.info,
+                                AppLogLevel::Warn => colors.warning,
+                                AppLogLevel::Error => colors.danger,
+                            };
+                            let summary = if entry.detail.is_empty() {
+                                entry.action.clone()
+                            } else {
+                                format!("{} · {}", entry.action, entry.detail)
+                            };
+                            let duration_chip = entry.duration_ms.map(|ms| {
+                                let color = if ms >= 500 {
+                                    colors.warning
+                                } else {
+                                    colors.muted_foreground
+                                };
+                                (format!("{ms}ms"), color)
+                            });
+                            let entry_for_copy = entry.clone();
+                            div()
+                                .id(("app-log-entry", entry.id))
+                                .h(px(24.0))
+                                .w_full()
+                                .px_3()
+                                .rounded_sm()
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
+                                .on_click(move |_, _, cx| {
+                                    copy_text(app_log::format_entry(&entry_for_copy), cx);
+                                })
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(colors.muted_foreground)
+                                        .child(crate::ui::format_commit_date(&entry.timestamp)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px_1()
+                                        .rounded_sm()
+                                        .bg(badge_color.opacity(0.14))
+                                        .text_color(badge_color)
+                                        .child(entry.level.as_str()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(colors.muted_foreground)
+                                        .child(format!("[{}]", entry.category)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(colors.foreground)
+                                        .child(summary),
+                                )
+                                .when_some(duration_chip, |row, (label, color)| {
+                                    row.child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .px_1()
+                                            .rounded_sm()
+                                            .bg(colors.muted.opacity(0.55))
+                                            .text_color(color)
+                                            .child(label),
+                                    )
+                                })
+                                .into_any_element()
+                        })
+                        .collect()
                 })
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(colors.muted_foreground)
-                        .child(crate::ui::format_commit_date(&entry.timestamp)),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .px_1()
-                        .rounded_sm()
-                        .bg(badge_color.opacity(0.14))
-                        .text_color(badge_color)
-                        .child(entry.level.as_str()),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(colors.muted_foreground)
-                        .child(format!("[{}]", entry.category)),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(colors.foreground)
-                        .child(summary),
-                )
-                .when_some(duration_chip, |row, (label, color)| {
-                    row.child(
-                        div()
-                            .flex_shrink_0()
-                            .px_1()
-                            .rounded_sm()
-                            .bg(colors.muted.opacity(0.55))
-                            .text_color(color)
-                            .child(label),
-                    )
-                })
-                .into_any_element()
-        })
-        .collect();
+                .size_full()
+                .track_scroll(scroll),
+            )
+            .vertical_scrollbar(scroll)
+            .into_any_element()
+    };
 
     let empty_message = match filter {
         AppLogFilter::All => crate::t!("log_panel.app_empty").to_string(),
@@ -121,10 +163,10 @@ pub(super) fn render_app_log_view(
         AppLogFilter::Errors => crate::t!("log_panel.app_empty_errors").to_string(),
     };
 
+    let entries_for_copy = filtered;
     render_log_viewer(
         LogViewerProps {
             id_prefix: "app-log",
-            list_id: "app-log-list",
             filter_tabs: vec![
                 LogViewerFilterTab {
                     selector: "app-log-filter-all",
@@ -147,12 +189,12 @@ pub(super) fn render_app_log_view(
             copy_selector: "app-log-copy-all",
             clear_selector: "app-log-clear",
             open_dir_selector: "app-log-open-dir",
-            copy_enabled: !filtered.is_empty(),
+            copy_enabled: count > 0,
             clear_enabled: has_any_entries,
             disk_log_dir: log_directory(),
             empty_message,
-            rows,
-            scroll,
+            is_empty: !is_loading && count == 0,
+            body,
             colors,
         },
         LogViewerCallbacks {
@@ -165,7 +207,12 @@ pub(super) fn render_app_log_view(
                 on_set_filter(next, cx);
             }),
             on_copy_all: Rc::new(move |cx| {
-                copy_text(copy_all_text.clone(), cx);
+                let text = entries_for_copy
+                    .iter()
+                    .map(app_log::format_entry)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                copy_text(text, cx);
             }),
             on_clear: Rc::new(move |cx| on_clear(cx)),
             on_open_dir: Rc::new(|dir| open_log_directory(dir)),

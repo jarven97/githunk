@@ -8,12 +8,12 @@ impl RepoTab {
         &self.review().commit_search_query
     }
 
-    pub(crate) fn sidebar_search_query(&self) -> &str {
-        &self.review().sidebar_search_query
+    pub(crate) fn sidebar_search_query(&self, group: SidebarGroup) -> &str {
+        &self.review().sidebar_search_queries[group.index()]
     }
 
-    pub(crate) fn set_sidebar_search_query(&mut self, query: String) {
-        self.review_mut().sidebar_search_query = query;
+    pub(crate) fn set_sidebar_search_query(&mut self, group: SidebarGroup, query: String) {
+        self.review_mut().sidebar_search_queries[group.index()] = query;
     }
 
     pub(crate) fn commit_search_match_count(&self) -> usize {
@@ -34,6 +34,34 @@ impl RepoTab {
         let review = self.review_mut();
         review.commit_search_query = query;
         review.refresh_commit_search(preferred_oid);
+        let oid = review.active_commit_search_oid();
+        if let Some(oid) = oid {
+            self.select_commit(oid);
+        }
+        oid
+    }
+
+    pub(crate) fn apply_commit_search_matches(
+        &mut self,
+        query: String,
+        matches: Vec<usize>,
+    ) -> Option<[u8; 20]> {
+        let preferred_oid = self.commit_search_match_oid();
+        let review = self.review_mut();
+        review.commit_search_query = query;
+        review.commit_search_matches = matches;
+        review.commit_search_match_index = preferred_oid
+            .and_then(|oid| {
+                review.commit_search_matches.iter().position(|&row| {
+                    review
+                        .history
+                        .as_ref()
+                        .and_then(|history| history.commits.get(row))
+                        .is_some_and(|commit| commit.oid == oid)
+                })
+            })
+            .unwrap_or(0)
+            .min(review.commit_search_matches.len().saturating_sub(1));
         let oid = review.active_commit_search_oid();
         if let Some(oid) = oid {
             self.select_commit(oid);

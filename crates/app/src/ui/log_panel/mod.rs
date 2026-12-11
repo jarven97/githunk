@@ -14,13 +14,13 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, DragMoveEvent, ElementId, Entity, Focusable as _,
-    Pixels, Point, Render, ScrollHandle, Window, div, px,
+    Pixels, Point, Render, ScrollHandle, UniformListScrollHandle, Window, div, px,
 };
 
 use githunk_git_core::ReflogEntry;
 use githunk_git_core::oplog::{
     OpLogEntry, OpLogKind, cancel_command, clear_for_directories, entries_for_directories,
-    format_entry, format_entry_detail, log_directory, revision,
+    format_entry, format_entry_detail, log_directory,
 };
 
 use crate::app_log::{self, AppLogEntry, AppLogLevel};
@@ -101,15 +101,17 @@ pub(crate) struct LogPanelProps<'a> {
     pub(crate) repo_log_directories: Vec<PathBuf>,
     pub(crate) repo_log_errors_only: bool,
     pub(crate) repo_log_expanded_entry: Option<u64>,
-    pub(crate) repo_log_scroll: ScrollHandle,
+    pub(crate) repo_log_scroll: UniformListScrollHandle,
     pub(crate) repo_log_last_revision: &'a mut u64,
+    pub(crate) repo_log_cache: &'a mut Option<RepoLogCache>,
     pub(crate) reflog_entries: &'a [ReflogEntry],
     pub(crate) reflog_loading: bool,
     pub(crate) reflog_error: Option<&'a str>,
     pub(crate) reflog_scroll: ScrollHandle,
     pub(crate) app_log_filter: AppLogFilter,
-    pub(crate) app_log_scroll: ScrollHandle,
+    pub(crate) app_log_scroll: UniformListScrollHandle,
     pub(crate) app_log_last_revision: &'a mut u64,
+    pub(crate) app_log_cache: &'a mut Option<AppLogCache>,
 }
 
 pub(crate) struct LogPanelCallbacks {
@@ -801,6 +803,7 @@ pub(crate) fn render(
                 props.repo_log_expanded_entry,
                 &props.repo_log_scroll,
                 props.repo_log_last_revision,
+                props.repo_log_cache,
                 colors,
                 callbacks.on_set_repo_log_errors_only,
                 callbacks.on_toggle_repo_log_entry,
@@ -820,6 +823,7 @@ pub(crate) fn render(
                 props.app_log_filter,
                 &props.app_log_scroll,
                 props.app_log_last_revision,
+                props.app_log_cache,
                 colors,
                 callbacks.on_set_app_log_filter,
                 callbacks.on_clear_app_log,
@@ -851,5 +855,7 @@ pub(crate) fn render(
         .children(panel_body)
 }
 
+pub(crate) use app_log_view::{AppLogCache, build_app_log_cache};
 use app_log_view::*;
+pub(crate) use repo_log::{RepoLogCache, build_repo_log_cache};
 use repo_log::*;

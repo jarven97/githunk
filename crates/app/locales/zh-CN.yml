@@ -5,6 +5,7 @@ hub.open: 打开仓库
 hub.open_workspace: 打开工作区
 hub.workspace_empty: "在 %{path} 中未找到有效的 Git 仓库"
 hub.drop_hint: 也可以将仓库文件夹拖入此窗口
+hub.remove_repo: 从工作台移除
 hub.recent: 最近仓库
 hub.empty_recent: 最近打开的仓库会显示在这里。
 hub.open_error: 无法打开 %{error}

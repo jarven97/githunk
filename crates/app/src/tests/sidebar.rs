@@ -1605,7 +1605,87 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
             assert!(!element_exists(cx, feature_entry.clone()));
             with_app(cx, |cx| {
                 let tab = tab.read(cx);
-                assert_eq!(tab.sidebar_search_query(), "v100");
+                assert_eq!(tab.sidebar_search_query(SidebarGroup::Tags), "v100");
+                assert_eq!(tab.sidebar_search_query(SidebarGroup::Local), "");
+            });
+
+            // Switching from Tags to Local isolates the search input and list.
+            cx.update(|window, cx| window.click("activity-bar-local", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                assert_eq!(
+                    app.read(cx)
+                        .search_inputs
+                        .sidebar_search_input
+                        .read(cx)
+                        .value()
+                        .as_ref(),
+                    ""
+                );
+            });
+            assert!(element_exists(cx, main_entry.clone()));
+            assert!(element_exists(cx, feature_entry.clone()));
+
+            // Switching to Submodules and typing does not leak into Local.
+            cx.update(|window, cx| window.click("activity-bar-submodules", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            cx.update(|window, cx| search_focus.focus(window, cx));
+            cx.simulate_input("sub-only");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                let tab = tab.read(cx);
+                assert_eq!(tab.sidebar_search_query(SidebarGroup::Submodules), "sub-only");
+                assert_eq!(tab.sidebar_search_query(SidebarGroup::Local), "");
+                assert_eq!(tab.sidebar_search_query(SidebarGroup::Tags), "v100");
+            });
+            cx.update(|window, cx| window.click("activity-bar-local", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                assert_eq!(
+                    app.read(cx)
+                        .search_inputs
+                        .sidebar_search_input
+                        .read(cx)
+                        .value()
+                        .as_ref(),
+                    ""
+                );
+            });
+            assert!(element_exists(cx, main_entry.clone()));
+
+            // Switching back to Tags restores its previous search query.
+            cx.update(|window, cx| window.click("activity-bar-tags", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            with_app(cx, |cx| {
+                assert_eq!(
+                    app.read(cx)
+                        .search_inputs
+                        .sidebar_search_input
+                        .read(cx)
+                        .value()
+                        .as_ref(),
+                    "v100"
+                );
             });
 
             // Unmatched query renders empty state.
@@ -1635,7 +1715,8 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
             });
             assert!(element_exists(cx, feature_entry));
             with_app(cx, |cx| {
-                assert_eq!(tab.read(cx).sidebar_search_query(), "");
+                assert_eq!(tab.read(cx).sidebar_search_query(SidebarGroup::Tags), "");
+                assert_eq!(tab.read(cx).sidebar_search_query(SidebarGroup::Submodules), "sub-only");
                 assert!(tab.read(cx).is_sidebar_group_collapsed(SidebarGroup::Tags));
             });
 

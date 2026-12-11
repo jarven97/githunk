@@ -1,12 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use githunk_git_core::{FileChange, ignore_patterns_for_path};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tree::{Tree, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
@@ -15,7 +16,7 @@ use gpui_kit::{App, Entity, SharedString, div, px, relative};
 
 use crate::language_icons::file_icon_for_path;
 use crate::tree_builder::{
-    ChangeSection, ChangeStatus, FileTreeView, all_file_items_expanded, file_action_id,
+    ChangeSection, ChangeStatus, ChangedFilesIndex, FileTreeView, file_action_id,
     path_from_item_id, section_from_empty_id, section_from_group_id, section_from_path_id,
 };
 
@@ -61,14 +62,15 @@ pub struct FileTreeLabels {
 
 pub struct FileTreeProps<'a> {
     pub changes: &'a [FileChange],
-    pub reviewed_paths: &'a HashSet<PathBuf>,
+    pub index: Arc<ChangedFilesIndex>,
+    pub reviewed_paths: Arc<HashSet<PathBuf>>,
     pub reviewed_count: usize,
     pub busy: bool,
     pub working_tree_loading: bool,
     pub tree: Entity<TreeState>,
     pub view: FileTreeView,
     pub expanded_tree_items: &'a HashSet<SharedString>,
-    pub labels: FileTreeLabels,
+    pub labels: Rc<FileTreeLabels>,
 }
 
 pub struct FileTreeCallbacks {
@@ -99,32 +101,14 @@ pub fn render_changed_files(
     let busy = props.busy;
     let working_tree_loading = props.working_tree_loading;
     let view = props.view;
-    let viewed = props.reviewed_paths.clone();
-    let mut folder_counts: HashMap<SharedString, usize> = HashMap::new();
-    let mut section_counts = [0; 2];
-
-    for change in props.changes {
-        for (index, section) in ChangeSection::ALL.into_iter().enumerate() {
-            if !section.contains(change) {
-                continue;
-            }
-            section_counts[index] += 1;
-            if view == FileTreeView::Tree {
-                for parent in change.path.ancestors().skip(1) {
-                    if !parent.as_os_str().is_empty() {
-                        let id: SharedString =
-                            format!("dir:{}:{}", section.id(), parent.display()).into();
-                        *folder_counts.entry(id).or_default() += 1;
-                    }
-                }
-            }
-        }
-    }
+    let viewed = Arc::clone(&props.reviewed_paths);
+    let index = Arc::clone(&props.index);
+    let section_counts = [index.unstaged_count, index.staged_count];
 
     let colors = cx.theme().colors;
     let tree_state = props.tree;
-    let all_expanded = all_file_items_expanded(props.changes, props.expanded_tree_items);
-    let labels = Rc::new(props.labels);
+    let all_expanded = index.all_expanded;
+    let labels = Rc::clone(&props.labels);
     let (view_icon, view_label) = match view {
         FileTreeView::Tree => (AssetIconName::FolderTree, labels.list_view.clone()),
         FileTreeView::List => (AssetIconName::List, labels.tree_view.clone()),
@@ -231,6 +215,10 @@ pub fn render_changed_files(
                     this.child(file_list_skeleton())
                 })
                 .when(!working_tree_loading, |this| {
+                    let on_stage_all_menu = on_stage_all.clone();
+                    let on_unstage_all_menu = on_unstage_all.clone();
+                    let on_stage_menu = on_stage_path.clone();
+                    let menu_labels = labels.clone();
                     this.child(
                         Tree::new(&tree_state.clone(), move |_, entry, _, window, cx| {
                             let item = entry.item();
@@ -460,7 +448,9 @@ pub fn render_changed_files(
                                     );
                                 }
                                 contents = contents.child(trailing);
-                            } else if let Some(count) = folder_counts.get(&id).copied() {
+                            } else if let Some(section) = section
+                                && let Some(count) = index.folder_counts(section).get(&id).copied()
+                            {
                                 contents = contents.child(
                                     div()
                                         .flex_shrink_0()
@@ -498,166 +488,194 @@ pub fn render_changed_files(
                                         );
                                     })
                                 })
-                                .child(if let Some(menu_path) = file_path {
-                                    let selection_staged = section == Some(ChangeSection::Staged);
-                                    let on_stage_menu = on_stage_path.clone();
-                                    let on_discard_menu = on_discard_path.clone();
-                                    let on_stash_menu = on_stash_path.clone();
-                                    let on_ignore_menu = on_ignore_pattern.clone();
-                                    let on_open_menu = on_open_default.clone();
-                                    let on_finder_menu = on_show_in_finder.clone();
-                                    let on_copy_menu = on_copy_path.clone();
-                                    let on_patch_menu = on_create_patch.clone();
-                                    let on_delete_menu = on_delete_path.clone();
-                                    let menu_labels = labels.clone();
-                                    div()
-                                        .w_full()
-                                        .min_w_0()
-                                        .child(contents)
-                                        .context_menu(move |menu, window, cx| {
-                                            let (exact_pat, ext_pat, dir_pat) =
-                                                ignore_patterns_for_path(&menu_path);
-                                            let file_name = menu_path
-                                                .file_name()
-                                                .and_then(|n| n.to_str())
-                                                .unwrap_or(&exact_pat)
-                                                .to_owned();
-                                            let stage_label = if selection_staged {
-                                                menu_labels.unstage.clone()
-                                            } else {
-                                                menu_labels.stage.clone()
-                                            };
-                                            let sub_labels = menu_labels.clone();
-                                            menu.item(PopupMenuItem::new(stage_label).on_click({
-                                                let on_stage = on_stage_menu.clone();
-                                                let path = menu_path.clone();
-                                                move |_, _, cx| {
-                                                    on_stage(path.clone(), selection_staged, cx)
-                                                }
-                                            }))
-                                            .item(
-                                                PopupMenuItem::new(
-                                                    menu_labels.discard_changes.clone(),
-                                                )
+                                .child(contents)
+                        })
+                        .context_menu({
+                            let on_discard_menu = on_discard_path.clone();
+                            let on_stash_menu = on_stash_path.clone();
+                            let on_ignore_menu = on_ignore_pattern.clone();
+                            let on_open_menu = on_open_default.clone();
+                            let on_finder_menu = on_show_in_finder.clone();
+                            let on_copy_menu = on_copy_path.clone();
+                            let on_patch_menu = on_create_patch.clone();
+                            let on_delete_menu = on_delete_path.clone();
+                            move |_, entry, menu, window, cx| {
+                                let id = &entry.item().id;
+                                if let Some(section) = section_from_group_id(id) {
+                                    let count = section_counts[section as usize];
+                                    if count == 0 {
+                                        return menu;
+                                    }
+                                    return match section {
+                                        ChangeSection::Unstaged => menu.item(
+                                            PopupMenuItem::new(menu_labels.stage_all.clone())
                                                 .on_click({
-                                                    let on_discard = on_discard_menu.clone();
-                                                    let path = menu_path.clone();
-                                                    move |_, _, cx| on_discard(path.clone(), cx)
+                                                    let on_stage_all = on_stage_all_menu.clone();
+                                                    move |_, _, cx| on_stage_all(cx)
                                                 }),
-                                            )
-                                            .submenu(menu_labels.ignore.clone(), window, cx, {
-                                                let on_ignore_sub = on_ignore_menu.clone();
-                                                move |sub: PopupMenu, _, _| {
-                                                    let mut sub = sub.item(
-                                                        PopupMenuItem::new((sub_labels
-                                                            .ignore_file)(
-                                                            &file_name
-                                                        ))
-                                                        .on_click({
-                                                            let on_ignore = on_ignore_sub.clone();
-                                                            let pat = exact_pat.clone();
-                                                            move |_, _, cx| {
-                                                                on_ignore(pat.clone(), cx)
-                                                            }
-                                                        }),
-                                                    );
-                                                    if let Some(ext) = ext_pat.clone() {
-                                                        sub = sub.item(
-                                                            PopupMenuItem::new((sub_labels
-                                                                .ignore_ext)(
-                                                                &ext
-                                                            ))
-                                                            .on_click({
-                                                                let on_ignore =
-                                                                    on_ignore_sub.clone();
-                                                                move |_, _, cx| {
-                                                                    on_ignore(ext.clone(), cx)
-                                                                }
-                                                            }),
-                                                        );
-                                                    }
-                                                    if let Some(dir) = dir_pat.clone() {
-                                                        sub = sub.item(
-                                                            PopupMenuItem::new((sub_labels
-                                                                .ignore_dir)(
-                                                                &dir
-                                                            ))
-                                                            .on_click({
-                                                                let on_ignore =
-                                                                    on_ignore_sub.clone();
-                                                                move |_, _, cx| {
-                                                                    on_ignore(dir.clone(), cx)
-                                                                }
-                                                            }),
-                                                        );
-                                                    }
-                                                    sub
-                                                }
-                                            })
-                                            .item(
-                                                PopupMenuItem::new(menu_labels.stash_file.clone())
-                                                    .on_click({
-                                                        let on_stash = on_stash_menu.clone();
-                                                        let path = menu_path.clone();
-                                                        move |_, _, cx| on_stash(path.clone(), cx)
-                                                    }),
-                                            )
-                                            .separator()
-                                            .item(
-                                                PopupMenuItem::new(
-                                                    menu_labels.open_default.clone(),
-                                                )
+                                        ),
+                                        ChangeSection::Staged => menu.item(
+                                            PopupMenuItem::new(menu_labels.unstage_all.clone())
+                                                .on_click({
+                                                    let on_unstage_all =
+                                                        on_unstage_all_menu.clone();
+                                                    move |_, _, cx| on_unstage_all(cx)
+                                                }),
+                                        ),
+                                    };
+                                }
+                                let Some(menu_path) = path_from_item_id(id) else {
+                                    return menu;
+                                };
+                                if entry.is_folder() {
+                                    let dir_pat = format!(
+                                        "{}/",
+                                        menu_path.to_string_lossy().trim_end_matches('/')
+                                    );
+                                    return menu
+                                        .item(
+                                            PopupMenuItem::new((menu_labels.ignore_dir)(&dir_pat))
+                                                .on_click({
+                                                    let on_ignore = on_ignore_menu.clone();
+                                                    move |_, _, cx| on_ignore(dir_pat.clone(), cx)
+                                                }),
+                                        )
+                                        .separator()
+                                        .item(
+                                            PopupMenuItem::new(menu_labels.open_default.clone())
                                                 .on_click({
                                                     let on_open = on_open_menu.clone();
                                                     let path = menu_path.clone();
                                                     move |_, _, cx| on_open(path.clone(), cx)
                                                 }),
-                                            )
-                                            .item(
-                                                PopupMenuItem::new(
-                                                    menu_labels.show_in_finder.clone(),
-                                                )
+                                        )
+                                        .item(
+                                            PopupMenuItem::new(menu_labels.show_in_finder.clone())
                                                 .on_click({
                                                     let on_finder = on_finder_menu.clone();
                                                     let path = menu_path.clone();
                                                     move |_, _, cx| on_finder(path.clone(), cx)
                                                 }),
-                                            )
-                                            .separator()
-                                            .item(
-                                                PopupMenuItem::new(menu_labels.copy_path.clone())
-                                                    .on_click({
-                                                        let on_copy = on_copy_menu.clone();
-                                                        let path = menu_path.clone();
-                                                        move |_, _, cx| on_copy(path.clone(), cx)
-                                                    }),
-                                            )
-                                            .item(
-                                                PopupMenuItem::new(
-                                                    menu_labels.create_patch.clone(),
-                                                )
+                                        )
+                                        .separator()
+                                        .item(
+                                            PopupMenuItem::new(menu_labels.copy_path.clone())
                                                 .on_click({
-                                                    let on_patch = on_patch_menu.clone();
+                                                    let on_copy = on_copy_menu.clone();
                                                     let path = menu_path.clone();
-                                                    move |_, _, cx| {
-                                                        on_patch(path.clone(), selection_staged, cx)
-                                                    }
+                                                    move |_, _, cx| on_copy(path.clone(), cx)
                                                 }),
-                                            )
-                                            .separator()
-                                            .item(
-                                                PopupMenuItem::new(menu_labels.delete_file.clone())
-                                                    .on_click({
-                                                        let on_delete = on_delete_menu.clone();
-                                                        let path = menu_path.clone();
-                                                        move |_, _, cx| on_delete(path.clone(), cx)
-                                                    }),
-                                            )
-                                        })
-                                        .into_any_element()
+                                        );
+                                }
+                                let selection_staged =
+                                    section_from_path_id(id) == Some(ChangeSection::Staged);
+                                let (exact_pat, ext_pat, dir_pat) =
+                                    ignore_patterns_for_path(&menu_path);
+                                let file_name = menu_path
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or(&exact_pat)
+                                    .to_owned();
+                                let stage_label = if selection_staged {
+                                    menu_labels.unstage.clone()
                                 } else {
-                                    contents.into_any_element()
+                                    menu_labels.stage.clone()
+                                };
+                                let sub_labels = menu_labels.clone();
+                                menu.item(PopupMenuItem::new(stage_label).on_click({
+                                    let on_stage = on_stage_menu.clone();
+                                    let path = menu_path.clone();
+                                    move |_, _, cx| on_stage(path.clone(), selection_staged, cx)
+                                }))
+                                .item(
+                                    PopupMenuItem::new(menu_labels.discard_changes.clone())
+                                        .on_click({
+                                            let on_discard = on_discard_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, _, cx| on_discard(path.clone(), cx)
+                                        }),
+                                )
+                                .submenu(menu_labels.ignore.clone(), window, cx, {
+                                    let on_ignore_sub = on_ignore_menu.clone();
+                                    move |sub: PopupMenu, _, _| {
+                                        let mut sub = sub.item(
+                                            PopupMenuItem::new((sub_labels.ignore_file)(
+                                                &file_name,
+                                            ))
+                                            .on_click({
+                                                let on_ignore = on_ignore_sub.clone();
+                                                let pat = exact_pat.clone();
+                                                move |_, _, cx| on_ignore(pat.clone(), cx)
+                                            }),
+                                        );
+                                        if let Some(ext) = ext_pat.clone() {
+                                            sub = sub.item(
+                                                PopupMenuItem::new((sub_labels.ignore_ext)(&ext))
+                                                    .on_click({
+                                                        let on_ignore = on_ignore_sub.clone();
+                                                        move |_, _, cx| on_ignore(ext.clone(), cx)
+                                                    }),
+                                            );
+                                        }
+                                        if let Some(dir) = dir_pat.clone() {
+                                            sub = sub.item(
+                                                PopupMenuItem::new((sub_labels.ignore_dir)(&dir))
+                                                    .on_click({
+                                                        let on_ignore = on_ignore_sub.clone();
+                                                        move |_, _, cx| on_ignore(dir.clone(), cx)
+                                                    }),
+                                            );
+                                        }
+                                        sub
+                                    }
                                 })
+                                .item(
+                                    PopupMenuItem::new(menu_labels.stash_file.clone()).on_click({
+                                        let on_stash = on_stash_menu.clone();
+                                        let path = menu_path.clone();
+                                        move |_, _, cx| on_stash(path.clone(), cx)
+                                    }),
+                                )
+                                .separator()
+                                .item(
+                                    PopupMenuItem::new(menu_labels.open_default.clone()).on_click({
+                                        let on_open = on_open_menu.clone();
+                                        let path = menu_path.clone();
+                                        move |_, _, cx| on_open(path.clone(), cx)
+                                    }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(menu_labels.show_in_finder.clone())
+                                        .on_click({
+                                            let on_finder = on_finder_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, _, cx| on_finder(path.clone(), cx)
+                                        }),
+                                )
+                                .separator()
+                                .item(
+                                    PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                                        let on_copy = on_copy_menu.clone();
+                                        let path = menu_path.clone();
+                                        move |_, _, cx| on_copy(path.clone(), cx)
+                                    }),
+                                )
+                                .item(
+                                    PopupMenuItem::new(menu_labels.create_patch.clone()).on_click({
+                                        let on_patch = on_patch_menu.clone();
+                                        let path = menu_path.clone();
+                                        move |_, _, cx| on_patch(path.clone(), selection_staged, cx)
+                                    }),
+                                )
+                                .separator()
+                                .item(
+                                    PopupMenuItem::new(menu_labels.delete_file.clone()).on_click({
+                                        let on_delete = on_delete_menu.clone();
+                                        let path = menu_path.clone();
+                                        move |_, _, cx| on_delete(path.clone(), cx)
+                                    }),
+                                )
+                            }
                         })
                         .size_full(),
                     )
@@ -670,6 +688,523 @@ fn status_color(status: ChangeStatus, colors: ThemeColor) -> gpui_kit::Hsla {
         ChangeStatus::Staged => colors.success,
         ChangeStatus::Unstaged => colors.warning,
     }
+}
+
+pub fn render_changed_files_toolbar(
+    props: &FileTreeProps<'_>,
+    callbacks: &FileTreeCallbacks,
+    cx: &App,
+) -> gpui_kit::AnyElement {
+    let total = props.changes.len();
+    let busy = props.busy;
+    let working_tree_loading = props.working_tree_loading;
+    let view = props.view;
+    let colors = cx.theme().colors;
+    let all_expanded = props.index.all_expanded;
+    let (view_icon, view_label) = match view {
+        FileTreeView::Tree => (AssetIconName::FolderTree, props.labels.list_view.clone()),
+        FileTreeView::List => (AssetIconName::List, props.labels.tree_view.clone()),
+    };
+    let (expansion_icon, expansion_label) = if all_expanded {
+        (AssetIconName::ChevronsUp, props.labels.collapse_all.clone())
+    } else {
+        (AssetIconName::ChevronsDown, props.labels.expand_all.clone())
+    };
+    let on_set_view = callbacks.on_set_view.clone();
+    let on_set_all_expanded = callbacks.on_set_all_expanded.clone();
+    let on_discard_all = callbacks.on_discard_all.clone();
+
+    div()
+        .h_9()
+        .flex_shrink_0()
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_2()
+        .bg(colors.sidebar)
+        .text_color(colors.sidebar_foreground)
+        .border_b_1()
+        .border_color(colors.sidebar_border)
+        .child(if working_tree_loading {
+            div().flex_1().min_w_0().child(
+                Skeleton::new()
+                    .w(px(96.0))
+                    .h(px(12.0))
+                    .rounded_sm()
+                    .secondary(),
+            )
+        } else {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(props.labels.changed_count.clone())
+        })
+        .child(
+            div()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .child(
+                    Button::new("toggle-changed-files-view")
+                        .icon(Icon::new(view_icon))
+                        .small()
+                        .ghost()
+                        .accessibility_label(view_label.clone())
+                        .tooltip(view_label)
+                        .on_click(move |_, _, cx| on_set_view(view.toggled(), cx)),
+                )
+                .child(
+                    Button::new("toggle-all-file-items")
+                        .icon(Icon::new(expansion_icon))
+                        .small()
+                        .ghost()
+                        .disabled(busy || total == 0)
+                        .accessibility_label(expansion_label.clone())
+                        .tooltip(expansion_label)
+                        .on_click(move |_, _, cx| on_set_all_expanded(!all_expanded, cx)),
+                )
+                .child(
+                    Button::new("discard-all-changes")
+                        .icon(Icon::new(AssetIconName::Trash))
+                        .small()
+                        .ghost()
+                        .disabled(busy || total == 0)
+                        .accessibility_label(props.labels.discard_all.clone())
+                        .tooltip(props.labels.discard_all.clone())
+                        .on_click(move |_, _, cx| on_discard_all(cx)),
+                ),
+        )
+        .into_any_element()
+}
+
+pub fn render_change_section_pane(
+    section: ChangeSection,
+    expanded: bool,
+    on_toggle_expanded: FileTreeActionCallback,
+    props: &FileTreeProps<'_>,
+    tree_state: Entity<TreeState>,
+    callbacks: &FileTreeCallbacks,
+    cx: &App,
+) -> (gpui_kit::AnyElement, gpui_kit::AnyElement) {
+    let colors = cx.theme().colors;
+    let busy = props.busy;
+    let working_tree_loading = props.working_tree_loading;
+    let viewed = Arc::clone(&props.reviewed_paths);
+    let index = Arc::clone(&props.index);
+    let count = index.section_count(section);
+
+    let (label, accent) = match section {
+        ChangeSection::Unstaged => (props.labels.unstaged.clone(), colors.warning),
+        ChangeSection::Staged => (props.labels.staged.clone(), colors.success),
+    };
+    let mut actions = div().flex_shrink_0().flex().items_center().gap_1();
+    if count > 0 {
+        let (action_id, action_label, action_icon) = match section {
+            ChangeSection::Unstaged => (
+                "stage-all-changes",
+                props.labels.stage_all.clone(),
+                IconName::Plus,
+            ),
+            ChangeSection::Staged => (
+                "unstage-all-changes",
+                props.labels.unstage_all.clone(),
+                IconName::Minus,
+            ),
+        };
+        let on_stage_all = callbacks.on_stage_all.clone();
+        let on_unstage_all = callbacks.on_unstage_all.clone();
+        actions = actions.child(
+            Button::new(action_id)
+                .icon(Icon::new(action_icon))
+                .small()
+                .ghost()
+                .disabled(busy)
+                .accessibility_label(action_label.clone())
+                .tooltip(action_label)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    match section {
+                        ChangeSection::Unstaged => on_stage_all(cx),
+                        ChangeSection::Staged => on_unstage_all(cx),
+                    }
+                }),
+        );
+    }
+
+    let header = div()
+        .id(SharedString::from(format!("section-pane-header:{}", section.id())))
+        .debug_selector(move || format!("section-pane-header-{}", section.id()))
+        .h_9()
+        .w_full()
+        .flex_shrink_0()
+        .px_2()
+        .bg(colors.sidebar)
+        .cursor_pointer()
+        .hover(|s| s.bg(colors.list_hover.opacity(0.45)))
+        .on_click(move |_, _, cx| on_toggle_expanded(cx))
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+        .child(
+            Icon::new(if expanded {
+                IconName::ChevronDown
+            } else {
+                IconName::ChevronRight
+            })
+            .size_3p5()
+            .flex_shrink_0()
+            .text_color(colors.muted_foreground),
+        )
+        .child(div().size_1p5().flex_shrink_0().rounded_full().bg(accent))
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(
+            div()
+                .flex_shrink_0()
+                .px_1p5()
+                .py_0p5()
+                .rounded_xs()
+                .bg(colors.background.opacity(0.65))
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(count.to_string()),
+        )
+        .child(actions)
+        .into_any_element();
+
+    let body = if working_tree_loading {
+        file_list_skeleton().into_any_element()
+    } else if count == 0 {
+        let empty_label = match section {
+            ChangeSection::Unstaged => props.labels.empty_unstaged.clone(),
+            ChangeSection::Staged => props.labels.empty_staged.clone(),
+        };
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .px_3()
+            .text_xs()
+            .text_color(colors.muted_foreground.opacity(0.8))
+            .child(empty_label)
+            .into_any_element()
+    } else {
+        let labels = Rc::clone(&props.labels);
+        let on_stage_path = callbacks.on_stage_path.clone();
+        let on_select_path = callbacks.on_select_path.clone();
+        let on_stage_menu = on_stage_path.clone();
+        let on_discard_menu = callbacks.on_discard_path.clone();
+        let on_stash_menu = callbacks.on_stash_path.clone();
+        let on_ignore_menu = callbacks.on_ignore_pattern.clone();
+        let on_open_menu = callbacks.on_open_default.clone();
+        let on_finder_menu = callbacks.on_show_in_finder.clone();
+        let on_copy_menu = callbacks.on_copy_path.clone();
+        let on_patch_menu = callbacks.on_create_patch.clone();
+        let on_delete_menu = callbacks.on_delete_path.clone();
+        let menu_labels = labels.clone();
+        let tree_for_click = tree_state.clone();
+
+        Tree::new(&tree_state, move |_, entry, _, window, cx| {
+            let item = entry.item();
+            let id = item.id.clone();
+            let is_folder = entry.is_folder();
+            let colors = cx.theme().colors;
+            let padding =
+                gpui_kit::rems(0.5 * (entry.depth() + 1) as f32).to_pixels(window.rem_size());
+            let disclosure = if is_folder {
+                Icon::new(if entry.is_expanded() {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .size_3()
+                .text_color(colors.muted_foreground)
+                .into_any_element()
+            } else {
+                div().size_3().into_any_element()
+            };
+            let file_path = path_from_item_id(&id).filter(|_| !is_folder);
+            let icon_color = if is_folder {
+                colors.muted_foreground
+            } else {
+                colors.foreground
+            };
+            let type_icon = if is_folder {
+                Icon::new(if entry.is_expanded() {
+                    IconName::FolderOpen
+                } else {
+                    IconName::FolderClosed
+                })
+                .size_4()
+                .text_color(icon_color)
+                .into_any_element()
+            } else if let Some(path) = &file_path {
+                let spec = file_icon_for_path(path);
+                Icon::new(spec.icon)
+                    .size_4()
+                    .text_color(spec.accent.color(colors))
+                    .into_any_element()
+            } else {
+                Icon::new(IconName::File)
+                    .size_4()
+                    .text_color(icon_color)
+                    .into_any_element()
+            };
+            let row_group = format!("file-row:{id}");
+            let mut contents = div()
+                .group(row_group.clone())
+                .flex()
+                .flex_row()
+                .w_full()
+                .min_w_0()
+                .items_center()
+                .gap_1()
+                .child(disclosure)
+                .child(type_icon)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(icon_color)
+                        .child(item.label.clone()),
+                );
+            if let Some(path) = &file_path {
+                let unstage = section == ChangeSection::Staged;
+                let path_display = path.display().to_string();
+                let action_label = if unstage {
+                    (labels.unstage_file)(&path_display)
+                } else {
+                    (labels.stage_file)(&path_display)
+                };
+                let on_stage_path = on_stage_path.clone();
+                let stage_path = path.clone();
+                contents = contents.child(
+                    div()
+                        .flex_shrink_0()
+                        .opacity(0.0)
+                        .group_hover(row_group, |style| style.opacity(1.0))
+                        .child(
+                            Button::new(file_action_id(&id))
+                                .icon(Icon::new(if unstage {
+                                    IconName::Minus
+                                } else {
+                                    IconName::Plus
+                                }))
+                                .small()
+                                .ghost()
+                                .disabled(busy)
+                                .accessibility_label(action_label.clone())
+                                .tooltip(action_label)
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    on_stage_path(stage_path.clone(), unstage, cx);
+                                }),
+                        ),
+                );
+                let status = ChangeStatus::for_section(section);
+                let mut trailing = div()
+                    .w_12()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_1()
+                    .text_color(status_color(status, colors))
+                    .child(status.label());
+                if viewed.contains(path.as_path()) {
+                    trailing = trailing.child(
+                        Icon::new(IconName::Check)
+                            .size_3()
+                            .text_color(colors.success),
+                    );
+                }
+                contents = contents.child(trailing);
+            } else if let Some(folder_count) = index.folder_counts(section).get(&id).copied() {
+                contents = contents.child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(colors.muted_foreground)
+                        .child(folder_count.to_string()),
+                );
+            }
+            let accessibility = if file_path.is_some() {
+                labels.open_file.clone()
+            } else {
+                item.label.to_string()
+            };
+            ListItem::new(id.clone())
+                .accessibility_label(accessibility)
+                .pl(padding)
+                .pr_2()
+                .when(file_path.is_some(), |item| {
+                    let on_select_path = on_select_path.clone();
+                    let selection_tree = tree_for_click.clone();
+                    let selection_id = id.clone();
+                    let selection_path = file_path.clone().expect("file row has a path");
+                    let selection_staged = section == ChangeSection::Staged;
+                    item.on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        selection_tree.update(cx, |tree, cx| {
+                            if let Some(index) = tree.index_of(&selection_id) {
+                                tree.set_selected_index(Some(index), cx);
+                            }
+                        });
+                        on_select_path(selection_path.clone(), selection_staged, cx);
+                    })
+                })
+                .child(contents)
+        })
+        .context_menu(move |_, entry, menu, window, cx| {
+            let id = &entry.item().id;
+            let Some(menu_path) = path_from_item_id(id) else {
+                return menu;
+            };
+            if entry.is_folder() {
+                let dir_pat = format!(
+                    "{}/",
+                    menu_path.to_string_lossy().trim_end_matches('/')
+                );
+                return menu
+                    .item(
+                        PopupMenuItem::new((menu_labels.ignore_dir)(&dir_pat)).on_click({
+                            let on_ignore = on_ignore_menu.clone();
+                            move |_, _, cx| on_ignore(dir_pat.clone(), cx)
+                        }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(menu_labels.open_default.clone()).on_click({
+                            let on_open = on_open_menu.clone();
+                            let path = menu_path.clone();
+                            move |_, _, cx| on_open(path.clone(), cx)
+                        }),
+                    )
+                    .item(
+                        PopupMenuItem::new(menu_labels.show_in_finder.clone()).on_click({
+                            let on_finder = on_finder_menu.clone();
+                            let path = menu_path.clone();
+                            move |_, _, cx| on_finder(path.clone(), cx)
+                        }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                            let on_copy = on_copy_menu.clone();
+                            let path = menu_path.clone();
+                            move |_, _, cx| on_copy(path.clone(), cx)
+                        }),
+                    );
+            }
+            let selection_staged = section == ChangeSection::Staged;
+            let (exact_pat, ext_pat, dir_pat) = ignore_patterns_for_path(&menu_path);
+            let file_name = menu_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&exact_pat)
+                .to_owned();
+            let stage_label = if selection_staged {
+                menu_labels.unstage.clone()
+            } else {
+                menu_labels.stage.clone()
+            };
+            let sub_labels = menu_labels.clone();
+            menu.item(PopupMenuItem::new(stage_label).on_click({
+                let on_stage = on_stage_menu.clone();
+                let path = menu_path.clone();
+                move |_, _, cx| on_stage(path.clone(), selection_staged, cx)
+            }))
+            .item(
+                PopupMenuItem::new(menu_labels.discard_changes.clone()).on_click({
+                    let on_discard = on_discard_menu.clone();
+                    let path = menu_path.clone();
+                    move |_, _, cx| on_discard(path.clone(), cx)
+                }),
+            )
+            .submenu(menu_labels.ignore.clone(), window, cx, {
+                let on_ignore_sub = on_ignore_menu.clone();
+                move |sub: PopupMenu, _, _| {
+                    let mut sub = sub.item(
+                        PopupMenuItem::new((sub_labels.ignore_file)(&file_name)).on_click({
+                            let on_ignore = on_ignore_sub.clone();
+                            let pat = exact_pat.clone();
+                            move |_, _, cx| on_ignore(pat.clone(), cx)
+                        }),
+                    );
+                    if let Some(ext) = ext_pat.clone() {
+                        sub = sub.item(
+                            PopupMenuItem::new((sub_labels.ignore_ext)(&ext)).on_click({
+                                let on_ignore = on_ignore_sub.clone();
+                                move |_, _, cx| on_ignore(ext.clone(), cx)
+                            }),
+                        );
+                    }
+                    if let Some(dir) = dir_pat.clone() {
+                        sub = sub.item(
+                            PopupMenuItem::new((sub_labels.ignore_dir)(&dir)).on_click({
+                                let on_ignore = on_ignore_sub.clone();
+                                move |_, _, cx| on_ignore(dir.clone(), cx)
+                            }),
+                        );
+                    }
+                    sub
+                }
+            })
+            .item(
+                PopupMenuItem::new(menu_labels.stash_file.clone()).on_click({
+                    let on_stash = on_stash_menu.clone();
+                    let path = menu_path.clone();
+                    move |_, _, cx| on_stash(path.clone(), cx)
+                }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(menu_labels.open_default.clone()).on_click({
+                    let on_open = on_open_menu.clone();
+                    let path = menu_path.clone();
+                    move |_, _, cx| on_open(path.clone(), cx)
+                }),
+            )
+            .item(
+                PopupMenuItem::new(menu_labels.show_in_finder.clone()).on_click({
+                    let on_finder = on_finder_menu.clone();
+                    let path = menu_path.clone();
+                    move |_, _, cx| on_finder(path.clone(), cx)
+                }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                    let on_copy = on_copy_menu.clone();
+                    let path = menu_path.clone();
+                    move |_, _, cx| on_copy(path.clone(), cx)
+                }),
+            )
+            .item(
+                PopupMenuItem::new(menu_labels.create_patch.clone()).on_click({
+                    let on_patch = on_patch_menu.clone();
+                    let path = menu_path.clone();
+                    move |_, _, cx| on_patch(path.clone(), selection_staged, cx)
+                }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new(menu_labels.delete_file.clone()).on_click({
+                    let on_delete = on_delete_menu.clone();
+                    let path = menu_path.clone();
+                    move |_, _, cx| on_delete(path.clone(), cx)
+                }),
+            )
+        })
+        .size_full()
+        .into_any_element()
+    };
+
+    (header, body)
 }
 
 fn file_list_skeleton() -> impl IntoElement {

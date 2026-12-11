@@ -583,27 +583,86 @@ impl GitHunk {
         .detach();
     }
 
-    pub(crate) fn sync_file_tree(&mut self, cx: &mut Context<Self>) {
-        let Some((id, generation, worktree, changes, selected)) = self.active_tab().map(|tab| {
-            let tab = tab.read(cx);
-            let selected = tab.selected_path().map(|path| {
-                let is_folder = !tab.changes().iter().any(|change| change.path == path);
-                if is_folder {
-                    ui::selected_item_id_for_section(path, tab.selected_change_is_staged(), true)
-                } else {
-                    ui::selected_file_id_for_section(path, tab.selected_change_is_staged())
-                }
-            });
-            (
-                tab.id,
-                tab.generation,
-                tab.active_worktree.clone(),
-                tab.changes(),
-                selected,
+    pub(crate) fn refresh_changed_files_all_expanded(&mut self, cx: &App) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let changes = tab.read(cx).changes();
+        let all_expanded = if self.file_tree_diff.file_tree_view == ui::FileTreeView::Tree {
+            let idx = &self.file_tree_diff.changed_files_index;
+            let expanded = &self.file_tree_diff.expanded_tree_items;
+            expanded.contains("group:unstaged")
+                && expanded.contains("group:staged")
+                && idx
+                    .unstaged_folder_counts
+                    .keys()
+                    .all(|id| expanded.contains(id))
+                && idx
+                    .staged_folder_counts
+                    .keys()
+                    .all(|id| expanded.contains(id))
+        } else {
+            githunk_file_tree::all_file_items_expanded(
+                changes,
+                &self.file_tree_diff.expanded_tree_items,
             )
-        }) else {
+        };
+        if self.file_tree_diff.changed_files_index.all_expanded != all_expanded {
+            let mut updated = (*self.file_tree_diff.changed_files_index).clone();
+            updated.all_expanded = all_expanded;
+            self.file_tree_diff.changed_files_index = Arc::new(updated);
+        }
+    }
+
+    pub(crate) fn refresh_commit_files_all_expanded(&mut self, cx: &App) {
+        let Some(tab) = self.active_tab() else {
+            self.file_tree_diff.commit_files_all_expanded = false;
+            return;
+        };
+        let tab = tab.read(cx);
+        let files = match tab.comparison_target() {
+            Some(target) => tab.comparison_files(target).unwrap_or_default(),
+            None => tab
+                .selected_commit()
+                .and_then(|oid| tab.commit_files(oid))
+                .unwrap_or_default(),
+        };
+        self.file_tree_diff.commit_files_all_expanded =
+            githunk_file_tree::commit_items_all_expanded(
+                files,
+                &self.file_tree_diff.expanded_tree_items,
+            );
+    }
+
+    pub(crate) fn sync_file_tree(&mut self, cx: &mut Context<Self>) {
+        let Some((id, generation, worktree, changes, selected, selected_staged)) =
+            self.active_tab().map(|tab| {
+                let tab = tab.read(cx);
+                let staged = tab.selected_change_is_staged();
+                let selected = tab.selected_path().map(|path| {
+                    let is_folder = !tab.changes().iter().any(|change| change.path == path);
+                    if is_folder {
+                        ui::selected_item_id_for_section(path, staged, true)
+                    } else {
+                        ui::selected_file_id_for_section(path, staged)
+                    }
+                });
+                (
+                    tab.id,
+                    tab.generation,
+                    tab.active_worktree.clone(),
+                    tab.changes(),
+                    selected,
+                    staged,
+                )
+            })
+        else {
             self.file_tree_diff.file_tree_revision = None;
-            self.file_tree_diff.file_tree.update(cx, |tree, cx| {
+            self.file_tree_diff.changed_files_index = Arc::default();
+            self.file_tree_diff.unstaged_file_tree.update(cx, |tree, cx| {
+                tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
+            });
+            self.file_tree_diff.staged_file_tree.update(cx, |tree, cx| {
                 tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
             });
             return;
@@ -616,20 +675,50 @@ impl GitHunk {
             self.file_tree_diff.file_tree_view,
         );
         let changed = self.file_tree_diff.file_tree_revision.as_ref() != Some(&revision);
-        let items = changed.then(|| {
-            ui::build_change_items(
+        let (unstaged_items, staged_items, new_index) = if changed {
+            let index = Arc::new(ui::ChangedFilesIndex::build(
                 changes,
                 &self.file_tree_diff.expanded_tree_items,
                 self.file_tree_diff.file_tree_view,
-            )
-        });
-        self.file_tree_diff.file_tree.update(cx, |tree, cx| {
-            if let Some(items) = items {
+            ));
+            let unstaged = ui::build_section_change_items(
+                changes,
+                &self.file_tree_diff.expanded_tree_items,
+                self.file_tree_diff.file_tree_view,
+                ui::ChangeSection::Unstaged,
+            );
+            let staged = ui::build_section_change_items(
+                changes,
+                &self.file_tree_diff.expanded_tree_items,
+                self.file_tree_diff.file_tree_view,
+                ui::ChangeSection::Staged,
+            );
+            (Some(unstaged), Some(staged), Some(index))
+        } else {
+            (None, None, None)
+        };
+        if let Some(index) = new_index {
+            self.file_tree_diff.changed_files_index = index;
+        }
+        self.file_tree_diff.unstaged_file_tree.update(cx, |tree, cx| {
+            if let Some(items) = unstaged_items {
                 tree.set_items(items, cx);
             }
-            if let Some(id) = selected {
-                tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
-                let index = tree.index_of(&id);
+            if !selected_staged && let Some(id) = selected.as_ref() {
+                tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                let index = tree.index_of(id);
+                tree.set_selected_index(index, cx);
+            } else {
+                tree.set_selected_index(None, cx);
+            }
+        });
+        self.file_tree_diff.staged_file_tree.update(cx, |tree, cx| {
+            if let Some(items) = staged_items {
+                tree.set_items(items, cx);
+            }
+            if selected_staged && let Some(id) = selected.as_ref() {
+                tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                let index = tree.index_of(id);
                 tree.set_selected_index(index, cx);
             } else {
                 tree.set_selected_index(None, cx);
@@ -672,6 +761,30 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn schedule_save_file_tree_expanded_items(&mut self, cx: &mut Context<Self>) {
+        self.file_tree_diff.tree_expansion_save_gen = self
+            .file_tree_diff
+            .tree_expansion_save_gen
+            .wrapping_add(1);
+        if cfg!(test) {
+            self.save_file_tree_expanded_items();
+            return;
+        }
+        let save_gen = self.file_tree_diff.tree_expansion_save_gen;
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            app.update(cx, |app, _| {
+                if app.file_tree_diff.tree_expansion_save_gen == save_gen {
+                    app.save_file_tree_expanded_items();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub(crate) fn set_all_file_items_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         if expanded {
             let ids = self
@@ -687,7 +800,7 @@ impl GitHunk {
             });
         }
         self.file_tree_diff.tree_expansion_generation += 1;
-        self.save_file_tree_expanded_items();
+        self.schedule_save_file_tree_expanded_items(cx);
         self.sync_file_tree(cx);
         cx.notify();
     }
@@ -735,7 +848,7 @@ impl GitHunk {
             });
         }
         self.file_tree_diff.tree_expansion_generation += 1;
-        self.save_file_tree_expanded_items();
+        self.schedule_save_file_tree_expanded_items(cx);
         self.sync_commit_file_tree(cx);
         cx.notify();
     }
@@ -766,6 +879,8 @@ impl GitHunk {
             })
         else {
             self.file_tree_diff.commit_file_tree_revision = None;
+            self.file_tree_diff.commit_files_statuses = Arc::default();
+            self.file_tree_diff.commit_files_all_expanded = false;
             self.file_tree_diff.commit_file_tree.update(cx, |tree, cx| {
                 tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
             });
@@ -786,22 +901,49 @@ impl GitHunk {
             self.file_tree_diff.commit_file_tree_view,
         );
         let changed = self.file_tree_diff.commit_file_tree_revision.as_ref() != Some(&revision);
-        let items = changed.then(|| {
-            self.active_tab().map_or_else(Vec::new, |tab| {
-                let tab = tab.read(cx);
-                let files = match target {
-                    Some(target) => tab.comparison_files(target).unwrap_or_default(),
-                    None => oid
-                        .and_then(|oid| tab.commit_files(oid))
-                        .unwrap_or_default(),
-                };
-                ui::build_commit_items(
-                    files,
-                    &self.file_tree_diff.expanded_tree_items,
-                    self.file_tree_diff.commit_file_tree_view,
-                )
-            })
-        });
+        let (items, new_statuses, new_all_expanded) = if changed {
+            self.active_tab().map_or_else(
+                || (Some(Vec::new()), Some(Arc::default()), Some(false)),
+                |tab| {
+                    let tab = tab.read(cx);
+                    let files = match target {
+                        Some(target) => tab.comparison_files(target).unwrap_or_default(),
+                        None => oid
+                            .and_then(|oid| tab.commit_files(oid))
+                            .unwrap_or_default(),
+                    };
+                    let statuses: HashMap<PathBuf, githunk_git_core::ChangeKind> = files
+                        .iter()
+                        .map(|file| {
+                            (
+                                file.path.clone(),
+                                file.staged
+                                    .or(file.unstaged)
+                                    .unwrap_or(githunk_git_core::ChangeKind::Modified),
+                            )
+                        })
+                        .collect();
+                    let all_expanded = githunk_file_tree::commit_items_all_expanded(
+                        files,
+                        &self.file_tree_diff.expanded_tree_items,
+                    );
+                    let built = ui::build_commit_items(
+                        files,
+                        &self.file_tree_diff.expanded_tree_items,
+                        self.file_tree_diff.commit_file_tree_view,
+                    );
+                    (Some(built), Some(Arc::new(statuses)), Some(all_expanded))
+                },
+            )
+        } else {
+            (None, None, None)
+        };
+        if let Some(statuses) = new_statuses {
+            self.file_tree_diff.commit_files_statuses = statuses;
+        }
+        if let Some(all_expanded) = new_all_expanded {
+            self.file_tree_diff.commit_files_all_expanded = all_expanded;
+        }
         if target.is_some() {
             self.file_tree_diff
                 .comparison_file_tree
@@ -2365,6 +2507,7 @@ impl GitHunk {
     }
 
     pub(crate) fn sync_repo_file_tree(&mut self, cx: &mut Context<Self>) {
+        const REPO_FILE_TREE_ASYNC_THRESHOLD: usize = 2_000;
         let Some(tab) = self.active_tab() else {
             return;
         };
@@ -2378,18 +2521,75 @@ impl GitHunk {
         if self.file_tree_diff.repo_file_tree_revision.as_ref() == Some(&revision) {
             return;
         }
-        self.file_tree_diff.repo_file_tree_revision = Some(revision);
+        self.file_tree_diff.repo_file_tree_revision = Some(revision.clone());
         let files = tab.read(cx).repo_files_arc();
-        let items = githunk_file_tree::build_repo_file_items(
-            &files,
-            &self.file_tree_diff.repo_file_expanded_items,
-            view,
-            &query,
-        );
-        self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
-            tree.set_items(items, cx);
-        });
-        cx.notify();
+        if cfg!(test) || files_len <= REPO_FILE_TREE_ASYNC_THRESHOLD {
+            let items = githunk_file_tree::build_repo_file_items(
+                &files,
+                &self.file_tree_diff.repo_file_expanded_items,
+                view,
+                &query,
+            );
+            self.file_tree_diff.repo_files_all_expanded =
+                githunk_file_tree::repo_items_all_expanded(
+                    &files,
+                    &self.file_tree_diff.repo_file_expanded_items,
+                );
+            self.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                tree.set_items(items, cx);
+            });
+            cx.notify();
+            return;
+        }
+        let expanded = self.file_tree_diff.repo_file_expanded_items.clone();
+        let slot = self.git_slots.repo_file_tree.clone();
+        cx.spawn(async move |app, cx| {
+            let Some(prepared) = run_git_latest(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || githunk_file_tree::prepare_repo_file_tree(&files, &expanded, view, &query),
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                if app.file_tree_diff.repo_file_tree_revision.as_ref() != Some(&revision) {
+                    return;
+                }
+                let all_expanded = prepared.all_expanded;
+                let items = prepared.into_tree_items();
+                app.file_tree_diff.repo_files_all_expanded = all_expanded;
+                app.file_tree_diff.repo_file_tree.update(cx, |tree, cx| {
+                    tree.set_items(items, cx);
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn ensure_repo_files_status_maps(
+        &mut self,
+        cx: &Context<Self>,
+    ) -> Arc<ui::ChangeStatusMaps> {
+        let Some(tab) = self.active_tab() else {
+            self.file_tree_diff.repo_files_status_revision = None;
+            self.file_tree_diff.repo_files_status_maps = Arc::default();
+            return Arc::clone(&self.file_tree_diff.repo_files_status_maps);
+        };
+        let revision = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone(), tab.generation)
+        };
+        if self.file_tree_diff.repo_files_status_revision.as_ref() != Some(&revision) {
+            let maps = ui::build_change_status_maps(tab.read(cx).changes());
+            self.file_tree_diff.repo_files_status_maps = Arc::new(maps);
+            self.file_tree_diff.repo_files_status_revision = Some(revision);
+        }
+        Arc::clone(&self.file_tree_diff.repo_files_status_maps)
     }
 
     pub(crate) fn set_repo_file_tree_view(
@@ -2423,12 +2623,37 @@ impl GitHunk {
     }
 
     pub(crate) fn set_repo_files_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        const REPO_FILES_SEARCH_DEBOUNCE_THRESHOLD: usize = 2_000;
         if self.search_inputs.repo_files_search_query == query {
             return;
         }
-        self.search_inputs.repo_files_search_query = query;
+        self.search_inputs.repo_files_search_query = query.clone();
         self.file_tree_diff.repo_file_tree_revision = None;
-        self.sync_repo_file_tree(cx);
+        self.search_inputs.repo_files_search_debounce_gen = self
+            .search_inputs
+            .repo_files_search_debounce_gen
+            .wrapping_add(1);
+        let debounce_gen = self.search_inputs.repo_files_search_debounce_gen;
+        let files_len = self
+            .active_tab()
+            .map_or(0, |tab| tab.read(cx).repo_files().len());
+        if cfg!(test) || query.trim().is_empty() || files_len <= REPO_FILES_SEARCH_DEBOUNCE_THRESHOLD
+        {
+            self.sync_repo_file_tree(cx);
+            return;
+        }
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            app.update(cx, |app, cx| {
+                if app.search_inputs.repo_files_search_debounce_gen == debounce_gen {
+                    app.sync_repo_file_tree(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn open_repo_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -2475,9 +2700,10 @@ impl GitHunk {
                             .map_err(|err| err.to_string())?;
                     let diff_files = match &preview.content {
                         githunk_git_core::RepoFilePreviewContent::Text { text, .. } => {
+                            let display_text = ensure_display_trailing_newline(text.as_str());
                             vec![apply_extra_language_override(DiffFile::unchanged(
                                 path_for_load.display().to_string(),
-                                text.as_str(),
+                                display_text.as_ref(),
                             ))]
                         }
                         _ => Vec::new(),
@@ -3460,11 +3686,16 @@ pub(crate) fn load_worktree_changes_diff(
         if let githunk_git_core::RepoFilePreviewContent::Text { text, .. } = preview.content {
             let stages = githunk_git_core::load_conflict_stages(context, &change.path).ok();
             let path_str = change.path.display().to_string();
-            let diff_file = match DiffFile::parse_conflicts(path_str.clone(), &text) {
+            let display_text = ensure_display_trailing_newline(&text);
+            let diff_file = match DiffFile::parse_conflicts(path_str.clone(), display_text.as_ref())
+            {
                 Ok(parsed) if !parsed.conflicts().is_empty() => {
                     apply_extra_language_override(parsed)
                 }
-                _ => apply_extra_language_override(DiffFile::unchanged(path_str, &text)),
+                _ => apply_extra_language_override(DiffFile::unchanged(
+                    path_str,
+                    display_text.as_ref(),
+                )),
             };
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             std::hash::Hasher::write(&mut hasher, change.path.as_os_str().as_encoded_bytes());
@@ -3599,7 +3830,8 @@ pub(crate) fn combine_change_diffs(
     let files = if parse_source.trim().is_empty() {
         Vec::new()
     } else {
-        DiffFile::parse(parse_source)
+        let display_patch = strip_no_newline_markers_for_display(parse_source);
+        DiffFile::parse(display_patch.as_ref())
             .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?
             .into_iter()
             .map(apply_extra_language_override)
@@ -3622,6 +3854,39 @@ pub(crate) fn combine_change_diffs(
         },
         files,
     ))
+}
+
+/// Ensures non-empty preview text ends with `\n` before handing it to
+/// `gpui-component`'s `DiffFile`, suppressing its hardcoded "No newline at end of file"
+/// footer row without changing line counts or underlying file content.
+pub(crate) fn ensure_display_trailing_newline(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.is_empty() || text.ends_with('\n') {
+        std::borrow::Cow::Borrowed(text)
+    } else {
+        let mut owned = String::with_capacity(text.len() + 1);
+        owned.push_str(text);
+        owned.push('\n');
+        std::borrow::Cow::Owned(owned)
+    }
+}
+
+/// Strips `\ No newline at end of file` metadata lines from the unified patch
+/// string passed to `DiffFile::parse` for display, so `gpui-component` does not
+/// render the "No newline at end of file" row. The raw `FileDiff.patch` and
+/// `FileDiff.full_patch` remain intact for `git apply` / partial staging.
+pub(crate) fn strip_no_newline_markers_for_display(patch: &str) -> std::borrow::Cow<'_, str> {
+    const MARKER: &str = "\\ No newline at end of file";
+    if !patch.contains(MARKER) {
+        return std::borrow::Cow::Borrowed(patch);
+    }
+    let mut filtered = String::with_capacity(patch.len());
+    for line in patch.split_inclusive('\n') {
+        if line.trim_end_matches(['\r', '\n']) == MARKER {
+            continue;
+        }
+        filtered.push_str(line);
+    }
+    std::borrow::Cow::Owned(filtered)
 }
 
 pub(crate) fn extra_language_for_path(path: &str) -> Option<&'static str> {
@@ -3802,5 +4067,38 @@ mod extra_language_tests {
         assert_eq!(extra_language_for_path("src/theme.scss"), Some("scss"));
         assert_eq!(extra_language_for_path("src/theme.sass"), Some("scss"));
         assert_eq!(extra_language_for_path("src/theme.less"), None);
+    }
+
+    #[test]
+    fn display_helpers_suppress_no_newline_marker_without_altering_line_counts() {
+        use super::{ensure_display_trailing_newline, strip_no_newline_markers_for_display};
+        use gpui_kit::component::diff::DiffFile;
+
+        assert_eq!(ensure_display_trailing_newline("").as_ref(), "");
+        assert_eq!(ensure_display_trailing_newline("a\n").as_ref(), "a\n");
+        let normalized = ensure_display_trailing_newline("line1\nline2");
+        assert_eq!(normalized.as_ref(), "line1\nline2\n");
+        let preview = DiffFile::unchanged("Jenkinsfile", normalized.as_ref());
+        assert_eq!(preview.path().as_str(), "Jenkinsfile");
+        assert!(!preview.has_changes());
+
+        let patch = concat!(
+            "diff --git a/Jenkinsfile b/Jenkinsfile\n",
+            "--- a/Jenkinsfile\n",
+            "+++ b/Jenkinsfile\n",
+            "@@ -1,2 +1,2 @@\n",
+            " line1\n",
+            "-old\n",
+            "\\ No newline at end of file\n",
+            "+new\n",
+            "\\ No newline at end of file\n",
+        );
+        let display_patch = strip_no_newline_markers_for_display(patch);
+        assert!(!display_patch.contains("\\ No newline at end of file"));
+        assert_eq!(display_patch.lines().count(), 7);
+        let files = DiffFile::parse(display_patch.as_ref()).expect("parse stripped patch");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].additions(), 1);
+        assert_eq!(files[0].deletions(), 1);
     }
 }

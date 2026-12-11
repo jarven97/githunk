@@ -173,6 +173,13 @@ fn open_settings_in_main_window(cx: &mut App) {
     app.update(cx, |app, cx| app.open_settings(cx));
 }
 
+fn open_command_palette_in_main_window(cx: &mut App) {
+    let (handle, app) = ensure_main_window(cx);
+    let _ = handle.update(cx, |_, window, cx| {
+        app.update(cx, |app, cx| app.open_command_palette(window, cx));
+    });
+}
+
 fn refresh_in_main_window(cx: &mut App) {
     let (handle, _) = ensure_main_window(cx);
     let _ = handle.update(cx, |_, window, cx| {
@@ -252,6 +259,7 @@ fn main() {
             open_paths_in_main_window(vec![action.path.clone()], cx);
         });
         cx.on_action(|_: &OpenSettings, cx| open_settings_in_main_window(cx));
+        cx.on_action(|_: &OpenCommandPalette, cx| open_command_palette_in_main_window(cx));
         cx.on_action(|_: &CheckUpdates, cx| githunk_updater::check(true, cx));
         cx.on_action(|_: &QuitApp, cx| cx.quit());
 

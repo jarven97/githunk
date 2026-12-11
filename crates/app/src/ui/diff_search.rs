@@ -307,6 +307,33 @@ impl DiffSearchState {
         self.active_side = self.resolve_target_side(self.active_side, mode);
     }
 
+    pub(crate) fn needs_sync(
+        &self,
+        fingerprint: u64,
+        mode: DiffMode,
+        selected: &str,
+        selected_side_hint: Option<DiffSide>,
+    ) -> bool {
+        if self.file_fingerprint != fingerprint || self.last_mode != mode {
+            return true;
+        }
+        match normalize_selection_term(selected) {
+            Some(term) => {
+                let target_side = if mode == DiffMode::Split {
+                    let preferred = selected_side_hint
+                        .or_else(|| self.last_pointer_pos.as_ref().map(|(p, _)| p.side()))
+                        .or(self.selection_side)
+                        .unwrap_or(self.active_side);
+                    Some(self.resolve_target_side(preferred, mode))
+                } else {
+                    None
+                };
+                self.selection_term != term || self.selection_side != target_side
+            }
+            None => self.multi_selected.is_empty() && !self.selection_term.is_empty(),
+        }
+    }
+
     pub(crate) fn sync_for_files(
         &mut self,
         fingerprint: u64,
@@ -685,17 +712,25 @@ pub(crate) fn normalize_selection_term(selected: &str) -> Option<&str> {
     Some(selected)
 }
 
-pub(crate) fn files_fingerprint(files: &[DiffFile]) -> u64 {
+pub(crate) fn files_fingerprint_fast(files: &[DiffFile], patch: Option<&str>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     files.len().hash(&mut hasher);
+    (files.as_ptr() as usize).hash(&mut hasher);
+    if let Some(patch) = patch {
+        patch.len().hash(&mut hasher);
+        (patch.as_ptr() as usize).hash(&mut hasher);
+    }
     for file in files {
         file.path().hash(&mut hasher);
         file.additions().hash(&mut hasher);
         file.deletions().hash(&mut hasher);
-        file.source_lines().count().hash(&mut hasher);
     }
     hasher.finish()
+}
+
+pub(crate) fn files_fingerprint(files: &[DiffFile]) -> u64 {
+    files_fingerprint_fast(files, None)
 }
 
 pub(crate) fn find_selection_matches(

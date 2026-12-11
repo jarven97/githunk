@@ -847,18 +847,87 @@ impl GitHunk {
     }
 
     pub(crate) fn set_commit_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        const COMMIT_SEARCH_ASYNC_THRESHOLD: usize = 5_000;
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let scope = {
+        let (scope, history) = {
             let tab = tab.read(cx);
-            (tab.id, tab.active_worktree.clone())
+            (
+                (tab.id, tab.active_worktree.clone()),
+                tab.history().cloned(),
+            )
         };
         if self.search_inputs.commit_search_input_scope.as_ref() != Some(&scope) {
             return;
         }
-        let oid = tab.update(cx, |tab, _| tab.set_commit_search_query(query));
-        self.activate_commit_search_match(tab, oid, cx);
+        self.search_inputs.commit_search_debounce_gen = self
+            .search_inputs
+            .commit_search_debounce_gen
+            .wrapping_add(1);
+        let debounce_gen = self.search_inputs.commit_search_debounce_gen;
+        let use_async = !cfg!(test)
+            && !query.trim().is_empty()
+            && history
+                .as_ref()
+                .is_some_and(|history| history.commits.len() > COMMIT_SEARCH_ASYNC_THRESHOLD);
+        if !use_async {
+            let oid = tab.update(cx, |tab, _| tab.set_commit_search_query(query));
+            self.activate_commit_search_match(tab, oid, cx);
+            return;
+        }
+        let Some(history) = history else {
+            return;
+        };
+        let slot = self.git_slots.commit_search.clone();
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            let still_current = app
+                .update(cx, |app, _| {
+                    app.search_inputs.commit_search_debounce_gen == debounce_gen
+                        && app.search_inputs.commit_search_input_scope.as_ref() == Some(&scope)
+                })
+                .unwrap_or(false);
+            if !still_current {
+                return;
+            }
+            let query_for_task = query.clone();
+            let Some(matches) = run_git_latest(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                &slot,
+                move || githunk_git_core::matching_commit_indexes(&history, &query_for_task),
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                if app.search_inputs.commit_search_debounce_gen != debounce_gen
+                    || app.search_inputs.commit_search_input_scope.as_ref() != Some(&scope)
+                {
+                    return;
+                }
+                let Some(active) = app.active_tab() else {
+                    return;
+                };
+                let active_scope = {
+                    let tab = active.read(cx);
+                    (tab.id, tab.active_worktree.clone())
+                };
+                if active_scope != scope {
+                    return;
+                }
+                let oid = active.update(cx, |tab, _| {
+                    tab.apply_commit_search_matches(query, matches)
+                });
+                app.activate_commit_search_match(active, oid, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn step_commit_search(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -1003,18 +1072,25 @@ impl GitHunk {
         cx.notify();
     }
 
+    fn active_sidebar_group(&self) -> SidebarGroup {
+        self.active_sidebar_panel
+            .sidebar_group()
+            .unwrap_or(SidebarGroup::Local)
+    }
+
     pub(crate) fn sync_sidebar_search_input(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let group = self.active_sidebar_group();
         let (scope, query) = self
             .active_tab()
             .map(|tab| {
                 let tab = tab.read(cx);
                 (
-                    Some((tab.id, tab.active_worktree.clone())),
-                    tab.sidebar_search_query().to_string(),
+                    Some((tab.id, tab.active_worktree.clone(), group)),
+                    tab.sidebar_search_query(group).to_string(),
                 )
             })
             .unwrap_or_default();
@@ -1037,18 +1113,63 @@ impl GitHunk {
     }
 
     pub(crate) fn set_sidebar_search_query(&mut self, query: String, cx: &mut Context<Self>) {
+        const SIDEBAR_SEARCH_DEBOUNCE_THRESHOLD: usize = 1_000;
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let scope = {
+        let group = self.active_sidebar_group();
+        let (scope, group_size) = {
             let tab = tab.read(cx);
-            (tab.id, tab.active_worktree.clone())
+            let count = tab.snapshot.as_ref().map_or(0, |snapshot| match group {
+                SidebarGroup::Local => snapshot.branches.len(),
+                SidebarGroup::Remote => snapshot.remote_branches.len(),
+                SidebarGroup::Tags => snapshot.tags.len(),
+                SidebarGroup::Stashes => snapshot.stashes.len(),
+                SidebarGroup::Worktrees => snapshot.worktrees.len(),
+                SidebarGroup::Submodules => snapshot.submodules.len(),
+            });
+            ((tab.id, tab.active_worktree.clone(), group), count)
         };
         if self.search_inputs.sidebar_search_input_scope.as_ref() != Some(&scope) {
             return;
         }
-        tab.update(cx, |tab, _| tab.set_sidebar_search_query(query));
-        cx.notify();
+        self.search_inputs.sidebar_search_debounce_gen = self
+            .search_inputs
+            .sidebar_search_debounce_gen
+            .wrapping_add(1);
+        let debounce_gen = self.search_inputs.sidebar_search_debounce_gen;
+        if cfg!(test) || query.trim().is_empty() || group_size <= SIDEBAR_SEARCH_DEBOUNCE_THRESHOLD
+        {
+            tab.update(cx, |tab, _| tab.set_sidebar_search_query(group, query));
+            cx.notify();
+            return;
+        }
+        cx.spawn(async move |app, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
+            app.update(cx, |app, cx| {
+                if app.search_inputs.sidebar_search_debounce_gen != debounce_gen
+                    || app.search_inputs.sidebar_search_input_scope.as_ref() != Some(&scope)
+                {
+                    return;
+                }
+                let Some(active) = app.active_tab() else {
+                    return;
+                };
+                let active_scope = {
+                    let tab = active.read(cx);
+                    (tab.id, tab.active_worktree.clone(), app.active_sidebar_group())
+                };
+                if active_scope != scope {
+                    return;
+                }
+                active.update(cx, |tab, _| tab.set_sidebar_search_query(group, query));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn clear_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -475,9 +475,8 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn persisted_tab_path(tab: &RepoTab) -> PathBuf {
-        let path = tab
-            .snapshot
+    pub(crate) fn persisted_tab_path_fast(tab: &RepoTab) -> PathBuf {
+        tab.snapshot
             .as_ref()
             .and_then(|snapshot| {
                 snapshot
@@ -486,7 +485,11 @@ impl GitHunk {
                     .find(|wt| wt.is_main)
                     .map(|wt| wt.path.clone())
             })
-            .unwrap_or_else(|| tab.navigation_root());
+            .unwrap_or_else(|| tab.navigation_root())
+    }
+
+    pub(crate) fn persisted_tab_path(tab: &RepoTab) -> PathBuf {
+        let path = Self::persisted_tab_path_fast(tab);
         std::fs::canonicalize(&path).unwrap_or(path)
     }
 
@@ -1201,7 +1204,7 @@ impl GitHunk {
             .branch_switcher_subscriptions
             .retain(|key, _| key.0 != tab_id);
         self.search_inputs
-            .branch_switcher_branches
+            .branch_switcher_revisions
             .retain(|key, _| key.0 != tab_id);
         self.git_slots.refresh_snapshot.remove(&tab_id);
     }
@@ -1362,7 +1365,7 @@ impl GitHunk {
                 .branch_switcher_subscriptions
                 .retain(|key, _| open_tab_ids.contains(&key.0));
             self.search_inputs
-                .branch_switcher_branches
+                .branch_switcher_revisions
                 .retain(|key, _| open_tab_ids.contains(&key.0));
             self.bottom_panel
                 .terminal_sessions
@@ -1404,7 +1407,36 @@ impl GitHunk {
     }
 
     pub(crate) fn switch_worktree(&mut self, tab_id: u64, path: PathBuf, cx: &mut Context<Self>) {
-        self.switch_view(tab_id, path, Vec::new(), cx);
+        let Some(tab) = self.repository_tab(tab_id, cx) else {
+            return;
+        };
+        let canonical_target = std::fs::canonicalize(&path).unwrap_or(path);
+        let (is_already_current, next_parent_stack) = {
+            let tab_ref = tab.read(cx);
+            let canonical_active = std::fs::canonicalize(&tab_ref.active_worktree)
+                .unwrap_or_else(|_| tab_ref.active_worktree.clone());
+            if canonical_active == canonical_target {
+                (true, Vec::new())
+            } else if !tab_ref.parent_stack.is_empty() {
+                // If switching worktrees while inside a submodule, preserve the
+                // parent stack unless the target is one of the parent repositories.
+                let target_is_ancestor = tab_ref.parent_stack.iter().any(|p| {
+                    let cp = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+                    cp == canonical_target
+                });
+                if target_is_ancestor {
+                    (false, Vec::new())
+                } else {
+                    (false, tab_ref.parent_stack.clone())
+                }
+            } else {
+                (false, Vec::new())
+            }
+        };
+        if is_already_current {
+            return;
+        }
+        self.switch_view(tab_id, canonical_target, next_parent_stack, cx);
     }
 
     pub(crate) fn enter_submodule(&mut self, tab_id: u64, path: PathBuf, cx: &mut Context<Self>) {
@@ -1850,6 +1882,38 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn remove_repository_from_hub(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.tab_state.recent_repositories.remove(path);
+        if canonical != path {
+            self.tab_state.recent_repositories.remove(&canonical);
+        }
+        if self
+            .tab_state
+            .last_active_repository
+            .as_deref()
+            .is_some_and(|active| active == path || active == canonical.as_path())
+        {
+            self.tab_state.last_active_repository = None;
+        }
+        self.save_recent_repositories();
+
+        if self.tab_state.workspaces.assign_repo(path, None)
+            || (canonical != path && self.tab_state.workspaces.assign_repo(&canonical, None))
+        {
+            self.save_workspaces();
+        }
+
+        if self.tab_state.recent_repositories_path.is_some() {
+            let recent_paths = self.tab_state.recent_repositories.paths();
+            cx.defer(move |cx| {
+                crate::tray::refresh_with_recent(&recent_paths, cx);
+                crate::dock::refresh_with_recent(&recent_paths, cx);
+            });
+        }
+        cx.notify();
+    }
+
     pub(crate) fn toggle_workspace_home_collapsed(
         &mut self,
         workspace_id: &str,
@@ -2035,62 +2099,78 @@ impl GitHunk {
                 self.cli = GitCli::with_environment(environment);
             }
 
-            let started = Instant::now();
-            let app = cx.entity();
-            let cache_path = self.tab_state.shell_environment_path.clone();
-            cx.spawn(async move |_, cx| {
-                let shell_for_capture = shell.clone();
-                let Some(environment) = run_git_task(
-                    cx,
-                    githunk_executor::GitExecutorPool::Interactive,
-                    move || capture_login_shell_environment(&shell_for_capture),
-                )
-                .await
-                else {
-                    return;
-                };
-                match environment {
-                    Ok(environment) => {
-                        app_log::timed(
-                            "env",
-                            "shell-env-capture",
-                            format!("{} (cached_before={reused})", shell.display()),
-                            started,
-                        );
-                        if let Some(path) = cache_path.as_deref()
-                            && let Err(error) = shell_environment::save(path, &shell, &environment)
-                        {
-                            log::warn!(
-                                "Could not cache the login shell environment in {}: {error}",
-                                path.display()
-                            );
-                        }
-                        app.update(cx, |app, cx| {
-                            app.cli = GitCli::with_environment(environment);
-                            cx.notify();
-                        });
-                    }
-                    Err(error) => {
-                        app_log::timed_level(
-                            app_log::AppLogLevel::Warn,
-                            "env",
-                            "shell-env-capture",
-                            format!("{}: {error}", shell.display()),
-                            started,
-                        );
-                        log::warn!("Could not capture login shell environment: {error}");
-                    }
-                }
-                // Without a cache the repositories had to wait for the environment,
-                // because git itself is found through it.
-                if !reused {
-                    app.update(cx, |app, cx| app.finish_startup(cx));
-                }
-            })
-            .detach();
+            let cache_is_fresh = reused
+                && self
+                    .tab_state
+                    .shell_environment_path
+                    .as_ref()
+                    .and_then(|path| std::fs::metadata(path).ok())
+                    .and_then(|meta| meta.modified().ok())
+                    .and_then(|modified| modified.elapsed().ok())
+                    .is_some_and(|age| age < Duration::from_secs(24 * 60 * 60));
 
             if reused {
                 self.finish_startup(cx);
+            }
+
+            if !cache_is_fresh {
+                let started = Instant::now();
+                let app = cx.entity();
+                let cache_path = self.tab_state.shell_environment_path.clone();
+                let pool = if reused {
+                    githunk_executor::GitExecutorPool::RepoLoad
+                } else {
+                    githunk_executor::GitExecutorPool::Interactive
+                };
+                cx.spawn(async move |_, cx| {
+                    let shell_for_capture = shell.clone();
+                    let Some(environment) = run_git_task(cx, pool, move || {
+                        capture_login_shell_environment(&shell_for_capture)
+                    })
+                    .await
+                    else {
+                        return;
+                    };
+                    match environment {
+                        Ok(environment) => {
+                            app_log::timed(
+                                "env",
+                                "shell-env-capture",
+                                format!("{} (cached_before={reused})", shell.display()),
+                                started,
+                            );
+                            if let Some(path) = cache_path.as_deref()
+                                && let Err(error) =
+                                    shell_environment::save(path, &shell, &environment)
+                            {
+                                log::warn!(
+                                    "Could not cache the login shell environment in {}: {error}",
+                                    path.display()
+                                );
+                            }
+                            app.update(cx, |app, cx| {
+                                app.cli = GitCli::with_environment(environment);
+                                cx.notify();
+                            });
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Warn,
+                                "env",
+                                "shell-env-capture",
+                                format!("{}: {error}", shell.display()),
+                                started,
+                            );
+                            log::warn!("Could not capture login shell environment: {error}");
+                        }
+                    }
+                    // Without a cache the repositories had to wait for the environment,
+                    // because git itself is found through it.
+                    if !reused {
+                        app.update(cx, |app, cx| app.finish_startup(cx));
+                    }
+                })
+                .detach();
             }
         }
     }

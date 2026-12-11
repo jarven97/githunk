@@ -662,7 +662,9 @@ fn run_file_staging_actions_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
     let (app, cx) = mount_repo(cx, &repo);
     assert!(cx.update(|window, _| window.try_find("unstage-all-changes").is_none()));
-    let group = cx.update(|window, _| window.find("group:unstaged").bounds());
+    let group = cx
+        .debug_bounds("section-pane-header-unstaged")
+        .expect("unstaged header bounds");
     let batch = cx.update(|window, _| window.find("stage-all-changes").bounds());
     assert!((group.center().y - batch.center().y).abs() <= gpui_kit::px(1.));
 
@@ -1219,16 +1221,16 @@ fn commit_message_textarea_grows_when_inspector_splitter_resizes() {
         |cx| {
             let repo = test_repo();
             let (app, cx) = mount_repo(cx, &repo);
-            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(760.)));
+            cx.simulate_resize(gpui_kit::size(gpui_kit::px(1200.), gpui_kit::px(820.)));
             cx.run_until_parked();
             cx.update(|window, cx| {
                 window.draw(cx).clear(cx);
                 window.draw(cx).clear(cx);
             });
 
-            let box_before = cx
-                .debug_bounds("commit-box")
-                .expect("commit box is laid out");
+            let header_before = cx
+                .debug_bounds("commit-box-header")
+                .expect("commit box header is laid out");
             let wrapper_before = cx
                 .debug_bounds("commit-message")
                 .expect("commit message wrapper is laid out");
@@ -1242,7 +1244,7 @@ fn commit_message_textarea_grows_when_inspector_splitter_resizes() {
                     .height
             });
 
-            let from = gpui_kit::point(box_before.center().x, box_before.top());
+            let from = gpui_kit::point(header_before.center().x, header_before.top());
             let to = gpui_kit::point(from.x, from.y - gpui_kit::px(140.));
             cx.update(|window, cx| window.drag(from, to, cx));
             cx.run_until_parked();

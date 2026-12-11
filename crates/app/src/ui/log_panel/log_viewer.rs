@@ -3,20 +3,19 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Disableable, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ElementId, ScrollHandle, div};
+use gpui_kit::{AnyElement, App, ElementId, div, px, relative};
 
 pub(super) struct LogViewerFilterTab {
     pub(super) selector: &'static str,
     pub(super) label: String,
 }
 
-pub(super) struct LogViewerProps<'a> {
+pub(super) struct LogViewerProps {
     pub(super) id_prefix: &'static str,
-    pub(super) list_id: &'static str,
     pub(super) filter_tabs: Vec<LogViewerFilterTab>,
     pub(super) selected_filter: usize,
     pub(super) copy_selector: &'static str,
@@ -26,8 +25,8 @@ pub(super) struct LogViewerProps<'a> {
     pub(super) clear_enabled: bool,
     pub(super) disk_log_dir: Option<PathBuf>,
     pub(super) empty_message: String,
-    pub(super) rows: Vec<AnyElement>,
-    pub(super) scroll: &'a ScrollHandle,
+    pub(super) is_empty: bool,
+    pub(super) body: AnyElement,
     pub(super) colors: ThemeColor,
 }
 
@@ -45,9 +44,9 @@ pub(super) struct LogViewerCallbacks {
 /// Standalone reusable log viewer component shared by Repo Log and App Log.
 ///
 /// Renders a compact per-tab sub-toolbar (filter tabs on the left, copy / clear
-/// / open-directory actions on the right) above a scrollable log entry list.
+/// / open-directory actions on the right) above a virtualized scrollable log list.
 pub(super) fn render_log_viewer(
-    props: LogViewerProps<'_>,
+    props: LogViewerProps,
     callbacks: LogViewerCallbacks,
 ) -> AnyElement {
     let colors = props.colors;
@@ -133,7 +132,7 @@ pub(super) fn render_log_viewer(
         .child(filter_bar)
         .child(div().flex().items_center().gap_1().children(right_actions));
 
-    let body = if props.rows.is_empty() {
+    let body = if props.is_empty {
         div()
             .size_full()
             .flex()
@@ -144,24 +143,7 @@ pub(super) fn render_log_viewer(
             .child(props.empty_message)
             .into_any_element()
     } else {
-        div()
-            .size_full()
-            .relative()
-            .child(
-                div()
-                    .id(props.list_id)
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(props.scroll)
-                    .px_3()
-                    .py_1()
-                    .flex()
-                    .flex_col()
-                    .gap_0p5()
-                    .children(props.rows),
-            )
-            .vertical_scrollbar(props.scroll)
-            .into_any_element()
+        props.body
     };
 
     div()
@@ -169,7 +151,51 @@ pub(super) fn render_log_viewer(
         .flex()
         .flex_col()
         .min_h_0()
+        .min_w_0()
         .child(toolbar)
-        .child(div().flex_1().min_h_0().relative().child(body))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .relative()
+                .overflow_hidden()
+                .child(body),
+        )
+        .into_any_element()
+}
+
+pub(super) fn log_panel_skeleton(selector: &'static str) -> AnyElement {
+    div()
+        .debug_selector(move || selector.into())
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_3()
+        .py_1p5()
+        .children((0..8).map(|row| {
+            let width = 0.45 + ((row * 3) % 5) as f32 * 0.1;
+            div()
+                .h(px(20.0))
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Skeleton::new()
+                        .w(px(52.0))
+                        .h(px(12.0))
+                        .rounded_sm()
+                        .secondary(),
+                )
+                .child(Skeleton::new().w(px(36.0)).h(px(12.0)).rounded_sm())
+                .child(
+                    Skeleton::new()
+                        .w(relative(width))
+                        .h(px(12.0))
+                        .rounded_sm()
+                        .secondary(),
+                )
+        }))
         .into_any_element()
 }

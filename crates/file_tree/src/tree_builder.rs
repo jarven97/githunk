@@ -1,7 +1,7 @@
 //! Tree data builders and item ID helpers shared across changed-files,
 //! commit-files, and repository-explorer file trees.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use githunk_git_core::FileChange;
@@ -91,15 +91,19 @@ pub fn file_action_id(id: &str) -> SharedString {
 }
 
 pub fn selection_from_item_id(id: &str) -> Option<(PathBuf, bool)> {
-    for section in ChangeSection::ALL {
-        for kind in ["file", "dir"] {
-            let prefix = format!("{kind}:{}:", section.id());
-            if let Some(path) = id.strip_prefix(&prefix)
-                && !path.is_empty()
-            {
-                return Some((PathBuf::from(path), section == ChangeSection::Staged));
-            }
-        }
+    if let Some(path) = id
+        .strip_prefix("file:unstaged:")
+        .or_else(|| id.strip_prefix("dir:unstaged:"))
+        && !path.is_empty()
+    {
+        return Some((PathBuf::from(path), false));
+    }
+    if let Some(path) = id
+        .strip_prefix("file:staged:")
+        .or_else(|| id.strip_prefix("dir:staged:"))
+        && !path.is_empty()
+    {
+        return Some((PathBuf::from(path), true));
     }
     None
 }
@@ -245,6 +249,161 @@ fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
         .any(|window| window.eq_ignore_ascii_case(n))
 }
 
+pub struct PreparedTreeNode {
+    id: SharedString,
+    label: String,
+    expanded: bool,
+    children: Vec<PreparedTreeNode>,
+}
+
+impl PreparedTreeNode {
+    fn into_tree_item(self) -> TreeItem {
+        if self.children.is_empty() {
+            TreeItem::new(self.id, self.label)
+        } else {
+            let children = self
+                .children
+                .into_iter()
+                .map(Self::into_tree_item)
+                .collect::<Vec<_>>();
+            TreeItem::new(self.id, self.label)
+                .children(children)
+                .expanded(self.expanded)
+        }
+    }
+}
+
+pub struct PreparedRepoTree {
+    nodes: Vec<PreparedTreeNode>,
+    pub all_expanded: bool,
+}
+
+impl PreparedRepoTree {
+    pub fn into_tree_items(self) -> Vec<TreeItem> {
+        self.nodes
+            .into_iter()
+            .map(PreparedTreeNode::into_tree_item)
+            .collect()
+    }
+}
+
+fn build_prepared_node(
+    name: String,
+    node: TreeNode<'_>,
+    rel_buf: &mut String,
+    id_buf: &mut String,
+    expanded: &HashSet<SharedString>,
+    namespace: &str,
+) -> PreparedTreeNode {
+    let is_folder = node.file.is_none();
+    let prev_len = rel_buf.len();
+    if prev_len > 0 {
+        rel_buf.push('/');
+    }
+    rel_buf.push_str(&name);
+
+    id_buf.clear();
+    id_buf.push_str(if is_folder { "dir:" } else { "file:" });
+    id_buf.push_str(namespace);
+    id_buf.push_str(rel_buf);
+    let id = SharedString::from(id_buf.as_str());
+
+    let prepared = if is_folder {
+        let mut children = Vec::with_capacity(node.children.len());
+        for (child_name, child) in sorted_children(node.children) {
+            children.push(build_prepared_node(
+                child_name, child, rel_buf, id_buf, expanded, namespace,
+            ));
+        }
+        let is_expanded = expanded.contains(&id);
+        PreparedTreeNode {
+            id,
+            label: name,
+            expanded: is_expanded,
+            children,
+        }
+    } else {
+        let label = node
+            .file
+            .and_then(|path| path.file_name())
+            .map(|file_name| file_name.to_string_lossy().into_owned())
+            .unwrap_or(name);
+        PreparedTreeNode {
+            id,
+            label,
+            expanded: false,
+            children: Vec::new(),
+        }
+    };
+    rel_buf.truncate(prev_len);
+    prepared
+}
+
+/// Builds a `Send`-safe intermediate representation of the repository file tree
+/// so filtering, tree construction, and sorting can execute on a background
+/// worker thread before converting into GPUI `TreeItem`s on the main thread.
+pub fn prepare_repo_file_tree(
+    paths: &[PathBuf],
+    expanded: &HashSet<SharedString>,
+    view: FileTreeView,
+    search_query: &str,
+) -> PreparedRepoTree {
+    let query = search_query.trim();
+    let filtered = paths
+        .iter()
+        .filter(|path| {
+            query.is_empty()
+                || contains_ascii_case_insensitive(path.to_string_lossy().as_ref(), query)
+        })
+        .map(PathBuf::as_path);
+
+    let nodes = match view {
+        FileTreeView::Tree => {
+            let mut root = TreeNode::default();
+            for path in filtered {
+                let mut node = &mut root;
+                let mut components = path.components().peekable();
+                while let Some(component) = components.next() {
+                    let name = component.as_os_str().to_string_lossy();
+                    if node.children.contains_key(name.as_ref()) {
+                        node = node.children.get_mut(name.as_ref()).expect("checked key");
+                    } else {
+                        node = node.children.entry(name.into_owned()).or_default();
+                    }
+                    if components.peek().is_none() {
+                        node.file = Some(path);
+                    }
+                }
+            }
+            let mut rel_buf = String::with_capacity(64);
+            let mut id_buf = String::with_capacity(80);
+            sorted_children(root.children)
+                .into_iter()
+                .map(|(name, node)| {
+                    build_prepared_node(name, node, &mut rel_buf, &mut id_buf, expanded, "")
+                })
+                .collect()
+        }
+        FileTreeView::List => {
+            let mut list = filtered.collect::<Vec<_>>();
+            list.sort_by(|left, right| compare_paths(left, right));
+            list.into_iter()
+                .map(|path| PreparedTreeNode {
+                    id: SharedString::from(format!("file:{}", path.display())),
+                    label: path.to_string_lossy().into_owned(),
+                    expanded: false,
+                    children: Vec::new(),
+                })
+                .collect()
+        }
+    };
+    let all_expanded = repo_items_all_expanded(paths, expanded);
+    PreparedRepoTree {
+        nodes,
+        all_expanded,
+    }
+}
+
 pub fn build_repo_file_items(
     paths: &[PathBuf],
     expanded: &HashSet<SharedString>,
@@ -314,26 +473,8 @@ pub fn build_change_items(
     ChangeSection::ALL
         .into_iter()
         .map(|section| {
-            let mut section_changes = changes
-                .iter()
-                .filter(|change| section.contains(change))
-                .collect::<Vec<_>>();
-            section_changes.sort_by(|left, right| compare_paths(&left.path, &right.path));
             let group_id = section.group_id();
-            let mut children = Vec::new();
-            match view {
-                FileTreeView::Tree => children.extend(build_tree_items_for_paths(
-                    section_changes.iter().map(|c| c.path.as_path()),
-                    expanded,
-                    &format!("{}:", section.id()),
-                )),
-                FileTreeView::List => children.extend(section_changes.iter().map(|change| {
-                    TreeItem::new(
-                        format!("file:{}:{}", section.id(), change.path.display()),
-                        change.path.to_string_lossy().into_owned(),
-                    )
-                })),
-            }
+            let mut children = build_section_change_items(changes, expanded, view, section);
             if children.is_empty() {
                 children.push(TreeItem::new(format!("empty:{}", section.id()), ""));
             }
@@ -342,6 +483,147 @@ pub fn build_change_items(
                 .expanded(expanded.contains(&group_id))
         })
         .collect()
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ChangedFilesIndex {
+    pub unstaged_count: usize,
+    pub staged_count: usize,
+    pub unstaged_folder_counts: HashMap<SharedString, usize>,
+    pub staged_folder_counts: HashMap<SharedString, usize>,
+    pub all_expanded: bool,
+}
+
+impl ChangedFilesIndex {
+    pub fn build(
+        changes: &[FileChange],
+        expanded: &HashSet<SharedString>,
+        view: FileTreeView,
+    ) -> Self {
+        let mut unstaged_count = 0usize;
+        let mut staged_count = 0usize;
+        let mut unstaged_folder_counts: HashMap<SharedString, usize> = HashMap::new();
+        let mut staged_folder_counts: HashMap<SharedString, usize> = HashMap::new();
+        let mut id_buf = String::with_capacity(80);
+
+        for change in changes {
+            if change.unstaged.is_some() {
+                unstaged_count += 1;
+                if view == FileTreeView::Tree {
+                    for parent in change.path.ancestors().skip(1) {
+                        if !parent.as_os_str().is_empty() {
+                            id_buf.clear();
+                            id_buf.push_str("dir:unstaged:");
+                            use std::fmt::Write;
+                            let _ = write!(id_buf, "{}", parent.display());
+                            if let Some(count) = unstaged_folder_counts.get_mut(id_buf.as_str()) {
+                                *count += 1;
+                            } else {
+                                unstaged_folder_counts.insert(SharedString::from(id_buf.as_str()), 1);
+                            }
+                        }
+                    }
+                }
+            }
+            if change.staged.is_some() {
+                staged_count += 1;
+                if view == FileTreeView::Tree {
+                    for parent in change.path.ancestors().skip(1) {
+                        if !parent.as_os_str().is_empty() {
+                            id_buf.clear();
+                            id_buf.push_str("dir:staged:");
+                            use std::fmt::Write;
+                            let _ = write!(id_buf, "{}", parent.display());
+                            if let Some(count) = staged_folder_counts.get_mut(id_buf.as_str()) {
+                                *count += 1;
+                            } else {
+                                staged_folder_counts.insert(SharedString::from(id_buf.as_str()), 1);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let all_expanded = if view == FileTreeView::Tree {
+            expanded.contains("group:unstaged")
+                && expanded.contains("group:staged")
+                && unstaged_folder_counts
+                    .keys()
+                    .all(|id| expanded.contains(id))
+                && staged_folder_counts
+                    .keys()
+                    .all(|id| expanded.contains(id))
+        } else {
+            all_file_items_expanded(changes, expanded)
+        };
+
+        Self {
+            unstaged_count,
+            staged_count,
+            unstaged_folder_counts,
+            staged_folder_counts,
+            all_expanded,
+        }
+    }
+
+    pub fn section_count(&self, section: ChangeSection) -> usize {
+        match section {
+            ChangeSection::Unstaged => self.unstaged_count,
+            ChangeSection::Staged => self.staged_count,
+        }
+    }
+
+    pub fn folder_counts(&self, section: ChangeSection) -> &HashMap<SharedString, usize> {
+        match section {
+            ChangeSection::Unstaged => &self.unstaged_folder_counts,
+            ChangeSection::Staged => &self.staged_folder_counts,
+        }
+    }
+}
+
+pub fn build_section_change_items(
+    changes: &[FileChange],
+    expanded: &HashSet<SharedString>,
+    view: FileTreeView,
+    section: ChangeSection,
+) -> Vec<TreeItem> {
+    match view {
+        FileTreeView::Tree => {
+            let namespace = match section {
+                ChangeSection::Unstaged => "unstaged:",
+                ChangeSection::Staged => "staged:",
+            };
+            build_tree_items_for_paths(
+                changes
+                    .iter()
+                    .filter(|change| section.contains(change))
+                    .map(|c| c.path.as_path()),
+                expanded,
+                namespace,
+            )
+        }
+        FileTreeView::List => {
+            let mut section_changes = changes
+                .iter()
+                .filter(|change| section.contains(change))
+                .collect::<Vec<_>>();
+            section_changes.sort_by(|left, right| compare_paths(&left.path, &right.path));
+            let prefix = match section {
+                ChangeSection::Unstaged => "file:unstaged:",
+                ChangeSection::Staged => "file:staged:",
+            };
+            section_changes
+                .into_iter()
+                .map(|change| {
+                    TreeItem::new(
+                        format!("{prefix}{}", change.path.display()),
+                        change.path.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect()
+        }
+    }
 }
 
 fn build_tree_items_for_paths<'a>(
@@ -430,23 +712,29 @@ fn build_item(
 }
 
 pub(crate) fn section_from_group_id(id: &str) -> Option<ChangeSection> {
-    ChangeSection::ALL
-        .into_iter()
-        .find(|section| id == format!("group:{}", section.id()))
+    match id {
+        "group:unstaged" => Some(ChangeSection::Unstaged),
+        "group:staged" => Some(ChangeSection::Staged),
+        _ => None,
+    }
 }
 
 pub(crate) fn section_from_empty_id(id: &str) -> Option<ChangeSection> {
-    ChangeSection::ALL
-        .into_iter()
-        .find(|section| id == format!("empty:{}", section.id()))
+    match id {
+        "empty:unstaged" => Some(ChangeSection::Unstaged),
+        "empty:staged" => Some(ChangeSection::Staged),
+        _ => None,
+    }
 }
 
 pub(crate) fn section_from_path_id(id: &str) -> Option<ChangeSection> {
-    ChangeSection::ALL.into_iter().find(|section| {
-        ["file", "dir"]
-            .iter()
-            .any(|kind| id.starts_with(&format!("{kind}:{}:", section.id())))
-    })
+    if id.starts_with("file:unstaged:") || id.starts_with("dir:unstaged:") {
+        Some(ChangeSection::Unstaged)
+    } else if id.starts_with("file:staged:") || id.starts_with("dir:staged:") {
+        Some(ChangeSection::Staged)
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Copy)]

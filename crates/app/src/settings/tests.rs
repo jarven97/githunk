@@ -446,7 +446,7 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
             right_width: Some(340.0),
             right_collapsed: true,
             bottom_height: Some(680.0),
-            bottom_open: true,
+            bottom_open: false,
             bottom_minimized: false,
             bottom_tab: BottomPanelTab::Terminal,
             commit_box_height: Some(220.0),
@@ -460,6 +460,12 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
     };
     save(&path, &settings).expect("save dock settings");
     assert_eq!(AppSettings::load(&path), settings);
+
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).expect("read settings"))
+        .expect("parse saved settings");
+    assert!(json["dock"].get("bottom_open").is_none());
+    assert!(json["dock"].get("bottom_minimized").is_none());
+    assert!(json["dock"].get("commit_box_collapsed").is_none());
 
     let raw = r#"{"dock":{"left_width":-10,"right_width":0,"bottom_height":520.5,"bottom_open":true,"bottom_tab":"unknown","commit_box_height":-5}}"#;
     fs::write(&path, raw.as_bytes()).expect("write dock settings");

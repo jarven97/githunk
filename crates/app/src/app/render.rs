@@ -373,24 +373,35 @@ impl GitHunk {
         Vec<AnyElement>,
         bool,
     ) {
-        let diff_files = diff_state.read(cx).files().to_vec();
-        let diff_mode = if self.file_tree_diff.diff_blame_enabled {
-            DiffMode::Unified
-        } else {
-            diff_state.read(cx).mode()
+        let (diff_mode, selected_text, selected_side_hint, fp) = {
+            let state = diff_state.read(cx);
+            let diff_mode = if self.file_tree_diff.diff_blame_enabled {
+                DiffMode::Unified
+            } else {
+                state.mode()
+            };
+            let selected_text = state.selected_text(cx);
+            let selected_side_hint = state.selected_lines().map(|r| r.side());
+            let fp = ui::files_fingerprint_fast(state.files(), active_patch);
+            (diff_mode, selected_text, selected_side_hint, fp)
         };
-        let selected_text = diff_state.read(cx).selected_text(cx);
-        let selected_side_hint = diff_state.read(cx).selected_lines().map(|r| r.side());
-        let fp = ui::files_fingerprint(&diff_files);
-        self.search_inputs
-            .diff_search
-            .sync_for_files(fp, diff_mode, active_patch, &diff_files);
-        self.search_inputs.diff_search.sync_selection_text(
+        if self.search_inputs.diff_search.needs_sync(
+            fp,
+            diff_mode,
             &selected_text,
             selected_side_hint,
-            diff_mode,
-            &diff_files,
-        );
+        ) {
+            let diff_files = diff_state.read(cx).files().to_vec();
+            self.search_inputs
+                .diff_search
+                .sync_for_files(fp, diff_mode, active_patch, &diff_files);
+            self.search_inputs.diff_search.sync_selection_text(
+                &selected_text,
+                selected_side_hint,
+                diff_mode,
+                &diff_files,
+            );
+        }
         let (spans, decos) = self.search_inputs.diff_search.build_highlights(colors);
         let (has_left, has_right) = self.search_inputs.diff_search.available_sides();
         let app_weak = cx.weak_entity();
@@ -1212,8 +1223,13 @@ impl GitHunk {
                 commit_file_tree: self.file_tree_diff.commit_file_tree.clone(),
                 comparison_file_tree: self.file_tree_diff.comparison_file_tree.clone(),
                 file_tree_view: self.file_tree_diff.commit_file_tree_view,
-                expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
+                file_statuses: Arc::clone(&self.file_tree_diff.commit_files_statuses),
+                all_expanded: self.file_tree_diff.commit_files_all_expanded,
+                commits_collapsed: self.file_tree_diff.cd_commits_collapsed,
                 files_collapsed: self.file_tree_diff.commit_files_collapsed,
+                review_collapsed: self.commit_box_collapsed,
+                pane_stack: self.file_tree_diff.cd_pane_stack.clone(),
+                review_pane: self.render_review_bar_pane_parts(cx),
             },
             ui::CommitDetailCallbacks {
                 on_select_commit_path: std::rc::Rc::new({
@@ -1227,6 +1243,31 @@ impl GitHunk {
                     let app = app_weak.clone();
                     move |path, _, cx| {
                         app.update(cx, |app, cx| app.select_comparison_path(path, cx))
+                            .ok();
+                    }
+                }),
+                on_open_default: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, cx| {
+                        app.update(cx, |app, cx| {
+                            app.open_worktree_path_default(path, false, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_show_in_finder: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, cx| {
+                        app.update(cx, |app, cx| {
+                            app.open_worktree_path_default(path, true, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_copy_path: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, cx| {
+                        app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
                             .ok();
                     }
                 }),
@@ -1248,6 +1289,17 @@ impl GitHunk {
                     move |expanded, cx| {
                         app.update(cx, |app, cx| {
                             app.set_all_commit_file_items_expanded(expanded, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_toggle_commits_collapsed: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |cx| {
+                        app.update(cx, |app, cx| {
+                            app.file_tree_diff.cd_commits_collapsed =
+                                !app.file_tree_diff.cd_commits_collapsed;
+                            cx.notify();
                         })
                         .ok();
                     }
@@ -1369,7 +1421,7 @@ impl GitHunk {
         })
     }
 
-    fn render_review_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn render_review_bar_pane_parts(&self, cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement)> {
         let state = self.review_panel_state(cx)?;
         let app_weak = cx.weak_entity();
         let on_set_finish_tab: ui::ReviewBoolCallback = std::rc::Rc::new({
@@ -1503,7 +1555,7 @@ impl GitHunk {
             }
         });
         let props = ui::ReviewBarProps {
-            collapsed: self.settings_form.settings.dock.commit_box_collapsed,
+            collapsed: self.commit_box_collapsed,
             verdict: state.verdict,
             summary_input: state.summary_input,
             comment_input: state.comment_input,
@@ -1529,7 +1581,7 @@ impl GitHunk {
             annotations_visible: state.annotations_visible,
             comments: state.comments,
         };
-        Some(ui::render_review_bar(
+        Some(ui::render_review_bar_pane_parts(
             props,
             ui::ReviewBarCallbacks {
                 on_toggle_collapsed,
@@ -1556,188 +1608,345 @@ impl GitHunk {
         ))
     }
 
-    fn render_active_file_tree(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_working_tree_inspector(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };
+        let merge_banner = self.render_merge_status_banner(cx);
         let tab_ref = tab.read(cx);
+        let id = tab_ref.id;
         let changes = tab_ref.changes();
         let reviewed_count = tab_ref.reviewed_count();
         let reviewed_paths = tab_ref.viewed_paths();
         let total = changes.len();
         let busy = tab_ref.busy.is_some();
         let working_tree_loading = tab_ref.is_working_tree_loading();
+        let can_commit = tab_ref.can_commit();
+        let no_verify = tab_ref.no_verify();
+        let amend = tab_ref.amend();
+        let can_amend = tab_ref.can_amend();
+        let push_after_commit = tab_ref.push_after_commit();
+        let index = Arc::clone(&self.file_tree_diff.changed_files_index);
+        let staged = index.staged_count;
         let app_weak = cx.weak_entity();
-        ui::render_file_tree(
-            ui::FileTreeProps {
-                changes,
-                reviewed_paths,
-                reviewed_count,
-                busy,
-                working_tree_loading,
-                tree: self.file_tree_diff.file_tree.clone(),
-                view: self.file_tree_diff.file_tree_view,
-                expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
-                labels: ui::FileTreeLabels {
-                    changed_count: t!("files.changed_count", count = total).to_string(),
-                    reviewed: t!("files.reviewed", reviewed = reviewed_count, total = total)
-                        .to_string(),
-                    refresh: t!("common.refresh").to_string(),
-                    list_view: t!("files.list_view").to_string(),
-                    tree_view: t!("files.tree_view").to_string(),
-                    expand_all: t!("files.expand_all").to_string(),
-                    collapse_all: t!("files.collapse_all").to_string(),
-                    discard_all: t!("files.discard_all").to_string(),
-                    unstaged: t!("files.unstaged").to_string(),
-                    staged: t!("files.staged").to_string(),
-                    empty_unstaged: t!("files.empty_unstaged").to_string(),
-                    empty_staged: t!("files.empty_staged").to_string(),
-                    stage_all: t!("files.stage_all").to_string(),
-                    unstage_all: t!("files.unstage_all").to_string(),
-                    open_file: t!("files.open_file").to_string(),
-                    stage: t!("diff.stage").to_string(),
-                    unstage: t!("diff.unstage").to_string(),
-                    discard_changes: t!("files.discard_changes").to_string(),
-                    ignore: t!("files.ignore").to_string(),
-                    ignore_file: std::rc::Rc::new(|name| {
-                        t!("files.ignore_file", name = name).to_string()
-                    }),
-                    ignore_ext: std::rc::Rc::new(|ext| {
-                        t!("files.ignore_ext", ext = ext).to_string()
-                    }),
-                    ignore_dir: std::rc::Rc::new(|dir| {
-                        t!("files.ignore_dir", dir = dir).to_string()
-                    }),
-                    stash_file: t!("files.stash_file").to_string(),
-                    open_default: t!("files.open_default").to_string(),
-                    show_in_finder: t!("files.show_in_finder").to_string(),
-                    copy_path: t!("files.copy_path").to_string(),
-                    create_patch: t!("files.create_patch").to_string(),
-                    delete_file: t!("files.delete_file").to_string(),
-                    stage_file: std::rc::Rc::new(|path| {
-                        t!("files.stage_file", path = path).to_string()
-                    }),
-                    unstage_file: std::rc::Rc::new(|path| {
-                        t!("files.unstage_file", path = path).to_string()
-                    }),
-                },
-            },
-            ui::FileTreeCallbacks {
-                on_refresh: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| {
-                            if let Some(tab) = app.active_tab() {
-                                app.refresh_tab_manual(tab, cx);
-                            }
-                        })
+
+        let props = ui::FileTreeProps {
+            changes,
+            index,
+            reviewed_paths: Arc::new(reviewed_paths.clone()),
+            reviewed_count,
+            busy,
+            working_tree_loading,
+            tree: self.file_tree_diff.file_tree.clone(),
+            view: self.file_tree_diff.file_tree_view,
+            expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
+            labels: std::rc::Rc::new(ui::FileTreeLabels {
+                changed_count: t!("files.changed_count", count = total).to_string(),
+                reviewed: t!("files.reviewed", reviewed = reviewed_count, total = total)
+                    .to_string(),
+                refresh: t!("common.refresh").to_string(),
+                list_view: t!("files.list_view").to_string(),
+                tree_view: t!("files.tree_view").to_string(),
+                expand_all: t!("files.expand_all").to_string(),
+                collapse_all: t!("files.collapse_all").to_string(),
+                discard_all: t!("files.discard_all").to_string(),
+                unstaged: t!("files.unstaged").to_string(),
+                staged: t!("files.staged").to_string(),
+                empty_unstaged: t!("files.empty_unstaged").to_string(),
+                empty_staged: t!("files.empty_staged").to_string(),
+                stage_all: t!("files.stage_all").to_string(),
+                unstage_all: t!("files.unstage_all").to_string(),
+                open_file: t!("files.open_file").to_string(),
+                stage: t!("diff.stage").to_string(),
+                unstage: t!("diff.unstage").to_string(),
+                discard_changes: t!("files.discard_changes").to_string(),
+                ignore: t!("files.ignore").to_string(),
+                ignore_file: std::rc::Rc::new(|name| {
+                    t!("files.ignore_file", name = name).to_string()
+                }),
+                ignore_ext: std::rc::Rc::new(|ext| {
+                    t!("files.ignore_ext", ext = ext).to_string()
+                }),
+                ignore_dir: std::rc::Rc::new(|dir| {
+                    t!("files.ignore_dir", dir = dir).to_string()
+                }),
+                stash_file: t!("files.stash_file").to_string(),
+                open_default: t!("files.open_default").to_string(),
+                show_in_finder: t!("files.show_in_finder").to_string(),
+                copy_path: t!("files.copy_path").to_string(),
+                create_patch: t!("files.create_patch").to_string(),
+                delete_file: t!("files.delete_file").to_string(),
+                stage_file: std::rc::Rc::new(|path| {
+                    t!("files.stage_file", path = path).to_string()
+                }),
+                unstage_file: std::rc::Rc::new(|path| {
+                    t!("files.unstage_file", path = path).to_string()
+                }),
+            }),
+        };
+        let callbacks = ui::FileTreeCallbacks {
+            on_refresh: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| {
+                        if let Some(tab) = app.active_tab() {
+                            app.refresh_tab_manual(tab, cx);
+                        }
+                    })
+                    .ok();
+                }
+            }),
+            on_set_view: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |view, cx| {
+                    app.update(cx, |app, cx| app.set_file_tree_view(view, cx))
                         .ok();
-                    }
-                }),
-                on_set_view: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |view, cx| {
-                        app.update(cx, |app, cx| app.set_file_tree_view(view, cx))
-                            .ok();
-                    }
-                }),
-                on_set_all_expanded: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |expanded, cx| {
-                        app.update(cx, |app, cx| app.set_all_file_items_expanded(expanded, cx))
-                            .ok();
-                    }
-                }),
-                on_stage_all: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| app.stage_all(cx)).ok();
-                    }
-                }),
-                on_unstage_all: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| app.unstage_all(cx)).ok();
-                    }
-                }),
-                on_discard_all: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| app.discard_all(cx)).ok();
-                    }
-                }),
-                on_stage_path: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, unstage, cx| {
-                        app.update(cx, |app, cx| app.stage_path(path, unstage, cx))
-                            .ok();
-                    }
-                }),
-                on_select_path: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, staged, cx| {
-                        app.update(cx, |app, cx| app.select_path(path, staged, cx))
-                            .ok();
-                    }
-                }),
-                on_discard_path: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, cx| {
-                        app.update(cx, |app, cx| app.discard_path(path, cx)).ok();
-                    }
-                }),
-                on_stash_path: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, cx| {
-                        app.update(cx, |app, cx| app.stash_path(path, cx)).ok();
-                    }
-                }),
-                on_ignore_pattern: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |pattern, cx| {
-                        app.update(cx, |app, cx| app.ignore_path_pattern(pattern, cx))
-                            .ok();
-                    }
-                }),
-                on_open_default: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, cx| {
-                        app.update(cx, |app, cx| {
-                            app.open_worktree_path_default(path, false, cx)
-                        })
+                }
+            }),
+            on_set_all_expanded: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |expanded, cx| {
+                    app.update(cx, |app, cx| app.set_all_file_items_expanded(expanded, cx))
                         .ok();
-                    }
-                }),
-                on_show_in_finder: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, cx| {
-                        app.update(cx, |app, cx| app.open_worktree_path_default(path, true, cx))
-                            .ok();
-                    }
-                }),
-                on_copy_path: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, cx| {
-                        app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
-                            .ok();
-                    }
-                }),
-                on_create_patch: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, staged, cx| {
-                        app.update(cx, |app, cx| app.create_patch_for_path(path, staged, cx))
-                            .ok();
-                    }
-                }),
-                on_delete_path: std::rc::Rc::new(move |path, cx| {
-                    app_weak
-                        .update(cx, |app, cx| app.delete_path(path, cx))
+                }
+            }),
+            on_stage_all: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| app.stage_all(cx)).ok();
+                }
+            }),
+            on_unstage_all: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| app.unstage_all(cx)).ok();
+                }
+            }),
+            on_discard_all: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| app.discard_all(cx)).ok();
+                }
+            }),
+            on_stage_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, unstage, cx| {
+                    app.update(cx, |app, cx| app.stage_path(path, unstage, cx))
                         .ok();
-                }),
-            },
+                }
+            }),
+            on_select_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, staged, cx| {
+                    app.update(cx, |app, cx| app.select_path(path, staged, cx))
+                        .ok();
+                }
+            }),
+            on_discard_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| app.discard_path(path, cx)).ok();
+                }
+            }),
+            on_stash_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| app.stash_path(path, cx)).ok();
+                }
+            }),
+            on_ignore_pattern: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |pattern, cx| {
+                    app.update(cx, |app, cx| app.ignore_path_pattern(pattern, cx))
+                        .ok();
+                }
+            }),
+            on_open_default: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| {
+                        app.open_worktree_path_default(path, false, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_show_in_finder: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| app.open_worktree_path_default(path, true, cx))
+                        .ok();
+                }
+            }),
+            on_copy_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
+                        .ok();
+                }
+            }),
+            on_create_patch: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, staged, cx| {
+                    app.update(cx, |app, cx| app.create_patch_for_path(path, staged, cx))
+                        .ok();
+                }
+            }),
+            on_delete_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| app.delete_path(path, cx)).ok();
+                }
+            }),
+        };
+
+        let toolbar = ui::render_changed_files_toolbar(&props, &callbacks, cx);
+
+        let unstaged_expanded = !self.file_tree_diff.wt_unstaged_collapsed;
+        let staged_expanded = !self.file_tree_diff.wt_staged_collapsed;
+        let commit_expanded = !self.commit_box_collapsed;
+
+        let (unstaged_header, unstaged_body) = ui::render_change_section_pane(
+            ui::ChangeSection::Unstaged,
+            unstaged_expanded,
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.wt_unstaged_collapsed =
+                            !app.file_tree_diff.wt_unstaged_collapsed;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            &props,
+            self.file_tree_diff.unstaged_file_tree.clone(),
+            &callbacks,
             cx,
-        )
-        .into_any_element()
+        );
+
+        let (staged_header, staged_body) = ui::render_change_section_pane(
+            ui::ChangeSection::Staged,
+            staged_expanded,
+            std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.wt_staged_collapsed =
+                            !app.file_tree_diff.wt_staged_collapsed;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            &props,
+            self.file_tree_diff.staged_file_tree.clone(),
+            &callbacks,
+            cx,
+        );
+
+        let commit_summary_input = self.search_inputs.commit_summary_input.clone();
+        let commit_input = self.search_inputs.commit_input.clone();
+        let (commit_header, commit_body) = ui::commit_box::render_pane_parts(
+            ui::CommitBoxProps {
+                tab_id: id,
+                commit_summary_input: &commit_summary_input,
+                commit_input: &commit_input,
+                can_commit,
+                no_verify,
+                amend,
+                can_amend,
+                push_after_commit,
+                staged,
+                busy,
+                collapsed: !commit_expanded,
+            },
+            cx.listener(|app, _: &ClickEvent, _, cx| {
+                app.toggle_commit_box_collapsed(cx);
+            }),
+            cx.listener(move |app, checked: &bool, _, cx| {
+                app.update_tab(
+                    id,
+                    |tab, cx| {
+                        tab.set_no_verify(*checked);
+                        cx.notify();
+                    },
+                    cx,
+                );
+            }),
+            cx.listener(move |app, checked: &bool, _, cx| {
+                app.set_amend(id, *checked, cx);
+                cx.notify();
+            }),
+            cx.listener(move |app, checked: &bool, _, cx| {
+                app.update_tab(
+                    id,
+                    |tab, cx| {
+                        tab.set_push_after_commit(*checked);
+                        cx.notify();
+                    },
+                    cx,
+                );
+            }),
+            {
+                let app_weak = app_weak.clone();
+                std::rc::Rc::new(move |kind, _window, cx| {
+                    app_weak
+                        .update(cx, |app, cx| {
+                            app.apply_conventional_commit_preset(kind, cx)
+                        })
+                        .ok();
+                })
+            },
+            cx.listener(|app, _: &ClickEvent, _, cx| app.load_commit_template_into_box(cx)),
+            cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
+            cx,
+        );
+
+        let panes = vec![
+            ui::AccordionPane {
+                id: "wt-unstaged",
+                header: unstaged_header,
+                body: Some(unstaged_body),
+                expanded: unstaged_expanded,
+                min_height: 80.0,
+            },
+            ui::AccordionPane {
+                id: "wt-staged",
+                header: staged_header,
+                body: Some(staged_body),
+                expanded: staged_expanded,
+                min_height: 80.0,
+            },
+            ui::AccordionPane {
+                id: "wt-commit",
+                header: commit_header,
+                body: Some(commit_body),
+                expanded: commit_expanded,
+                min_height: 220.0,
+            },
+        ];
+
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .children(merge_banner)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .child(ui::render_accordion_pane_stack(
+                        "working-tree-pane-stack",
+                        self.file_tree_diff.wt_pane_stack.clone(),
+                        panes,
+                        cx,
+                    )),
+            )
+            .into_any_element()
     }
 
     fn render_merge_status_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1870,59 +2079,9 @@ impl GitHunk {
         )
     }
 
-    fn render_inspector_with_bottom_panel(
-        &self,
-        top: AnyElement,
-        bottom: Option<AnyElement>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(bottom_el) = bottom else {
-            return top;
-        };
-        let collapsed = self.settings_form.settings.dock.commit_box_collapsed;
-        if collapsed {
-            return div()
-                .size_full()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(div().flex_1().min_h_0().child(top))
-                .child(bottom_el)
-                .into_any_element();
-        }
-        let rem_size = window.rem_size();
-        let min_height = rems(16.5).to_pixels(rem_size);
-        let max_height = rems(34.).to_pixels(rem_size);
-        let bottom_height = self
-            .settings_form
-            .settings
-            .dock
-            .commit_box_height
-            .map(gpui_kit::px)
-            .unwrap_or_else(|| rems(17.5).to_pixels(rem_size))
-            .clamp(min_height, max_height);
-        v_resizable("review-inspector")
-            .on_resize(cx.listener(
-                |app, state: &Entity<gpui_kit::component::resizable::ResizableState>, _, cx| {
-                    if let Some(&height) = state.read(cx).sizes().get(1) {
-                        app.save_commit_box_height(height);
-                    }
-                },
-            ))
-            .child(resizable_panel().child(top))
-            .child(
-                resizable_panel()
-                    .size(bottom_height)
-                    .size_range(min_height..max_height)
-                    .child(bottom_el),
-            )
-            .into_any_element()
-    }
-
     pub(crate) fn render_workspace_inspector(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active_diff = self
@@ -1933,107 +2092,11 @@ impl GitHunk {
                 .active_tab()
                 .is_some_and(|tab| tab.read(cx).selected_commit().is_some()) =>
             {
-                let top = self.render_active_commit_detail(cx);
-                let bottom = self.render_review_bar(cx);
-                self.render_inspector_with_bottom_panel(top, bottom, window, cx)
+                self.render_active_commit_detail(cx)
             }
-            Some(ActiveDiff::Worktree { .. }) | None => {
-                let commit_box_collapsed = self.settings_form.settings.dock.commit_box_collapsed;
-                let commit_box_el = self.active_tab().map(|tab| {
-                    let tab_ref = tab.read(cx);
-                    let id = tab_ref.id;
-                    let can_commit = tab_ref.can_commit();
-                    let no_verify = tab_ref.no_verify();
-                    let amend = tab_ref.amend();
-                    let can_amend = tab_ref.can_amend();
-                    let push_after_commit = tab_ref.push_after_commit();
-                    let staged = tab_ref
-                        .changes()
-                        .iter()
-                        .filter(|change| change.is_staged())
-                        .count();
-                    let busy = tab_ref.busy.is_some();
-                    let commit_summary_input = self.search_inputs.commit_summary_input.clone();
-                    let commit_input = self.search_inputs.commit_input.clone();
-                    ui::render_commit_box(
-                        ui::CommitBoxProps {
-                            tab_id: id,
-                            commit_summary_input: &commit_summary_input,
-                            commit_input: &commit_input,
-                            can_commit,
-                            no_verify,
-                            amend,
-                            can_amend,
-                            push_after_commit,
-                            staged,
-                            busy,
-                            collapsed: commit_box_collapsed,
-                        },
-                        cx.listener(|app, _: &ClickEvent, _, cx| {
-                            app.toggle_commit_box_collapsed(cx);
-                        }),
-                        cx.listener(move |app, checked: &bool, _, cx| {
-                            app.update_tab(
-                                id,
-                                |tab, cx| {
-                                    tab.set_no_verify(*checked);
-                                    cx.notify();
-                                },
-                                cx,
-                            );
-                        }),
-                        cx.listener(move |app, checked: &bool, _, cx| {
-                            app.set_amend(id, *checked, cx);
-                            cx.notify();
-                        }),
-                        cx.listener(move |app, checked: &bool, _, cx| {
-                            app.update_tab(
-                                id,
-                                |tab, cx| {
-                                    tab.set_push_after_commit(*checked);
-                                    cx.notify();
-                                },
-                                cx,
-                            );
-                        }),
-                        {
-                            let app_weak = cx.weak_entity();
-                            std::rc::Rc::new(move |kind, _window, cx| {
-                                app_weak
-                                    .update(cx, |app, cx| {
-                                        app.apply_conventional_commit_preset(kind, cx)
-                                    })
-                                    .ok();
-                            })
-                        },
-                        cx.listener(|app, _: &ClickEvent, _, cx| {
-                            app.load_commit_template_into_box(cx)
-                        }),
-                        cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
-                        cx,
-                    )
-                    .into_any_element()
-                });
-                let merge_banner = self.render_merge_status_banner(cx);
-                let file_tree_area = div()
-                    .size_full()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .children(merge_banner)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .child(self.render_active_file_tree(cx)),
-                    )
-                    .into_any_element();
-                self.render_inspector_with_bottom_panel(file_tree_area, commit_box_el, window, cx)
-            }
+            Some(ActiveDiff::Worktree { .. }) | None => self.render_working_tree_inspector(cx),
             Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
-                let top = self.render_active_commit_detail(cx);
-                let bottom = self.render_review_bar(cx);
-                self.render_inspector_with_bottom_panel(top, bottom, window, cx)
+                self.render_active_commit_detail(cx)
             }
         }
     }
@@ -2046,8 +2109,13 @@ impl GitHunk {
         let active_tab = self.bottom_panel.bottom_panel_tab;
         let repo_tab = self.active_tab();
         let minimized = self.bottom_panel.log_panel_minimized;
-        if !minimized && active_tab == BottomPanelTab::Reflog {
-            self.ensure_reflog_loaded(false, cx);
+        if !minimized {
+            match active_tab {
+                BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
+                BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
+                BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
+                BottomPanelTab::Terminal => {}
+            }
         }
         let (terminal_tabs, active_terminal_index, terminal) =
             if !minimized && active_tab == BottomPanelTab::Terminal {
@@ -2082,6 +2150,7 @@ impl GitHunk {
                 repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
                 repo_log_scroll,
                 repo_log_last_revision: &mut self.bottom_panel.log_panel_last_revision,
+                repo_log_cache: &mut self.bottom_panel.log_panel_cache,
                 reflog_entries: &self.bottom_panel.reflog_entries,
                 reflog_loading: self.bottom_panel.reflog_loading,
                 reflog_error: self.bottom_panel.reflog_error.as_deref(),
@@ -2089,6 +2158,7 @@ impl GitHunk {
                 app_log_filter: self.bottom_panel.app_log_filter,
                 app_log_scroll,
                 app_log_last_revision: &mut self.bottom_panel.app_log_last_revision,
+                app_log_cache: &mut self.bottom_panel.app_log_cache,
             },
             ui::LogPanelCallbacks {
                 on_select_tab: std::rc::Rc::new({
@@ -2174,6 +2244,7 @@ impl GitHunk {
                     move |errors_only, cx| {
                         app.update(cx, |app, cx| {
                             app.bottom_panel.log_panel_errors_only = errors_only;
+                            app.ensure_repo_log_loaded(cx);
                             cx.notify();
                         })
                         .ok();
@@ -2198,6 +2269,8 @@ impl GitHunk {
                     move |_, cx| {
                         app.update(cx, |app, cx| {
                             app.bottom_panel.log_panel_expanded_entry = None;
+                            app.bottom_panel.log_panel_cache = None;
+                            app.ensure_repo_log_loaded(cx);
                             cx.notify();
                         })
                         .ok();
@@ -2222,6 +2295,7 @@ impl GitHunk {
                     move |filter, cx| {
                         app.update(cx, |app, cx| {
                             app.bottom_panel.app_log_filter = filter;
+                            app.ensure_app_log_loaded(cx);
                             cx.notify();
                         })
                         .ok();
@@ -2232,6 +2306,8 @@ impl GitHunk {
                     app_weak
                         .update(cx, |app, cx| {
                             app.bottom_panel.app_log_last_revision = crate::app_log::revision();
+                            app.bottom_panel.app_log_cache = None;
+                            app.ensure_app_log_loaded(cx);
                             cx.notify();
                         })
                         .ok();
@@ -2248,31 +2324,37 @@ impl GitHunk {
         cx: &mut Context<Self>,
         tab: &Entity<RepoTab>,
     ) -> Entity<BranchSwitcherComboboxState> {
-        let (scope, branches, current) = {
+        let (scope, sidebar_fp, current) = {
             let tab = tab.read(cx);
-            let branches = tab
+            let sidebar_fp = tab
                 .snapshot
                 .as_ref()
-                .map(|snapshot| snapshot.branches.clone())
-                .unwrap_or_default();
+                .map(|snapshot| snapshot.sidebar_fingerprint);
             let current = tab
                 .snapshot
                 .as_ref()
                 .map(|snapshot| snapshot.branch.clone())
                 .unwrap_or_default();
-            ((tab.id, tab.active_worktree.clone()), branches, current)
-        };
-        let desired = if branches.contains(&current) {
-            vec![current]
-        } else {
-            Vec::new()
+            ((tab.id, tab.active_worktree.clone()), sidebar_fp, current)
         };
         if let Some(state) = self.search_inputs.branch_switcher_comboboxes.get(&scope) {
-            let items_stale = self
-                .search_inputs
-                .branch_switcher_branches
-                .get(&scope)
-                .is_none_or(|cached| cached != &branches);
+            let cached_rev = self.search_inputs.branch_switcher_revisions.get(&scope);
+            let items_stale = cached_rev.is_none_or(|(fp, _)| *fp != sidebar_fp);
+            let branch_stale = cached_rev.is_none_or(|(_, branch)| branch != &current);
+            if !items_stale && !branch_stale {
+                return state.clone();
+            }
+            let branches = tab
+                .read(cx)
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.branches.clone())
+                .unwrap_or_default();
+            let desired = if branches.contains(&current) {
+                vec![current.clone()]
+            } else {
+                Vec::new()
+            };
             if items_stale {
                 state.update(cx, |state, state_cx| {
                     state.set_items(
@@ -2281,18 +2363,29 @@ impl GitHunk {
                         state_cx,
                     )
                 });
-                self.search_inputs
-                    .branch_switcher_branches
-                    .insert(scope.clone(), branches.clone());
             }
             if state.read(cx).selected_values() != desired {
                 state.update(cx, |state, state_cx| {
                     state.set_selected_values(&desired, window, state_cx)
                 });
             }
+            self.search_inputs
+                .branch_switcher_revisions
+                .insert(scope, (sidebar_fp, current));
             return state.clone();
         }
 
+        let branches = tab
+            .read(cx)
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.branches.clone())
+            .unwrap_or_default();
+        let desired = if branches.contains(&current) {
+            vec![current.clone()]
+        } else {
+            Vec::new()
+        };
         let indices = desired
             .first()
             .and_then(|branch| {
@@ -2337,8 +2430,8 @@ impl GitHunk {
             .branch_switcher_subscriptions
             .insert(scope.clone(), subscription);
         self.search_inputs
-            .branch_switcher_branches
-            .insert(scope, branches);
+            .branch_switcher_revisions
+            .insert(scope, (sidebar_fp, current));
         state
     }
 
@@ -2456,7 +2549,7 @@ impl GitHunk {
         let mut seen = HashSet::new();
         let mut raw_paths = Vec::new();
         for tab in self.repository_tabs() {
-            let p = Self::persisted_tab_path(tab.read(cx));
+            let p = Self::persisted_tab_path_fast(tab.read(cx));
             if seen.insert(p.clone()) {
                 raw_paths.push(p);
             }
@@ -2588,7 +2681,7 @@ impl GitHunk {
         let (tab_id, current_root, chain, repo_name) = {
             let tab = tab.read(cx);
             let tab_id = tab.id;
-            let current_root = Self::persisted_tab_path(tab);
+            let current_root = Self::persisted_tab_path_fast(tab);
             let chain = tab.snapshot.as_ref().map_or_else(
                 || vec![tab.path.clone()],
                 |snapshot| {
@@ -2607,7 +2700,19 @@ impl GitHunk {
                 .map(|snapshot| {
                     if let Some(root) = snapshot.context.parent_stack.first() {
                         root.clone()
-                    } else if let Some(parent) = snapshot.context.common_dir.parent() {
+                    } else if let Some(main_wt) = snapshot
+                        .worktrees
+                        .iter()
+                        .find(|wt| wt.is_main)
+                    {
+                        main_wt.path.clone()
+                    } else if snapshot
+                        .context
+                        .common_dir
+                        .file_name()
+                        .is_some_and(|name| name == ".git")
+                        && let Some(parent) = snapshot.context.common_dir.parent()
+                    {
                         parent.to_path_buf()
                     } else {
                         snapshot.context.work_dir.clone()
@@ -2624,11 +2729,10 @@ impl GitHunk {
                 .flex_shrink_0()
                 .flex()
                 .items_center()
-                .child(
-                    Icon::new(gpui_kit::component::IconName::ChevronRight)
-                        .size_3()
-                        .text_color(colors.muted_foreground.opacity(0.65)),
-                )
+                .px_0p5()
+                .text_xs()
+                .text_color(colors.muted_foreground.opacity(0.65))
+                .child("/")
                 .into_any_element()
         };
         let root_chip = if chain.len() > 1 {
@@ -3011,6 +3115,7 @@ impl Render for GitHunk {
                         let mut rendered_elements: Vec<AnyElement> = Vec::new();
                         for (group_ws, entries) in ordered_entries {
                             let group_accent = group_ws.as_ref().map(|ws| ws.color.accent(is_dark));
+                            let mut group_elements: Vec<AnyElement> = Vec::new();
                             if let Some(ws) = &group_ws {
                                 let ws_id = ws.id.clone();
                                 let ws_name = ws.name.clone();
@@ -3140,10 +3245,11 @@ impl Render for GitHunk {
                                             );
                                         menu
                                     });
-                                rendered_elements.push(pill.into_any_element());
                                 if collapsed {
+                                    rendered_elements.push(pill.into_any_element());
                                     continue;
                                 }
+                                group_elements.push(pill.into_any_element());
                             }
                             for (index, id, name, path) in entries {
                                 let selected = active == Some(id);
@@ -3189,17 +3295,7 @@ impl Render for GitHunk {
                                             tab.bg(hover_background)
                                         })
                                     })
-                                    .when_some(group_accent, |tab, accent| {
-                                        tab.child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .right_0()
-                                                .bottom_0()
-                                                .h(px(2.0))
-                                                .bg(accent),
-                                        )
-                                    })
+
                                     .on_drag(id, move |_, _, _, cx| {
                                         cx.new(|_| DraggedAppTabLabel(drag_label.clone()))
                                     })
@@ -3524,7 +3620,33 @@ impl Render for GitHunk {
                                                 ),
                                         )
                                     });
-                                rendered_elements.push(tab_el.into_any_element());
+                                if group_ws.is_some() {
+                                    group_elements.push(tab_el.into_any_element());
+                                } else {
+                                    rendered_elements.push(tab_el.into_any_element());
+                                }
+                            }
+                            if let Some(accent) = group_accent {
+                                rendered_elements.push(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .flex_shrink_0()
+                                        .items_center()
+                                        .relative()
+                                        .gap_1()
+                                        .children(group_elements)
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .left_0()
+                                                .right_0()
+                                                .bottom_0()
+                                                .h(px(2.0))
+                                                .bg(accent),
+                                        )
+                                        .into_any_element(),
+                                );
                             }
                         }
                         rendered_elements
@@ -4435,6 +4557,10 @@ impl Render for GitHunk {
                         let app_open_ws_all = app_handle.clone();
                         let app_edit_ws = app_handle.clone();
                         let app_delete_ws = app_handle.clone();
+                        let app_assign_repo = app_handle.clone();
+                        let app_remove_repo = app_handle.clone();
+                        let app_open_in_app = app_handle.clone();
+                        let open_in_app_pref = self.settings_form.settings.open_in_app.as_deref();
                         ui::render_hub(
                             ui::HubProps {
                                 navigation_rail,
@@ -4444,6 +4570,7 @@ impl Render for GitHunk {
                                 grouped,
                                 open_error: open_error.as_deref(),
                                 busy_message: open_busy.as_deref(),
+                                open_in_app: open_in_app_pref,
                             },
                             ui::HubCallbacks {
                                 on_open_picker: std::rc::Rc::new(move |_, window, cx| {
@@ -4480,6 +4607,13 @@ impl Render for GitHunk {
                                         .update(cx, |app, cx| app.open_repository(path, cx))
                                         .ok();
                                 }),
+                                on_open_in_app: std::rc::Rc::new(move |path, app_id, cx| {
+                                    app_open_in_app
+                                        .update(cx, |app, _| {
+                                            app.open_path_in_app(&path, app_id);
+                                        })
+                                        .ok();
+                                }),
                                 on_toggle_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
                                     app_toggle_ws
                                         .update(cx, |app, cx| {
@@ -4504,6 +4638,24 @@ impl Render for GitHunk {
                                 on_delete_workspace: std::rc::Rc::new(move |ws_id, _, cx| {
                                     app_delete_ws
                                         .update(cx, |app, cx| app.delete_workspace(&ws_id, cx))
+                                        .ok();
+                                }),
+                                on_assign_repo: std::rc::Rc::new(move |path, ws_id, cx| {
+                                    app_assign_repo
+                                        .update(cx, |app, cx| {
+                                            app.assign_repo_to_workspace(
+                                                &path,
+                                                ws_id.as_deref(),
+                                                cx,
+                                            )
+                                        })
+                                        .ok();
+                                }),
+                                on_remove_repo: std::rc::Rc::new(move |path, cx| {
+                                    app_remove_repo
+                                        .update(cx, |app, cx| {
+                                            app.remove_repository_from_hub(&path, cx)
+                                        })
                                         .ok();
                                 }),
                             },
@@ -4540,18 +4692,15 @@ impl Render for GitHunk {
                 } else {
                     Arc::from([])
                 };
-                let repo_changes = if show_repo_files {
-                    active_tab
-                        .as_ref()
-                        .map(|t| t.read(cx).changes().to_vec())
-                        .unwrap_or_default()
+                let repo_status_maps = if show_repo_files {
+                    self.ensure_repo_files_status_maps(cx)
                 } else {
-                    Vec::new()
+                    Arc::default()
                 };
+                let repo_all_expanded = self.file_tree_diff.repo_files_all_expanded;
                 let repo_tree = self.file_tree_diff.repo_file_tree.clone();
                 let repo_search_input = self.search_inputs.repo_files_search_input.clone();
                 let repo_view = self.file_tree_diff.repo_file_tree_view;
-                let repo_expanded = self.file_tree_diff.repo_file_expanded_items.clone();
                 let repo_busy = active_tab.as_ref().is_some_and(|t| {
                     let t = t.read(cx);
                     t.busy.is_some() || t.repo_files_loading()
@@ -4613,11 +4762,11 @@ impl Render for GitHunk {
                             githunk_file_tree::render_repo_files(
                                 githunk_file_tree::RepoFilesProps {
                                     files: &repo_files,
-                                    changes: &repo_changes,
+                                    status_maps: Arc::clone(&repo_status_maps),
+                                    all_expanded: repo_all_expanded,
                                     tree: repo_tree.clone(),
                                     search_input: repo_search_input.clone(),
                                     view: repo_view,
-                                    expanded_items: &repo_expanded,
                                     busy: repo_busy,
                                     labels: githunk_file_tree::RepoFilesLabels {
                                         title: t!("sidebar.repo_files_title").to_string(),

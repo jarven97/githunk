@@ -3427,10 +3427,12 @@ fn commit_graph_text_highlighting_shapes_matches_across_columns(cx: &mut gpui_ki
 #[test]
 fn ref_slot_badges_pair_local_branches_with_linked_and_matching_remotes() {
     let metadata = RefSlotMetadata {
-        branch_upstreams: vec![
+        branch_upstreams: [
             ("main".into(), "upstream/release".into()),
             ("feat/a".into(), "origin/feat/a".into()),
-        ],
+        ]
+        .into_iter()
+        .collect(),
         remote_names_longest_first: vec!["upstream".into(), "origin".into()],
         fingerprint: 1,
     };
@@ -3539,10 +3541,12 @@ fn ref_slot_tooltip_deduplicates_same_name_remote_and_separates_multiple_branche
 ) {
     with_shaping_window(cx, |window| {
         let metadata = RefSlotMetadata {
-            branch_upstreams: vec![
+            branch_upstreams: [
                 ("main".into(), "upstream/release".into()),
                 ("feat/a".into(), "origin/feat/a".into()),
-            ],
+            ]
+            .into_iter()
+            .collect(),
             remote_names_longest_first: vec!["upstream".into(), "origin".into()],
             fingerprint: 1,
         };

@@ -25,7 +25,6 @@ use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
 use gpui_kit::component::diff::{DiffFile, DiffMode, DiffState};
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::resizable::{resizable_panel, v_resizable};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::toolbar::Toolbar;
 use gpui_kit::component::tree::{TreeEvent, TreeState};
@@ -267,6 +266,8 @@ const FILE_HISTORY_CACHE_CAPACITY: usize = 8;
 
 pub(crate) struct FileTreeDiffState {
     pub(crate) file_tree: Entity<TreeState>,
+    pub(crate) unstaged_file_tree: Entity<TreeState>,
+    pub(crate) staged_file_tree: Entity<TreeState>,
     pub(crate) commit_file_tree: Entity<TreeState>,
     pub(crate) comparison_file_tree: Entity<TreeState>,
     pub(crate) repo_file_tree: Entity<TreeState>,
@@ -306,14 +307,30 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) commit_file_tree_view: ui::FileTreeView,
     pub(crate) repo_file_tree_view: ui::FileTreeView,
     pub(crate) file_tree_revision: Option<FileTreeRevision>,
+    pub(crate) changed_files_index: Arc<ui::ChangedFilesIndex>,
     pub(crate) commit_file_tree_revision: Option<CommitFileTreeRevision>,
+    pub(crate) commit_files_statuses: Arc<HashMap<PathBuf, githunk_git_core::ChangeKind>>,
+    pub(crate) commit_files_all_expanded: bool,
     pub(crate) repo_file_tree_revision: Option<(u64, PathBuf, usize, ui::FileTreeView, String)>,
+    pub(crate) repo_files_status_maps: Arc<ui::ChangeStatusMaps>,
+    pub(crate) repo_files_status_revision: Option<(u64, PathBuf, u64)>,
+    pub(crate) repo_files_all_expanded: bool,
     pub(crate) tree_expansion_generation: u64,
+    pub(crate) tree_expansion_save_gen: u64,
     pub(crate) expanded_tree_items: HashSet<SharedString>,
     pub(crate) repo_file_expanded_items: HashSet<SharedString>,
     pub(crate) commit_files_collapsed: bool,
+    pub(crate) wt_unstaged_collapsed: bool,
+    pub(crate) wt_staged_collapsed: bool,
+    pub(crate) cd_commits_collapsed: bool,
+    pub(crate) wt_pane_stack: Entity<ui::AccordionPaneStackState>,
+    pub(crate) cd_pane_stack: Entity<ui::AccordionPaneStackState>,
     pub(crate) _tree_subscription: Subscription,
     pub(crate) _tree_observer: Subscription,
+    pub(crate) _unstaged_tree_subscription: Subscription,
+    pub(crate) _unstaged_tree_observer: Subscription,
+    pub(crate) _staged_tree_subscription: Subscription,
+    pub(crate) _staged_tree_observer: Subscription,
     pub(crate) _commit_tree_subscription: Subscription,
     pub(crate) _commit_tree_observer: Subscription,
     pub(crate) _comparison_tree_subscription: Subscription,
@@ -350,7 +367,7 @@ impl FileTreeDiffState {
                     app.file_tree_diff.tree_expansion_generation += 1;
                 }
             }
-            app.save_file_tree_expanded_items();
+            app.schedule_save_file_tree_expanded_items(cx);
             cx.notify();
         });
         let _tree_observer = cx.observe(&file_tree, |app, tree, cx| {
@@ -369,19 +386,84 @@ impl FileTreeDiffState {
                 app.select_path(path, staged, cx);
             }
         });
+        let unstaged_file_tree = cx.new(|cx| TreeState::new(cx));
+        let _unstaged_tree_subscription = cx.subscribe(&unstaged_file_tree, |app, _, event, cx| {
+            match event {
+                TreeEvent::Expanded(id) => {
+                    app.file_tree_diff.expanded_tree_items.insert(id.clone());
+                }
+                TreeEvent::Collapsed(id) => {
+                    app.file_tree_diff.expanded_tree_items.remove(id);
+                }
+            }
+            app.refresh_changed_files_all_expanded(cx);
+            app.schedule_save_file_tree_expanded_items(cx);
+            cx.notify();
+        });
+        let _unstaged_tree_observer = cx.observe(&unstaged_file_tree, |app, tree, cx| {
+            let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
+                return;
+            };
+            let Some((path, staged)) = ui::file_selection_from_item_id(&id) else {
+                return;
+            };
+            let already_selected = app.active_tab().is_some_and(|tab| {
+                let tab = tab.read(cx);
+                tab.selected_path() == Some(path.as_path())
+                    && tab.selected_change_is_staged() == staged
+            });
+            if !already_selected {
+                let app_weak = cx.weak_entity();
+                cx.defer(move |cx| {
+                    app_weak.update(cx, |app, cx| app.select_path(path, staged, cx)).ok();
+                });
+            }
+        });
+        let staged_file_tree = cx.new(|cx| TreeState::new(cx));
+        let _staged_tree_subscription = cx.subscribe(&staged_file_tree, |app, _, event, cx| {
+            match event {
+                TreeEvent::Expanded(id) => {
+                    app.file_tree_diff.expanded_tree_items.insert(id.clone());
+                }
+                TreeEvent::Collapsed(id) => {
+                    app.file_tree_diff.expanded_tree_items.remove(id);
+                }
+            }
+            app.refresh_changed_files_all_expanded(cx);
+            app.schedule_save_file_tree_expanded_items(cx);
+            cx.notify();
+        });
+        let _staged_tree_observer = cx.observe(&staged_file_tree, |app, tree, cx| {
+            let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
+                return;
+            };
+            let Some((path, staged)) = ui::file_selection_from_item_id(&id) else {
+                return;
+            };
+            let already_selected = app.active_tab().is_some_and(|tab| {
+                let tab = tab.read(cx);
+                tab.selected_path() == Some(path.as_path())
+                    && tab.selected_change_is_staged() == staged
+            });
+            if !already_selected {
+                let app_weak = cx.weak_entity();
+                cx.defer(move |cx| {
+                    app_weak.update(cx, |app, cx| app.select_path(path, staged, cx)).ok();
+                });
+            }
+        });
         let commit_file_tree = cx.new(|cx| TreeState::new(cx));
         let _commit_tree_subscription = cx.subscribe(&commit_file_tree, |app, _, event, cx| {
             match event {
                 TreeEvent::Expanded(id) => {
                     app.file_tree_diff.expanded_tree_items.insert(id.clone());
-                    app.file_tree_diff.tree_expansion_generation += 1;
                 }
                 TreeEvent::Collapsed(id) => {
                     app.file_tree_diff.expanded_tree_items.remove(id);
-                    app.file_tree_diff.tree_expansion_generation += 1;
                 }
             }
-            app.save_file_tree_expanded_items();
+            app.refresh_commit_files_all_expanded(cx);
+            app.schedule_save_file_tree_expanded_items(cx);
             cx.notify();
         });
         let _commit_tree_observer = cx.observe(&commit_file_tree, |app, tree, cx| {
@@ -396,7 +478,10 @@ impl FileTreeDiffState {
                 tab.selected_commit_path() == Some(path.as_path())
             });
             if !already_selected {
-                app.select_commit_path(path, cx);
+                let app_weak = cx.weak_entity();
+                cx.defer(move |cx| {
+                    app_weak.update(cx, |app, cx| app.select_commit_path(path, cx)).ok();
+                });
             }
         });
         let comparison_file_tree = cx.new(|cx| TreeState::new(cx));
@@ -405,14 +490,13 @@ impl FileTreeDiffState {
                 match event {
                     TreeEvent::Expanded(id) => {
                         app.file_tree_diff.expanded_tree_items.insert(id.clone());
-                        app.file_tree_diff.tree_expansion_generation += 1;
                     }
                     TreeEvent::Collapsed(id) => {
                         app.file_tree_diff.expanded_tree_items.remove(id);
-                        app.file_tree_diff.tree_expansion_generation += 1;
                     }
                 }
-                app.save_file_tree_expanded_items();
+                app.refresh_commit_files_all_expanded(cx);
+                app.schedule_save_file_tree_expanded_items(cx);
                 cx.notify();
             });
         let _comparison_tree_observer = cx.observe(&comparison_file_tree, |app, tree, cx| {
@@ -428,27 +512,47 @@ impl FileTreeDiffState {
                     && tab.comparison_selected_path() == Some(path.as_path())
             });
             if !already_selected {
-                app.select_comparison_path(path, cx);
+                let app_weak = cx.weak_entity();
+                cx.defer(move |cx| {
+                    app_weak.update(cx, |app, cx| app.select_comparison_path(path, cx)).ok();
+                });
             }
         });
         let repo_file_tree = cx.new(|cx| TreeState::new(cx));
         let _repo_tree_subscription =
-            cx.subscribe(&repo_file_tree, |app, _, event, _| match event {
-                TreeEvent::Expanded(id) => {
-                    app.file_tree_diff
-                        .repo_file_expanded_items
-                        .insert(id.clone());
+            cx.subscribe(&repo_file_tree, |app, _, event, cx| {
+                match event {
+                    TreeEvent::Expanded(id) => {
+                        app.file_tree_diff
+                            .repo_file_expanded_items
+                            .insert(id.clone());
+                    }
+                    TreeEvent::Collapsed(id) => {
+                        app.file_tree_diff.repo_file_expanded_items.remove(id);
+                        app.file_tree_diff.repo_files_all_expanded = false;
+                        return;
+                    }
                 }
-                TreeEvent::Collapsed(id) => {
-                    app.file_tree_diff.repo_file_expanded_items.remove(id);
+                if let Some(tab) = app.active_tab() {
+                    app.file_tree_diff.repo_files_all_expanded =
+                        githunk_file_tree::repo_items_all_expanded(
+                            tab.read(cx).repo_files(),
+                            &app.file_tree_diff.repo_file_expanded_items,
+                        );
                 }
             });
         let file_preview_diff_state =
             cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(DiffMode::Unified));
         cx.observe(&file_preview_diff_state, |_, _, cx| cx.notify())
             .detach();
+        let wt_pane_stack = cx.new(|_| ui::AccordionPaneStackState::default());
+        cx.observe(&wt_pane_stack, |_, _, cx| cx.notify()).detach();
+        let cd_pane_stack = cx.new(|_| ui::AccordionPaneStackState::default());
+        cx.observe(&cd_pane_stack, |_, _, cx| cx.notify()).detach();
         Self {
             file_tree,
+            unstaged_file_tree,
+            staged_file_tree,
             commit_file_tree,
             comparison_file_tree,
             repo_file_tree,
@@ -489,17 +593,33 @@ impl FileTreeDiffState {
             commit_file_tree_view: ui::FileTreeView::default(),
             repo_file_tree_view: ui::FileTreeView::default(),
             file_tree_revision: None,
+            changed_files_index: Arc::default(),
             commit_file_tree_revision: None,
+            commit_files_statuses: Arc::default(),
+            commit_files_all_expanded: false,
             repo_file_tree_revision: None,
+            repo_files_status_maps: Arc::default(),
+            repo_files_status_revision: None,
+            repo_files_all_expanded: false,
             tree_expansion_generation: 0,
+            tree_expansion_save_gen: 0,
             expanded_tree_items: match &settings.dock.file_tree_expanded_items {
                 Some(items) => items.iter().cloned().map(SharedString::from).collect(),
                 None => ui::change_expansion_ids(&[]),
             },
             repo_file_expanded_items: HashSet::new(),
             commit_files_collapsed: false,
+            wt_unstaged_collapsed: false,
+            wt_staged_collapsed: false,
+            cd_commits_collapsed: false,
+            wt_pane_stack,
+            cd_pane_stack,
             _tree_subscription,
             _tree_observer,
+            _unstaged_tree_subscription,
+            _unstaged_tree_observer,
+            _staged_tree_subscription,
+            _staged_tree_observer,
             _commit_tree_subscription,
             _commit_tree_observer,
             _comparison_tree_subscription,
@@ -518,10 +638,13 @@ pub(crate) struct SearchInputState {
     pub(crate) commit_search_open: bool,
     pub(crate) commit_search_input_scope: Option<(u64, PathBuf)>,
     pub(crate) commit_search_reveal_generation: u64,
+    pub(crate) commit_search_debounce_gen: u64,
     pub(crate) sidebar_search_input: Entity<InputState>,
-    pub(crate) sidebar_search_input_scope: Option<(u64, PathBuf)>,
+    pub(crate) sidebar_search_input_scope: Option<(u64, PathBuf, SidebarGroup)>,
+    pub(crate) sidebar_search_debounce_gen: u64,
     pub(crate) repo_files_search_input: Entity<InputState>,
     pub(crate) repo_files_search_query: String,
+    pub(crate) repo_files_search_debounce_gen: u64,
     pub(crate) diff_search_left_input: Entity<InputState>,
     pub(crate) diff_search_right_input: Entity<InputState>,
     pub(crate) diff_search: ui::DiffSearchState,
@@ -533,7 +656,7 @@ pub(crate) struct SearchInputState {
     pub(crate) branch_switcher_comboboxes:
         HashMap<(u64, PathBuf), Entity<BranchSwitcherComboboxState>>,
     pub(crate) branch_switcher_subscriptions: HashMap<(u64, PathBuf), Subscription>,
-    pub(crate) branch_switcher_branches: HashMap<(u64, PathBuf), Vec<String>>,
+    pub(crate) branch_switcher_revisions: HashMap<(u64, PathBuf), (Option<u64>, String)>,
     pub(crate) repo_switcher_combobox: Option<Entity<RepoSwitcherComboboxState>>,
     pub(crate) repo_switcher_subscription: Option<Subscription>,
     pub(crate) repo_switcher_items: Vec<RepoSwitcherItem>,
@@ -662,10 +785,13 @@ impl SearchInputState {
             commit_search_open: false,
             commit_search_input_scope: None,
             commit_search_reveal_generation: 0,
+            commit_search_debounce_gen: 0,
             sidebar_search_input,
             sidebar_search_input_scope: None,
+            sidebar_search_debounce_gen: 0,
             repo_files_search_input,
             repo_files_search_query: String::new(),
+            repo_files_search_debounce_gen: 0,
             diff_search_left_input,
             diff_search_right_input,
             diff_search: ui::DiffSearchState::default(),
@@ -675,7 +801,7 @@ impl SearchInputState {
             commit_author_filter_authors: HashMap::new(),
             branch_switcher_comboboxes: HashMap::new(),
             branch_switcher_subscriptions: HashMap::new(),
-            branch_switcher_branches: HashMap::new(),
+            branch_switcher_revisions: HashMap::new(),
             repo_switcher_combobox: None,
             repo_switcher_subscription: None,
             repo_switcher_items: Vec::new(),
@@ -697,6 +823,9 @@ pub(crate) struct WatcherState {
     pub(crate) watched_worktree: Option<PathBuf>,
     pub(crate) watch_generation: u64,
     pub(crate) watch_suppress_until: Option<Instant>,
+    pub(crate) last_worktree_scan_duration: Duration,
+    pub(crate) next_worktree_refresh_after: Option<Instant>,
+    pub(crate) pending_worktree_refresh_scope: Option<githunk_git_core::WatchScope>,
 }
 
 pub(crate) struct TerminalInstance {
@@ -726,11 +855,17 @@ pub(crate) struct BottomPanelState {
     pub(crate) bottom_panel_tab: BottomPanelTab,
     pub(crate) log_panel_errors_only: bool,
     pub(crate) log_panel_expanded_entry: Option<u64>,
-    pub(crate) log_panel_scroll: ScrollHandle,
+    pub(crate) log_panel_scroll: UniformListScrollHandle,
     pub(crate) log_panel_last_revision: u64,
+    pub(crate) log_panel_cache: Option<ui::RepoLogCache>,
+    pub(crate) repo_log_loading: bool,
+    pub(crate) repo_log_loading_key: Option<(u64, Vec<PathBuf>, bool)>,
     pub(crate) app_log_filter: ui::AppLogFilter,
-    pub(crate) app_log_scroll: ScrollHandle,
+    pub(crate) app_log_scroll: UniformListScrollHandle,
     pub(crate) app_log_last_revision: u64,
+    pub(crate) app_log_cache: Option<ui::AppLogCache>,
+    pub(crate) app_log_loading: bool,
+    pub(crate) app_log_loading_key: Option<(u64, ui::AppLogFilter)>,
     pub(crate) terminal_tabs_scroll: ScrollHandle,
     pub(crate) terminal_tab_drag_indicator: Option<(u64, DragInsertSide)>,
     pub(crate) terminal_tab_drag_cursor_x: Option<f32>,
@@ -754,11 +889,17 @@ impl Default for BottomPanelState {
             bottom_panel_tab: BottomPanelTab::RepoLog,
             log_panel_errors_only: false,
             log_panel_expanded_entry: None,
-            log_panel_scroll: ScrollHandle::new(),
+            log_panel_scroll: UniformListScrollHandle::new(),
             log_panel_last_revision: 0,
+            log_panel_cache: None,
+            repo_log_loading: false,
+            repo_log_loading_key: None,
             app_log_filter: ui::AppLogFilter::All,
-            app_log_scroll: ScrollHandle::new(),
+            app_log_scroll: UniformListScrollHandle::new(),
             app_log_last_revision: 0,
+            app_log_cache: None,
+            app_log_loading: false,
+            app_log_loading_key: None,
             terminal_tabs_scroll: ScrollHandle::new(),
             terminal_tab_drag_indicator: None,
             terminal_tab_drag_cursor_x: None,
@@ -873,6 +1014,7 @@ pub(crate) struct GitHunk {
     pub(crate) focus_handle: FocusHandle,
     pub(crate) _appearance_subscription: Subscription,
     pub(crate) inspector_collapsed: bool,
+    pub(crate) commit_box_collapsed: bool,
     pub(crate) activity_view: Option<Entity<githunk_activity::ActivityView>>,
     pub(crate) activity_cache_dir: PathBuf,
     pub(crate) reviews_dir: PathBuf,
@@ -890,6 +1032,8 @@ pub(crate) struct GitTaskSlots {
     pub(crate) commit_files: githunk_executor::LatestTaskSlot,
     pub(crate) comparison_files: githunk_executor::LatestTaskSlot,
     pub(crate) file_preview: githunk_executor::LatestTaskSlot,
+    pub(crate) commit_search: githunk_executor::LatestTaskSlot,
+    pub(crate) repo_file_tree: githunk_executor::LatestTaskSlot,
     pub(crate) refresh_snapshot: HashMap<u64, githunk_executor::LatestTaskSlot>,
 }
 
@@ -1068,16 +1212,17 @@ impl GitHunk {
             KeyBinding::new("cmd-f", FocusCommitSearch, Some("GitHunk")),
             KeyBinding::new("cmd-d", DiffSelectNextMatch, Some("GitHunk")),
             KeyBinding::new("cmd-shift-a", OpenActivity, Some("GitHunk")),
-            KeyBinding::new("cmd-k", OpenCommandPalette, Some("GitHunk")),
-            KeyBinding::new("cmd-shift-p", OpenCommandPalette, Some("GitHunk")),
+            KeyBinding::new("cmd-k", OpenCommandPalette, None),
+            KeyBinding::new("cmd-shift-p", OpenCommandPalette, None),
+            KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
         ]);
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([
             KeyBinding::new("ctrl-f", FocusCommitSearch, Some("GitHunk")),
             KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
             KeyBinding::new("ctrl-shift-a", OpenActivity, Some("GitHunk")),
-            KeyBinding::new("ctrl-k", OpenCommandPalette, Some("GitHunk")),
-            KeyBinding::new("ctrl-shift-p", OpenCommandPalette, Some("GitHunk")),
+            KeyBinding::new("ctrl-k", OpenCommandPalette, None),
+            KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
         ]);
 
         let settings_form = SettingsFormState::new(window, cx);
@@ -1118,8 +1263,8 @@ impl GitHunk {
                 right_width: initial_right_width,
                 right_collapsed: dock_settings.right_collapsed,
                 bottom_height: initial_bottom_height,
-                bottom_open: dock_settings.bottom_open,
-                bottom_minimized: dock_settings.bottom_minimized,
+                bottom_open: false,
+                bottom_minimized: false,
             },
             ui::WorkspaceDockCallbacks {
                 render_center: std::rc::Rc::new({
@@ -1145,43 +1290,39 @@ impl GitHunk {
                 }),
                 on_bottom_toggled: std::rc::Rc::new({
                     let app = app_weak.clone();
-                    move |is_expanded, _, cx| {
-                        app.update(cx, |app, cx| {
-                            if !app.bottom_panel.log_panel_open {
-                                return;
-                            }
-                            let minimized = !is_expanded;
-                            let mut changed = false;
-                            if app.bottom_panel.log_panel_minimized != minimized {
-                                app.bottom_panel.log_panel_minimized = minimized;
-                                changed = true;
-                            }
-                            if app.settings_form.settings.dock.bottom_minimized != minimized {
-                                app.settings_form.settings.dock.bottom_minimized = minimized;
-                                app.save_settings();
-                                changed = true;
-                            }
-                            if changed {
-                                cx.notify();
-                            }
-                        })
-                        .ok();
+                    move |is_expanded, cx| {
+                        let app = app.clone();
+                        cx.defer(move |cx| {
+                            app.update(cx, |app, cx| {
+                                if !app.bottom_panel.log_panel_open {
+                                    return;
+                                }
+                                let minimized = !is_expanded;
+                                if app.bottom_panel.log_panel_minimized != minimized {
+                                    app.bottom_panel.log_panel_minimized = minimized;
+                                    cx.notify();
+                                }
+                            })
+                            .ok();
+                        });
                     }
                 }),
                 on_layout_changed: std::rc::Rc::new(move |snapshot, cx| {
-                    app_weak
-                        .update(cx, |app, cx| {
+                    let app = app_weak.clone();
+                    cx.defer(move |cx| {
+                        app.update(cx, |app, cx| {
                             app.apply_dock_layout_snapshot(snapshot, cx);
                         })
                         .ok();
+                    });
                 }),
             },
             window,
             cx,
         );
         let bottom_panel = BottomPanelState {
-            log_panel_open: dock_settings.bottom_open,
-            log_panel_minimized: dock_settings.bottom_open && dock_settings.bottom_minimized,
+            log_panel_open: false,
+            log_panel_minimized: false,
             bottom_panel_tab: dock_settings.bottom_tab,
             ..BottomPanelState::default()
         };
@@ -1214,6 +1355,7 @@ impl GitHunk {
             focus_handle,
             _appearance_subscription,
             inspector_collapsed: dock_settings.right_collapsed,
+            commit_box_collapsed: false,
             activity_view: None,
             activity_cache_dir,
             review: review::ReviewWorkspace::new(reviews_dir.clone()),

@@ -166,6 +166,8 @@ impl GitHunk {
             };
             app.update(cx, |app, cx| {
                 app.tab_state.pending_repositories.remove(&full_path);
+                let scan_elapsed = started.elapsed();
+                app.record_worktree_scan_duration(scan_elapsed);
                 match full {
                     Ok(snapshot) => {
                         app_log::timed(
@@ -813,6 +815,9 @@ impl GitHunk {
                     app.invalidate_activity_repo(&common_dir, cx);
                 }
                 if applied {
+                    if scope.is_none_or(|s| s.intersects(githunk_git_core::WatchScope::WORKTREE_FILES)) {
+                        app.record_worktree_scan_duration(started.elapsed());
+                    }
                     app.watch_active(cx);
                     app.sync_file_tree(cx);
                     app.sync_commit_file_tree(cx);
@@ -860,6 +865,13 @@ impl GitHunk {
         self.watcher.watch_suppress_until = Some(Instant::now() + Duration::from_millis(750));
     }
 
+    pub(crate) fn record_worktree_scan_duration(&mut self, elapsed: Duration) {
+        self.watcher.last_worktree_scan_duration = elapsed;
+        let cooldown_ms = (elapsed.as_millis() as u64).saturating_mul(3).clamp(300, 5_000);
+        self.watcher.next_worktree_refresh_after =
+            Some(Instant::now() + Duration::from_millis(cooldown_ms));
+    }
+
     pub(crate) fn watch_active(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.active_tab().and_then(|tab| {
             tab.read(cx)
@@ -871,6 +883,8 @@ impl GitHunk {
             self.watcher._watcher = None;
             self.watcher.watch_receiver = None;
             self.watcher.watched_worktree = None;
+            self.watcher.next_worktree_refresh_after = None;
+            self.watcher.pending_worktree_refresh_scope = None;
             return;
         };
         if self.watcher.watched_worktree.as_ref() == Some(&path) && self.watcher._watcher.is_some()
@@ -882,6 +896,8 @@ impl GitHunk {
         let old_watcher = self.watcher._watcher.take();
         self.watcher.watch_receiver = None;
         self.watcher.watched_worktree = Some(path.clone());
+        self.watcher.next_worktree_refresh_after = None;
+        self.watcher.pending_worktree_refresh_scope = None;
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let Some((watcher, receiver)) =
@@ -935,23 +951,49 @@ impl GitHunk {
                         app_cx.watcher._watcher = None;
                         app_cx.watcher.watch_receiver = None;
                         app_cx.watcher.watched_worktree = None;
+                        app_cx.watcher.pending_worktree_refresh_scope = None;
                         (true, githunk_git_core::WatchScope::EMPTY, true)
-                    } else if !changed_scope.is_empty() {
+                    } else {
+                        let now = Instant::now();
                         let suppressed = app_cx
                             .watcher
                             .watch_suppress_until
-                            .is_some_and(|until| Instant::now() < until);
+                            .is_some_and(|until| now < until);
                         if !suppressed {
                             app_cx.watcher.watch_suppress_until = None;
                         }
-                        let emit = if suppressed {
-                            githunk_git_core::WatchScope::EMPTY
+                        if suppressed {
+                            changed_scope = githunk_git_core::WatchScope::EMPTY;
+                        }
+                        let cooldown_active = app_cx
+                            .watcher
+                            .next_worktree_refresh_after
+                            .is_some_and(|until| now < until);
+                        if !changed_scope.is_empty() {
+                            if changed_scope.is_worktree_files_only() && cooldown_active {
+                                let merged = app_cx
+                                    .watcher
+                                    .pending_worktree_refresh_scope
+                                    .unwrap_or(githunk_git_core::WatchScope::EMPTY)
+                                    .union(changed_scope);
+                                app_cx.watcher.pending_worktree_refresh_scope = Some(merged);
+                                (true, githunk_git_core::WatchScope::EMPTY, false)
+                            } else {
+                                let pending = app_cx
+                                    .watcher
+                                    .pending_worktree_refresh_scope
+                                    .take()
+                                    .unwrap_or(githunk_git_core::WatchScope::EMPTY);
+                                (true, changed_scope.union(pending), false)
+                            }
+                        } else if !cooldown_active
+                            && let Some(pending) =
+                                app_cx.watcher.pending_worktree_refresh_scope.take()
+                        {
+                            (true, pending, false)
                         } else {
-                            changed_scope
-                        };
-                        (true, emit, false)
-                    } else {
-                        (true, githunk_git_core::WatchScope::EMPTY, false)
+                            (true, githunk_git_core::WatchScope::EMPTY, false)
+                        }
                     }
                 });
                 if !running {

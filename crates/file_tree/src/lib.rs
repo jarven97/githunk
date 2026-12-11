@@ -7,19 +7,22 @@ pub mod tree_builder;
 pub use changed_files::{
     FileTreeActionCallback, FileTreeBoolCallback, FileTreeCallbacks, FileTreeLabels,
     FileTreePathCallback, FileTreePathFlagCallback, FileTreeProps, FileTreeStringCallback,
-    FileTreeViewCallback, render_changed_files,
+    FileTreeViewCallback, render_change_section_pane, render_changed_files,
+    render_changed_files_toolbar,
 };
 pub use file_order::{compare_file_names, compare_paths};
 pub use language_icons::{FileIconAccent, FileIconSpec, file_icon_for_path};
 pub use repo_files::{
-    RepoFilesActionCallback, RepoFilesBoolCallback, RepoFilesCallbacks, RepoFilesLabels,
-    RepoFilesPathCallback, RepoFilesProps, RepoFilesViewCallback, render_repo_files,
+    ChangeStatusMaps, RepoFilesActionCallback, RepoFilesBoolCallback, RepoFilesCallbacks,
+    RepoFilesLabels, RepoFilesPathCallback, RepoFilesProps, RepoFilesViewCallback,
+    build_change_status_maps, render_repo_files,
 };
 pub use tree_builder::{
-    ChangeSection, FileTreeView, all_file_items_expanded, build_change_items, build_commit_items,
-    build_repo_file_items, change_expansion_ids, commit_expansion_ids, commit_items_all_expanded,
-    file_action_id, file_path_from_tree_id, file_selection_from_item_id, path_from_file_tree_id,
-    path_from_item_id, repo_file_expansion_ids, repo_items_all_expanded,
+    ChangeSection, ChangedFilesIndex, FileTreeView, PreparedRepoTree, all_file_items_expanded,
+    build_change_items, build_commit_items, build_repo_file_items, build_section_change_items,
+    change_expansion_ids, commit_expansion_ids, commit_items_all_expanded, file_action_id,
+    file_path_from_tree_id, file_selection_from_item_id, path_from_file_tree_id, path_from_item_id,
+    prepare_repo_file_tree, repo_file_expansion_ids, repo_items_all_expanded,
     selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
     selection_from_item_id,
 };
