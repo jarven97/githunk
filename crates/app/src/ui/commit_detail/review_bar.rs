@@ -90,11 +90,11 @@ const CATEGORIES: [ReviewCategory; 7] = [
     ReviewCategory::General,
 ];
 
-pub(crate) fn render_review_bar(
+pub(crate) fn render_review_bar_pane_parts(
     props: ReviewBarProps,
     callbacks: ReviewBarCallbacks,
     cx: &App,
-) -> AnyElement {
+) -> (AnyElement, AnyElement) {
     let colors = cx.theme().colors;
     let on_toggle = callbacks.on_toggle_collapsed.clone();
     let total_issues = props.blockers + props.majors + props.suggestions + props.notes;
@@ -109,15 +109,15 @@ pub(crate) fn render_review_bar(
         .id("review-bar-header")
         .debug_selector(|| "review-bar-header".into())
         .h_9()
+        .w_full()
         .flex_shrink_0()
         .px_3()
         .flex()
         .items_center()
         .justify_between()
         .gap_2()
-        .when(!props.collapsed, |el| {
-            el.border_b_1().border_color(colors.sidebar_border)
-        })
+        .bg(colors.sidebar)
+        .text_color(colors.sidebar_foreground)
         .cursor_pointer()
         .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
         .on_click(move |_, _, cx| on_toggle(cx))
@@ -195,22 +195,8 @@ pub(crate) fn render_review_bar(
                     )
                 })
                 .child(progress_text)
-        });
-
-    if props.collapsed {
-        return div()
-            .debug_selector(|| "review-bar".into())
-            .w_full()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .bg(colors.sidebar)
-            .text_color(colors.sidebar_foreground)
-            .border_t_1()
-            .border_color(colors.sidebar_border)
-            .child(header)
-            .into_any_element();
-    }
+        })
+        .into_any_element();
 
     let comments_tab_label = if total_issues > 0 {
         format!("{} ({total_issues})", crate::t!("review.comments_tab"))
@@ -244,39 +230,30 @@ pub(crate) fn render_review_bar(
             )
         });
 
-    let body: AnyElement = if show_finish {
+    let inner_body: AnyElement = if show_finish {
         render_finish_tab(&props, &callbacks, total_issues, cx)
     } else {
         render_comments_tab(&props, &callbacks, cx)
     };
 
-    div()
+    let body = div()
+        .id("review-bar-body")
         .debug_selector(|| "review-bar".into())
         .size_full()
         .min_h_0()
-        .flex_shrink_0()
-        .flex()
-        .flex_col()
+        .overflow_y_scroll()
         .bg(colors.sidebar)
         .text_color(colors.sidebar_foreground)
-        .border_t_1()
-        .border_color(colors.sidebar_border)
-        .child(header)
-        .child(
-            div()
-                .id("review-bar-body")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .child(tab_bar)
-                .child(body),
-        )
-        .into_any_element()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px_3()
+        .py_2()
+        .child(tab_bar)
+        .child(inner_body)
+        .into_any_element();
+
+    (header, body)
 }
 
 fn render_comments_tab(

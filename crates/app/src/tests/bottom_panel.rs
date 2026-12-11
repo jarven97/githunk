@@ -522,7 +522,10 @@ fn run_log_panel_height_is_unrestricted_and_persists_dock_settings(
     );
 
     let saved = crate::settings::AppSettings::load(&settings_path);
-    assert!(saved.dock.bottom_open);
+    assert!(
+        !saved.dock.bottom_open,
+        "bottom panel open state must not be persisted across restarts"
+    );
     assert_eq!(saved.dock.bottom_tab, BottomPanelTab::Terminal);
     assert_eq!(saved.dock.bottom_height, Some(640.0));
     assert!(saved.dock.right_collapsed);

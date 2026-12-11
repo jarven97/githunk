@@ -5,6 +5,7 @@ hub.open: Open repository
 hub.open_workspace: Open workspace
 hub.workspace_empty: "No Git repositories found in %{path}"
 hub.drop_hint: Or drag a repository folder into this window
+hub.remove_repo: Remove from Hub
 hub.recent: Recent repositories
 hub.empty_recent: Your recently opened repositories will appear here.
 hub.open_error: Cannot open %{error}

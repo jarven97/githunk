@@ -213,7 +213,7 @@ impl RepoTab {
     /// has a stash above it, so the first stash switches between straight lane 0
     /// (clean) and a side lane leaving room for `// WIP` (dirty).
     pub(crate) fn sync_graph_layout_wip_reservation(&mut self) {
-        let reserve_wip_lane = !self.changes().is_empty();
+        let reserve_wip_lane = !self.changes().is_empty() || self.merge_head().is_some();
         let Some(history) = self.review().history.clone() else {
             return;
         };
@@ -241,7 +241,9 @@ impl RepoTab {
             reserve_wip_lane,
             pinned_colors.as_deref(),
         );
-        self.review_mut().graph_layout = Some(Arc::new(layout));
+        let review = self.review_mut();
+        review.graph_layout = Some(Arc::new(layout));
+        review.branch_owners_cache.clear();
     }
 
     pub(crate) fn base_commit_colors(&self) -> Arc<HashMap<[u8; 20], usize>> {
@@ -346,6 +348,7 @@ impl RepoTab {
         review.graph_layout = Some(Arc::new(graph_layout));
         review.history = Some(Arc::new(history));
         review.commit_index_by_oid = OnceLock::new();
+        review.branch_owners_cache.clear();
         review.comparison_pair = review.comparison_for_selection();
         if review.comparison_pair.is_some() {
             review.comparison_worktree_oid = None;

@@ -1,22 +1,21 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use githunk_git_core::{ChangeKind, FileChange};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
+use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tree::{Tree, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Hsla, SharedString, div};
+use gpui_kit::{App, Entity, Hsla, div};
 
 use crate::language_icons::file_icon_for_path;
-use crate::tree_builder::{
-    FileTreeView, file_path_from_tree_id, folder_path_from_tree_id, repo_items_all_expanded,
-};
+use crate::tree_builder::{FileTreeView, file_path_from_tree_id, folder_path_from_tree_id};
 
 pub type RepoFilesActionCallback = Rc<dyn Fn(&mut App)>;
 pub type RepoFilesViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
@@ -39,11 +38,11 @@ pub struct RepoFilesLabels {
 
 pub struct RepoFilesProps<'a> {
     pub files: &'a [PathBuf],
-    pub changes: &'a [FileChange],
+    pub status_maps: Arc<ChangeStatusMaps>,
+    pub all_expanded: bool,
     pub tree: Entity<TreeState>,
     pub search_input: Entity<InputState>,
     pub view: FileTreeView,
-    pub expanded_items: &'a HashSet<SharedString>,
     pub busy: bool,
     pub labels: RepoFilesLabels,
 }
@@ -97,12 +96,13 @@ fn change_status_color(kind: ChangeKind, colors: ThemeColor) -> Hsla {
     }
 }
 
-struct ChangeStatusMaps {
-    files: HashMap<PathBuf, ChangeKind>,
-    folders: HashMap<PathBuf, ChangeKind>,
+#[derive(Default)]
+pub struct ChangeStatusMaps {
+    pub files: HashMap<PathBuf, ChangeKind>,
+    pub folders: HashMap<PathBuf, ChangeKind>,
 }
 
-fn build_change_status_maps(changes: &[FileChange]) -> ChangeStatusMaps {
+pub fn build_change_status_maps(changes: &[FileChange]) -> ChangeStatusMaps {
     let mut files = HashMap::with_capacity(changes.len());
     let mut folders: HashMap<PathBuf, ChangeKind> = HashMap::new();
     for change in changes {
@@ -133,9 +133,9 @@ pub fn render_repo_files(
     let colors = cx.theme().colors;
     let total = props.files.len();
     let view = props.view;
-    let all_expanded = repo_items_all_expanded(props.files, props.expanded_items);
+    let all_expanded = props.all_expanded;
     let labels = Rc::new(props.labels);
-    let status_maps = Rc::new(build_change_status_maps(props.changes));
+    let status_maps = props.status_maps;
     let (view_icon, view_label) = match view {
         FileTreeView::Tree => (AssetIconName::FolderTree, labels.list_view.clone()),
         FileTreeView::List => (AssetIconName::List, labels.tree_view.clone()),
@@ -375,46 +375,44 @@ pub fn render_repo_files(
                                     on_select(path.clone(), cx);
                                 })
                             })
-                            .child(if let Some(menu_path) = file_path {
-                                let on_open = on_open_default.clone();
-                                let on_finder = on_show_in_finder.clone();
-                                let on_copy = on_copy_path.clone();
-                                let menu_labels = labels.clone();
-                                div()
-                                    .w_full()
-                                    .min_w_0()
-                                    .child(contents)
-                                    .context_menu(move |menu, _, _| {
-                                        menu.item(
-                                            PopupMenuItem::new(menu_labels.open_default.clone())
-                                                .on_click({
-                                                    let on_open = on_open.clone();
-                                                    let path = menu_path.clone();
-                                                    move |_, _, cx| on_open(path.clone(), cx)
-                                                }),
-                                        )
-                                        .item(
-                                            PopupMenuItem::new(menu_labels.show_in_finder.clone())
-                                                .on_click({
-                                                    let on_finder = on_finder.clone();
-                                                    let path = menu_path.clone();
-                                                    move |_, _, cx| on_finder(path.clone(), cx)
-                                                }),
-                                        )
-                                        .separator()
-                                        .item(
-                                            PopupMenuItem::new(menu_labels.copy_path.clone())
-                                                .on_click({
-                                                    let on_copy = on_copy.clone();
-                                                    let path = menu_path.clone();
-                                                    move |_, _, cx| on_copy(path.clone(), cx)
-                                                }),
-                                        )
-                                    })
-                                    .into_any_element()
+                            .child(contents)
+                    })
+                    .context_menu({
+                        let on_open = on_open_default.clone();
+                        let on_finder = on_show_in_finder.clone();
+                        let on_copy = on_copy_path.clone();
+                        let menu_labels = labels.clone();
+                        move |_, entry, menu, _, _| {
+                            let id = &entry.item().id;
+                            let target_path = if entry.is_folder() {
+                                folder_path_from_tree_id(id)
                             } else {
-                                contents.into_any_element()
-                            })
+                                file_path_from_tree_id(id)
+                            };
+                            let Some(menu_path) = target_path else {
+                                return menu;
+                            };
+                            menu.item(
+                                PopupMenuItem::new(menu_labels.open_default.clone()).on_click({
+                                    let on_open = on_open.clone();
+                                    let path = menu_path.clone();
+                                    move |_, _, cx| on_open(path.clone(), cx)
+                                }),
+                            )
+                            .item(
+                                PopupMenuItem::new(menu_labels.show_in_finder.clone()).on_click({
+                                    let on_finder = on_finder.clone();
+                                    let path = menu_path.clone();
+                                    move |_, _, cx| on_finder(path.clone(), cx)
+                                }),
+                            )
+                            .separator()
+                            .item(PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                                let on_copy = on_copy.clone();
+                                let path = menu_path.clone();
+                                move |_, _, cx| on_copy(path.clone(), cx)
+                            }))
+                        }
                     })
                     .size_full(),
                 )

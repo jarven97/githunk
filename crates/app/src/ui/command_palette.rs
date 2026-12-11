@@ -286,14 +286,117 @@ impl FilteredCommandPalette {
     }
 }
 
+const MAX_UNFILTERED_BRANCHES_UNIFIED: usize = 50;
+const MAX_UNFILTERED_BRANCHES_ONLY: usize = 200;
+const MAX_FILTERED_BRANCHES: usize = 100;
+
+const BRANCH_STATIC_KEYWORDS: &[&str] = &["branch", "checkout", "switch", "open", "分支", "切换"];
+
+struct LazyBranchCatalog {
+    group_label: SharedString,
+    category: SharedString,
+    category_lower: String,
+    current_branch: String,
+    repo_busy: bool,
+    branches: Vec<String>,
+}
+
+impl LazyBranchCatalog {
+    fn make_entry(&self, branch: &str) -> PaletteEntry {
+        let is_current = branch == self.current_branch;
+        let action = CommandPaletteAction::SwitchBranch(branch.to_owned());
+        PaletteEntry {
+            mru_key: action.mru_key(),
+            kind: PaletteEntryKind::Branch,
+            category: self.category.clone(),
+            label: crate::t!("command_palette.action.switch_branch", branch = branch)
+                .to_string()
+                .into(),
+            detail: None,
+            shortcut: None,
+            icon: AssetIconName::GitBranch,
+            keywords: Vec::new(),
+            checked: is_current,
+            disabled: self.repo_busy || is_current,
+            priority_bonus: 0,
+            action,
+        }
+    }
+
+    fn score_branch(&self, branch: &str, tokens: &[String]) -> Option<i32> {
+        let mut total_score = 0i32;
+        for token in tokens {
+            let mut best = 0i32;
+            if branch.eq_ignore_ascii_case(token) {
+                best = 220;
+            } else if let Some(range) = find_case_insensitive_substring(branch, token) {
+                let is_prefix = range.start == 0;
+                let is_word_boundary = is_prefix
+                    || branch[..range.start]
+                        .chars()
+                        .next_back()
+                        .is_some_and(is_word_separator);
+                best = if is_prefix {
+                    160
+                } else if is_word_boundary {
+                    125
+                } else {
+                    95
+                };
+            } else if let Some((fuzzy_score, _)) = fuzzy_match_with_ranges(branch, token) {
+                best = fuzzy_score;
+            }
+
+            if self.category_lower == *token {
+                best = best.max(92);
+            } else if self.category_lower.starts_with(token.as_str()) {
+                best = best.max(78);
+            }
+
+            for &kw in BRANCH_STATIC_KEYWORDS {
+                let kw_score = if kw == token {
+                    85
+                } else if kw.starts_with(token.as_str()) {
+                    70
+                } else if kw.contains(token.as_str()) {
+                    55
+                } else {
+                    0
+                };
+                best = best.max(kw_score);
+            }
+
+            if best == 0 {
+                return None;
+            }
+            total_score += best;
+        }
+        Some(total_score)
+    }
+
+    fn highlights_for_label(label: &str, tokens: &[String]) -> Vec<Range<usize>> {
+        let mut highlights = Vec::new();
+        for token in tokens {
+            if let Some(range) = find_case_insensitive_substring(label, token) {
+                highlights.push(range);
+            } else if let Some((_, ranges)) = fuzzy_match_with_ranges(label, token) {
+                highlights.extend(ranges);
+            }
+        }
+        merge_ranges(highlights)
+    }
+}
+
 pub(crate) struct CommandPaletteCatalog {
     groups: Vec<PaletteGroup>,
+    branches: Option<LazyBranchCatalog>,
     mru_ranks: HashMap<String, usize>,
 }
 
 impl CommandPaletteCatalog {
     pub(crate) fn build(snapshot: &CommandPaletteSnapshot) -> Self {
         let mut groups = Vec::new();
+        let mut lazy_branches: Option<LazyBranchCatalog> = None;
         let mru_ranks = snapshot
             .mru_keys
             .iter()
@@ -1082,46 +1185,15 @@ impl CommandPaletteCatalog {
             });
 
             if !repo.branches.is_empty() {
-                let branch_items = repo
-                    .branches
-                    .iter()
-                    .map(|branch| {
-                        let is_current = branch == &repo.current_branch;
-                        let action = CommandPaletteAction::SwitchBranch(branch.clone());
-                        PaletteEntry {
-                            mru_key: action.mru_key(),
-                            kind: PaletteEntryKind::Branch,
-                            category: cat_branch.clone(),
-                            label: crate::t!(
-                                "command_palette.action.switch_branch",
-                                branch = branch
-                            )
-                            .to_string()
-                            .into(),
-                            detail: None,
-                            shortcut: None,
-                            icon: AssetIconName::GitBranch,
-                            keywords: keywords(&[
-                                "branch",
-                                "checkout",
-                                "switch",
-                                "open",
-                                "分支",
-                                "切换",
-                                branch.as_str(),
-                            ]),
-                            checked: is_current,
-                            disabled: busy || is_current,
-                            priority_bonus: 0,
-                            action,
-                        }
-                    })
-                    .collect();
-                groups.push(PaletteGroup {
-                    label: crate::t!("command_palette.group.branches")
+                lazy_branches = Some(LazyBranchCatalog {
+                    group_label: crate::t!("command_palette.group.branches")
                         .to_string()
                         .into(),
-                    items: branch_items,
+                    category_lower: cat_branch.to_lowercase(),
+                    category: cat_branch.clone(),
+                    current_branch: repo.current_branch.clone(),
+                    repo_busy: busy,
+                    branches: repo.branches.clone(),
                 });
             }
 
@@ -1291,7 +1363,11 @@ impl CommandPaletteCatalog {
             items: theme_items,
         });
 
-        Self { groups, mru_ranks }
+        Self {
+            groups,
+            branches: lazy_branches,
+            mru_ranks,
+        }
     }
 
     pub(crate) fn filter(&self, raw_query: &str) -> FilteredCommandPalette {
@@ -1331,6 +1407,61 @@ impl CommandPaletteCatalog {
                         enabled_matches.push((score, order, item));
                     }
                 }
+            }
+        }
+
+        if mode_allows(mode, PaletteEntryKind::Branch)
+            && let Some(branch_catalog) = &self.branches
+        {
+            let mut branch_enabled: Vec<(i32, usize, &str)> = Vec::new();
+            let mut branch_disabled: Vec<(i32, usize, &str)> = Vec::new();
+            for branch in &branch_catalog.branches {
+                order += 1;
+                if let Some(mut score) = branch_catalog.score_branch(branch, &tokens) {
+                    if !self.mru_ranks.is_empty() {
+                        let mru_key = format!("branch:{branch}");
+                        if let Some(&rank) = self.mru_ranks.get(&mru_key) {
+                            score += (COMMAND_PALETTE_MRU_LIMIT.saturating_sub(rank) as i32) * 3;
+                        }
+                    }
+                    let is_disabled =
+                        branch_catalog.repo_busy || branch == &branch_catalog.current_branch;
+                    if is_disabled {
+                        branch_disabled.push((score, order, branch.as_str()));
+                    } else {
+                        branch_enabled.push((score, order, branch.as_str()));
+                    }
+                }
+            }
+            branch_enabled.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            branch_enabled.truncate(MAX_FILTERED_BRANCHES);
+            for (score, ord, branch) in branch_enabled {
+                let entry = branch_catalog.make_entry(branch);
+                let highlights =
+                    LazyBranchCatalog::highlights_for_label(entry.label.as_ref(), &tokens);
+                enabled_matches.push((
+                    score,
+                    ord,
+                    FilteredEntry {
+                        entry,
+                        label_highlights: highlights,
+                    },
+                ));
+            }
+            branch_disabled.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+            branch_disabled.truncate(MAX_FILTERED_BRANCHES);
+            for (score, ord, branch) in branch_disabled {
+                let entry = branch_catalog.make_entry(branch);
+                let highlights =
+                    LazyBranchCatalog::highlights_for_label(entry.label.as_ref(), &tokens);
+                disabled_matches.push((
+                    score,
+                    ord,
+                    FilteredEntry {
+                        entry,
+                        label_highlights: highlights,
+                    },
+                ));
             }
         }
 
@@ -1384,6 +1515,19 @@ impl CommandPaletteCatalog {
                     }
                 }
             }
+            if mode_allows(mode, PaletteEntryKind::Branch)
+                && let Some(branch_catalog) = &self.branches
+                && !branch_catalog.repo_busy
+            {
+                for (key, &rank) in &self.mru_ranks {
+                    if let Some(branch_name) = key.strip_prefix("branch:")
+                        && branch_name != branch_catalog.current_branch
+                        && branch_catalog.branches.iter().any(|b| b == branch_name)
+                    {
+                        recent_candidates.push((rank, branch_catalog.make_entry(branch_name)));
+                    }
+                }
+            }
             recent_candidates.sort_by_key(|(rank, _)| *rank);
             let recent_items: Vec<FilteredEntry> = recent_candidates
                 .into_iter()
@@ -1424,6 +1568,42 @@ impl CommandPaletteCatalog {
             if !enabled_items.is_empty() {
                 groups.push(FilteredGroup {
                     label: Some(group.label.clone()),
+                    items: enabled_items,
+                });
+            }
+        }
+
+        if mode_allows(mode, PaletteEntryKind::Branch)
+            && let Some(branch_catalog) = &self.branches
+        {
+            let cap = match mode {
+                PaletteQueryMode::BranchesOnly => MAX_UNFILTERED_BRANCHES_ONLY,
+                _ => MAX_UNFILTERED_BRANCHES_UNIFIED,
+            };
+            let mut enabled_items = Vec::new();
+            for branch in &branch_catalog.branches {
+                let is_current = branch == &branch_catalog.current_branch;
+                let is_disabled = branch_catalog.repo_busy || is_current;
+                if is_disabled {
+                    if is_current || disabled_items.len() < cap {
+                        disabled_items.push(FilteredEntry {
+                            entry: branch_catalog.make_entry(branch),
+                            label_highlights: Vec::new(),
+                        });
+                    }
+                } else if enabled_items.len() < cap {
+                    let mru_key = format!("branch:{branch}");
+                    if !recent_keys_used.contains(&mru_key) {
+                        enabled_items.push(FilteredEntry {
+                            entry: branch_catalog.make_entry(branch),
+                            label_highlights: Vec::new(),
+                        });
+                    }
+                }
+            }
+            if !enabled_items.is_empty() {
+                groups.push(FilteredGroup {
+                    label: Some(branch_catalog.group_label.clone()),
                     items: enabled_items,
                 });
             }

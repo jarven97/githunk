@@ -30,6 +30,7 @@ pub(crate) struct RepoTab {
     pub(crate) parent_stack: Vec<PathBuf>,
     pub(crate) common_dir: Option<PathBuf>,
     pub(crate) snapshot: Option<RepoSnapshot>,
+    ref_metadata_cache: OnceLock<Arc<crate::ui::commit_graph::RefSlotMetadata>>,
     snapshot_cache: LruCache<PathBuf, RepoSnapshot>,
     pub(crate) loading: bool,
     /// True while a background repository refresh is in flight (plus a brief
@@ -58,6 +59,36 @@ pub(crate) struct RepoTab {
 }
 
 type CommitAuthorOids = Arc<HashMap<String, Arc<HashSet<[u8; 20]>>>>;
+
+#[derive(Debug, Default)]
+struct BranchOwnersCache(std::sync::Mutex<Option<(u64, Arc<Vec<Option<usize>>>)>>);
+
+impl Clone for BranchOwnersCache {
+    fn clone(&self) -> Self {
+        let value = self.0.lock().ok().and_then(|guard| guard.clone());
+        Self(std::sync::Mutex::new(value))
+    }
+}
+
+impl BranchOwnersCache {
+    fn get(&self, fingerprint: u64) -> Option<Arc<Vec<Option<usize>>>> {
+        let guard = self.0.lock().ok()?;
+        let (cached_fp, owners) = guard.as_ref()?;
+        (*cached_fp == fingerprint).then(|| Arc::clone(owners))
+    }
+
+    fn set(&self, fingerprint: u64, owners: Arc<Vec<Option<usize>>>) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = Some((fingerprint, owners));
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut guard) = self.0.lock() {
+            *guard = None;
+        }
+    }
+}
 
 const COMMIT_FILES_CACHE_CAPACITY: usize = 32;
 const COMPARISON_FILES_CACHE_CAPACITY: usize = 8;
@@ -106,12 +137,13 @@ struct WorktreeReview {
     commit_search_query: String,
     commit_search_matches: Vec<usize>,
     commit_search_match_index: usize,
-    sidebar_search_query: String,
+    sidebar_search_queries: [String; 6],
     commit_author_filter: HashSet<String>,
     commit_author_matches: Arc<HashSet<[u8; 20]>>,
     commit_authors: OnceLock<Arc<Vec<CommitAuthor>>>,
     commit_author_oids: OnceLock<CommitAuthorOids>,
     commit_index_by_oid: OnceLock<HashMap<[u8; 20], usize>>,
+    branch_owners_cache: BranchOwnersCache,
     repo_files: Arc<[PathBuf]>,
     repo_files_loaded: bool,
     repo_files_loading: bool,
@@ -165,12 +197,13 @@ impl Default for WorktreeReview {
             commit_search_query: String::new(),
             commit_search_matches: Vec::new(),
             commit_search_match_index: 0,
-            sidebar_search_query: String::new(),
+            sidebar_search_queries: std::array::from_fn(|_| String::new()),
             commit_author_filter: HashSet::new(),
             commit_author_matches: Arc::default(),
             commit_authors: OnceLock::new(),
             commit_author_oids: OnceLock::new(),
             commit_index_by_oid: OnceLock::new(),
+            branch_owners_cache: BranchOwnersCache::default(),
             repo_files: Arc::from([]),
             repo_files_loaded: false,
             repo_files_loading: false,
@@ -457,6 +490,7 @@ impl RepoTab {
             parent_stack: Vec::new(),
             common_dir: None,
             snapshot: None,
+            ref_metadata_cache: OnceLock::new(),
             snapshot_cache: LruCache::new(NonZeroUsize::new(8).unwrap_or(NonZeroUsize::MIN)),
             loading: true,
             refreshing: false,
@@ -514,8 +548,35 @@ impl RepoTab {
     /// Releases heavy in-memory repository state (snapshot, snapshot cache,
     /// history/graph/diff review caches) while preserving lightweight identity
     /// and layout metadata so the tab can be transparently reloaded on focus.
+    pub(crate) fn ref_slot_metadata(&self) -> Arc<crate::ui::commit_graph::RefSlotMetadata> {
+        Arc::clone(self.ref_metadata_cache.get_or_init(|| {
+            Arc::new(crate::ui::commit_graph::RefSlotMetadata::from_snapshot(
+                self.snapshot.as_ref(),
+            ))
+        }))
+    }
+
+    pub(crate) fn commit_branch_owners(&self) -> Option<Arc<Vec<Option<usize>>>> {
+        let review = self.review();
+        let history = review.history.as_ref()?;
+        let layout = review.graph_layout.as_ref()?;
+        let ref_metadata = self.ref_slot_metadata();
+        let fp = ref_metadata.fingerprint;
+        if let Some(owners) = review.branch_owners_cache.get(fp) {
+            return Some(owners);
+        }
+        let owners = Arc::new(crate::ui::commit_graph::compute_commit_branch_owners(
+            history,
+            layout,
+            &ref_metadata,
+        ));
+        review.branch_owners_cache.set(fp, Arc::clone(&owners));
+        Some(owners)
+    }
+
     pub(crate) fn park(&mut self) {
         self.snapshot = None;
+        self.ref_metadata_cache = OnceLock::new();
         self.snapshot_cache.clear();
         self.reviews.clear();
         self.loading = false;
@@ -711,6 +772,7 @@ impl RepoTab {
         self.active_worktree = path;
         self.parent_stack = parent_stack;
         self.snapshot = self.snapshot_cache.pop(&self.active_worktree);
+        self.ref_metadata_cache = OnceLock::new();
         self.loading = self.snapshot.is_none();
         self.refreshing = false;
         self.busy = None;
@@ -760,6 +822,7 @@ impl RepoTab {
         review.history_head = snapshot.head;
         review.history_refs = Some(snapshot.refs_fingerprint);
         self.snapshot = Some(snapshot);
+        self.ref_metadata_cache = OnceLock::new();
         self.sidebar_revision += 1;
         self.loading = false;
         self.working_tree_loading = true;
@@ -782,6 +845,7 @@ impl RepoTab {
             let fingerprint = snapshot.refs_fingerprint;
             self.review_mut().history_refs = Some(fingerprint);
         }
+        self.ref_metadata_cache = OnceLock::new();
         self.local_refs_loading = false;
         self.sidebar_revision += 1;
     }
@@ -808,6 +872,7 @@ impl RepoTab {
                 .history_visibility
                 .prune(&branches, &remote_branches, &remotes, &tags);
         }
+        self.ref_metadata_cache = OnceLock::new();
         self.remote_refs_loading = false;
         self.sidebar_revision += 1;
     }
@@ -938,6 +1003,7 @@ impl RepoTab {
             .viewed
             .retain(|path| change_paths.contains(path.as_path()));
         self.snapshot = Some(snapshot);
+        self.ref_metadata_cache = OnceLock::new();
         self.sidebar_revision += 1;
         self.loading = false;
         self.working_tree_loading = false;

@@ -498,11 +498,7 @@ impl GitHunk {
             let minimized = !snapshot.bottom_open;
             if self.bottom_panel.log_panel_minimized != minimized {
                 self.bottom_panel.log_panel_minimized = minimized;
-                changed = true;
-            }
-            if dock.bottom_minimized != minimized {
-                dock.bottom_minimized = minimized;
-                changed = true;
+                cx.notify();
             }
         }
         if changed {
@@ -550,26 +546,8 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn save_commit_box_height(&mut self, height: Pixels) {
-        let height = f32::from(height);
-        if !height.is_finite() || height <= 0.0 {
-            return;
-        }
-        let dock = &mut self.settings_form.settings.dock;
-        if dock
-            .commit_box_height
-            .is_some_and(|prev| (prev - height).abs() < 0.5)
-        {
-            return;
-        }
-        dock.commit_box_height = Some(height);
-        self.save_settings();
-    }
-
     pub(crate) fn toggle_commit_box_collapsed(&mut self, cx: &mut Context<Self>) {
-        self.settings_form.settings.dock.commit_box_collapsed =
-            !self.settings_form.settings.dock.commit_box_collapsed;
-        self.save_settings();
+        self.commit_box_collapsed = !self.commit_box_collapsed;
         cx.notify();
     }
 
@@ -619,8 +597,9 @@ impl GitHunk {
         self.active_sidebar_panel = defaults.dock.sidebar_panel;
         self.sidebar_expanded_width = rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size());
         self.inspector_collapsed = defaults.dock.right_collapsed;
-        self.bottom_panel.log_panel_open = defaults.dock.bottom_open;
-        self.bottom_panel.log_panel_minimized = defaults.dock.bottom_minimized;
+        self.commit_box_collapsed = false;
+        self.bottom_panel.log_panel_open = false;
+        self.bottom_panel.log_panel_minimized = false;
         self.bottom_panel.bottom_panel_tab = defaults.dock.bottom_tab;
         self.workspace_dock.set_sidebar_width(
             defaults.dock.left_collapsed,
@@ -630,12 +609,8 @@ impl GitHunk {
         );
         self.workspace_dock
             .set_inspector_collapsed(defaults.dock.right_collapsed, window, cx);
-        self.workspace_dock.set_bottom_state(
-            defaults.dock.bottom_open,
-            defaults.dock.bottom_minimized,
-            window,
-            cx,
-        );
+        self.workspace_dock
+            .set_bottom_state(false, false, window, cx);
         self.sync_activity_view_preferences(cx);
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
@@ -660,7 +635,9 @@ impl GitHunk {
         }
         self.bottom_panel.log_panel_expanded_entry = None;
         self.bottom_panel.log_panel_last_revision = 0;
+        self.bottom_panel.log_panel_cache = None;
         self.bottom_panel.app_log_last_revision = 0;
+        self.bottom_panel.app_log_cache = None;
         cx.notify();
     }
 
@@ -732,20 +709,13 @@ impl GitHunk {
         self.bottom_panel.log_panel_minimized = false;
         self.bottom_panel.log_panel_expanded_entry = None;
         self.bottom_panel.log_panel_last_revision = 0;
+        self.bottom_panel.log_panel_cache = None;
+        self.bottom_panel.repo_log_loading = false;
+        self.bottom_panel.repo_log_loading_key = None;
         self.bottom_panel.app_log_last_revision = 0;
-        let dock = &mut self.settings_form.settings.dock;
-        let mut save = false;
-        if dock.bottom_open {
-            dock.bottom_open = false;
-            save = true;
-        }
-        if dock.bottom_minimized {
-            dock.bottom_minimized = false;
-            save = true;
-        }
-        if save {
-            self.save_settings();
-        }
+        self.bottom_panel.app_log_cache = None;
+        self.bottom_panel.app_log_loading = false;
+        self.bottom_panel.app_log_loading_key = None;
         self.workspace_dock
             .set_bottom_state(false, false, window, cx);
         cx.notify();
@@ -806,21 +776,8 @@ impl GitHunk {
         self.bottom_panel.bottom_panel_tab = BottomPanelTab::RepoLog;
         self.bottom_panel.log_panel_open = true;
         self.bottom_panel.log_panel_minimized = false;
-        let dock = &mut self.settings_form.settings.dock;
-        let mut save = false;
-        if !dock.bottom_open {
-            dock.bottom_open = true;
-            save = true;
-        }
-        if dock.bottom_minimized {
-            dock.bottom_minimized = false;
-            save = true;
-        }
-        if dock.bottom_tab != BottomPanelTab::RepoLog {
-            dock.bottom_tab = BottomPanelTab::RepoLog;
-            save = true;
-        }
-        if save {
+        if self.settings_form.settings.dock.bottom_tab != BottomPanelTab::RepoLog {
+            self.settings_form.settings.dock.bottom_tab = BottomPanelTab::RepoLog;
             self.save_settings();
         }
         self.workspace_dock
@@ -882,32 +839,117 @@ impl GitHunk {
         }
         self.bottom_panel.log_panel_open = true;
         self.bottom_panel.log_panel_minimized = false;
-        let dock = &mut self.settings_form.settings.dock;
-        let mut save = false;
-        if !dock.bottom_open {
-            dock.bottom_open = true;
-            save = true;
-        }
-        if dock.bottom_minimized {
-            dock.bottom_minimized = false;
-            save = true;
-        }
-        if dock.bottom_tab != self.bottom_panel.bottom_panel_tab {
-            dock.bottom_tab = self.bottom_panel.bottom_panel_tab;
-            save = true;
-        }
-        if save {
+        if self.settings_form.settings.dock.bottom_tab != self.bottom_panel.bottom_panel_tab {
+            self.settings_form.settings.dock.bottom_tab = self.bottom_panel.bottom_panel_tab;
             self.save_settings();
         }
         self.workspace_dock
             .set_bottom_state(true, false, window, cx);
-        if self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal {
-            let terminal = self.active_terminal_view(cx);
-            window.focus(&terminal.read(cx).focus_handle(cx), cx);
-        } else if self.bottom_panel.bottom_panel_tab == BottomPanelTab::Reflog {
-            self.ensure_reflog_loaded(false, cx);
+        match self.bottom_panel.bottom_panel_tab {
+            BottomPanelTab::Terminal => {
+                let terminal = self.active_terminal_view(cx);
+                window.focus(&terminal.read(cx).focus_handle(cx), cx);
+            }
+            BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
+            BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
+            BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
         }
         cx.notify();
+    }
+
+    pub(crate) fn ensure_repo_log_loaded(&mut self, cx: &mut Context<Self>) {
+        if !self.bottom_panel.log_panel_open
+            || self.bottom_panel.log_panel_minimized
+            || self.bottom_panel.bottom_panel_tab != BottomPanelTab::RepoLog
+            || self.active_tab().is_none()
+        {
+            return;
+        }
+        let directories = self.active_tab_log_directories(cx);
+        let current_revision = githunk_git_core::oplog::revision();
+        let errors_only = self.bottom_panel.log_panel_errors_only;
+        let cache_hit = self.bottom_panel.log_panel_cache.as_ref().is_some_and(|c| {
+            c.revision == current_revision
+                && c.errors_only == errors_only
+                && c.directories == directories
+        });
+        if cache_hit {
+            self.bottom_panel.repo_log_loading = false;
+            self.bottom_panel.repo_log_loading_key = None;
+            return;
+        }
+        let key = (current_revision, directories, errors_only);
+        if self.bottom_panel.repo_log_loading
+            && self.bottom_panel.repo_log_loading_key.as_ref() == Some(&key)
+        {
+            return;
+        }
+        self.bottom_panel.repo_log_loading = true;
+        self.bottom_panel.repo_log_loading_key = Some(key.clone());
+        cx.spawn(async move |app, cx| {
+            let dirs_for_bg = key.1.clone();
+            let rev = key.0;
+            let errs = key.2;
+            let built = cx
+                .background_executor()
+                .spawn(async move { ui::build_repo_log_cache(rev, dirs_for_bg, errs) })
+                .await;
+            app.update(cx, |app, cx| {
+                if app.bottom_panel.repo_log_loading_key.as_ref() == Some(&key) {
+                    app.bottom_panel.repo_log_loading = false;
+                    app.bottom_panel.repo_log_loading_key = None;
+                    app.bottom_panel.log_panel_cache = Some(built);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(crate) fn ensure_app_log_loaded(&mut self, cx: &mut Context<Self>) {
+        if !self.bottom_panel.log_panel_open
+            || self.bottom_panel.log_panel_minimized
+            || self.bottom_panel.bottom_panel_tab != BottomPanelTab::AppLog
+        {
+            return;
+        }
+        let current_revision = crate::app_log::revision();
+        let filter = self.bottom_panel.app_log_filter;
+        let cache_hit = self
+            .bottom_panel
+            .app_log_cache
+            .as_ref()
+            .is_some_and(|c| c.revision == current_revision && c.filter == filter);
+        if cache_hit {
+            self.bottom_panel.app_log_loading = false;
+            self.bottom_panel.app_log_loading_key = None;
+            return;
+        }
+        let key = (current_revision, filter);
+        if self.bottom_panel.app_log_loading
+            && self.bottom_panel.app_log_loading_key.as_ref() == Some(&key)
+        {
+            return;
+        }
+        self.bottom_panel.app_log_loading = true;
+        self.bottom_panel.app_log_loading_key = Some(key);
+        cx.spawn(async move |app, cx| {
+            let built = cx
+                .background_executor()
+                .spawn(async move { ui::build_app_log_cache(current_revision, filter) })
+                .await;
+            app.update(cx, |app, cx| {
+                if app.bottom_panel.app_log_loading_key.as_ref() == Some(&key) {
+                    app.bottom_panel.app_log_loading = false;
+                    app.bottom_panel.app_log_loading_key = None;
+                    app.bottom_panel.app_log_cache = Some(built);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn set_log_panel_minimized(
@@ -920,17 +962,18 @@ impl GitHunk {
             return;
         }
         self.bottom_panel.log_panel_minimized = minimized;
-        if self.settings_form.settings.dock.bottom_minimized != minimized {
-            self.settings_form.settings.dock.bottom_minimized = minimized;
-            self.save_settings();
-        }
         self.workspace_dock
             .set_bottom_state(true, minimized, window, cx);
-        if !minimized && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal {
-            let terminal = self.active_terminal_view(cx);
-            window.focus(&terminal.read(cx).focus_handle(cx), cx);
-        } else if !minimized && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Reflog {
-            self.ensure_reflog_loaded(false, cx);
+        if !minimized {
+            match self.bottom_panel.bottom_panel_tab {
+                BottomPanelTab::Terminal => {
+                    let terminal = self.active_terminal_view(cx);
+                    window.focus(&terminal.read(cx).focus_handle(cx), cx);
+                }
+                BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
+                BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
+                BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
+            }
         }
         cx.notify();
     }
@@ -961,11 +1004,14 @@ impl GitHunk {
             self.set_log_panel_minimized(false, window, cx);
             return;
         }
-        if tab == BottomPanelTab::Terminal {
-            let terminal = self.active_terminal_view(cx);
-            window.focus(&terminal.read(cx).focus_handle(cx), cx);
-        } else if tab == BottomPanelTab::Reflog {
-            self.ensure_reflog_loaded(false, cx);
+        match tab {
+            BottomPanelTab::Terminal => {
+                let terminal = self.active_terminal_view(cx);
+                window.focus(&terminal.read(cx).focus_handle(cx), cx);
+            }
+            BottomPanelTab::Reflog => self.ensure_reflog_loaded(false, cx),
+            BottomPanelTab::RepoLog => self.ensure_repo_log_loaded(cx),
+            BottomPanelTab::AppLog => self.ensure_app_log_loaded(cx),
         }
         cx.notify();
     }

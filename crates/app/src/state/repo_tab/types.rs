@@ -14,6 +14,10 @@ impl SidebarFolderId {
         Self { group, path }
     }
 
+    pub(crate) const fn group(&self) -> SidebarGroup {
+        self.group
+    }
+
     pub(crate) fn path(&self) -> &[String] {
         &self.path
     }
@@ -104,6 +108,17 @@ impl SidebarGroup {
 
     pub(crate) const fn collapsed_by_default(self) -> bool {
         !matches!(self, Self::Local)
+    }
+
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            Self::Local => 0,
+            Self::Remote => 1,
+            Self::Stashes => 2,
+            Self::Tags => 3,
+            Self::Worktrees => 4,
+            Self::Submodules => 5,
+        }
     }
 }
 

@@ -83,8 +83,16 @@ pub(crate) fn apply_conventional_commit_type(current: &str, kind: &str) -> Strin
 
 pub(crate) type CommitPresetCallback = std::rc::Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
 
+fn commit_action_key(amend: bool) -> &'static str {
+    if amend {
+        "commit.amend_action"
+    } else {
+        "commit.action"
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn render(
+pub(crate) fn render_pane_parts(
     props: CommitBoxProps<'_>,
     on_toggle_collapsed: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_no_verify_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
@@ -94,7 +102,7 @@ pub(crate) fn render(
     on_load_template: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_commit: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> impl IntoElement {
+) -> (gpui_kit::AnyElement, gpui_kit::AnyElement) {
     let id = props.tab_id;
     let action = crate::t!(commit_action_key(props.amend)).to_string();
     let colors = cx.theme().colors;
@@ -110,15 +118,15 @@ pub(crate) fn render(
         .id(("commit-box-header", id))
         .debug_selector(|| "commit-box-header".into())
         .h_9()
+        .w_full()
         .flex_shrink_0()
         .px_3()
         .flex()
         .items_center()
         .justify_between()
         .gap_2()
-        .when(!props.collapsed, |header| {
-            header.border_b_1().border_color(colors.sidebar_border)
-        })
+        .bg(colors.sidebar)
+        .text_color(colors.sidebar_foreground)
         .cursor_pointer()
         .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
         .on_click(on_toggle_collapsed)
@@ -150,21 +158,8 @@ pub(crate) fn render(
                 .flex_shrink_0()
                 .text_color(colors.muted_foreground)
                 .child(crate::t!("commit.staged_count", count = props.staged).to_string()),
-        );
-
-    if props.collapsed {
-        return div()
-            .debug_selector(|| "commit-box".into())
-            .w_full()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .bg(colors.sidebar)
-            .text_color(colors.sidebar_foreground)
-            .border_t_1()
-            .border_color(colors.sidebar_border)
-            .child(header);
-    }
+        )
+        .into_any_element();
 
     let presets_row = div()
         .debug_selector(|| "commit-presets-row".into())
@@ -196,28 +191,20 @@ pub(crate) fn render(
                 .on_click(on_load_template),
         );
 
-    div()
+    let body = div()
+        .id(("commit-box-scroll", id))
         .debug_selector(|| "commit-box".into())
+        .flex_1()
         .size_full()
         .min_h_0()
-        .flex_shrink_0()
         .flex()
         .flex_col()
+        .gap_2()
+        .px_3()
+        .py_2()
         .bg(colors.sidebar)
         .text_color(colors.sidebar_foreground)
-        .border_t_1()
-        .border_color(colors.sidebar_border)
-        .child(header)
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .child(presets_row)
+        .child(presets_row)
                 .child(
                     div()
                         .id("commit-summary")
@@ -240,7 +227,7 @@ pub(crate) fn render(
                         .debug_selector(|| "commit-message".into())
                         .test_support()
                         .flex_1()
-                        .min_h(rems(2.5))
+                        .min_h(rems(3.0))
                         .w_full()
                         .child(
                             Textarea::new(props.commit_input)
@@ -280,24 +267,18 @@ pub(crate) fn render(
                                 .on_change(on_push_after_commit_change),
                         ),
                 )
-                .child(
-                    Button::new(("commit", id))
-                        .label(action)
-                        .primary()
-                        .disabled(!props.can_commit)
-                        .flex_shrink_0()
-                        .w_full()
-                        .on_click(on_commit),
-                ),
+        .child(
+            Button::new(("commit", id))
+                .label(action)
+                .primary()
+                .disabled(!props.can_commit)
+                .flex_shrink_0()
+                .w_full()
+                .on_click(on_commit),
         )
-}
+        .into_any_element();
 
-fn commit_action_key(amend: bool) -> &'static str {
-    if amend {
-        "commit.amend_action"
-    } else {
-        "commit.action"
-    }
+    (header, body)
 }
 
 #[cfg(test)]

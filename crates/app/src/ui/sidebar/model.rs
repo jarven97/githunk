@@ -13,11 +13,15 @@ pub(super) struct SidebarKey {
     pub(super) locale: String,
     pub(super) grouping_separator: String,
     pub(super) collapsed_folders: HashSet<SidebarFolderId>,
-    pub(super) search_query: String,
+    pub(super) search_queries: [String; 6],
     pub(super) history_visibility: HistoryVisibility,
 }
 
 impl SidebarKey {
+    pub(super) fn search_query(&self, group: SidebarGroup) -> &str {
+        &self.search_queries[group.index()]
+    }
+
     pub(super) fn new(
         tab: &RepoTab,
         active_group: SidebarGroup,
@@ -36,7 +40,7 @@ impl SidebarKey {
             locale: crate::i18n::current(),
             grouping_separator: separator.to_owned(),
             collapsed_folders: tab.collapsed_sidebar_folders().clone(),
-            search_query: tab.sidebar_search_query().to_owned(),
+            search_queries: GROUPS.map(|group| tab.sidebar_search_query(group).to_owned()),
             history_visibility: tab.history_visibility().clone(),
         }
     }
@@ -58,7 +62,9 @@ impl SidebarKey {
             && self.theme == cx.theme().mode
             && self.grouping_separator == separator
             && self.collapsed_folders == *tab.collapsed_sidebar_folders()
-            && self.search_query == tab.sidebar_search_query()
+            && GROUPS
+                .iter()
+                .all(|&group| self.search_queries[group.index()] == tab.sidebar_search_query(group))
             && self.history_visibility == *tab.history_visibility()
             && self.locale == crate::i18n::current()
     }

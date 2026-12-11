@@ -1,28 +1,28 @@
 use super::*;
 
-pub(super) fn render_comparison(
-    props: &CommitDetailProps<'_>,
+pub(super) fn render_comparison_panes(
+    props: &CommitDetailProps,
     callbacks: &CommitDetailCallbacks,
     target: Option<Comparison>,
     pair: Option<CommitPair>,
-    anchor: Option<[u8; 20]>,
+    commits_title: String,
     cx: &App,
-) -> AnyElement {
+) -> Vec<AccordionPane> {
     let colors = cx.theme().colors;
     let tab_state = props.tab.read(cx);
-    let ref_metadata = RefSlotMetadata::from_snapshot(tab_state.snapshot.as_ref());
+    let ref_metadata = tab_state.ref_slot_metadata();
     let find_commit = |oid: [u8; 20]| tab_state.commit_by_oid(oid).cloned();
-    let files_tree = {
+    let (files_header, files_body) = {
         let files = target
             .and_then(|target| tab_state.comparison_files(target))
             .unwrap_or_default();
         let loading = target.is_some_and(|target| tab_state.comparison_files_loading(target));
-        let all_expanded =
-            githunk_file_tree::commit_items_all_expanded(files, props.expanded_tree_items);
+        let all_expanded = props.all_expanded;
         file_tree_section(
             CommitFilesSection {
                 tree: props.comparison_file_tree.clone(),
                 files,
+                statuses: std::sync::Arc::clone(&props.file_statuses),
                 loading,
                 view: props.file_tree_view,
                 all_expanded,
@@ -30,6 +30,9 @@ pub(super) fn render_comparison(
                 on_toggle_collapsed: callbacks.on_toggle_files_collapsed.clone(),
                 on_set_view: callbacks.on_set_file_tree_view.clone(),
                 on_set_all_expanded: callbacks.on_set_all_expanded.clone(),
+                on_open_default: callbacks.on_open_default.clone(),
+                on_show_in_finder: callbacks.on_show_in_finder.clone(),
+                on_copy_path: callbacks.on_copy_path.clone(),
             },
             colors,
             callbacks.on_select_comparison_path.clone(),
@@ -47,15 +50,13 @@ pub(super) fn render_comparison(
     {
         div()
             .id("commit-comparison-cards-scroll")
-            .flex_shrink_0()
-            .max_h(rems(18.0))
+            .size_full()
+            .min_h_0()
             .overflow_y_scroll()
             .p_3()
             .flex()
             .flex_col()
             .gap_2()
-            .border_b_1()
-            .border_color(colors.sidebar_border)
             .child(commit_card(
                 Some("A"),
                 &base,
@@ -98,13 +99,14 @@ pub(super) fn render_comparison(
         base_commit.filter(|_| matches!(target, Some(Comparison::Worktree { .. })))
     {
         div()
-            .flex_shrink_0()
+            .id("commit-comparison-cards-scroll")
+            .size_full()
+            .min_h_0()
+            .overflow_y_scroll()
             .p_3()
             .flex()
             .flex_col()
             .gap_2()
-            .border_b_1()
-            .border_color(colors.sidebar_border)
             .child(commit_card(
                 Some("A"),
                 &commit,
@@ -120,41 +122,33 @@ pub(super) fn render_comparison(
             )))
             .child(working_tree_card(colors.success, colors))
             .into_any_element()
-    } else if let Some(commit) = anchor.and_then(find_commit) {
-        div()
-            .flex_shrink_0()
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .border_b_1()
-            .border_color(colors.sidebar_border)
-            .child(commit_card(
-                Some("A"),
-                &commit,
-                tab_state,
-                &ref_metadata,
-                colors.info,
-                colors,
-            ))
-            .child(
-                div()
-                    .text_color(colors.muted_foreground)
-                    .child(crate::t!("commit_detail.select_another").to_string()),
-            )
-            .into_any_element()
     } else {
         div().into_any_element()
     };
 
-    div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .child(cards)
-        .child(files_tree)
-        .into_any_element()
+    let commits_header = commits_section_header(
+        commits_title,
+        props.commits_collapsed,
+        callbacks.on_toggle_commits_collapsed.clone(),
+        colors,
+    );
+
+    vec![
+        AccordionPane {
+            id: "cd-commits",
+            header: commits_header,
+            body: Some(cards),
+            expanded: !props.commits_collapsed,
+            min_height: 150.0,
+        },
+        AccordionPane {
+            id: "cd-files",
+            header: files_header,
+            body: Some(files_body),
+            expanded: !props.files_collapsed,
+            min_height: 130.0,
+        },
+    ]
 }
 
 pub(super) fn working_tree_card(accent: gpui_kit::Hsla, colors: ThemeColor) -> AnyElement {
@@ -230,43 +224,124 @@ pub(super) fn commit_card(
     };
     let lane_color = commit_lane_color(tab, oid, colors);
     let ref_badges_row = (!badges.is_empty()).then(|| {
-        let pills: Vec<AnyElement> = badges
+        let primary = &badges[0];
+        let extra_count = badges.len().saturating_sub(1);
+        let all_tooltip_lines: Vec<String> = badges
             .iter()
-            .enumerate()
-            .map(|(idx, badge)| {
-                let is_head = !is_ghost && badge.is_head;
-                let leading_icon = if is_ghost && badge.leading_icon == Some(AssetIconName::Check) {
-                    None
+            .flat_map(|badge| {
+                if badge.tooltip_lines.is_empty() {
+                    vec![badge.label.clone()]
                 } else {
-                    badge.leading_icon
-                };
-                let (fill_color, border_color, fg_color) = if is_ghost {
-                    (
-                        colors.muted.opacity(0.45),
-                        Some(colors.border.opacity(0.65)),
-                        colors.muted_foreground.opacity(0.85),
-                    )
-                } else {
-                    (
-                        lane_color.opacity(if is_head { 0.28 } else { 0.12 }),
-                        is_head.then(|| lane_color.opacity(0.85)),
-                        lane_color,
-                    )
-                };
-                let tooltip_text = if badge.tooltip_lines.is_empty() {
-                    badge.label.clone()
-                } else {
-                    badge.tooltip_lines.join("\n")
-                };
+                    badge.tooltip_lines.clone()
+                }
+            })
+            .collect();
+        let make_refs_tooltip = |lines: Vec<String>, window: &mut Window, cx: &mut App| {
+            Tooltip::element(move |_, _| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .children(lines.iter().map(|line| div().child(line.clone())))
+            })
+            .max_w(px(420.0))
+            .whitespace_normal()
+            .build(window, cx)
+        };
+
+        let is_head = !is_ghost && primary.is_head;
+        let leading_icon = if is_ghost && primary.leading_icon == Some(AssetIconName::Check) {
+            None
+        } else {
+            primary.leading_icon
+        };
+        let (fill_color, border_color, fg_color) = if is_ghost {
+            (
+                colors.muted.opacity(0.45),
+                Some(colors.border.opacity(0.65)),
+                colors.muted_foreground.opacity(0.85),
+            )
+        } else {
+            (
+                lane_color.opacity(if is_head { 0.28 } else { 0.12 }),
+                is_head.then(|| lane_color.opacity(0.85)),
+                lane_color,
+            )
+        };
+        let primary_tooltip = all_tooltip_lines.clone();
+        let primary_pill = div()
+            .id(gpui_kit::ElementId::Name(
+                format!("commit-card-ref-badge-{oid_key}-0").into(),
+            ))
+            .debug_selector(|| "commit-card-ref-badge".into())
+            .h(px(20.0))
+            .min_w_0()
+            .max_w_full()
+            .px(px(6.0))
+            .rounded_sm()
+            .bg(fill_color)
+            .when_some(border_color, |el, border| {
+                el.border_1().border_color(border)
+            })
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .text_size(px(11.0))
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .text_color(fg_color)
+            .tooltip(move |window, cx| make_refs_tooltip(primary_tooltip.clone(), window, cx))
+            .when_some(leading_icon, |row, icon| {
+                row.child(
+                    Icon::new(icon)
+                        .size(px(11.0))
+                        .flex_shrink_0()
+                        .text_color(fg_color),
+                )
+            })
+            .child(div().min_w_0().truncate().child(primary.label.clone()))
+            .when(primary.has_local || primary.has_remote, |row| {
+                row.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.0))
+                        .flex_shrink_0()
+                        .when(primary.has_local, |icons| {
+                            icons.child(
+                                Icon::new(AssetIconName::Laptop)
+                                    .size(px(11.0))
+                                    .flex_shrink_0()
+                                    .text_color(fg_color),
+                            )
+                        })
+                        .when(primary.has_remote, |icons| {
+                            icons.child(
+                                Icon::new(AssetIconName::Cloud)
+                                    .size(px(11.0))
+                                    .flex_shrink_0()
+                                    .text_color(fg_color),
+                            )
+                        }),
+                )
+            });
+
+        let mut row = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .child(primary_pill);
+
+        if extra_count > 0 {
+            let overflow_tooltip = all_tooltip_lines;
+            row = row.child(
                 div()
                     .id(gpui_kit::ElementId::Name(
-                        format!("commit-card-ref-badge-{oid_key}-{idx}").into(),
+                        format!("commit-card-ref-overflow-{oid_key}").into(),
                     ))
-                    .when(idx == 0, |el| {
-                        el.debug_selector(|| "commit-card-ref-badge".into())
-                    })
+                    .debug_selector(|| "commit-card-ref-overflow".into())
+                    .flex_shrink_0()
                     .h(px(20.0))
-                    .max_w_full()
                     .px(px(6.0))
                     .rounded_sm()
                     .bg(fill_color)
@@ -275,56 +350,17 @@ pub(super) fn commit_card(
                     })
                     .flex()
                     .items_center()
-                    .gap(px(3.0))
                     .text_size(px(11.0))
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .text_color(fg_color)
-                    .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
-                    .when_some(leading_icon, |row, icon| {
-                        row.child(
-                            Icon::new(icon)
-                                .size(px(11.0))
-                                .flex_shrink_0()
-                                .text_color(fg_color),
-                        )
+                    .tooltip(move |window, cx| {
+                        make_refs_tooltip(overflow_tooltip.clone(), window, cx)
                     })
-                    .child(div().min_w_0().truncate().child(badge.label.clone()))
-                    .when(badge.has_local || badge.has_remote, |row| {
-                        row.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(2.0))
-                                .flex_shrink_0()
-                                .when(badge.has_local, |icons| {
-                                    icons.child(
-                                        Icon::new(AssetIconName::Laptop)
-                                            .size(px(11.0))
-                                            .flex_shrink_0()
-                                            .text_color(fg_color),
-                                    )
-                                })
-                                .when(badge.has_remote, |icons| {
-                                    icons.child(
-                                        Icon::new(AssetIconName::Cloud)
-                                            .size(px(11.0))
-                                            .flex_shrink_0()
-                                            .text_color(fg_color),
-                                    )
-                                }),
-                        )
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_1()
-            .min_w_0()
-            .children(pills)
-            .into_any_element()
+                    .child(format!("+{extra_count}")),
+            );
+        }
+
+        row.into_any_element()
     });
 
     div()
@@ -419,7 +455,22 @@ pub(super) fn commit_card(
                 .whitespace_nowrap()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(colors.foreground)
-                .tooltip(move |window, cx| Tooltip::new(full_message.clone()).build(window, cx))
+                .tooltip(move |window, cx| {
+                    let message = full_message.clone();
+                    Tooltip::element(move |_, _| {
+                        let container = div().max_w(px(480.0)).whitespace_normal();
+                        if message.contains('\n') {
+                            container.flex().flex_col().gap_0p5().children(
+                                message.split('\n').map(|line| div().child(line.to_owned())),
+                            )
+                        } else {
+                            container.child(message.clone())
+                        }
+                    })
+                    .max_w(px(480.0))
+                    .whitespace_normal()
+                    .build(window, cx)
+                })
                 .child(commit.subject.clone()),
         )
         .child(

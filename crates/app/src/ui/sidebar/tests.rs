@@ -14,7 +14,7 @@ fn key(tab: &RepoTab) -> SidebarKey {
         locale: crate::i18n::current(),
         grouping_separator: "/".to_owned(),
         collapsed_folders: tab.collapsed_sidebar_folders().clone(),
-        search_query: tab.sidebar_search_query().to_owned(),
+        search_queries: GROUPS.map(|group| tab.sidebar_search_query(group).to_owned()),
         history_visibility: tab.history_visibility().clone(),
     }
 }
@@ -456,7 +456,8 @@ fn sidebar_cache_search_filters_counts_and_preserves_ancestor_folders() {
         tags: vec!["v1.0.0".into(), "release-batch".into()],
         ..tab.snapshot.clone().unwrap()
     });
-    tab.set_sidebar_search_query("batch".into());
+    tab.set_sidebar_search_query(SidebarGroup::Local, "batch".into());
+    tab.set_sidebar_search_query(SidebarGroup::Submodules, "vendor".into());
     let mut cache = SidebarCache::new();
     let search_key = SidebarKey {
         grouping_separator: "-".into(),
@@ -474,9 +475,12 @@ fn sidebar_cache_search_filters_counts_and_preserves_ancestor_folders() {
         "featSampleItemsPanelSimpleBatchEdit"
     );
 
+    // Other groups keep their own independent search state.
     let tags = &cache.groups[SidebarGroup::Tags.index()];
-    assert_eq!(tags.filtered_leaf_count, 1);
-    assert_eq!(tags.visible_entries[0].label, "release-batch");
+    assert_eq!(tags.filtered_leaf_count, 2);
+    let submodules = &cache.groups[SidebarGroup::Submodules.index()];
+    assert_eq!(submodules.filtered_leaf_count, 1);
+    assert_eq!(submodules.visible_entries[0].label, "vendor/lib");
 
     let ranges = sidebar_highlight_ranges(
         "featSampleItemsPanelSimpleBatchEdit",

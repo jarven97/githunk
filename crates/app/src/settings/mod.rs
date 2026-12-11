@@ -414,9 +414,9 @@ pub(crate) struct DockSettings {
     pub(crate) right_collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) bottom_height: Option<f32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub(crate) bottom_open: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub(crate) bottom_minimized: bool,
     #[serde(
         default,
@@ -426,7 +426,7 @@ pub(crate) struct DockSettings {
     pub(crate) bottom_tab: BottomPanelTab,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) commit_box_height: Option<f32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing)]
     pub(crate) commit_box_collapsed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) file_tree_expanded_items: Option<Vec<String>>,

@@ -58,17 +58,6 @@ fn entry_left_padding_rems(depth: usize, is_folder: bool) -> f32 {
 }
 
 impl SidebarGroup {
-    const fn index(self) -> usize {
-        match self {
-            Self::Local => 0,
-            Self::Remote => 1,
-            Self::Stashes => 2,
-            Self::Tags => 3,
-            Self::Worktrees => 4,
-            Self::Submodules => 5,
-        }
-    }
-
     fn title(self) -> String {
         match self {
             Self::Tags => crate::t!("sidebar.tags").to_string(),

@@ -7,12 +7,13 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState, ColorSelect};
 use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme, Icon, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Icon, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Focusable, Window, div, px, rems};
+use gpui_kit::{App, Entity, Focusable, Window, div, rems};
 
 use crate::workspaces::{Workspace, WorkspaceColor};
 
@@ -49,6 +50,8 @@ pub(crate) fn open_workspace_dialog(
         }
     }
 
+    let is_dark_initial = cx.theme().is_dark();
+
     let name_input = cx.new(|cx| {
         let mut input = InputState::new(window, cx)
             .placeholder(crate::t!("workspace.name_placeholder").to_string());
@@ -57,9 +60,30 @@ pub(crate) fn open_workspace_dialog(
         }
         input
     });
+    let color_picker_state = cx.new(|cx| {
+        ColorPickerState::new(window, cx).default_value(initial_color.accent(is_dark_initial))
+    });
     let selected_color: Entity<WorkspaceColor> = cx.new(|_| initial_color);
     let selected_repos: Entity<HashSet<PathBuf>> = cx.new(|_| initial_repos);
     let validation_error: Entity<Option<String>> = cx.new(|_| None);
+
+    let color_sub_target = selected_color.clone();
+    let _color_subscription = window.subscribe(
+        &color_picker_state,
+        cx,
+        move |_, event: &ColorPickerEvent, window, cx| {
+            let ColorPickerEvent::Change(Some(hsla)) = event else {
+                return;
+            };
+            let is_dark = cx.theme().is_dark();
+            let parsed = WorkspaceColor::from_hsla(*hsla, is_dark);
+            color_sub_target.update(cx, |slot, cx| {
+                *slot = parsed;
+                cx.notify();
+            });
+            window.refresh();
+        },
+    );
 
     let submit_name = name_input.clone();
     let submit_color = selected_color.clone();
@@ -92,11 +116,13 @@ pub(crate) fn open_workspace_dialog(
     };
 
     window.defer(cx, move |window, cx| {
+        let _keep_color_sub = _color_subscription;
         let focus_target = name_input.clone();
         window.defer(cx, move |window, cx| {
             focus_target.read(cx).focus_handle(cx).focus(window, cx);
         });
         window.open_dialog(cx, move |dialog, _window, cx| {
+            let _ = &_keep_color_sub;
             let theme = cx.theme();
             let colors = theme.colors;
             let is_dark = theme.is_dark();
@@ -117,39 +143,15 @@ pub(crate) fn open_workspace_dialog(
                 crate::t!("workspace.create_submit").to_string()
             };
 
-            let swatches = h_flex().flex_wrap().items_center().gap_2().children(
-                WorkspaceColor::ALL.into_iter().map(|color| {
-                    let is_selected = color == current_color;
-                    let accent = color.accent(is_dark);
-                    let color_entity = selected_color.clone();
-                    div()
-                        .id(gpui_kit::SharedString::from(format!(
-                            "workspace-color-swatch:{}",
-                            color.id()
-                        )))
-                        .size(px(24.0))
-                        .rounded_full()
-                        .cursor_pointer()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .border_2()
-                        .border_color(if is_selected {
-                            colors.foreground
-                        } else {
-                            gpui_kit::transparent_black()
-                        })
-                        .p(px(2.0))
-                        .child(div().size_full().rounded_full().bg(accent))
-                        .on_mouse_down(gpui_kit::MouseButton::Left, move |_, window, cx| {
-                            color_entity.update(cx, |slot, cx| {
-                                *slot = color;
-                                cx.notify();
-                            });
-                            window.refresh();
-                        })
-                }),
-            );
+            let featured_colors: Vec<gpui_kit::Hsla> = WorkspaceColor::ALL
+                .into_iter()
+                .map(|c| c.accent(is_dark))
+                .collect();
+
+            let color_select = ColorSelect::new(&color_picker_state)
+                .featured_colors(featured_colors)
+                .accessibility_label(crate::t!("workspace.color_label").to_string())
+                .w_full();
 
             let repos_section = if all_repos.is_empty() {
                 div()
@@ -160,7 +162,7 @@ pub(crate) fn open_workspace_dialog(
             } else {
                 v_flex()
                     .id("workspace-dialog-repos")
-                    .max_h(rems(14.0))
+                    .max_h(rems(12.0))
                     .overflow_y_scrollbar()
                     .gap_1()
                     .p_2()
@@ -255,13 +257,13 @@ pub(crate) fn open_workspace_dialog(
                         .child(
                             v_flex()
                                 .w_full()
-                                .gap_1p5()
+                                .gap_1()
                                 .child(
                                     div()
                                         .text_color(colors.foreground)
                                         .child(crate::t!("workspace.color_label").to_string()),
                                 )
-                                .child(swatches),
+                                .child(color_select),
                         )
                         .child(
                             v_flex()

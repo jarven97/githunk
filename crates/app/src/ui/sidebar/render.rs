@@ -78,7 +78,7 @@ pub(super) fn render_sidebar<V: Render>(
     let colors = cx.theme().colors;
     let group = data.key.active_group;
     let cached = &data.groups[group.index()];
-    let search_query = data.key.search_query.trim();
+    let search_query = data.key.search_query(group).trim();
     let search_active = !search_query.is_empty();
     let match_count = if search_active {
         cached.filtered_leaf_count
@@ -258,7 +258,7 @@ pub(super) fn render_entries<V: Render>(
     let host = actions.host;
     let on_select = actions.on_select;
     let compact = actions.compact;
-    let search_query = SharedString::from(key.search_query.trim().to_owned());
+    let search_query = SharedString::from(key.search_query(group).trim().to_owned());
     let visibility = key.history_visibility.clone();
     let scroll_owner = owner.clone();
     div()
@@ -1607,7 +1607,6 @@ pub(crate) fn render_collapsed(
     };
     let groups = view.cache.groups.clone();
     let rail_group = view.rail_group;
-    let search_active = !key.search_query.trim().is_empty();
     let colors = cx.theme().colors;
     let view_entity = sidebar_view.clone();
 
@@ -1652,6 +1651,7 @@ pub(crate) fn render_collapsed(
         let index = group.index();
         let cached = &groups[index];
         let open = rail_group == Some(group);
+        let search_active = !key.search_query(group).trim().is_empty();
         let count = if search_active {
             cached.filtered_leaf_count
         } else {
@@ -1724,7 +1724,7 @@ pub(crate) fn render_collapsed(
                             let view = flyout_view.read(cx);
                             let cached = &view.cache.groups[group.index()];
                             let flyout_key = view.key.clone().expect("sidebar key");
-                            let flyout_count = if flyout_key.search_query.trim().is_empty() {
+                            let flyout_count = if flyout_key.search_query(group).trim().is_empty() {
                                 cached.leaf_count
                             } else {
                                 cached.filtered_leaf_count

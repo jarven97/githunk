@@ -53,7 +53,7 @@ pub(crate) struct DockLayoutSnapshot {
 }
 
 pub(crate) type DockPanelRenderFn = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
-pub(crate) type DockBottomToggleCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub(crate) type DockBottomToggleCallback = Rc<dyn Fn(bool, &mut App)>;
 pub(crate) type DockLayoutChangedCallback = Rc<dyn Fn(DockLayoutSnapshot, &mut App)>;
 pub(crate) type DockNotifyCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type DockSidebarWidthCallback = Rc<dyn Fn(Option<Pixels>, &mut Window, &mut App)>;
@@ -202,9 +202,13 @@ impl WorkspaceDock {
         let toggle_sub = cx.subscribe_in(
             &area,
             window,
-            move |_, _, event: &DockToggleEvent, window, cx| {
+            move |_, _, event: &DockToggleEvent, _, cx| {
                 if event.placement() == DockPlacement::Bottom {
-                    on_bottom_toggled(event.is_open(), window, cx);
+                    let is_open = event.is_open();
+                    let on_bottom_toggled = on_bottom_toggled.clone();
+                    cx.defer(move |cx| {
+                        on_bottom_toggled(is_open, cx);
+                    });
                 }
             },
         );

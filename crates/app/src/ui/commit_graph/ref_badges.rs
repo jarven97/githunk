@@ -2,9 +2,9 @@ use super::*;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RefSlotMetadata {
-    pub(super) branch_upstreams: Vec<(String, String)>,
+    pub(super) branch_upstreams: std::collections::HashMap<String, String>,
     pub(super) remote_names_longest_first: Vec<String>,
-    pub(super) fingerprint: u64,
+    pub(crate) fingerprint: u64,
 }
 
 impl RefSlotMetadata {
@@ -12,17 +12,17 @@ impl RefSlotMetadata {
         let Some(snapshot) = snapshot else {
             return Self::default();
         };
-        let mut remote_names_longest_first: Vec<String> = snapshot
-            .remotes
-            .iter()
-            .map(|remote| remote.name.clone())
-            .collect();
+        let mut seen_remotes: HashSet<&str> = HashSet::with_capacity(snapshot.remotes.len());
+        let mut remote_names_longest_first: Vec<String> = Vec::with_capacity(snapshot.remotes.len());
+        for remote in &snapshot.remotes {
+            if seen_remotes.insert(remote.name.as_str()) {
+                remote_names_longest_first.push(remote.name.clone());
+            }
+        }
         for remote_branch in &snapshot.remote_branches {
             if let Some((remote, _)) = remote_branch.split_once('/')
                 && !remote.is_empty()
-                && !remote_names_longest_first
-                    .iter()
-                    .any(|existing| existing == remote)
+                && seen_remotes.insert(remote)
             {
                 remote_names_longest_first.push(remote.to_owned());
             }
@@ -31,15 +31,20 @@ impl RefSlotMetadata {
         let mut hasher = DefaultHasher::new();
         snapshot.branch_upstreams.hash(&mut hasher);
         remote_names_longest_first.hash(&mut hasher);
+        let branch_upstreams = snapshot
+            .branch_upstreams
+            .iter()
+            .map(|(branch, tracking)| (branch.clone(), tracking.clone()))
+            .collect();
         Self {
-            branch_upstreams: snapshot.branch_upstreams.clone(),
+            branch_upstreams,
             remote_names_longest_first,
             fingerprint: hasher.finish(),
         }
     }
 }
 
-pub(super) fn compute_commit_branch_owners(
+pub(crate) fn compute_commit_branch_owners(
     commits: &githunk_git_core::CommitHistory,
     layout: &GraphLayout,
     ref_metadata: &RefSlotMetadata,
@@ -430,15 +435,10 @@ pub(crate) fn build_ref_slot_badges(
         let mut raw_refs = vec![raw.clone()];
         let mut tooltip_lines = vec![raw];
         let mut has_remote = false;
-        let has_explicit_upstream = metadata
-            .branch_upstreams
-            .iter()
-            .any(|(branch, _)| branch == &local_name);
+        let explicit_upstream = metadata.branch_upstreams.get(&local_name);
+        let has_explicit_upstream = explicit_upstream.is_some();
         for (idx, (full_name, short_name, remote_raw)) in remotes.iter().enumerate() {
-            let upstream_match = metadata
-                .branch_upstreams
-                .iter()
-                .any(|(branch, tracking)| branch == &local_name && tracking == full_name);
+            let upstream_match = explicit_upstream.is_some_and(|tracking| tracking == full_name);
             let same_name_match = short_name == &local_name;
             if upstream_match || same_name_match {
                 remote_consumed[idx] = true;

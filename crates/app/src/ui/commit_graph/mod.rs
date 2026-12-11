@@ -53,7 +53,9 @@ pub(crate) use geometry::{
     available_table_width_for, reset_column_widths_for, resize_column_widths_for,
 };
 use ref_badges::*;
-pub(crate) use ref_badges::{RefSlotMetadata, build_ref_slot_badges};
+pub(crate) use ref_badges::{
+    RefSlotMetadata, build_ref_slot_badges, compute_commit_branch_owners,
+};
 pub(crate) use text_cache::format_date;
 use text_cache::*;
 use tooltip::*;
@@ -194,13 +196,10 @@ pub(crate) fn commit_lane_color(
     oid: [u8; 20],
     colors: ThemeColor,
 ) -> gpui_kit::Hsla {
-    let Some(history) = tab.history() else {
-        return colors.info;
-    };
     let Some(layout) = tab.graph_layout() else {
         return colors.info;
     };
-    let Some(index) = history.commits.iter().position(|commit| commit.oid == oid) else {
+    let Some(index) = tab.commit_index_by_oid(oid) else {
         return colors.info;
     };
     let Some(row) = layout.rows.get(index) else {
@@ -216,12 +215,8 @@ pub(crate) fn commit_owner_badges(
     ref_metadata: &RefSlotMetadata,
 ) -> Option<Vec<RefSlotBadge>> {
     let history = tab.history()?;
-    let layout = tab.graph_layout()?;
-    let index = history
-        .commits
-        .iter()
-        .position(|commit| commit.oid == oid)?;
-    let owners = compute_commit_branch_owners(history, layout, ref_metadata);
+    let index = tab.commit_index_by_oid(oid)?;
+    let owners = tab.commit_branch_owners()?;
     let tip_index = owners.get(index).copied().flatten()?;
     let tip_commit = history.commits.get(tip_index)?;
     let badges = build_ref_slot_badges(&tip_commit.refs, ref_metadata);
@@ -353,7 +348,7 @@ pub(crate) fn render(
                 (
                     tab.id,
                     tab.active_worktree.clone(),
-                    Arc::new(RefSlotMetadata::from_snapshot(tab.snapshot.as_ref())),
+                    tab.ref_slot_metadata(),
                     tab.changes().len(),
                     tab.merge_head(),
                     tab.selected_commit().is_none() && tab.comparison_target().is_none(),

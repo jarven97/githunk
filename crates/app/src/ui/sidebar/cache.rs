@@ -127,7 +127,7 @@ pub(super) struct SidebarCache {
     pub(super) worktree_status_fingerprint: Option<u64>,
     pub(super) grouping_separator: String,
     pub(super) collapsed_folders: HashSet<SidebarFolderId>,
-    pub(super) search_query: String,
+    pub(super) search_queries: [String; 6],
     pub(super) rem_size: Pixels,
     pub(super) groups: [GroupCache; 6],
     pub(super) selected_id: Option<ElementId>,
@@ -155,7 +155,7 @@ impl SidebarCache {
             worktree_status_fingerprint: None,
             grouping_separator: String::new(),
             collapsed_folders: HashSet::new(),
-            search_query: String::new(),
+            search_queries: std::array::from_fn(|_| String::new()),
             rem_size: px(0.),
             groups: std::array::from_fn(|_| GroupCache::default()),
             selected_id: None,
@@ -192,33 +192,66 @@ impl SidebarCache {
                 .clone();
             let mut updated_group = GroupCache::from_entries(worktree_entries_for(tab, key));
             updated_group.scroll_handle = scroll_handle;
-            updated_group.rebuild_visible(&key.collapsed_folders, &key.search_query, key.rem_size);
+            updated_group.rebuild_visible(
+                &key.collapsed_folders,
+                key.search_query(SidebarGroup::Worktrees),
+                key.rem_size,
+            );
             self.groups[SidebarGroup::Worktrees.index()] = updated_group;
             self.revision = key.revision;
             self.worktree_status_fingerprint = worktree_status_fp;
         }
         let folders_changed = self.collapsed_folders != key.collapsed_folders;
-        let search_changed = self.search_query != key.search_query;
         let rem_changed = self.rem_size != key.rem_size;
-        if entries_rebuilt || folders_changed || search_changed {
-            for group in &mut self.groups {
-                group.rebuild_visible(&key.collapsed_folders, &key.search_query, key.rem_size);
+        if entries_rebuilt {
+            for (index, group) in self.groups.iter_mut().enumerate() {
+                group.rebuild_visible(
+                    &key.collapsed_folders,
+                    &key.search_queries[index],
+                    key.rem_size,
+                );
             }
             self.collapsed_folders = key.collapsed_folders.clone();
-            self.search_query = key.search_query.clone();
+            self.search_queries = key.search_queries.clone();
             self.rem_size = key.rem_size;
-        } else if rem_changed {
-            for group in &mut self.groups {
-                group.rebuild_sizes(key.rem_size);
+        } else {
+            let mut dirty_folder_groups = [false; 6];
+            if folders_changed {
+                for folder in self
+                    .collapsed_folders
+                    .symmetric_difference(&key.collapsed_folders)
+                {
+                    dirty_folder_groups[folder.group().index()] = true;
+                }
+                self.collapsed_folders = key.collapsed_folders.clone();
             }
-            self.rem_size = key.rem_size;
+            for (index, group) in self.groups.iter_mut().enumerate() {
+                let query_changed = self.search_queries[index] != key.search_queries[index];
+                if dirty_folder_groups[index] || query_changed {
+                    group.rebuild_visible(
+                        &key.collapsed_folders,
+                        &key.search_queries[index],
+                        key.rem_size,
+                    );
+                    if query_changed {
+                        self.search_queries[index] = key.search_queries[index].clone();
+                    }
+                } else if rem_changed {
+                    group.rebuild_sizes(key.rem_size);
+                }
+            }
+            if rem_changed {
+                self.rem_size = key.rem_size;
+            }
         }
-        self.selected_id = self.selected_id.take().filter(|selected| {
-            self.groups
-                .iter()
-                .flat_map(|group| &group.entries)
-                .any(|entry| &entry.id == selected)
-        });
+        if entries_rebuilt || worktrees_updated {
+            self.selected_id = self.selected_id.take().filter(|selected| {
+                self.groups
+                    .iter()
+                    .flat_map(|group| &group.entries)
+                    .any(|entry| &entry.id == selected)
+            });
+        }
     }
 
     pub(super) fn select(&mut self, id: ElementId, cx: &mut Context<SidebarView>) {

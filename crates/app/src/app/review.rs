@@ -872,7 +872,7 @@ impl GitHunk {
         self.review.active_summary_key = None;
         self.review.pending = None;
         self.review.editing_comment_id = None;
-        self.settings_form.settings.dock.commit_box_collapsed = false;
+        self.commit_box_collapsed = false;
 
         let target_file = first_path
             .or_else(|| record.comments.first().map(|comment| PathBuf::from(&comment.path)));

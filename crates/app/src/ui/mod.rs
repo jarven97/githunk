@@ -1,7 +1,7 @@
 mod command_palette;
-mod commit_box;
+pub(crate) mod commit_box;
 mod commit_detail;
-mod commit_graph;
+pub(crate) mod commit_graph;
 mod commit_menu;
 mod conflict_editor;
 mod diff_search;
@@ -9,6 +9,7 @@ mod diff_viewer;
 mod file_preview;
 mod image_viewer;
 mod log_panel;
+mod pane_stack;
 mod rebase_dialog;
 mod remote_dialog;
 mod repo_dialogs;
@@ -34,15 +35,14 @@ pub(crate) use command_palette::{
 #[cfg(test)]
 pub(crate) use command_palette::{CommandPaletteCatalog, PaletteQueryMode};
 pub(crate) use commit_box::{
-    CommitBoxProps, apply_conventional_commit_type, join_commit_message,
-    render as render_commit_box, split_commit_message,
+    CommitBoxProps, apply_conventional_commit_type, join_commit_message, split_commit_message,
 };
 pub(crate) use commit_detail::{
     CommitDetailCallbacks, CommitDetailProps, ReviewActionCallback, ReviewBarCallbacks,
     ReviewBarProps, ReviewBoolCallback, ReviewCategoryCallback, ReviewFilterCallback,
     ReviewSeverityCallback, ReviewStringCallback, ReviewStringWindowCallback,
     ReviewVerdictCallback, ReviewWindowActionCallback, render as render_commit_detail,
-    render_review_bar,
+    render_review_bar_pane_parts,
 };
 pub(crate) use commit_graph::{
     AuthorFilterComboboxState, AuthorFilterStore, CommitGraphBodyHost, CommitGraphBodyView,
@@ -60,7 +60,7 @@ pub(crate) use conflict_editor::{
 };
 pub(crate) use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
-    files_fingerprint, normalize_selection_term, render_diff_search_overlays,
+    files_fingerprint, files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
 };
 pub(crate) use diff_viewer::{
     AddAnnotationCallback, BlameViewLayer, ConflictViewLayer, DeleteAnnotationCallback,
@@ -70,17 +70,22 @@ pub(crate) use diff_viewer::{
 };
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{
-    FileTreeCallbacks, FileTreeLabels, FileTreeProps, FileTreeView, build_change_items,
-    build_commit_items, change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
-    file_selection_from_item_id, render_changed_files as render_file_tree,
+    ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeCallbacks, FileTreeLabels,
+    FileTreeProps, FileTreeView, build_change_status_maps, build_commit_items,
+    build_section_change_items, change_expansion_ids, commit_expansion_ids, file_path_from_tree_id,
+    file_selection_from_item_id, render_change_section_pane, render_changed_files_toolbar,
     selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
 };
 pub(crate) use githunk_terminal::{TerminalLabels, TerminalView};
 pub(crate) use image_viewer::{
     ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,
 };
+pub(crate) use pane_stack::{
+    AccordionPane, AccordionPaneStackState, render_accordion_pane_stack,
+};
 pub(crate) use log_panel::{
-    AppLogFilter, LogPanelCallbacks, LogPanelProps, ReflogRecoveryAction, TerminalTabItem,
+    AppLogCache, AppLogFilter, LogPanelCallbacks, LogPanelProps, ReflogRecoveryAction,
+    RepoLogCache, TerminalTabItem, build_app_log_cache, build_repo_log_cache,
     render as render_log_panel,
 };
 pub(crate) use rebase_dialog::open_interactive_rebase_dialog;
