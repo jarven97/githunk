@@ -2103,15 +2103,7 @@ impl Render for GitHunk {
                                     .tooltip(t!("toolbar.push_tooltip").to_string())
                                     .disabled(busy || !has_active_tab)
                                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                        if let Some(tab) = app.active_tab() {
-                                            app.run_toolbar_git_operation(
-                                                tab,
-                                                t!("commit.pushing").to_string(),
-                                                vec!["push".into(), "--progress".into()],
-                                                Some(t!("commit.push_complete").to_string()),
-                                                cx,
-                                            );
-                                        }
+                                        app.run_push_action(cx);
                                     })),
                             ),
                     )

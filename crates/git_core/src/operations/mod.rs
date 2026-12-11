@@ -48,6 +48,39 @@ pub fn unstage_file(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<
     }
 }
 
+pub fn stage_all_changes(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &["--literal-pathspecs", "add", "--all", "--"],
+    )
+}
+
+pub fn unstage_all_changes(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    let has_head = cli
+        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
+        .status
+        .success();
+    if has_head {
+        cli.run(
+            &context.work_dir,
+            &["--literal-pathspecs", "reset", "--quiet", "HEAD", "--"],
+        )
+    } else {
+        cli.run(
+            &context.work_dir,
+            &[
+                "--literal-pathspecs",
+                "rm",
+                "-r",
+                "--cached",
+                "--quiet",
+                "--",
+                ".",
+            ],
+        )
+    }
+}
+
 pub fn head_commit_message(
     cli: &GitCli,
     context: &RepoContext,
@@ -146,6 +179,17 @@ pub fn create_tag(
     }
 }
 
+pub fn checkout_tag(cli: &GitCli, context: &RepoContext, tag: &str) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &["switch", "--recurse-submodules", "--detach", "--", tag],
+    )
+}
+
+pub fn delete_tag(cli: &GitCli, context: &RepoContext, tag: &str) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["tag", "-d", "--", tag])
+}
+
 pub fn cherry_pick_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
     cli.run(&context.work_dir, &["cherry-pick", "--", oid])
 }
@@ -242,11 +286,36 @@ pub fn reset_branch_to_remote(
     )
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PullMode {
+    FetchAll,
+    #[default]
+    FastForwardIfPossible,
+    FastForwardOnly,
+    Rebase,
+}
+
+/// Runs a remote fetch or pull according to `mode`, matching GitKraken's
+/// Pull dropdown options.
+pub fn pull_with_mode(
+    cli: &GitCli,
+    context: &RepoContext,
+    mode: PullMode,
+) -> Result<(), CliError> {
+    let args: &[&str] = match mode {
+        PullMode::FetchAll => &["fetch", "--all", "--progress"],
+        PullMode::FastForwardIfPossible => &["pull", "--ff", "--progress"],
+        PullMode::FastForwardOnly => &["pull", "--ff-only", "--progress"],
+        PullMode::Rebase => &["pull", "--rebase", "--progress"],
+    };
+    cli.run(&context.work_dir, args)
+}
+
 /// Fast-forward if possible, matching GitKraken's default Pull behavior
 /// (`git pull --ff`): fast-forwards when linear and creates a merge commit only
 /// when the branch has diverged.
 pub fn pull(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["pull", "--ff", "--progress"])
+    pull_with_mode(cli, context, PullMode::FastForwardIfPossible)
 }
 
 pub fn push(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
@@ -343,6 +412,93 @@ pub fn add_worktree(
             ],
         ),
     }
+}
+
+pub fn remove_worktree(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &[
+            OsStr::new("worktree"),
+            OsStr::new("remove"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+    )
+}
+
+pub fn update_submodule(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &[
+            OsStr::new("submodule"),
+            OsStr::new("update"),
+            OsStr::new("--init"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+    )
+}
+
+pub fn add_submodule(
+    cli: &GitCli,
+    context: &RepoContext,
+    url: &str,
+    path: Option<&str>,
+) -> Result<(), CliError> {
+    validate_remote_url(url)?;
+    let url = url.trim();
+    let mut args = vec![
+        OsStr::new("submodule"),
+        OsStr::new("add"),
+        OsStr::new("--"),
+        OsStr::new(url),
+    ];
+    if let Some(path) = path.map(str::trim).filter(|path| !path.is_empty()) {
+        args.push(OsStr::new(path));
+    }
+    cli.run(&context.work_dir, &args)
+}
+
+pub fn stash_push(
+    cli: &GitCli,
+    context: &RepoContext,
+    message: Option<&str>,
+) -> Result<(), CliError> {
+    match message.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(message) => cli.run(&context.work_dir, &["stash", "push", "-m", message]),
+        None => cli.run(&context.work_dir, &["stash", "push"]),
+    }
+}
+
+pub fn stash_pop(
+    cli: &GitCli,
+    context: &RepoContext,
+    reference: Option<&str>,
+) -> Result<(), CliError> {
+    match reference.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(reference) => cli.run(&context.work_dir, &["stash", "pop", "--", reference]),
+        None => cli.run(&context.work_dir, &["stash", "pop"]),
+    }
+}
+
+pub fn stash_apply(
+    cli: &GitCli,
+    context: &RepoContext,
+    reference: &str,
+) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["stash", "apply", "--", reference])
+}
+
+pub fn stash_drop(
+    cli: &GitCli,
+    context: &RepoContext,
+    reference: &str,
+) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["stash", "drop", "--", reference])
 }
 
 /// Applies a patch to the working tree without touching the index or HEAD.

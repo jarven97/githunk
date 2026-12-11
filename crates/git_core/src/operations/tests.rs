@@ -1084,3 +1084,149 @@ fn reset_branch_to_remote_resets_both_other_and_current_local_branch() {
 
     let _ = std::fs::remove_dir_all(&bare_path);
 }
+
+#[test]
+fn stages_and_unstages_all_changes_with_and_without_head() {
+    for with_head in [false, true] {
+        let repo = TestRepo::new(with_head);
+        let cli = GitCli::default();
+        let ctx = context(&repo);
+        std::fs::write(repo.0.join("a.txt"), "a\n").unwrap();
+        std::fs::write(repo.0.join("b.txt"), "b\n").unwrap();
+
+        stage_all_changes(&cli, &ctx).unwrap();
+        let staged = staged_paths(&cli, &repo);
+        assert!(staged.contains(&b"a.txt".to_vec()));
+        assert!(staged.contains(&b"b.txt".to_vec()));
+
+        unstage_all_changes(&cli, &ctx).unwrap();
+        let diff_cached = cli
+            .output(&repo.0, &["diff", "--cached", "--name-only"], None)
+            .unwrap();
+        assert!(diff_cached.stdout.is_empty());
+    }
+}
+
+#[test]
+fn stashes_applies_pops_and_drops_changes() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&repo);
+
+    std::fs::write(repo.0.join("tracked.txt"), "draft 1\n").unwrap();
+    stash_push(&cli, &ctx, Some("first draft")).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(repo.0.join("tracked.txt")).unwrap(),
+        "original\n"
+    );
+
+    stash_apply(&cli, &ctx, "stash@{0}").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(repo.0.join("tracked.txt")).unwrap(),
+        "draft 1\n"
+    );
+
+    discard_all_changes(&cli, &ctx).unwrap();
+    stash_drop(&cli, &ctx, "stash@{0}").unwrap();
+    let list = cli.output(&repo.0, &["stash", "list"], None).unwrap();
+    assert!(list.stdout.is_empty());
+
+    std::fs::write(repo.0.join("tracked.txt"), "draft 2\n").unwrap();
+    stash_push(&cli, &ctx, None).unwrap();
+    stash_pop(&cli, &ctx, None).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(repo.0.join("tracked.txt")).unwrap(),
+        "draft 2\n"
+    );
+}
+
+#[test]
+fn checks_out_and_deletes_tags_and_removes_worktrees() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&repo);
+    let first = head(&repo, &cli);
+    append_commit(&repo, &cli, "second.txt", "second\n");
+
+    create_tag(&cli, &ctx, "v1.0", &first, None).unwrap();
+    checkout_tag(&cli, &ctx, "v1.0").unwrap();
+    assert_eq!(head(&repo, &cli), first);
+
+    checkout_branch(&cli, &ctx, "main").unwrap();
+    delete_tag(&cli, &ctx, "v1.0").unwrap();
+    let tags = cli
+        .output(&repo.0, &["tag", "--list", "v1.0"], None)
+        .unwrap();
+    assert!(tags.stdout.is_empty());
+
+    let wt_path = repo.0.with_file_name(format!(
+        "{}-rm-wt",
+        repo.0.file_name().unwrap().to_string_lossy()
+    ));
+    add_worktree(&cli, &ctx, &wt_path, None, &first).unwrap();
+    assert!(wt_path.exists());
+    remove_worktree(&cli, &ctx, &wt_path).unwrap();
+    assert!(!wt_path.exists());
+}
+
+#[test]
+fn pull_with_mode_handles_fetch_ff_only_ff_and_rebase_on_diverged_branches() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&repo);
+    let remote = add_bare_remote(&repo, "pull-modes");
+    cli.run(&repo.0, &["push", "-q", "-u", "origin", "main"])
+        .unwrap();
+
+    // Clone and push a remote commit.
+    let clone = repo.0.with_file_name(format!(
+        "{}-pull-modes-clone",
+        repo.0.file_name().unwrap().to_string_lossy()
+    ));
+    cli.run(
+        &repo.0,
+        &[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    cli.run(&clone, &["config", "user.name", "GitHunk Test"])
+        .unwrap();
+    cli.run(&clone, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    std::fs::write(clone.join("remote.txt"), "remote\n").unwrap();
+    cli.run(&clone, &["add", "remote.txt"]).unwrap();
+    cli.run(&clone, &["commit", "-qm", "remote commit"])
+        .unwrap();
+    cli.run(&clone, &["push", "-q", "origin", "main"]).unwrap();
+
+    // Diverge locally.
+    append_commit(&repo, &cli, "local.txt", "local\n");
+
+    // FetchAll updates remote-tracking ref without touching worktree.
+    pull_with_mode(&cli, &ctx, PullMode::FetchAll).unwrap();
+    assert!(!repo.0.join("remote.txt").exists());
+
+    // FastForwardOnly refuses diverged branches.
+    assert!(pull_with_mode(&cli, &ctx, PullMode::FastForwardOnly).is_err());
+
+    // Rebase replays local commit cleanly on top of origin/main.
+    pull_with_mode(&cli, &ctx, PullMode::Rebase).unwrap();
+    assert!(repo.0.join("remote.txt").exists());
+    assert!(repo.0.join("local.txt").exists());
+
+    // Push another remote commit and test FastForwardIfPossible (merges on divergence).
+    std::fs::write(clone.join("remote2.txt"), "remote2\n").unwrap();
+    cli.run(&clone, &["add", "remote2.txt"]).unwrap();
+    cli.run(&clone, &["commit", "-qm", "remote commit 2"])
+        .unwrap();
+    cli.run(&clone, &["push", "-q", "origin", "main"]).unwrap();
+    pull_with_mode(&cli, &ctx, PullMode::FastForwardIfPossible).unwrap();
+    assert!(repo.0.join("remote2.txt").exists());
+
+    let _ = std::fs::remove_dir_all(&clone);
+    let _ = std::fs::remove_dir_all(&remote);
+}

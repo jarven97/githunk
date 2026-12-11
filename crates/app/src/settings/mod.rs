@@ -463,16 +463,21 @@ impl PullAction {
         }
     }
 
-    pub(crate) fn git_args(self) -> Vec<String> {
+    pub(crate) fn to_pull_mode(self) -> githunk_git_core::PullMode {
         match self {
-            Self::FetchAll => vec!["fetch".into(), "--all".into(), "--progress".into()],
-            Self::FastForwardIfPossible => {
-                vec!["pull".into(), "--ff".into(), "--progress".into()]
-            }
-            Self::FastForwardOnly => {
-                vec!["pull".into(), "--ff-only".into(), "--progress".into()]
-            }
-            Self::Rebase => vec!["pull".into(), "--rebase".into(), "--progress".into()],
+            Self::FetchAll => githunk_git_core::PullMode::FetchAll,
+            Self::FastForwardIfPossible => githunk_git_core::PullMode::FastForwardIfPossible,
+            Self::FastForwardOnly => githunk_git_core::PullMode::FastForwardOnly,
+            Self::Rebase => githunk_git_core::PullMode::Rebase,
+        }
+    }
+
+    pub(crate) fn log_label(self) -> &'static str {
+        match self {
+            Self::FetchAll => "fetch-all",
+            Self::FastForwardIfPossible => "pull-ff",
+            Self::FastForwardOnly => "pull-ff-only",
+            Self::Rebase => "pull-rebase",
         }
     }
 

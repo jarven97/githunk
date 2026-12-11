@@ -291,18 +291,14 @@ fn branch_and_tag_rows_select_on_click_and_checkout_on_double_click() {
         .find(|entry| entry.label == "main")
         .expect("remote branch row");
     assert_eq!(
-        remote_leaf
-            .checkout_action()
-            .map(|action| action.command_args()),
-        Some(SidebarGitAction::CheckoutRemoteBranch("origin/main".into()).command_args())
+        remote_leaf.checkout_action(),
+        Some(SidebarGitAction::CheckoutRemoteBranch("origin/main".into()))
     );
 
     let tags = &groups[SidebarGroup::Tags.index()].entries;
     assert_eq!(
-        tags[0]
-            .checkout_action()
-            .map(|action| action.command_args()),
-        Some(SidebarGitAction::CheckoutTag("v1".into()).command_args())
+        tags[0].checkout_action(),
+        Some(SidebarGitAction::CheckoutTag("v1".into()))
     );
 }
 
@@ -358,29 +354,7 @@ fn menu_scope_rejects_other_tabs_and_worktrees() {
     ));
 }
 
-#[test]
-fn git_action_arguments_keep_refs_and_paths_as_separate_operands() {
-    assert_eq!(
-        SidebarGitAction::CheckoutBranch("--orphan".into()).command_args(),
-        vec!["switch", "--", "--orphan"]
-    );
-    assert_eq!(
-        SidebarGitAction::DeleteTag("v1".into()).command_args(),
-        vec!["tag", "-d", "--", "v1"]
-    );
-    assert_eq!(
-        SidebarGitAction::Stash {
-            reference: "stash@{0}".into(),
-            action: SidebarStashAction::Drop,
-        }
-        .command_args(),
-        vec!["stash", "drop", "--", "stash@{0}"]
-    );
-    assert_eq!(
-        SidebarGitAction::RemoveWorktree(PathBuf::from("/repo/work tree")).command_args(),
-        vec!["worktree", "remove", "--", "/repo/work tree"]
-    );
-}
+
 
 #[test]
 fn destructive_git_actions_require_confirmation() {
