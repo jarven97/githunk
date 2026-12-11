@@ -18,8 +18,8 @@ use lru::LruCache;
 
 use types::commit_author_identity;
 pub(crate) use types::{
-    ActiveDiff, CenterView, CommitAuthor, Comparison, SidebarFolderId, SidebarGroup,
-    compute_commit_authors,
+    ActiveDiff, CenterView, CheckoutTarget, CommitAuthor, Comparison, RepoUndoAction,
+    RepoUndoEntry, SidebarFolderId, SidebarGroup, compute_commit_authors,
 };
 
 #[derive(Clone, Debug)]
@@ -57,6 +57,7 @@ type CommitAuthorOids = Arc<HashMap<String, Arc<HashSet<[u8; 20]>>>>;
 
 const COMMIT_FILES_CACHE_CAPACITY: usize = 32;
 const COMPARISON_FILES_CACHE_CAPACITY: usize = 8;
+const UNDO_STACK_CAPACITY: usize = 50;
 
 #[derive(Clone, Debug)]
 struct WorktreeReview {
@@ -113,6 +114,8 @@ struct WorktreeReview {
     file_preview_path: Option<PathBuf>,
     file_preview: Option<githunk_git_core::RepoFilePreview>,
     file_preview_generation: u64,
+    undo_stack: Vec<RepoUndoEntry>,
+    redo_stack: Vec<RepoUndoEntry>,
 }
 
 impl Default for WorktreeReview {
@@ -170,6 +173,8 @@ impl Default for WorktreeReview {
             file_preview_path: None,
             file_preview: None,
             file_preview_generation: 0,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
         }
     }
 }
@@ -254,6 +259,55 @@ impl RepoTab {
         (self.center_view() == CenterView::FilePreview)
             .then(|| self.review().file_preview_path.as_deref())
             .flatten()
+    }
+
+    pub(crate) fn push_undo_entry(&mut self, entry: RepoUndoEntry) {
+        let review = self.review_mut();
+        if review.undo_stack.len() >= UNDO_STACK_CAPACITY {
+            review.undo_stack.remove(0);
+        }
+        review.undo_stack.push(entry);
+        review.redo_stack.clear();
+    }
+
+    pub(crate) fn push_undo_only(&mut self, entry: RepoUndoEntry) {
+        let review = self.review_mut();
+        if review.undo_stack.len() >= UNDO_STACK_CAPACITY {
+            review.undo_stack.remove(0);
+        }
+        review.undo_stack.push(entry);
+    }
+
+    pub(crate) fn push_redo_entry(&mut self, entry: RepoUndoEntry) {
+        let review = self.review_mut();
+        if review.redo_stack.len() >= UNDO_STACK_CAPACITY {
+            review.redo_stack.remove(0);
+        }
+        review.redo_stack.push(entry);
+    }
+
+    pub(crate) fn pop_undo(&mut self) -> Option<RepoUndoEntry> {
+        self.review_mut().undo_stack.pop()
+    }
+
+    pub(crate) fn pop_redo(&mut self) -> Option<RepoUndoEntry> {
+        self.review_mut().redo_stack.pop()
+    }
+
+    pub(crate) fn peek_undo(&self) -> Option<&RepoUndoEntry> {
+        self.review().undo_stack.last()
+    }
+
+    pub(crate) fn peek_redo(&self) -> Option<&RepoUndoEntry> {
+        self.review().redo_stack.last()
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        !self.review().undo_stack.is_empty()
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        !self.review().redo_stack.is_empty()
     }
 }
 
