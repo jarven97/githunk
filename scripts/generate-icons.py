@@ -45,6 +45,14 @@ def monochrome_tray_svg(source: pathlib.Path) -> bytes:
             value = element.get(attribute)
             if value and value != "none":
                 element.set(attribute, "#000000")
+        if element.tag in (f"{namespace}line", f"{namespace}path") and element.get("stroke-width"):
+            element.set("stroke-width", "116")
+        if element.tag == f"{namespace}circle":
+            r = element.get("r")
+            if r == "38":
+                element.set("r", "58")
+            elif r == "50":
+                element.set("r", "74")
     ElementTree.register_namespace("", "http://www.w3.org/2000/svg")
     return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
 
