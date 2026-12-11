@@ -930,15 +930,18 @@ impl GitHunk {
 
     pub(crate) fn active_diff_state(&mut self, cx: &mut Context<Self>) -> Option<Entity<DiffState>> {
         let tab = self.active_tab()?;
-        if tab.read(cx).center_view() != CenterView::Diff {
-            return None;
-        }
-        let target = tab.read(cx).active_diff_target()?;
-        match target {
-            ActiveDiff::Comparison { comparison, path } => {
-                Some(self.comparison_diff_state(&tab, comparison, &path, cx))
+        match tab.read(cx).center_view() {
+            CenterView::Diff => {
+                let target = tab.read(cx).active_diff_target()?;
+                match target {
+                    ActiveDiff::Comparison { comparison, path } => {
+                        Some(self.comparison_diff_state(&tab, comparison, &path, cx))
+                    }
+                    _ => Some(self.diff_state(&tab, cx)),
+                }
             }
-            _ => Some(self.diff_state(&tab, cx)),
+            CenterView::FilePreview => Some(self.file_tree_diff.file_preview_diff_state.clone()),
+            CenterView::Graph => None,
         }
     }
 
@@ -947,26 +950,38 @@ impl GitHunk {
             return false;
         };
         let tab = tab.read(cx);
-        if tab.center_view() != CenterView::Diff {
-            return false;
+        match tab.center_view() {
+            CenterView::Diff => {
+                let diff = match tab.active_diff_target() {
+                    Some(ActiveDiff::Comparison { .. }) => tab.comparison_diff(),
+                    _ => tab.diff(),
+                };
+                let Some(diff) = diff else {
+                    return false;
+                };
+                let has_markdown =
+                    diff.markdown_preview.is_some() || diff.markdown_before.is_some();
+                let has_image = diff.image.is_some();
+                diff.submodule.is_none()
+                    && !(has_markdown && self.file_tree_diff.diff_markdown_preview)
+                    && !has_image
+            }
+            CenterView::FilePreview => tab.file_preview().is_some_and(|preview| match &preview.content {
+                githunk_git_core::RepoFilePreviewContent::Text { is_markdown, .. } => {
+                    !(*is_markdown && self.file_tree_diff.diff_markdown_preview)
+                }
+                _ => false,
+            }),
+            CenterView::Graph => false,
         }
-        let diff = match tab.active_diff_target() {
-            Some(ActiveDiff::Comparison { .. }) => tab.comparison_diff(),
-            _ => tab.diff(),
-        };
-        let Some(diff) = diff else {
-            return false;
-        };
-        let has_markdown = diff.markdown_preview.is_some() || diff.markdown_before.is_some();
-        let has_image = diff.image.is_some();
-        diff.submodule.is_none()
-            && !(has_markdown && self.file_tree_diff.diff_markdown_preview)
-            && !has_image
     }
 
     pub(crate) fn active_diff_patch(&self, cx: &App) -> Option<String> {
         let tab = self.active_tab()?;
         let tab = tab.read(cx);
+        if tab.center_view() != CenterView::Diff {
+            return None;
+        }
         let diff = match tab.active_diff_target() {
             Some(ActiveDiff::Comparison { .. }) => tab.comparison_diff(),
             _ => tab.diff(),
@@ -1443,8 +1458,10 @@ impl GitHunk {
             return;
         };
         self.file_tree_diff
-            .file_preview_scroll
-            .scroll_to_item(0, ScrollStrategy::Top);
+            .file_preview_diff_state
+            .update(cx, |state, cx| {
+                state.set_files(Vec::new(), cx);
+            });
         let Some((id, context, worktree, generation, preview_generation)) =
             tab.update(cx, |tab, cx| {
                 let context = tab.snapshot.as_ref()?.context.clone();
@@ -1467,20 +1484,39 @@ impl GitHunk {
         cx.spawn(async move |_, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { githunk_git_core::load_repo_file_content(&context, &path) })
-                .await
-                .map_err(|err| err.to_string());
+                .spawn({
+                    let path = path.clone();
+                    async move {
+                        let preview = githunk_git_core::load_repo_file_content(&context, &path)
+                            .map_err(|err| err.to_string())?;
+                        let diff_files = match &preview.content {
+                            githunk_git_core::RepoFilePreviewContent::Text { text, .. } => {
+                                vec![DiffFile::unchanged(
+                                    path.display().to_string(),
+                                    text.as_str(),
+                                )]
+                            }
+                            _ => Vec::new(),
+                        };
+                        Ok::<_, String>((preview, diff_files))
+                    }
+                })
+                .await;
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut applied_files = None;
                 current.update(cx, |tab, cx| {
                     if tab.generation != generation || tab.active_worktree != worktree {
                         return;
                     }
                     match result {
-                        Ok(preview) => {
+                        Ok((preview, diff_files)) => {
                             tab.apply_file_preview(preview_generation, preview);
+                            if tab.file_preview_path() == Some(path.as_path()) {
+                                applied_files = Some(diff_files);
+                            }
                         }
                         Err(error) => {
                             tab.error = Some(error);
@@ -1488,6 +1524,14 @@ impl GitHunk {
                     }
                     cx.notify();
                 });
+                if let Some(files) = applied_files {
+                    app.file_tree_diff
+                        .file_preview_diff_state
+                        .update(cx, |state, cx| {
+                            state.set_mode(DiffMode::Unified, cx);
+                            state.set_files(files, cx);
+                        });
+                }
                 cx.notify();
             });
         })

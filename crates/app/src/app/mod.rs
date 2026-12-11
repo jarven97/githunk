@@ -168,7 +168,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) diff_full_context: bool,
     pub(crate) diff_char_inline: bool,
     pub(crate) empty_diff_state: Entity<DiffState>,
-    pub(crate) file_preview_scroll: UniformListScrollHandle,
+    pub(crate) file_preview_diff_state: Entity<DiffState>,
     pub(crate) comparison_diff_states:
         LruCache<(u64, PathBuf, PathBuf, Comparison), Entity<DiffState>>,
     pub(crate) comparison_diffs: LruCache<(u64, PathBuf, PathBuf, Comparison), Arc<FileDiff>>,
@@ -292,6 +292,10 @@ impl FileTreeDiffState {
                 app.file_tree_diff.repo_file_expanded_items.remove(id);
             }
         });
+        let file_preview_diff_state =
+            cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(DiffMode::Unified));
+        cx.observe(&file_preview_diff_state, |_, _, cx| cx.notify())
+            .detach();
         Self {
             file_tree,
             commit_file_tree,
@@ -303,7 +307,7 @@ impl FileTreeDiffState {
             diff_full_context: false,
             diff_char_inline: false,
             empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode)),
-            file_preview_scroll: UniformListScrollHandle::new(),
+            file_preview_diff_state,
             comparison_diff_states: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
             comparison_diffs: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
             comparison_file_requests: HashSet::new(),
