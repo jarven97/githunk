@@ -324,7 +324,12 @@ impl GitHunk {
                     let scope = scope_for_compare.clone();
                     app_for_compare
                         .update(cx, |app, cx| {
-                            app.compare_commit_with_worktree(&tab_for_worktree, commit.oid, scope, cx)
+                            app.compare_commit_with_worktree(
+                                &tab_for_worktree,
+                                commit.oid,
+                                scope,
+                                cx,
+                            )
                         })
                         .ok();
                 }),
