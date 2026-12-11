@@ -39,8 +39,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Corners, DragMoveEvent, Empty, Entity, Focusable, Hsla,
     Pixels, Point, ScrollHandle, SharedString, StyleRefinement, TextAlign, TextRun, TouchPhase,
-    Window, canvas, deferred, div, fill, linear_color_stop, linear_gradient, point, px, relative,
-    rems, size,
+    Window, canvas, deferred, div, fill, point, px, relative, rems, size,
 };
 
 use crate::{CommitGraphColumn, state::RepoTab, state::repo_tab::CommitAuthor};
@@ -338,7 +337,7 @@ pub(crate) fn render(
                     resize_positions[index],
                     body_ids[index],
                     columns[index],
-                    show_idle_line,
+                    false,
                     callbacks.on_start_resize.clone(),
                     callbacks.on_end_resize.clone(),
                     callbacks.on_reset_column_width.clone(),
