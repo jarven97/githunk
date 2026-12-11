@@ -236,6 +236,7 @@ pub fn render_monthly_report(
 
     let kpi_strip = h_flex()
         .gap_3()
+        .items_stretch()
         .child(kpi_card(
             "monthly-kpi-members",
             labels.monthly_kpi_members.clone(),
@@ -505,6 +506,7 @@ fn kpi_card(
         .id(id)
         .flex_1()
         .min_w_0()
+        .h_full()
         .p_3()
         .gap_1()
         .rounded_lg()
