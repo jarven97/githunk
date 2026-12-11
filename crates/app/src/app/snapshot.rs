@@ -287,14 +287,110 @@ impl GitHunk {
         self.refresh_tab_inner(tab, cx, true, false, false);
     }
 
-    /// Explicit user-triggered refresh (toolbar button / shortcut): always
-    /// reloads the commit graph history (without flashing empty) and refreshes
-    /// the repository file tree if it has been loaded.
+    /// Explicit user-triggered local refresh (e.g. Changed Files panel):
+    /// reloads the local snapshot, commit graph history, and repo file tree.
     pub(crate) fn refresh_tab_manual(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
         if tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
             self.load_repo_files(tab.clone(), cx);
         }
         self.refresh_tab_inner(tab, cx, true, false, true);
+    }
+
+    /// Top-right toolbar refresh button & `Cmd+R`: syncs remote tracking
+    /// branches (`git fetch --all --prune --no-prune-tags`) when remotes are
+    /// configured, then reloads the local snapshot, commit graph, and file tree
+    /// (matching GitKraken / GitComet refresh behavior).
+    pub(crate) fn refresh_tab_with_fetch(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        let Some((id, context, worktree, has_remotes)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() || tab.refreshing {
+                return None;
+            }
+            let snapshot = tab.snapshot.as_ref()?;
+            Some((
+                tab.id,
+                snapshot.context.clone(),
+                tab.active_worktree.clone(),
+                !snapshot.remotes.is_empty(),
+            ))
+        }) else {
+            return;
+        };
+
+        if !has_remotes {
+            self.refresh_tab_manual(tab, cx);
+            return;
+        }
+
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.refreshing = true;
+            tab.busy = Some(t!("commit.fetching").to_string());
+            tab.error = None;
+            tab.notice = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        cx.notify();
+
+        let started = Instant::now();
+        let cli = self.cli.clone();
+        githunk_git_core::oplog::repo_action(&worktree, "git-op", "refresh-fetch-all");
+        let app = cx.entity();
+        git_ops::spawn_log_refresh_while_busy(id, operation_generation, app.clone(), cx);
+
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { githunk_git_core::fetch_all(&cli, &context) })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let mut keep_messages = false;
+                let accepted = current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                        || !tab.finish_operation(operation_generation)
+                    {
+                        return false;
+                    }
+                    match result {
+                        Ok(()) => {
+                            app_log::timed(
+                                "git",
+                                "refresh-fetch-all",
+                                worktree.display().to_string(),
+                                started,
+                            );
+                        }
+                        Err(error) => {
+                            app_log::timed_level(
+                                app_log::AppLogLevel::Error,
+                                "git",
+                                "refresh-fetch-all",
+                                format!("{}: {error}", worktree.display()),
+                                started,
+                            );
+                            tab.error = Some(error.to_string());
+                            keep_messages = true;
+                        }
+                    }
+                    cx.notify();
+                    true
+                });
+                if accepted {
+                    app.suppress_watcher_after_internal_op();
+                    if current.read(cx).repo_files_loaded() && !current.read(cx).repo_files_loading()
+                    {
+                        app.load_repo_files(current.clone(), cx);
+                    }
+                    app.refresh_tab_inner(current, cx, true, keep_messages, true);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Reloads a tab after a Git command failed. The command may still have

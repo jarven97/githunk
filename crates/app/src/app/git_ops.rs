@@ -1,6 +1,6 @@
 use super::*;
 
-fn spawn_log_refresh_while_busy(
+pub(crate) fn spawn_log_refresh_while_busy(
     tab_id: u64,
     operation_generation: u64,
     app: Entity<GitHunk>,

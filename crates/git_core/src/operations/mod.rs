@@ -295,6 +295,15 @@ pub enum PullMode {
     Rebase,
 }
 
+/// Fetches all configured remotes and prunes deleted remote-tracking branches
+/// without pruning local tags (matching GitKraken/GitComet refresh behavior).
+pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(
+        &context.work_dir,
+        &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
+    )
+}
+
 /// Runs a remote fetch or pull according to `mode`, matching GitKraken's
 /// Pull dropdown options.
 pub fn pull_with_mode(
@@ -303,7 +312,7 @@ pub fn pull_with_mode(
     mode: PullMode,
 ) -> Result<(), CliError> {
     let args: &[&str] = match mode {
-        PullMode::FetchAll => &["fetch", "--all", "--progress"],
+        PullMode::FetchAll => &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
         PullMode::FastForwardIfPossible => &["pull", "--ff", "--progress"],
         PullMode::FastForwardOnly => &["pull", "--ff-only", "--progress"],
         PullMode::Rebase => &["pull", "--rebase", "--progress"],

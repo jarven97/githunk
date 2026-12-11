@@ -2402,7 +2402,7 @@ impl Render for GitHunk {
                                 .disabled(busy || !has_active_tab)
                                 .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                     if let Some(tab) = app.active_tab() {
-                                        app.refresh_tab_manual(tab, cx);
+                                        app.refresh_tab_with_fetch(tab, cx);
                                     }
                                 })),
                         ),
@@ -2473,7 +2473,7 @@ impl Render for GitHunk {
             )
             .on_action(cx.listener(|app, _: &Refresh, _, cx| {
                 if let Some(tab) = app.active_tab() {
-                    app.refresh_tab_manual(tab, cx);
+                    app.refresh_tab_with_fetch(tab, cx);
                 }
             }))
             .on_action(cx.listener(|app, _: &CommitActive, _, cx| app.commit_active(cx)))
