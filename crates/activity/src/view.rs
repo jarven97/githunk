@@ -332,6 +332,23 @@ impl ActivityView {
         self.start_scan(cx);
     }
 
+    pub fn is_sidebar_collapsed(&self) -> bool {
+        self.prefs.sidebar_collapsed
+    }
+
+    pub fn set_sidebar_collapsed(
+        &mut self,
+        collapsed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.prefs.sidebar_collapsed != collapsed {
+            self.prefs.sidebar_collapsed = collapsed;
+            self.persist_preferences(window, cx);
+            cx.notify();
+        }
+    }
+
     #[cfg(test)]
     pub fn aggregation(&self) -> Option<&AggregatedActivity> {
         self.aggregation.as_deref()
@@ -1197,12 +1214,6 @@ impl ActivityView {
 
         let is_monthly = self.dimension == ActivityDimension::MonthlyReport;
         let options_open = self.options_open;
-        let sidebar_collapsed = self.prefs.sidebar_collapsed;
-        let sidebar_toggle_label = if sidebar_collapsed {
-            self.labels.sidebar_expand.clone()
-        } else {
-            self.labels.sidebar_collapse.clone()
-        };
         let prefs = self.prefs.clone();
         let labels_for_opts = self.labels.clone();
 
@@ -1210,7 +1221,7 @@ impl ActivityView {
             .id("activity-header")
             .h_11()
             .flex_shrink_0()
-            .px_3()
+            .px_4()
             .items_center()
             .justify_between()
             .gap_3()
@@ -1221,29 +1232,6 @@ impl ActivityView {
                 h_flex()
                     .items_center()
                     .gap_2()
-                    .child(
-                        Button::new("activity-sidebar-toggle")
-                            .icon(
-                                Icon::new(if sidebar_collapsed {
-                                    AssetIconName::PanelLeftOpen
-                                } else {
-                                    AssetIconName::PanelLeftClose
-                                })
-                                .size_3p5(),
-                            )
-                            .small()
-                            .when(sidebar_collapsed, |button| button.ghost())
-                            .when(!sidebar_collapsed, |button| button.secondary())
-                            .selected(!sidebar_collapsed)
-                            .toggled(!sidebar_collapsed)
-                            .tooltip(sidebar_toggle_label.clone())
-                            .accessibility_label(sidebar_toggle_label)
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.prefs.sidebar_collapsed = !view.prefs.sidebar_collapsed;
-                                view.persist_preferences(window, cx);
-                                cx.notify();
-                            })),
-                    )
                     .child(Icon::new(AssetIconName::Activity).size_4().text_color(colors.primary))
                     .child(
                         div()

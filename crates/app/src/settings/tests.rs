@@ -434,6 +434,10 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
             bottom_open: true,
             bottom_tab: BottomPanelTab::Terminal,
             commit_box_height: Some(220.0),
+            file_tree_expanded_items: Some(vec![
+                "group:unstaged".to_owned(),
+                "dir:unstaged:src".to_owned(),
+            ]),
         },
         ..AppSettings::default()
     };

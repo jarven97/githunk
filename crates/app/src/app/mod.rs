@@ -215,6 +215,7 @@ impl FileTreeDiffState {
                     app.file_tree_diff.tree_expansion_generation += 1;
                 }
             }
+            app.save_file_tree_expanded_items();
             cx.notify();
         });
         let _tree_observer = cx.observe(&file_tree, |app, tree, cx| {
@@ -332,7 +333,10 @@ impl FileTreeDiffState {
             commit_file_tree_revision: None,
             repo_file_tree_revision: None,
             tree_expansion_generation: 0,
-            expanded_tree_items: ui::change_expansion_ids(&[]),
+            expanded_tree_items: match &settings.dock.file_tree_expanded_items {
+                Some(items) => items.iter().cloned().map(SharedString::from).collect(),
+                None => ui::change_expansion_ids(&[]),
+            },
             repo_file_expanded_items: HashSet::new(),
             _tree_subscription,
             _tree_observer,
@@ -710,6 +714,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
             theme.apply_config(&config);
             theme.mono_font_size = theme.font_size;
             theme.focus_ring = false;
+            theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
         });
         let _ = window;
         return;
@@ -728,6 +733,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         theme.dark_theme = default_dark;
         theme.mono_font_size = theme.font_size;
         theme.focus_ring = false;
+        theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
     });
 
     cx.set_window_appearance(match preference {
@@ -749,6 +755,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
     gpui_kit::component::Theme::update(cx, |theme| {
         theme.mono_font_size = theme.font_size;
         theme.focus_ring = false;
+        theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
     });
 }
 
@@ -831,6 +838,7 @@ impl GitHunk {
                 gpui_kit::component::Theme::update(cx, |theme| {
                     theme.mono_font_size = theme.font_size;
                     theme.focus_ring = false;
+                    theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
                 });
             }
         });

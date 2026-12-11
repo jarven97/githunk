@@ -36,28 +36,60 @@ impl RepoTab {
         review.history_generation += 1;
     }
 
+    fn ensure_base_commit_colors_captured(&mut self) {
+        let review = self.review_mut();
+        if !review.base_commit_colors.is_empty() {
+            return;
+        }
+        if let (Some(history), Some(layout)) = (&review.history, &review.graph_layout) {
+            let mut colors = HashMap::with_capacity(history.commits.len());
+            for (commit, row) in history.commits.iter().zip(layout.rows.iter()) {
+                colors.insert(commit.oid, usize::from(row.color));
+            }
+            review.base_commit_colors = Arc::new(colors);
+        }
+    }
+
     pub(crate) fn toggle_solo(&mut self, target: VisibilityTarget) -> bool {
+        if self.review().history_visibility.is_empty() {
+            self.ensure_base_commit_colors_captured();
+        }
         let changed = self.review_mut().history_visibility.toggle_solo(target);
         if changed {
+            if self.review().history_visibility.is_empty() {
+                self.review_mut().base_commit_colors = Arc::new(HashMap::new());
+            }
             self.retire_history_load_for_visibility();
         }
         changed
     }
 
     pub(crate) fn add_solo_targets(&mut self, targets: Vec<VisibilityTarget>) -> bool {
+        if self.review().history_visibility.is_empty() {
+            self.ensure_base_commit_colors_captured();
+        }
         let changed = self
             .review_mut()
             .history_visibility
             .add_solo_targets(targets);
         if changed {
+            if self.review().history_visibility.is_empty() {
+                self.review_mut().base_commit_colors = Arc::new(HashMap::new());
+            }
             self.retire_history_load_for_visibility();
         }
         changed
     }
 
     pub(crate) fn toggle_hide(&mut self, target: VisibilityTarget) -> bool {
+        if self.review().history_visibility.is_empty() {
+            self.ensure_base_commit_colors_captured();
+        }
         let changed = self.review_mut().history_visibility.toggle_hide(target);
         if changed {
+            if self.review().history_visibility.is_empty() {
+                self.review_mut().base_commit_colors = Arc::new(HashMap::new());
+            }
             self.retire_history_load_for_visibility();
         }
         changed
@@ -66,6 +98,7 @@ impl RepoTab {
     pub(crate) fn clear_history_visibility(&mut self) -> bool {
         let changed = self.review_mut().history_visibility.clear();
         if changed {
+            self.review_mut().base_commit_colors = Arc::new(HashMap::new());
             self.retire_history_load_for_visibility();
         }
         changed
@@ -307,14 +340,8 @@ impl RepoTab {
         {
             review.selected_commit_path = None;
         }
-        if review.history_visibility.is_empty() && !history.commits.is_empty() {
-            let colors: HashMap<[u8; 20], usize> = history
-                .commits
-                .iter()
-                .zip(graph_layout.rows.iter())
-                .map(|(commit, row)| (commit.oid, usize::from(row.color)))
-                .collect();
-            review.base_commit_colors = Arc::new(colors);
+        if review.history_visibility.is_empty() && !review.base_commit_colors.is_empty() {
+            review.base_commit_colors = Arc::new(HashMap::new());
         }
         review.graph_layout = Some(Arc::new(graph_layout));
         review.history = Some(Arc::new(history));
