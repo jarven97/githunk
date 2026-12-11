@@ -3,12 +3,25 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
 use std::io::Read;
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
 const STREAM_BUFFER_BYTES: usize = 64 * 1024;
+const GIT_COMMAND_TIMEOUT_ENV: &str = "GITHUNK_GIT_COMMAND_TIMEOUT_SECS";
+const DEFAULT_SILENCE_TIMEOUT_SECS: u64 = 60;
+const ASKPASS_PROMPT_LOG_ENV: &str = "GITHUNK_ASKPASS_PROMPT_LOG";
+
+#[cfg(unix)]
+const UNIX_ASKPASS_SCRIPT: &[u8] = br#"#!/bin/sh
+if [ -n "${GITHUNK_ASKPASS_PROMPT_LOG:-}" ]; then
+  printf '%s\n' "$1" >> "${GITHUNK_ASKPASS_PROMPT_LOG}"
+fi
+printf '\n'
+"#;
 
 const REPOSITORY_ENVIRONMENT_VARIABLES: &[&str] = &[
     "GIT_DIR",
@@ -24,6 +37,152 @@ fn is_repository_environment_variable(name: &str) -> bool {
     REPOSITORY_ENVIRONMENT_VARIABLES
         .iter()
         .any(|blocked| name.eq_ignore_ascii_case(blocked))
+}
+
+fn is_askpass_environment_variable(name: &str) -> bool {
+    name.eq_ignore_ascii_case("GIT_ASKPASS") || name.eq_ignore_ascii_case("SSH_ASKPASS")
+}
+
+#[derive(Clone)]
+struct LivenessClock {
+    epoch: Instant,
+    last_millis: Arc<AtomicU64>,
+}
+
+impl LivenessClock {
+    fn new() -> Self {
+        Self {
+            epoch: Instant::now(),
+            last_millis: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn touch(&self) {
+        let now = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.last_millis.fetch_max(now, Ordering::Relaxed);
+    }
+
+    fn idle(&self) -> Duration {
+        self.epoch.elapsed().saturating_sub(Duration::from_millis(
+            self.last_millis.load(Ordering::Relaxed),
+        ))
+    }
+}
+
+fn silence_timeout() -> Duration {
+    std::env::var(GIT_COMMAND_TIMEOUT_ENV)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(Duration::from_secs(DEFAULT_SILENCE_TIMEOUT_SECS))
+}
+
+struct AskpassGuard {
+    dir: PathBuf,
+    script_path: PathBuf,
+    prompt_log_path: PathBuf,
+}
+
+impl AskpassGuard {
+    fn create() -> io::Result<Self> {
+        static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
+        let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "githunk-askpass-{}-{seq}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
+
+        let script_path = dir.join("askpass.sh");
+        let prompt_log_path = dir.join("prompt.log");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&script_path, UNIX_ASKPASS_SCRIPT)?;
+            std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700))?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::write(&script_path, b"")?;
+        }
+        std::fs::write(&prompt_log_path, b"")?;
+
+        Ok(Self {
+            dir,
+            script_path,
+            prompt_log_path,
+        })
+    }
+
+    fn configure(&self, command: &mut Command) {
+        command.env("GIT_ASKPASS", &self.script_path);
+        command.env("SSH_ASKPASS", &self.script_path);
+        command.env("SSH_ASKPASS_REQUIRE", "force");
+        command.env(ASKPASS_PROMPT_LOG_ENV, &self.prompt_log_path);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        if std::env::var_os("DISPLAY").is_none() {
+            command.env("DISPLAY", "githunk:0");
+        }
+    }
+
+    fn observed_prompts(&self) -> Option<String> {
+        let raw = std::fs::read_to_string(&self.prompt_log_path).ok()?;
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    }
+}
+
+impl Drop for AskpassGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn wait_child_with_liveness_timeout(
+    child: &mut Child,
+    liveness: &LivenessClock,
+    timeout: Duration,
+) -> io::Result<(std::process::ExitStatus, bool)> {
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok((status, false));
+        }
+        if liveness.idle() >= timeout {
+            terminate_child_tree(child);
+            let status = child.wait()?;
+            return Ok((status, true));
+        }
+        let elapsed = started.elapsed();
+        let poll = if elapsed < Duration::from_millis(5) {
+            Duration::from_millis(1)
+        } else if elapsed < Duration::from_millis(50) {
+            Duration::from_millis(5)
+        } else {
+            Duration::from_millis(20)
+        };
+        thread::sleep(poll);
+    }
+}
+
+fn terminate_child_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pid = child.id().to_string();
+        let _ = Command::new("pkill")
+            .args(["-TERM", "-P", &pid])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
 }
 
 #[derive(Clone, Debug, Default)]
@@ -69,14 +228,27 @@ impl GitCli {
         let started = std::time::Instant::now();
         let rendered_args = display_args(args);
         let capture_stdout = should_capture_stdout(args);
+        let may_require_auth = command_may_require_auth(args);
         let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
         let mut command = self.command(dir, args);
+        let askpass = if may_require_auth {
+            match AskpassGuard::create() {
+                Ok(guard) => {
+                    guard.configure(&mut command);
+                    Some(guard)
+                }
+                Err(_) => None,
+            }
+        } else {
+            None
+        };
         command.stdin(if input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
         });
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let timeout = silence_timeout();
         let output = thread::scope(|scope| {
             let mut child = command.spawn().map_err(|source| CliError::Spawn {
                 program: "git".into(),
@@ -89,9 +261,11 @@ impl GitCli {
                     let _ = io::copy(&mut &bytes[..], &mut pipe);
                 })
             });
-            let output = if capture_stdout {
+            let output = if capture_stdout || may_require_auth {
+                let liveness = LivenessClock::new();
                 let mut stdout_pipe = child.stdout.take().expect("stdout is piped");
                 let mut stderr_pipe = child.stderr.take().expect("stderr is piped");
+                let stdout_liveness = liveness.clone();
                 let stdout_reader = scope.spawn(move || {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -99,11 +273,15 @@ impl GitCli {
                         if n == 0 {
                             break;
                         }
-                        crate::oplog::append_command_output(log_id, false, &chunk[..n]);
+                        stdout_liveness.touch();
+                        if capture_stdout {
+                            crate::oplog::append_command_output(log_id, false, &chunk[..n]);
+                        }
                         buf.extend_from_slice(&chunk[..n]);
                     }
                     buf
                 });
+                let stderr_liveness = liveness.clone();
                 let stderr_reader = scope.spawn(move || {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -111,18 +289,51 @@ impl GitCli {
                         if n == 0 {
                             break;
                         }
-                        crate::oplog::append_command_output(log_id, true, &chunk[..n]);
+                        stderr_liveness.touch();
+                        if capture_stdout {
+                            crate::oplog::append_command_output(log_id, true, &chunk[..n]);
+                        }
                         buf.extend_from_slice(&chunk[..n]);
                     }
                     buf
                 });
-                let status = child.wait();
+                let wait_result = wait_child_with_liveness_timeout(&mut child, &liveness, timeout);
                 let stdout = stdout_reader.join().unwrap_or_default();
-                let stderr = stderr_reader.join().unwrap_or_default();
-                status.map(|status| Output {
-                    status,
-                    stdout,
-                    stderr,
+                let mut stderr = stderr_reader.join().unwrap_or_default();
+                wait_result.map(|(status, timed_out)| {
+                    if let Some(prompts) = askpass.as_ref().and_then(AskpassGuard::observed_prompts)
+                        && !status.success()
+                    {
+                        let existing = String::from_utf8_lossy(&stderr);
+                        if !existing.contains(&prompts) {
+                            if !stderr.is_empty() && !stderr.ends_with(b"\n") {
+                                stderr.push(b'\n');
+                            }
+                            stderr.extend_from_slice(
+                                format!(
+                                    "Authentication prompt required (non-interactive mode):\n{prompts}\n"
+                                )
+                                .as_bytes(),
+                            );
+                        }
+                    }
+                    if timed_out {
+                        if !stderr.is_empty() && !stderr.ends_with(b"\n") {
+                            stderr.push(b'\n');
+                        }
+                        stderr.extend_from_slice(
+                            format!(
+                                "git command timed out after {}s without output or progress (set {GIT_COMMAND_TIMEOUT_ENV} to override)\n",
+                                timeout.as_secs()
+                            )
+                            .as_bytes(),
+                        );
+                    }
+                    Output {
+                        status,
+                        stdout,
+                        stderr,
+                    }
                 })
             } else {
                 child.wait_with_output()
@@ -360,32 +571,28 @@ impl GitCli {
         args: &[impl AsRef<OsStr>],
     ) -> Command {
         let mut command = Command::new(program);
-        command.current_dir(dir).args(args).envs(
-            self.environment
-                .0
-                .iter()
-                .filter(|(name, _)| !is_repository_environment_variable(name)),
+        command.current_dir(dir);
+        if program == "git" && command_may_require_auth(args) {
+            command.args(["-c", "credential.interactive=false"]);
+        }
+        command.args(args).envs(
+            self.environment.0.iter().filter(|(name, _)| {
+                !is_repository_environment_variable(name)
+                    && !(program == "git" && is_askpass_environment_variable(name))
+            }),
         );
         for name in REPOSITORY_ENVIRONMENT_VARIABLES {
             command.env_remove(name);
         }
         if program == "git" {
             // Never block background GUI commands waiting for interactive
-            // `/dev/tty` credential or SSH prompts; fail fast with a clear
-            // error in stderr instead.
+            // `/dev/tty` credential or inherited IDE askpass prompts. For
+            // commands that may authenticate, `AskpassGuard` installs our own
+            // non-blocking askpass helper with `SSH_ASKPASS_REQUIRE=force`.
+            command.env_remove("GIT_ASKPASS");
+            command.env_remove("SSH_ASKPASS");
             command.env("GIT_TERMINAL_PROMPT", "0");
             command.env("GCM_INTERACTIVE", "never");
-            command.env("SSH_ASKPASS_REQUIRE", "never");
-            let has_custom_ssh = self.environment.0.keys().any(|key| {
-                key.eq_ignore_ascii_case("GIT_SSH_COMMAND") || key.eq_ignore_ascii_case("GIT_SSH")
-            }) || std::env::var_os("GIT_SSH_COMMAND").is_some()
-                || std::env::var_os("GIT_SSH").is_some();
-            if !has_custom_ssh {
-                command.env(
-                    "GIT_SSH_COMMAND",
-                    "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3",
-                );
-            }
         }
         command
     }
@@ -398,16 +605,56 @@ fn display_args(args: &[impl AsRef<OsStr>]) -> String {
         .join(" ")
 }
 
-fn should_capture_stdout(args: &[impl AsRef<OsStr>]) -> bool {
-    let Some(subcommand) = args
-        .iter()
-        .map(|arg| arg.as_ref().to_string_lossy())
-        .find(|arg| !arg.starts_with('-'))
-    else {
+fn git_subcommand(args: &[impl AsRef<OsStr>]) -> Option<String> {
+    let mut skip_next = false;
+    for arg in args {
+        let arg = arg.as_ref().to_string_lossy();
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if matches!(arg.as_ref(), "-c" | "-C" | "--git-dir" | "--work-tree") {
+            skip_next = true;
+            continue;
+        }
+        if arg.starts_with('-') {
+            continue;
+        }
+        return Some(arg.into_owned());
+    }
+    None
+}
+
+fn command_may_require_auth(args: &[impl AsRef<OsStr>]) -> bool {
+    let Some(subcommand) = git_subcommand(args) else {
         return false;
     };
     matches!(
-        subcommand.as_ref(),
+        subcommand.as_str(),
+        "clone"
+            | "fetch"
+            | "pull"
+            | "push"
+            | "submodule"
+            | "ls-remote"
+            | "commit"
+            | "commit-tree"
+            | "tag"
+            | "merge"
+            | "rebase"
+            | "cherry-pick"
+            | "revert"
+            | "am"
+            | "lfs"
+    )
+}
+
+fn should_capture_stdout(args: &[impl AsRef<OsStr>]) -> bool {
+    let Some(subcommand) = git_subcommand(args) else {
+        return false;
+    };
+    matches!(
+        subcommand.as_str(),
         "pull"
             | "push"
             | "fetch"
