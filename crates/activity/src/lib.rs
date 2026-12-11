@@ -340,6 +340,7 @@ mod tests {
                 created_at: ts_at(2026, 12, 13, 10),
             }],
             reviewed_files: 3,
+            viewed_files: Vec::new(),
             total_files: 3,
             covered_commits: 2,
             covered_insertions: 480,

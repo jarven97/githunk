@@ -2,7 +2,7 @@ pub mod markdown;
 pub mod model;
 pub mod store;
 
-pub use markdown::format_review_markdown;
+pub use markdown::{format_review_markdown, suggested_review_markdown_filename};
 pub use model::{
     BranchReviewBookmark, RemoteReviewPlatform, ReviewAuthorRef, ReviewCategory, ReviewComment,
     ReviewDraft, ReviewIssueCounts, ReviewLedgerError, ReviewQuery, ReviewRecord,
@@ -99,6 +99,7 @@ mod tests {
                     created_at: created_at + 1,
                 },
             ],
+            viewed_files: vec!["crates/pay/src/checkout.rs".to_owned()],
             reviewed_files: 3,
             total_files: 3,
             covered_commits: 4,
@@ -241,9 +242,32 @@ mod tests {
         let md = format_review_markdown(&record);
         assert!(md.contains("### Code Review 意见 — `githunk` (`feat-pay`: `a1b2c3d..b8f12c9`)"));
         assert!(md.contains("**需修改**（阻断 1 · 一般 0 · 建议 0 · 备注 1）"));
+        assert!(md.contains("- 评审人：Jarven"));
+        assert!(md.contains("- 作者：Alice"));
+        assert!(md.contains("- 覆盖范围：3/3 文件 · 4 commits（+120 / -18）"));
         assert!(md.contains("#### `crates/pay/src/checkout.rs`"));
         assert!(md.contains("**[阻断][Bug] L42–L48**（@Alice）"));
         assert!(md.contains("```rust"));
         assert!(md.contains("**[备注][General] L91**"));
+
+        let filename = suggested_review_markdown_filename(&record);
+        assert!(filename.starts_with("review-githunk-feat-pay-b8f12c9-"));
+        assert!(filename.ends_with(".md"));
+    }
+
+    #[test]
+    fn formats_diff_excerpt_with_diff_fence_and_defaults_missing_viewed_files() {
+        let mut record = sample_record("r2", "githunk", 1_700_000_000);
+        record.comments[0].code_excerpt = Some(
+            "  let order = load();\n- client.charge(order.id).await?;\n+ client.charge_idempotent(order.id, key).await?;"
+                .to_owned(),
+        );
+        let md = format_review_markdown(&record);
+        assert!(md.contains("```diff"));
+
+        let mut raw_value = serde_json::to_value(&record).unwrap();
+        raw_value.as_object_mut().unwrap().remove("viewed_files");
+        let decoded: ReviewRecord = serde_json::from_value(raw_value).unwrap();
+        assert!(decoded.viewed_files.is_empty());
     }
 }

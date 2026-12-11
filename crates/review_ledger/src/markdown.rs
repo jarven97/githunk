@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use chrono::{Local, TimeZone, Utc};
+
 use crate::model::{
     ReviewCategory, ReviewComment, ReviewRecord, ReviewSeverity, ReviewTarget, ReviewVerdict,
 };
@@ -41,6 +43,36 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
         "- 结论：**{verdict_label}**（阻断 {} · 一般 {} · 建议 {} · 备注 {}）",
         counts.blockers, counts.majors, counts.suggestions, counts.notes
     );
+    if !record.reviewer.name.trim().is_empty() {
+        let _ = writeln!(out, "- 评审人：{}", record.reviewer.name.trim());
+    }
+    let reviewees: Vec<&str> = record
+        .reviewees
+        .iter()
+        .map(|author| author.name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if !reviewees.is_empty() {
+        let _ = writeln!(out, "- 作者：{}", reviewees.join(", "));
+    }
+    if let Some(time_label) = format_timestamp(record.updated_at.max(record.created_at)) {
+        let _ = writeln!(out, "- 时间：{time_label}");
+    }
+    if record.total_files > 0
+        || record.covered_commits > 0
+        || record.covered_insertions > 0
+        || record.covered_deletions > 0
+    {
+        let _ = writeln!(
+            out,
+            "- 覆盖范围：{}/{} 文件 · {} commits（+{} / -{}）",
+            record.reviewed_files,
+            record.total_files,
+            record.covered_commits,
+            record.covered_insertions,
+            record.covered_deletions
+        );
+    }
     if !record.summary.trim().is_empty() {
         let _ = writeln!(out, "- 总结：{}", record.summary.trim());
     }
@@ -96,7 +128,11 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
             if let Some(excerpt) = comment.code_excerpt.as_deref()
                 && !excerpt.trim().is_empty()
             {
-                let lang = fence_language(path);
+                let lang = if looks_like_diff_excerpt(excerpt) {
+                    "diff"
+                } else {
+                    fence_language(path)
+                };
                 let _ = writeln!(out, "   ```{lang}");
                 for line in excerpt.lines() {
                     let _ = writeln!(out, "   {line}");
@@ -107,6 +143,90 @@ pub fn format_review_markdown(record: &ReviewRecord) -> String {
     }
 
     out
+}
+
+pub fn suggested_review_markdown_filename(record: &ReviewRecord) -> String {
+    let repo = sanitize_filename_segment(&record.repo_name);
+    let target = match &record.target {
+        ReviewTarget::Commit { oid } => short_oid(oid).to_owned(),
+        ReviewTarget::CommitRange {
+            target_oid,
+            branch_name,
+            ..
+        } => match branch_name {
+            Some(branch) => format!(
+                "{}-{}",
+                sanitize_filename_segment(branch),
+                short_oid(target_oid)
+            ),
+            None => short_oid(target_oid).to_owned(),
+        },
+        ReviewTarget::PullRequest { number, .. } => format!("pr-{number}"),
+    };
+    let date = format_date_compact(record.updated_at.max(record.created_at))
+        .unwrap_or_else(|| "export".to_owned());
+    format!("review-{repo}-{target}-{date}.md")
+}
+
+fn sanitize_filename_segment(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut prev_dash = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+            out.push(ch);
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "repo".to_owned()
+    } else {
+        out
+    }
+}
+
+fn format_timestamp(ts: i64) -> Option<String> {
+    if ts <= 0 {
+        return None;
+    }
+    if let Some(dt) = Local.timestamp_opt(ts, 0).single() {
+        return Some(dt.format("%Y-%m-%d %H:%M").to_string());
+    }
+    Utc.timestamp_opt(ts, 0)
+        .single()
+        .map(|dt| dt.format("%Y-%m-%d %H:%M UTC").to_string())
+}
+
+fn format_date_compact(ts: i64) -> Option<String> {
+    if ts <= 0 {
+        return None;
+    }
+    if let Some(dt) = Local.timestamp_opt(ts, 0).single() {
+        return Some(dt.format("%Y-%m-%d").to_string());
+    }
+    Utc.timestamp_opt(ts, 0)
+        .single()
+        .map(|dt| dt.format("%Y-%m-%d").to_string())
+}
+
+fn looks_like_diff_excerpt(excerpt: &str) -> bool {
+    let mut has_change_marker = false;
+    for line in excerpt.lines() {
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('+') || line.starts_with('-') {
+            has_change_marker = true;
+        } else if !line.starts_with(' ') && !line.starts_with("@@") {
+            return false;
+        }
+    }
+    has_change_marker
 }
 
 fn short_oid(oid: &str) -> &str {
@@ -145,13 +265,36 @@ fn category_label(category: ReviewCategory) -> &'static str {
 }
 
 fn fence_language(path: &str) -> &'static str {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    match file_name.to_ascii_lowercase().as_str() {
+        "dockerfile" => return "dockerfile",
+        "makefile" => return "makefile",
+        _ => {}
+    }
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
         "rs" => "rust",
         "ts" | "tsx" => "ts",
-        "js" | "jsx" => "js",
+        "js" | "jsx" | "mjs" | "cjs" => "js",
         "py" => "python",
         "go" => "go",
+        "c" | "h" => "c",
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" => "cpp",
+        "swift" => "swift",
+        "java" => "java",
+        "kt" | "kts" => "kotlin",
+        "rb" => "ruby",
+        "php" => "php",
+        "lua" => "lua",
+        "zig" => "zig",
+        "css" => "css",
+        "scss" => "scss",
+        "html" | "htm" => "html",
+        "vue" => "vue",
+        "svelte" => "svelte",
+        "sql" => "sql",
+        "proto" => "protobuf",
+        "xml" => "xml",
         "json" => "json",
         "yml" | "yaml" => "yaml",
         "toml" => "toml",

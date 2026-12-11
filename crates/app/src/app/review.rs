@@ -608,6 +608,7 @@ impl GitHunk {
             verdict: draft.verdict.unwrap_or(ReviewVerdict::Commented),
             summary: draft.summary.clone(),
             comments: draft.comments.clone(),
+            viewed_files: Vec::new(),
             reviewed_files,
             total_files: total_files.max(draft.viewed_files.len() as u32),
             covered_commits,
