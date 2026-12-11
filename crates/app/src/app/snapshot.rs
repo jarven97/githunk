@@ -513,7 +513,7 @@ impl GitHunk {
             if self.tab_state.last_active_repository.as_deref() == Some(path) {
                 self.tab_state.last_active_repository = None;
             }
-            self.save_recent_repositories();
+            self.save_recent_repositories(cx);
         }
         if report_error {
             let full_error = format!("{}: {error}", path.display());

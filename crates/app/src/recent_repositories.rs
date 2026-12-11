@@ -1,10 +1,36 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "repositories.json";
+
+/// Caches successful `fs::canonicalize` resolutions so frequent tab switches
+/// and session syncs do not hit the filesystem repeatedly for the same paths.
+pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(cached) = guard.get(path)
+    {
+        return cached.clone();
+    }
+    match fs::canonicalize(path) {
+        Ok(canonical) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(path.to_path_buf(), canonical.clone());
+                if canonical != path {
+                    guard.insert(canonical.clone(), canonical.clone());
+                }
+            }
+            canonical
+        }
+        Err(_) => path.to_path_buf(),
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -15,7 +41,7 @@ pub(crate) enum PersistedSessionTab {
     Activity,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RecentRepositories {
     version: u8,
     repositories: Vec<PathBuf>,
@@ -154,7 +180,7 @@ impl RecentRepositories {
         self.open_tabs = Some(deduplicated(
             paths
                 .iter()
-                .map(|path| fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+                .map(|path| canonicalize_cached(path))
                 .filter(|path| path.is_absolute() && self.repositories.contains(path))
                 .collect(),
         ));
@@ -169,7 +195,7 @@ impl RecentRepositories {
             tabs.into_iter()
                 .filter_map(|tab| match tab {
                     PersistedSessionTab::Repository { path } => {
-                        let canonical = fs::canonicalize(&path).unwrap_or(path);
+                        let canonical = canonicalize_cached(&path);
                         (canonical.is_absolute() && self.repositories.contains(&canonical))
                             .then_some(PersistedSessionTab::Repository { path: canonical })
                     }
@@ -179,7 +205,7 @@ impl RecentRepositories {
         );
         let normalized_active = active.and_then(|tab| match tab {
             PersistedSessionTab::Repository { path } => {
-                let canonical = fs::canonicalize(&path).unwrap_or(path);
+                let canonical = canonicalize_cached(&path);
                 let candidate = PersistedSessionTab::Repository { path: canonical };
                 normalized.contains(&candidate).then_some(candidate)
             }
@@ -190,20 +216,18 @@ impl RecentRepositories {
     }
 
     pub(crate) fn record(&mut self, path: &Path) {
-        let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = canonicalize_cached(path);
         self.repositories.retain(|stored| stored != &path);
         self.repositories.push(path);
     }
 
     pub(crate) fn set_active(&mut self, path: &Path) {
         self.record(path);
-        self.active = fs::canonicalize(path)
-            .ok()
-            .or_else(|| Some(path.to_path_buf()));
+        self.active = Some(canonicalize_cached(path));
     }
 
     pub(crate) fn contains(&self, path: &Path) -> bool {
-        let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let canonical = canonicalize_cached(path);
         self.repositories
             .iter()
             .any(|stored| stored == path || stored == &canonical)
