@@ -13,7 +13,7 @@ use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, HighlightStyle, Image, ImageFormat, ObjectFit, SharedString,
@@ -100,7 +100,7 @@ pub(crate) fn render_file_preview(
                         )
                         .into_any_element()
                 } else {
-                    render_text_preview(text, props.path, &cx.theme().highlight_theme, colors)
+                    render_text_preview(text, props.path, &cx.theme().highlight_theme, cx.theme().mono_font_size, colors)
                 }
             }
             RepoFilePreviewContent::Image(side) => render_image_preview(side, colors),
@@ -188,7 +188,6 @@ pub(crate) fn render_file_preview(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .child(path_label),
                 )
@@ -198,7 +197,6 @@ pub(crate) fn render_file_preview(
                         header.child(
                             div()
                                 .flex_shrink_0()
-                                .text_xs()
                                 .text_color(colors.muted_foreground)
                                 .child(label),
                         )
@@ -464,6 +462,7 @@ fn render_text_preview(
     text: &Arc<String>,
     path: Option<&Path>,
     highlight_theme: &Arc<HighlightTheme>,
+    mono_font_size: gpui_kit::Pixels,
     colors: ThemeColor,
 ) -> AnyElement {
     let lines = cached_highlighted_lines(text, path, highlight_theme);
@@ -481,7 +480,7 @@ fn render_text_preview(
         .bg(colors.background)
         .py_2()
         .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
-        .text_xs()
+        .text_size(mono_font_size)
         .children(lines.iter().enumerate().map(|(index, line)| {
             let number = (index + 1).to_string();
             let content = if line.highlights.is_empty() {
@@ -587,7 +586,6 @@ fn render_notice_card(
                 )
                 .child(
                     div()
-                        .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(description),
                 )
@@ -596,7 +594,6 @@ fn render_notice_card(
                         div().pt_2().child(
                             Button::new("file-preview-notice-open")
                                 .label(crate::t!("files.open_default").to_string())
-                                .small()
                                 .secondary()
                                 .on_click(move |_, window, cx| {
                                     on_open_default(path.clone(), window, cx)
@@ -636,7 +633,6 @@ fn render_submodule_preview(oid: Option<&str>, dirty: bool, colors: ThemeColor) 
                         .when(dirty, |row| {
                             row.child(
                                 Tag::new()
-                                    .small()
                                     .text_color(colors.warning)
                                     .child(crate::t!("diff.submodule_dirty").to_string()),
                             )
@@ -644,7 +640,6 @@ fn render_submodule_preview(oid: Option<&str>, dirty: bool, colors: ThemeColor) 
                 )
                 .child(
                     div()
-                        .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(oid.unwrap_or("—").to_owned()),
                 ),

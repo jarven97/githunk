@@ -11,7 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::tree::{Tree, TreeState};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Entity, SharedString, Window, div};
 
@@ -102,7 +102,6 @@ pub(crate) fn render(
                 .child(
                     div()
                         .debug_selector(|| "commit-detail-title".into())
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(title),
                 )
@@ -111,7 +110,6 @@ pub(crate) fn render(
                         Button::new("close-commit-detail")
                             .debug_selector(|| "close-commit-detail".into())
                             .ghost()
-                            .xsmall()
                             .icon(Icon::new(IconName::Close).size_3p5())
                             .tooltip(crate::t!("commit_detail.close").to_string())
                             .on_click(move |_, _, cx| on_close(cx)),
@@ -176,7 +174,6 @@ fn centered_message(message: &str, colors: ThemeColor) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .text_xs()
         .text_color(colors.muted_foreground)
         .child(message.to_owned())
         .into_any_element()

@@ -9,7 +9,7 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Entity, Focusable as _, ScrollHandle, Window, div};
 
@@ -95,7 +95,6 @@ fn empty_state_view(colors: ThemeColor, message: String) -> AnyElement {
         .items_center()
         .justify_center()
         .px_4()
-        .text_xs()
         .text_color(colors.muted_foreground)
         .child(message)
         .into_any_element()
@@ -113,7 +112,6 @@ pub(crate) fn render(
     let on_close = callbacks.on_close;
 
     let tab_bar = TabBar::new("bottom-panel-tabs")
-        .xsmall()
         .segmented()
         .selected_index(match active_tab {
             BottomPanelTab::Terminal => 0,
@@ -164,7 +162,6 @@ pub(crate) fn render(
                                 Button::new("terminal-panel-restart")
                                     .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
                                     .label(crate::t!("terminal.restart").to_string())
-                                    .xsmall()
                                     .ghost()
                                     .on_click(move |_, window, cx| {
                                         restart_term.update(cx, |view, cx| view.restart(cx));
@@ -178,7 +175,6 @@ pub(crate) fn render(
                                 Button::new("terminal-panel-clear")
                                     .icon(Icon::new(AssetIconName::Ban).size_3p5())
                                     .label(crate::t!("terminal.clear").to_string())
-                                    .xsmall()
                                     .ghost()
                                     .on_click(move |_, window, cx| {
                                         clear_term.update(cx, |view, cx| view.clear(cx));
@@ -240,7 +236,6 @@ pub(crate) fn render(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_xs()
                             .text_color(colors.muted_foreground)
                             .child(label),
                     )
@@ -257,7 +252,6 @@ pub(crate) fn render(
                         Button::new("log-panel-close")
                             .icon(Icon::new(AssetIconName::X).size_3p5())
                             .tooltip(crate::t!("log_panel.close").to_string())
-                            .xsmall()
                             .ghost()
                             .on_click(move |_, window, cx| {
                                 on_close(window, cx);

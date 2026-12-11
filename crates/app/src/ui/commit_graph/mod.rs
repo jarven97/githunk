@@ -34,7 +34,7 @@ use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar, ScrollbarMo
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor, ThemeMode};
+use gpui_kit::component::{ActiveTheme, Icon, ThemeColor, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Corners, DragMoveEvent, Empty, Entity, Focusable, Hsla,
@@ -459,7 +459,6 @@ pub(crate) fn render(
                 div()
                     .w_10()
                     .text_right()
-                    .text_xs()
                     .text_color(colors.muted_foreground)
                     .child(search_position.map_or_else(
                         || crate::t!("graph.search_empty", count = 0).to_string(),
@@ -481,9 +480,6 @@ pub(crate) fn render(
                     Button::new("commit-search-previous")
                         .icon(Icon::new(AssetIconName::ChevronUp))
                         .ghost()
-                        .w_6()
-                        .h_6()
-                        .p_0()
                         .disabled(search_count == 0)
                         .accessibility_label(crate::t!("graph.previous_match").to_string())
                         .tooltip(crate::t!("graph.previous_match_tooltip").to_string())
@@ -497,9 +493,6 @@ pub(crate) fn render(
                 Button::new("commit-search-next")
                     .icon(Icon::new(AssetIconName::ChevronDown))
                     .ghost()
-                    .w_6()
-                    .h_6()
-                    .p_0()
                     .disabled(search_count == 0)
                     .accessibility_label(crate::t!("graph.next_match").to_string())
                     .tooltip(crate::t!("graph.next_match_tooltip").to_string())
@@ -515,9 +508,6 @@ pub(crate) fn render(
         let exit = Button::new("graph-solo-exit")
             .icon(Icon::new(AssetIconName::Close))
             .ghost()
-            .w_6()
-            .h_6()
-            .p_0()
             .accessibility_label(crate::t!("commit_menu.solo_exit").to_string())
             .tooltip(crate::t!("commit_menu.solo_exit").to_string())
             .on_click(move |_: &gpui_kit::ClickEvent, _, cx| {
@@ -528,7 +518,7 @@ pub(crate) fn render(
             .flex()
             .items_center()
             .gap_2()
-            .h_7()
+            .py_1()
             .px_3()
             .bg(colors.accent)
             .border_b_1()
@@ -538,12 +528,10 @@ pub(crate) fn render(
             .test_support()
             .child(
                 Icon::new(icon)
-                    .xsmall()
                     .text_color(colors.accent_foreground),
             )
             .child(
                 div()
-                    .text_xs()
                     .text_color(colors.accent_foreground)
                     .child(text),
             )
@@ -837,7 +825,7 @@ fn column_header(
     let mut author_filter = Some(author_filter);
     div()
         .when(flex_description, |this| this.w_full())
-        .h_8()
+        .py_1p5()
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -860,7 +848,6 @@ fn column_header(
                 .items_center()
                 .child({
                     let label = div()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(colors.muted_foreground)
                         .whitespace_nowrap()

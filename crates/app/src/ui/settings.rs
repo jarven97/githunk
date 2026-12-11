@@ -4,7 +4,7 @@ use crate::settings::{LanguagePreference, ThemePreference};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme, Selectable, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Selectable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ElementId, Entity, FontWeight, Window, div, rems};
 
@@ -78,7 +78,6 @@ fn custom_command_row(
             Button::new(ElementId::Name(
                 format!("custom-command-remove-{id}").into(),
             ))
-            .small()
             .ghost()
             .label(crate::t!("custom_command.remove").to_string())
             .on_click(move |_, _, cx| on_remove(remove_id.clone(), cx)),
@@ -104,7 +103,6 @@ fn branch_grouping_rule_row(
     let input = Input::new(row.pattern)
         .id(input_id)
         .aria_label(label.clone())
-        .small()
         .flex_1()
         .min_w_0()
         .when(row.error.is_some(), |input| input.border_color(danger));
@@ -118,7 +116,6 @@ fn branch_grouping_rule_row(
         .child(
             h_flex().gap_2().items_center().child(input).child(
                 Button::new(remove_id)
-                    .small()
                     .ghost()
                     .label(crate::t!("settings.branch_grouping.remove_rule").to_string())
                     .on_click(move |_, _, cx| on_remove(remove_rule_id.clone(), cx)),
@@ -130,7 +127,6 @@ fn branch_grouping_rule_row(
                     .id(error_id)
                     .role(gpui_kit::Role::Alert)
                     .aria_label(error)
-                    .text_xs()
                     .text_color(danger)
                     .child(
                         crate::t!("settings.branch_grouping.invalid_regex", error = error)
@@ -157,7 +153,6 @@ pub(crate) fn render(
             let on_set_theme = callbacks.on_set_theme.clone();
             Button::new(id)
                 .label(label)
-                .small()
                 .when(selected, |button| button.secondary())
                 .when(!selected, |button| button.ghost())
                 .selected(selected)
@@ -169,7 +164,6 @@ pub(crate) fn render(
             let on_set_language = callbacks.on_set_language.clone();
             Button::new(id)
                 .label(label)
-                .small()
                 .when(selected, |button| button.secondary())
                 .when(!selected, |button| button.ghost())
                 .selected(selected)
@@ -206,7 +200,6 @@ pub(crate) fn render(
                     div()
                         .px_2()
                         .py_1()
-                        .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.muted_foreground)
                         .child(crate::t!("settings.title").to_string()),
@@ -214,7 +207,6 @@ pub(crate) fn render(
                 .child(
                     Button::new("settings-general")
                         .label(crate::t!("settings.general").to_string())
-                        .small()
                         .ghost()
                         .w_full()
                         .justify_start()
@@ -306,7 +298,6 @@ pub(crate) fn render(
                                                     preference.as_str()
                                                 );
                                                 Button::new(id)
-                                                    .small()
                                                     .when(selected, |button| button.primary())
                                                     .when(!selected, |button| button.outline())
                                                     .selected(selected)
@@ -492,7 +483,6 @@ pub(crate) fn render(
                                 )
                                 .child(
                                     div()
-                                        .text_xs()
                                         .text_color(colors.muted_foreground)
                                         .child(crate::t!("custom_command.help").to_string()),
                                 ),

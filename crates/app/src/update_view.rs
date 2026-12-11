@@ -216,7 +216,6 @@ impl UpdateView {
                         .when(cfg!(target_os = "macos"), |this| {
                             this.child(
                                 div()
-                                    .text_xs()
                                     .text_color(muted)
                                     .child(crate::t!("update.finder_handoff").to_string()),
                             )
@@ -284,7 +283,6 @@ impl UpdateView {
                     .child(div().text_sm().text_color(danger).child(error.to_string()))
                     .child(
                         div()
-                            .text_xs()
                             .text_color(muted)
                             .child(crate::t!("update.check_failed_hint").to_string()),
                     )
@@ -305,7 +303,6 @@ impl UpdateView {
                     .when(!updater::is_configured(), |this| {
                         this.child(
                             div()
-                                .text_xs()
                                 .text_color(muted)
                                 .child(crate::t!("update.not_configured").to_string()),
                         )
@@ -346,7 +343,6 @@ impl UpdateView {
             .when(release.is_prerelease(), |this| {
                 this.child(
                     div()
-                        .text_xs()
                         .text_color(theme.warning)
                         .child(crate::t!("update.prerelease").to_string()),
                 )
@@ -414,7 +410,7 @@ impl Render for UpdateView {
                     ),
             )
             .child(
-                h_flex().gap_2().child(self.check_button(cx).small()).child(
+                h_flex().gap_2().child(self.check_button(cx)).child(
                     Button::new("update-close")
                         .ghost()
                         .small()

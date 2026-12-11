@@ -212,7 +212,6 @@ fn open_remote_dialog(
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
                                         .text_color(colors.foreground)
                                         .child(crate::t!("remote_dialog.name_label")),
                                 )
@@ -236,7 +235,6 @@ fn open_remote_dialog(
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
                                         .text_color(colors.foreground)
                                         .child(crate::t!("remote_dialog.fetch_url_label")),
                                 )
@@ -260,7 +258,6 @@ fn open_remote_dialog(
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
                                         .text_color(colors.foreground)
                                         .child(crate::t!("remote_dialog.push_url_label")),
                                 )
@@ -281,7 +278,6 @@ fn open_remote_dialog(
                                     .id("remote-dialog-error")
                                     .debug_selector(|| "remote-dialog-error".into())
                                     .test_support()
-                                    .text_xs()
                                     .text_color(colors.danger)
                                     .child(message),
                             )

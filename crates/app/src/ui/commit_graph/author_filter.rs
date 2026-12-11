@@ -189,16 +189,13 @@ pub(crate) fn author_filter_control<H: 'static>(
 
     div()
         .w_full()
-        .h_6()
         .flex()
         .items_center()
         .child(
             Combobox::new(&state)
-                .xsmall()
                 .appearance(false)
                 .p_0()
                 .border_0()
-                .h_6()
                 .w_full()
                 .disabled(disabled)
                 .menu_width(px(320.))
@@ -209,13 +206,10 @@ pub(crate) fn author_filter_control<H: 'static>(
                     let active = !trigger.selection().is_empty();
                     Button::new(trigger_id.clone())
                         .dropdown_caret(true)
-                        .xsmall()
                         .ghost()
                         .focus_ring(false)
                         .px_2()
-                        .h_6()
                         .w_full()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(if active {
                             colors.foreground
@@ -237,7 +231,6 @@ pub(crate) fn author_filter_control<H: 'static>(
                         .child(
                             Button::new(clear_id)
                                 .label(crate::t!("graph.clear_author_filter").to_string())
-                                .xsmall()
                                 .ghost()
                                 .on_click(move |_, _, cx| {
                                     if let Some(state) = clear_state.upgrade() {

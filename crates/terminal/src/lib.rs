@@ -28,7 +28,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui_kit::Task;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     App, Bounds, ClipboardItem, Context, Corners, Edges, Element, ElementId, ElementInputHandler,
@@ -690,7 +690,6 @@ impl Render for TerminalView {
                         .items_center()
                         .justify_between()
                         .gap_2()
-                        .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(div().min_w_0().truncate().child(message))
                         .child(
@@ -700,7 +699,6 @@ impl Render for TerminalView {
                                     Button::new("terminal-restart-inline")
                                         .icon(Icon::new(AssetIconName::RefreshCw).size_3())
                                         .label(restart_label)
-                                        .xsmall()
                                         .secondary()
                                         .on_click(cx.listener(|view, _, _, cx| view.restart(cx))),
                                 ),

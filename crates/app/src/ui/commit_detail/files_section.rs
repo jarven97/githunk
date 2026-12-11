@@ -66,7 +66,7 @@ pub(super) fn file_tree_section(
         .flex_col()
         .child(
             div()
-                .h_9()
+                .py_1p5()
                 .flex_shrink_0()
                 .px_3()
                 .flex()
@@ -79,7 +79,7 @@ pub(super) fn file_tree_section(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
+                        
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(crate::t!("commit_detail.changed_files").to_string()),
                 )
@@ -91,14 +91,13 @@ pub(super) fn file_tree_section(
                         .gap_1()
                         .child(
                             div()
-                                .text_xs()
+                                
                                 .text_color(colors.muted_foreground)
                                 .child(files.len().to_string()),
                         )
                         .child(
                             Button::new("toggle-commit-files-view")
                                 .icon(Icon::new(view_icon))
-                                .xsmall()
                                 .ghost()
                                 .accessibility_label(view_label.clone())
                                 .tooltip(view_label)
@@ -107,7 +106,6 @@ pub(super) fn file_tree_section(
                         .child(
                             Button::new("toggle-all-commit-file-items")
                                 .icon(Icon::new(expansion_icon))
-                                .xsmall()
                                 .ghost()
                                 .disabled(files.is_empty())
                                 .accessibility_label(expansion_label.clone())
@@ -187,7 +185,7 @@ pub(super) fn file_tree_section(
                             .gap_1()
                             .child(disclosure)
                             .child(type_icon)
-                            .child(div().flex_1().min_w_0().truncate().text_xs().child(label));
+                            .child(div().flex_1().min_w_0().truncate().child(label));
                         if let Some(path) = path
                             && let Some(kind) = statuses.get(&path)
                         {
@@ -196,7 +194,7 @@ pub(super) fn file_tree_section(
                                     .w_4()
                                     .flex_shrink_0()
                                     .text_right()
-                                    .text_xs()
+                                    
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(status_color(*kind, colors))
                                     .child(status_label(*kind)),

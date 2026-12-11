@@ -88,7 +88,6 @@ pub(crate) fn render(
                                         .items_center()
                                         .justify_center()
                                         .gap(rems(1.0))
-                                        .text_xs()
                                         .text_color(colors.muted_foreground)
                                         .child(Icon::new(IconName::ArrowDownToLine).size_4())
                                         .child(crate::t!("welcome.drop_hint").to_string()),
@@ -169,7 +168,6 @@ pub(crate) fn render(
                                                         )
                                                         .child(
                                                             div()
-                                                                .text_xs()
                                                                 .text_color(colors.muted_foreground)
                                                                 .truncate()
                                                                 .child(full_path),

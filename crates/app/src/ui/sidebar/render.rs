@@ -127,7 +127,6 @@ pub(super) fn render_sidebar<V: Render>(
             .child(
                 div()
                     .debug_selector(|| "sidebar-search-empty".into())
-                    .text_xs()
                     .text_color(colors.muted_foreground)
                     .child(crate::t!("sidebar.search_no_results").to_string()),
             )
@@ -144,7 +143,6 @@ pub(super) fn render_sidebar<V: Render>(
             .px_3()
             .child(
                 div()
-                    .text_xs()
                     .text_color(colors.muted_foreground.opacity(0.75))
                     .child(crate::t!("sidebar.empty_group").to_string()),
             )
@@ -214,13 +212,11 @@ pub(super) fn render_sidebar<V: Render>(
                                             .text_color(colors.muted_foreground),
                                     )
                                     .cleanable(true)
-                                    .small()
                                     .w_full()
                                     .when(search_active, |input| {
                                         input.suffix(
                                             div()
                                                 .debug_selector(|| "sidebar-search-count".into())
-                                                .text_xs()
                                                 .text_color(colors.muted_foreground)
                                                 .whitespace_nowrap()
                                                 .child(match_count.to_string()),
@@ -393,7 +389,6 @@ fn open_add_submodule_dialog(
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
                                         .text_color(colors.foreground)
                                         .child(crate::t!("submodule_dialog.url_label")),
                                 )
@@ -417,7 +412,6 @@ fn open_add_submodule_dialog(
                                 .gap_1()
                                 .child(
                                     div()
-                                        .text_xs()
                                         .text_color(colors.foreground)
                                         .child(crate::t!("submodule_dialog.path_label")),
                                 )
@@ -511,7 +505,6 @@ fn open_add_submodule_dialog(
                             container.child(
                                 div()
                                     .id("submodule-dialog-error")
-                                    .text_xs()
                                     .text_color(colors.danger)
                                     .child(message),
                             )
@@ -561,10 +554,7 @@ fn render_panel_header<V: Render>(
             Some(
                 Button::new(namespaced_id(&id, "add-remote"))
                     .icon(Icon::new(AssetIconName::Plus))
-                    .xsmall()
                     .ghost()
-                    .w_5()
-                    .h_5()
                     .p_0()
                     .focus_ring(false)
                     .flex_none()
@@ -593,10 +583,7 @@ fn render_panel_header<V: Render>(
             Some(
                 Button::new(namespaced_id(&id, "add-worktree"))
                     .icon(Icon::new(AssetIconName::Plus))
-                    .xsmall()
                     .ghost()
-                    .w_5()
-                    .h_5()
                     .p_0()
                     .focus_ring(false)
                     .flex_none()
@@ -621,10 +608,7 @@ fn render_panel_header<V: Render>(
             Some(
                 Button::new(namespaced_id(&id, "add-submodule"))
                     .icon(Icon::new(AssetIconName::Plus))
-                    .xsmall()
                     .ghost()
-                    .w_5()
-                    .h_5()
                     .p_0()
                     .focus_ring(false)
                     .flex_none()
@@ -643,7 +627,7 @@ fn render_panel_header<V: Render>(
     let header = div()
         .id(id.clone())
         .debug_selector(move || header_selector(group).to_string())
-        .h_9()
+        .py_1p5()
         .flex_shrink_0()
         .px_3()
         .flex()
@@ -662,7 +646,6 @@ fn render_panel_header<V: Render>(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(colors.foreground)
                 .child(group.title()),
@@ -670,7 +653,6 @@ fn render_panel_header<V: Render>(
         .child(
             div()
                 .flex_none()
-                .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(count.to_string()),
         )
@@ -811,7 +793,6 @@ pub(super) fn render_header(
     };
     Button::new(id)
         .ghost()
-        .xsmall()
         .focus_ring(false)
         .w_full()
         .h(rems(HEADER_HEIGHT))
@@ -878,7 +859,6 @@ pub(super) fn render_header(
                                     div()
                                         .w_full()
                                         .truncate()
-                                        .text_xs()
                                         .font_weight(FontWeight::MEDIUM)
                                         .child(title),
                                 ),
@@ -888,7 +868,6 @@ pub(super) fn render_header(
                                 .flex_none()
                                 .flex()
                                 .items_center()
-                                .text_xs()
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(colors.muted_foreground)
                                 .when_some(hide_count_group, |this, (group_name, hidden)| {
@@ -1097,8 +1076,7 @@ pub(super) fn render_worktree_indicators(
         .h_full()
         .flex()
         .items_center()
-        .gap_1p5()
-        .text_xs();
+        .gap_1p5();
     if meta.ahead > 0 {
         row = row.child(
             div()
@@ -1203,7 +1181,6 @@ pub(super) fn render_entry<V: Render>(
     let worktree_owner = owner.clone();
     let button = Button::new(element_id.clone())
         .ghost()
-        .xsmall()
         .focus_ring(false)
         .w_full()
         .h(rems(ROW_HEIGHT))
@@ -1216,7 +1193,6 @@ pub(super) fn render_entry<V: Render>(
                 .pr_1p5()
                 .py_0()
         })
-        .text_xs()
         .text_color(colors.foreground)
         .when(selected || entry.active, |this| {
             this.bg(colors.accent).text_color(colors.accent_foreground)
@@ -1528,10 +1504,8 @@ pub(super) fn render_entry<V: Render>(
     let menu_button_state = ui_state.clone();
     let menu_button = Button::new(namespaced_id(&element_id, "sidebar-entry-menu"))
         .icon(Icon::new(AssetIconName::EllipsisVertical))
-        .xsmall()
+        .small()
         .ghost()
-        .w_5()
-        .h_5()
         .p_0()
         .focus_ring(false)
         .flex_none()
@@ -1793,14 +1767,12 @@ pub(crate) fn render_collapsed(
                                     .justify_between()
                                     .child(
                                         div()
-                                            .text_xs()
                                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                             .text_color(cx.theme().colors.foreground)
                                             .child(group.title()),
                                     )
                                     .child(
                                         div()
-                                            .text_xs()
                                             .text_color(cx.theme().colors.muted_foreground)
                                             .child(flyout_count.to_string()),
                                     ),
