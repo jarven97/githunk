@@ -1084,6 +1084,16 @@ fn checkout_branch_and_commit_recurse_into_submodules() {
         ],
     )
     .unwrap();
+    cli.run(
+        &parent.0.join("vendor/lib"),
+        &["config", "core.autocrlf", "false"],
+    )
+    .unwrap();
+    cli.run(
+        &parent.0.join("vendor/lib"),
+        &["config", "commit.gpgsign", "false"],
+    )
+    .unwrap();
     cli.run(&parent.0, &["commit", "-qm", "add submodule"])
         .unwrap();
     let main_commit = head(&parent, &cli);
