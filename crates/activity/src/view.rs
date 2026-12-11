@@ -24,6 +24,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::table::{TableEvent, TableState};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -46,7 +47,7 @@ use crate::model::{
     build_monthly_report, collect_day_commits,
 };
 use crate::monthly_report::{
-    MonthlyReportCallbacks, MonthlyReportProps, MonthlySortColumn, render_monthly_report,
+    MonthlyReportCallbacks, MonthlyReportProps, MonthlyReportTableDelegate, render_monthly_report,
 };
 use crate::scanner::{
     LoadedDayCommitDetail, ScanPhase, ScanProgress, collect_missing_line_stat_oids,
@@ -102,15 +103,13 @@ pub struct ActivityView {
     monthly_reviews: Vec<ReviewRecord>,
     monthly_reviews_loaded_for: Option<(NaiveDate, NaiveDate)>,
     monthly_generation: u64,
-    monthly_sort_col: MonthlySortColumn,
-    monthly_sort_desc: bool,
     selected_monthly_member: Option<String>,
     monthly_detail_tab: usize,
     monthly_report: MonthlyReport,
     monthly_report_dirty: bool,
     report_column_widths: [f32; REPORT_COLUMN_COUNT],
-    report_resize_origin: Option<(f32, usize, [f32; REPORT_COLUMN_COUNT])>,
-    report_table_width: Rc<RefCell<f32>>,
+    report_table: Entity<TableState<MonthlyReportTableDelegate>>,
+    _report_table_subscription: Subscription,
     sidebar_collapsed: bool,
     sidebar_expanded_width: Pixels,
     sidebar_drag: Rc<RefCell<ActivitySidebarDragState>>,
@@ -202,6 +201,65 @@ impl ActivityView {
         let report_column_widths = prefs
             .report_column_widths
             .unwrap_or(DEFAULT_REPORT_COLUMN_WIDTHS);
+        let report_table = cx.new(|cx| {
+            TableState::new(
+                MonthlyReportTableDelegate::new(report_column_widths, labels.clone()),
+                window,
+                cx,
+            )
+            .col_movable(false)
+            .col_selectable(false)
+            .row_selectable(true)
+            .col_resizable(true)
+            .sortable(true)
+        });
+        let _report_table_subscription = cx.subscribe_in(
+            &report_table,
+            window,
+            |view, table, event: &TableEvent, window, cx| match event {
+                TableEvent::SelectRow(row_ix) => {
+                    let canonical_id = table
+                        .read(cx)
+                        .delegate()
+                        .row_canonical_id(*row_ix)
+                        .map(str::to_owned);
+                    if view.selected_monthly_member != canonical_id {
+                        view.selected_monthly_member = canonical_id.clone();
+                        view.monthly_detail_tab = 0;
+                        table.update(cx, |state, cx| {
+                            state
+                                .delegate_mut()
+                                .set_selected_member(canonical_id.as_deref());
+                            cx.notify();
+                        });
+                        cx.notify();
+                    }
+                }
+                TableEvent::ClearSelection => {
+                    if view.selected_monthly_member.is_some() {
+                        view.selected_monthly_member = None;
+                        table.update(cx, |state, cx| {
+                            state.delegate_mut().set_selected_member(None);
+                            cx.notify();
+                        });
+                        cx.notify();
+                    }
+                }
+                TableEvent::ColumnWidthsChanged(widths) => {
+                    if widths.len() == REPORT_COLUMN_COUNT {
+                        let mut next = view.report_column_widths;
+                        for (i, w) in widths.iter().enumerate() {
+                            next[i] = f32::from(*w)
+                                .clamp(REPORT_COLUMN_MIN_WIDTHS[i], REPORT_COLUMN_MAX_WIDTHS[i]);
+                        }
+                        view.report_column_widths = next;
+                        view.prefs.report_column_widths = Some(next);
+                        view.persist_preferences(window, cx);
+                    }
+                }
+                _ => {}
+            },
+        );
         let sidebar_collapsed = prefs.sidebar_collapsed;
         let sidebar_expanded_width = prefs
             .sidebar_width
@@ -240,8 +298,6 @@ impl ActivityView {
             monthly_reviews: Vec::new(),
             monthly_reviews_loaded_for: None,
             monthly_generation: 0,
-            monthly_sort_col: MonthlySortColumn::Commits,
-            monthly_sort_desc: true,
             selected_monthly_member: None,
             monthly_detail_tab: 0,
             monthly_report: MonthlyReport {
@@ -253,8 +309,8 @@ impl ActivityView {
             },
             monthly_report_dirty: true,
             report_column_widths,
-            report_resize_origin: None,
-            report_table_width: Rc::new(RefCell::new(0.0)),
+            report_table,
+            _report_table_subscription,
             sidebar_collapsed,
             sidebar_expanded_width,
             sidebar_drag: Rc::new(RefCell::new(ActivitySidebarDragState::default())),
@@ -284,12 +340,16 @@ impl ActivityView {
         self.sidebar_search_input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx);
         });
+        self.sync_report_table(cx);
         cx.notify();
     }
 
     pub fn update_preferences(&mut self, next: ActivityPreferences, cx: &mut Context<Self>) {
         let needs_rescan = self.prefs.branch_scope != next.branch_scope
             || self.prefs.use_mailmap != next.use_mailmap;
+        let widths_changed = next
+            .report_column_widths
+            .is_some_and(|w| w != self.report_column_widths);
         if let Some(widths) = next.report_column_widths {
             self.report_column_widths = widths;
         }
@@ -299,6 +359,9 @@ impl ActivityView {
         self.sidebar_collapsed = next.sidebar_collapsed;
         self.prefs = next;
         self.recompute_aggregation(cx);
+        if widths_changed {
+            self.sync_report_table(cx);
+        }
         if needs_rescan {
             self.refresh(false, cx);
         } else {
@@ -916,6 +979,7 @@ impl ActivityView {
                 view.monthly_reviews = records;
                 view.monthly_reviews_loaded_for = Some((start_date, end_date));
                 view.recompute_monthly_report();
+                view.sync_report_table(cx);
                 cx.notify();
             });
         })
@@ -1006,6 +1070,7 @@ impl ActivityView {
         self.aggregation = Some(Arc::new(agg));
         if self.dimension == ActivityDimension::MonthlyReport {
             self.recompute_monthly_report();
+            self.sync_report_table(cx);
         } else {
             self.monthly_report_dirty = true;
         }
@@ -1021,6 +1086,28 @@ impl ActivityView {
             self.day_details.clear();
             self.day_detail_loading = false;
         }
+    }
+
+    fn sync_report_table(&mut self, cx: &mut Context<Self>) {
+        let rows = self.monthly_report.rows.clone();
+        let widths = self.report_column_widths;
+        let selected_member = self.selected_monthly_member.clone();
+        let labels = self.labels.clone();
+        self.report_table.update(cx, |state, cx| {
+            state
+                .delegate_mut()
+                .sync(rows, widths, selected_member.as_deref(), labels);
+            state.refresh(cx);
+            if let Some(id) = selected_member.as_deref() {
+                if let Some(ix) = state.delegate().row_index_of(id) {
+                    state.set_selected_row(ix, cx);
+                } else {
+                    state.clear_selection(cx);
+                }
+            } else {
+                state.clear_selection(cx);
+            }
+        });
     }
 
     fn recompute_monthly_report(&mut self) {
@@ -1842,13 +1929,8 @@ impl ActivityView {
                 Some(set) => (self.labels.format_repos_count)(set.len()),
                 None => self.labels.nav_all_repos.to_string(),
             };
-            let view_sort = cx.weak_entity();
             let view_member = cx.weak_entity();
             let view_tab = cx.weak_entity();
-            let view_start_resize = cx.weak_entity();
-            let view_drag_resize = cx.weak_entity();
-            let view_end_resize = cx.weak_entity();
-            let view_reset_col = cx.weak_entity();
             let on_reveal = Rc::clone(&self.host.on_reveal_commit);
             let on_review_target = Rc::clone(&self.host.on_open_review_target);
             let on_export = Rc::clone(&self.host.on_export_file);
@@ -1865,35 +1947,30 @@ impl ActivityView {
                 .child(render_monthly_report(
                     MonthlyReportProps {
                         report: &self.monthly_report,
+                        table_state: &self.report_table,
                         scope_label: &scope_label,
-                        column_widths: self.report_column_widths,
-                        table_width: self.report_table_width.clone(),
-                        is_resizing: self.report_resize_origin.is_some(),
-                        sort_col: self.monthly_sort_col,
-                        sort_desc: self.monthly_sort_desc,
                         selected_member: self.selected_monthly_member.as_deref(),
                         detail_tab: self.monthly_detail_tab,
                         labels: &self.labels,
                     },
                     MonthlyReportCallbacks {
-                        on_sort: Rc::new(move |col, _, cx| {
-                            view_sort
-                                .update(cx, |v, cx| {
-                                    if v.monthly_sort_col == col {
-                                        v.monthly_sort_desc = !v.monthly_sort_desc;
-                                    } else {
-                                        v.monthly_sort_col = col;
-                                        v.monthly_sort_desc = col != MonthlySortColumn::Member;
-                                    }
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
                         on_select_member: Rc::new(move |member, _, cx| {
                             view_member
                                 .update(cx, |v, cx| {
-                                    v.selected_monthly_member = member;
+                                    v.selected_monthly_member = member.clone();
                                     v.monthly_detail_tab = 0;
+                                    v.report_table.update(cx, |state, cx| {
+                                        state
+                                            .delegate_mut()
+                                            .set_selected_member(member.as_deref());
+                                        if let Some(id) = member.as_deref() {
+                                            if let Some(ix) = state.delegate().row_index_of(id) {
+                                                state.set_selected_row(ix, cx);
+                                            }
+                                        } else {
+                                            state.clear_selection(cx);
+                                        }
+                                    });
                                     cx.notify();
                                 })
                                 .ok();
@@ -1903,93 +1980,6 @@ impl ActivityView {
                                 .update(cx, |v, cx| {
                                     v.monthly_detail_tab = tab_ix;
                                     cx.notify();
-                                })
-                                .ok();
-                        }),
-                        on_start_resize: Rc::new(move |start_x, col_ix, cx| {
-                            view_start_resize
-                                .update(cx, |v, cx| {
-                                    let mut start_widths = v.report_column_widths;
-                                    if col_ix == 0 {
-                                        let avail = *v.report_table_width.borrow();
-                                        let others: f32 = start_widths[1..].iter().sum();
-                                        if avail > 0.0 {
-                                            start_widths[0] = (avail - others).max(start_widths[0]);
-                                        }
-                                    }
-                                    v.report_resize_origin = Some((start_x, col_ix, start_widths));
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
-                        on_drag_resize: Rc::new(move |position_x, cx| {
-                            view_drag_resize
-                                .update(cx, |v, cx| {
-                                    let Some((start_x, col_ix, start_widths)) =
-                                        v.report_resize_origin
-                                    else {
-                                        return;
-                                    };
-                                    if col_ix < REPORT_COLUMN_COUNT {
-                                        let delta = f32::from(position_x) - start_x;
-                                        let mut next = start_widths;
-                                        if col_ix == 0 {
-                                            let avail = *v.report_table_width.borrow();
-                                            let others: f32 = start_widths[1..].iter().sum();
-                                            let target = (start_widths[0] + delta).clamp(
-                                                REPORT_COLUMN_MIN_WIDTHS[0],
-                                                REPORT_COLUMN_MAX_WIDTHS[0],
-                                            );
-                                            if avail > 0.0
-                                                && target < start_widths[0]
-                                                && start_widths[0] + others <= avail + 1.0
-                                            {
-                                                let shrink = start_widths[0] - target;
-                                                next[1] = (start_widths[1] + shrink).clamp(
-                                                    REPORT_COLUMN_MIN_WIDTHS[1],
-                                                    REPORT_COLUMN_MAX_WIDTHS[1],
-                                                );
-                                                let next_others: f32 = next[1..].iter().sum();
-                                                next[0] = (avail - next_others).clamp(
-                                                    REPORT_COLUMN_MIN_WIDTHS[0],
-                                                    REPORT_COLUMN_MAX_WIDTHS[0],
-                                                );
-                                            } else {
-                                                next[0] = target;
-                                            }
-                                        } else {
-                                            next[col_ix] = (start_widths[col_ix] + delta).clamp(
-                                                REPORT_COLUMN_MIN_WIDTHS[col_ix],
-                                                REPORT_COLUMN_MAX_WIDTHS[col_ix],
-                                            );
-                                        }
-                                        v.report_column_widths = next;
-                                        cx.notify();
-                                    }
-                                })
-                                .ok();
-                        }),
-                        on_end_resize: Rc::new(move |window, cx| {
-                            view_end_resize
-                                .update(cx, |v, cx| {
-                                    if v.report_resize_origin.take().is_some() {
-                                        v.prefs.report_column_widths = Some(v.report_column_widths);
-                                        v.persist_preferences(window, cx);
-                                        cx.notify();
-                                    }
-                                })
-                                .ok();
-                        }),
-                        on_reset_column_width: Rc::new(move |col_ix, window, cx| {
-                            view_reset_col
-                                .update(cx, |v, cx| {
-                                    if col_ix < REPORT_COLUMN_COUNT {
-                                        v.report_column_widths[col_ix] =
-                                            DEFAULT_REPORT_COLUMN_WIDTHS[col_ix];
-                                        v.prefs.report_column_widths = Some(v.report_column_widths);
-                                        v.persist_preferences(window, cx);
-                                        cx.notify();
-                                    }
                                 })
                                 .ok();
                         }),
