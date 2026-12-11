@@ -1,0 +1,385 @@
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn patterns(rules: &BranchGroupingRules) -> Vec<&str> {
+    rules
+        .rules()
+        .iter()
+        .map(|rule| rule.pattern.as_str())
+        .collect()
+}
+
+struct TestDirectory(PathBuf);
+
+impl TestDirectory {
+    fn new() -> Self {
+        static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock is after the Unix epoch")
+            .as_nanos();
+
+        let path = std::env::temp_dir().join(format!(
+            "githunk-settings-{}-{timestamp}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir(&path).expect("create test directory");
+        Self(path)
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0)
+            && error.kind() != ErrorKind::NotFound
+        {
+            log::warn!(
+                "Could not remove test directory {}: {error}",
+                self.0.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn default_path_uses_the_platform_settings_location() {
+    #[cfg(target_os = "windows")]
+    let expected = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("GitHunk")
+        .join(FILE_NAME);
+    #[cfg(not(target_os = "windows"))]
+    let expected = std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".githunk"))
+        .unwrap_or_else(std::env::temp_dir)
+        .join(FILE_NAME);
+
+    assert_eq!(default_path(), expected);
+}
+
+#[test]
+fn defaults_and_preference_strings_are_stable() {
+    let settings = AppSettings::default();
+    assert_eq!(settings.version, 1);
+    assert_eq!(settings.theme, ThemePreference::System);
+    assert_eq!(settings.language, LanguagePreference::Auto);
+    assert_eq!(patterns(&settings.branch_grouping_separator), ["/"]);
+
+    for (preference, value) in [
+        (ThemePreference::System, "system"),
+        (ThemePreference::Light, "light"),
+        (ThemePreference::Dark, "dark"),
+    ] {
+        assert_eq!(preference.as_str(), value);
+        assert_eq!(ThemePreference::from_str(value), preference);
+    }
+
+    for (preference, value) in [
+        (LanguagePreference::Auto, "auto"),
+        (LanguagePreference::SimplifiedChinese, "zh-CN"),
+        (LanguagePreference::English, "en"),
+    ] {
+        assert_eq!(preference.as_str(), value);
+        assert_eq!(LanguagePreference::from_str(value), preference);
+    }
+
+    assert_eq!(
+        ThemePreference::from_str("unknown"),
+        ThemePreference::System
+    );
+    assert_eq!(
+        LanguagePreference::from_str("unknown"),
+        LanguagePreference::Auto
+    );
+}
+
+#[test]
+fn three_theme_and_language_preferences_round_trip() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    for _ in 0..3 {
+        for theme in [
+            ThemePreference::System,
+            ThemePreference::Light,
+            ThemePreference::Dark,
+        ] {
+            for language in [
+                LanguagePreference::Auto,
+                LanguagePreference::SimplifiedChinese,
+                LanguagePreference::English,
+            ] {
+                let settings = AppSettings {
+                    version: 1,
+                    theme,
+                    language,
+                    branch_grouping_separator: BranchGroupingRules::migrated(
+                        if language == LanguagePreference::English {
+                            "::"
+                        } else {
+                            ""
+                        },
+                    ),
+                    custom_commands: Vec::new(),
+                    diff_mode: DiffMode::Split,
+                };
+                save(&path, &settings).expect("save settings");
+                assert_eq!(AppSettings::load(&path), settings);
+
+                let json: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&path).expect("read settings"))
+                        .expect("parse saved settings");
+                assert_eq!(json["theme"], theme.as_str());
+                assert_eq!(json["language"], language.as_str());
+                assert_eq!(
+                    json["branch_grouping_rules"],
+                    serde_json::to_value(settings.branch_grouping_separator.rules())
+                        .expect("serialize grouping rules")
+                );
+                assert!(json.get("branch_grouping_separator").is_none());
+            }
+        }
+    }
+}
+
+#[test]
+fn missing_and_unknown_fields_are_compatible() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    fs::write(&path, br#"{"theme":"dark","future_field":true}"#).expect("write settings");
+    let settings = AppSettings::load(&path);
+    assert_eq!(settings.version, 1);
+    assert_eq!(settings.theme, ThemePreference::Dark);
+    assert_eq!(settings.language, LanguagePreference::Auto);
+    assert_eq!(patterns(&settings.branch_grouping_separator), ["/"]);
+
+    fs::write(&path, br#"{"language":"en"}"#).expect("write settings");
+    let settings = AppSettings::load(&path);
+    assert_eq!(settings.version, 1);
+    assert_eq!(settings.theme, ThemePreference::System);
+    assert_eq!(settings.language, LanguagePreference::English);
+
+    fs::write(&path, b"{}").expect("write settings");
+    assert_eq!(AppSettings::load(&path), AppSettings::default());
+}
+
+#[test]
+fn corrupt_json_falls_back_to_defaults() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+    fs::write(&path, b"{not valid json").expect("write settings");
+
+    assert_eq!(AppSettings::load(&path), AppSettings::default());
+}
+
+#[test]
+fn unknown_preferences_fall_back_independently() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    fs::write(&path, br#"{"version":1,"theme":"sepia","language":"en"}"#).expect("write settings");
+    let settings = AppSettings::load(&path);
+    assert_eq!(settings.theme, ThemePreference::System);
+    assert_eq!(settings.language, LanguagePreference::English);
+
+    fs::write(&path, br#"{"version":1,"theme":"dark","language":"fr"}"#).expect("write settings");
+    let settings = AppSettings::load(&path);
+    assert_eq!(settings.theme, ThemePreference::Dark);
+    assert_eq!(settings.language, LanguagePreference::Auto);
+    assert_eq!(patterns(&settings.branch_grouping_separator), ["/"]);
+
+    fs::write(&path, br#"{"theme":null,"language":42}"#).expect("write settings");
+    assert_eq!(AppSettings::load(&path), AppSettings::default());
+}
+
+#[test]
+fn save_creates_parent_directories_and_leaves_no_temporary_files() {
+    let directory = TestDirectory::new();
+    let path = directory.path("nested/config/settings.json");
+    let settings = AppSettings {
+        version: 1,
+        theme: ThemePreference::Dark,
+        language: LanguagePreference::SimplifiedChinese,
+        branch_grouping_separator: BranchGroupingRules::migrated("::"),
+        custom_commands: Vec::new(),
+        diff_mode: DiffMode::Unified,
+    };
+
+    save(&path, &settings).expect("save settings");
+    save(&path, &AppSettings::default()).expect("replace settings");
+
+    assert_eq!(AppSettings::load(&path), AppSettings::default());
+    let entries: Vec<_> = fs::read_dir(path.parent().expect("settings parent"))
+        .expect("read settings directory")
+        .map(|entry| entry.expect("read directory entry").file_name())
+        .collect();
+    assert_eq!(entries, vec![std::ffi::OsString::from(FILE_NAME)]);
+}
+
+#[test]
+fn failed_save_cleans_up_its_temporary_file() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+    fs::create_dir(&path).expect("create destination directory");
+
+    assert!(save(&path, &AppSettings::default()).is_err());
+    let entries: Vec<_> = fs::read_dir(&directory.0)
+        .expect("read test directory")
+        .map(|entry| entry.expect("read directory entry").file_name())
+        .collect();
+    assert_eq!(entries, vec![std::ffi::OsString::from(FILE_NAME)]);
+}
+
+#[test]
+fn legacy_grouping_separator_migrates_as_one_literal_rule() {
+    let settings: AppSettings = serde_json::from_slice(br#"{"branch_grouping_separator":"[x]"}"#)
+        .expect("parse legacy settings");
+
+    assert_eq!(patterns(&settings.branch_grouping_separator), [r"\[x\]"]);
+    assert_eq!(settings.branch_grouping_separator.rules()[0].id, "migrated");
+}
+
+#[test]
+fn new_grouping_rules_take_precedence_and_round_trip() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+    fs::write(
+        &path,
+        br#"{"branch_grouping_rules":[{"id":"first","pattern":"/"},{"id":"second","pattern":"::"}],"branch_grouping_separator":"legacy"}"#,
+    )
+    .expect("write settings");
+    let mut settings = AppSettings::load(&path);
+    assert_eq!(patterns(&settings.branch_grouping_separator), ["/", "::"]);
+
+    let id = settings.branch_grouping_separator.add_rule();
+    assert!(
+        settings
+            .branch_grouping_separator
+            .set_pattern(&id, "[-_.]+".to_owned())
+    );
+    save(&path, &settings).expect("save settings");
+    let loaded = AppSettings::load(&path);
+    assert_eq!(loaded, settings);
+    assert_eq!(
+        patterns(&loaded.branch_grouping_separator),
+        ["/", "::", "[-_.]+"]
+    );
+
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).expect("read settings"))
+        .expect("parse saved settings");
+    assert!(json.get("branch_grouping_rules").is_some());
+    assert!(json.get("branch_grouping_separator").is_none());
+}
+
+#[test]
+fn grouping_rule_edits_validate_and_invalidate_the_cache_key() {
+    let mut rules = BranchGroupingRules::from_rules(vec![
+        BranchGroupingRule {
+            id: "first".to_owned(),
+            pattern: "/".to_owned(),
+        },
+        BranchGroupingRule {
+            id: "second".to_owned(),
+            pattern: String::new(),
+        },
+    ]);
+    let initial_key = rules.cache_key().to_owned();
+    assert_eq!(rules.error("first"), None);
+    assert_eq!(rules.error("second"), None);
+
+    assert!(!rules.set_pattern("first", "/".to_owned()));
+    assert!(!rules.set_pattern("missing", "::".to_owned()));
+    assert_eq!(rules.cache_key(), initial_key);
+
+    assert!(rules.set_pattern("first", "::".to_owned()));
+    let edited_key = rules.cache_key().to_owned();
+    assert_ne!(edited_key, initial_key);
+    assert!(edited_key.starts_with(GROUPING_CACHE_PREFIX));
+
+    assert!(rules.set_pattern("first", "[".to_owned()));
+    assert!(rules.error("first").is_some());
+    assert_eq!(rules.error("second"), None);
+    let invalid_key = rules.cache_key().to_owned();
+    assert_ne!(invalid_key, edited_key);
+
+    let added_id = rules.add_rule();
+    assert_eq!(rules.rules().len(), 3);
+    let added_key = rules.cache_key().to_owned();
+    assert_ne!(added_key, invalid_key);
+    assert!(rules.remove_rule(&added_id));
+    assert!(!rules.remove_rule(&added_id));
+    assert_eq!(rules.rules().len(), 2);
+    assert_ne!(rules.cache_key(), added_key);
+    assert_ne!(rules.cache_key(), initial_key);
+}
+
+#[test]
+fn diff_mode_round_trips_and_unknown_values_fall_back() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    let mut settings = AppSettings::default();
+    assert_eq!(settings.diff_mode, DiffMode::Unified);
+    save(&path, &settings).expect("save default settings");
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).expect("read settings"))
+        .expect("parse saved settings");
+    assert_eq!(json["diff_mode"], "unified");
+
+    settings.diff_mode = DiffMode::Split;
+    save(&path, &settings).expect("save split mode");
+    assert_eq!(AppSettings::load(&path).diff_mode, DiffMode::Split);
+
+    fs::write(&path, br#"{"theme":"dark","diff_mode":"sideways"}"#).expect("write settings");
+    let loaded = AppSettings::load(&path);
+    assert_eq!(loaded.diff_mode, DiffMode::Unified);
+    assert_eq!(loaded.theme, ThemePreference::Dark);
+}
+
+#[test]
+fn custom_commands_round_trip_and_legacy_json_are_compatible() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+    fs::write(&path, br#"{"theme":"dark"}"#).expect("write legacy settings");
+    assert!(AppSettings::load(&path).custom_commands.is_empty());
+
+    let expected = AppSettings {
+        version: SETTINGS_VERSION,
+        theme: ThemePreference::Light,
+        language: LanguagePreference::English,
+        branch_grouping_separator: BranchGroupingRules::default(),
+        custom_commands: vec![
+            CustomCommand {
+                id: "first".into(),
+                name: "Open file".into(),
+                program: "/usr/bin/true".into(),
+                args: "\"{file}\" {short_commit}".into(),
+            },
+            CustomCommand {
+                id: "second".into(),
+                name: "Log commit".into(),
+                program: "/usr/bin/echo".into(),
+                args: "{commit} {{literal}}".into(),
+            },
+        ],
+        diff_mode: DiffMode::Split,
+    };
+    save(&path, &expected).expect("save custom commands");
+    let loaded = AppSettings::load(&path);
+    assert_eq!(loaded, expected);
+    assert_eq!(
+        loaded
+            .custom_commands
+            .iter()
+            .map(|command| command.id.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "second"]
+    );
+}

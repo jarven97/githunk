@@ -1,0 +1,642 @@
+use super::*;
+use git_core::{RepoContext, RepoSnapshot, StashInfo, WorktreeInfo};
+
+fn key(tab: &RepoTab) -> SidebarKey {
+    SidebarKey {
+        tab_id: tab.id,
+        worktree: tab.active_worktree.clone(),
+        revision: tab.sidebar_revision(),
+        collapsed_groups: GROUPS.map(|group| tab.is_sidebar_group_collapsed(group)),
+        sidebar_collapsed: tab.is_sidebar_collapsed(),
+        rem_size: px(16.),
+        theme: ThemeMode::Dark,
+        locale: crate::i18n::current(),
+        grouping_separator: "/".to_owned(),
+        collapsed_folders: tab.collapsed_sidebar_folders().clone(),
+        search_query: tab.sidebar_search_query().to_owned(),
+        history_visibility: tab.history_visibility().clone(),
+    }
+}
+
+fn repo_dir() -> PathBuf {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-tmp/sidebar-repository");
+    std::fs::create_dir_all(path.join("vendor/lib")).expect("create sidebar fixture");
+    path
+}
+
+fn tab() -> RepoTab {
+    let repo = repo_dir();
+    let mut tab = RepoTab::new(7, repo.clone());
+    tab.apply_snapshot(RepoSnapshot {
+        context: RepoContext {
+            work_dir: repo.clone(),
+            git_dir: repo.join(".git"),
+            common_dir: repo.join(".git"),
+            parent_stack: Vec::new(),
+        },
+        branch: "main".into(),
+        head: None,
+        branches: vec!["main".into(), "feature".into()],
+        remote_branches: vec!["origin/main".into()],
+        tags: vec!["v1".into(), "v2".into()],
+        branch_tips: Vec::new(),
+        tag_tips: Vec::new(),
+        branch_upstreams: Vec::new(),
+        remotes: Vec::new(),
+        remote_url: None,
+        refs_fingerprint: 1,
+        sidebar_fingerprint: 1,
+        stashes: vec![StashInfo {
+            oid: [1; 20],
+            reference: "stash@{0}".into(),
+            subject: "Saved work".into(),
+        }],
+        worktrees: vec![WorktreeInfo {
+            path: repo,
+            branch: Some("main".into()),
+            is_current: true,
+            is_main: true,
+            uncommitted_changes: 0,
+            ahead: 0,
+            behind: 0,
+        }],
+        submodules: vec!["vendor/lib".into()],
+        changes: Vec::new(),
+    });
+    tab
+}
+
+#[test]
+fn collapsing_a_group_reuses_cached_entries_and_keeps_all_headers() {
+    let tab = tab();
+    let mut cache = SidebarCache::new();
+    cache.sync(&tab, &key(&tab));
+    assert_eq!(
+        cache
+            .groups
+            .iter()
+            .map(|group| group.entries.len())
+            .sum::<usize>(),
+        9
+    );
+    assert_eq!(cache.groups[SidebarGroup::Tags.index()].entries.len(), 2);
+    let tags = cache.groups[SidebarGroup::Tags.index()].entries.as_ptr();
+    let locals = cache.groups[SidebarGroup::Local.index()].entries.as_ptr();
+
+    let mut tab = tab;
+    tab.toggle_sidebar_group(SidebarGroup::Tags);
+    let key = key(&tab);
+    cache.sync(&tab, &key);
+
+    assert_eq!(
+        cache.groups[SidebarGroup::Tags.index()].entries.as_ptr(),
+        tags
+    );
+    assert_eq!(
+        cache.groups[SidebarGroup::Local.index()].entries.as_ptr(),
+        locals
+    );
+    assert_eq!(GROUPS.len(), 6);
+    assert_eq!(
+        GROUPS,
+        [
+            SidebarGroup::Local,
+            SidebarGroup::Remote,
+            SidebarGroup::Stashes,
+            SidebarGroup::Tags,
+            SidebarGroup::Worktrees,
+            SidebarGroup::Submodules,
+        ]
+    );
+    for (expected_index, group) in GROUPS.into_iter().enumerate() {
+        assert_eq!(group.index(), expected_index);
+    }
+    assert_eq!(cache.groups[SidebarGroup::Tags.index()].entries.len(), 2);
+}
+
+#[test]
+fn collapsing_a_group_does_not_collapse_the_sidebar() {
+    let mut tab = tab();
+    tab.toggle_sidebar();
+    tab.toggle_sidebar_group(SidebarGroup::Local);
+
+    assert!(tab.is_sidebar_collapsed());
+    assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Local));
+    assert!(tab.is_sidebar_group_collapsed(SidebarGroup::Remote));
+}
+
+#[test]
+fn sidebar_cache_refreshes_when_non_ref_data_changes() {
+    let mut tab = tab();
+    let mut cache = SidebarCache::new();
+    cache.sync(&tab, &key(&tab));
+    let stashes = cache.groups[SidebarGroup::Stashes.index()].entries.as_ptr();
+
+    tab.apply_snapshot(tab.snapshot.clone().expect("test snapshot"));
+    cache.sync(&tab, &key(&tab));
+    assert_eq!(
+        cache.groups[SidebarGroup::Stashes.index()].entries.as_ptr(),
+        stashes
+    );
+
+    let mut snapshot = tab.snapshot.clone().expect("test snapshot");
+    snapshot.stashes[0].subject = "Updated stash".into();
+    snapshot.sidebar_fingerprint += 1;
+    tab.apply_snapshot(snapshot);
+    cache.sync(&tab, &key(&tab));
+    assert_eq!(
+        cache.groups[SidebarGroup::Stashes.index()].entries[0].label,
+        "Updated stash"
+    );
+}
+
+#[test]
+fn submodule_paths_stay_inside_the_repository() {
+    let repo = repo_dir();
+    let outside = repo.with_file_name("sidebar-outside");
+    std::fs::create_dir_all(&outside).expect("create outside fixture");
+
+    assert_eq!(
+        submodule_path(&repo, Path::new("vendor/lib")),
+        std::fs::canonicalize(repo.join("vendor/lib")).ok()
+    );
+    assert_eq!(submodule_path(&repo, Path::new("")), None);
+    assert_eq!(submodule_path(&repo, Path::new("../sidebar-outside")), None);
+    assert_eq!(submodule_path(&repo, &outside), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn submodule_paths_reject_symlinks_outside_the_repository() {
+    use std::os::unix::fs::symlink;
+
+    let repo = repo_dir();
+    let outside = repo.with_file_name("sidebar-outside");
+    std::fs::create_dir_all(&outside).expect("create outside fixture");
+    let link = repo.join("escape");
+    if link.exists() {
+        std::fs::remove_file(&link).expect("remove old symlink fixture");
+    }
+    symlink(&outside, &link).expect("create symlink fixture");
+
+    assert_eq!(submodule_path(&repo, Path::new("escape")), None);
+}
+
+#[test]
+fn rail_ids_are_stable_and_do_not_conflict_with_inline_ids() {
+    let entry = entry_id(7, SidebarGroup::Local, "main");
+    let header = header_id(7, SidebarGroup::Tags);
+    assert_eq!(SidebarScope::Inline.id(entry.clone()), entry);
+    assert_ne!(SidebarScope::Rail.id(entry.clone()), entry);
+    assert_eq!(
+        SidebarScope::Rail.id(entry.clone()),
+        SidebarScope::Rail.id(entry.clone())
+    );
+    assert_ne!(SidebarScope::Rail.id(header), SidebarScope::Rail.id(entry));
+}
+
+#[test]
+fn only_leaf_entries_have_context_menu_targets() {
+    let mut tab = tab();
+    let mut snapshot = tab.snapshot.clone().expect("test snapshot");
+    snapshot.branches = vec!["main".into(), "feature/one".into(), "feature/two".into()];
+    tab.apply_snapshot(snapshot);
+    let groups = group_caches(&tab, &key(&tab));
+    let folders: Vec<_> = groups
+        .iter()
+        .flat_map(|group| &group.entries)
+        .filter(|entry| entry.folder.is_some())
+        .collect();
+
+    assert!(!folders.is_empty());
+    for folder in folders {
+        if folder.remote_host.is_some() {
+            assert!(matches!(folder.target, Some(SidebarTarget::Remote(_))));
+        } else {
+            assert!(folder.target.is_none());
+        }
+        assert!(matches!(folder.action, EntryAction::ToggleFolder(_)));
+    }
+    for leaf in groups
+        .iter()
+        .flat_map(|group| &group.entries)
+        .filter(|entry| entry.folder.is_none() && entry.remote_host.is_none())
+    {
+        assert!(leaf.target.is_some());
+        assert!(matches!(
+            leaf.action,
+            EntryAction::Inert | EntryAction::Select | EntryAction::OpenSubmodule { .. }
+        ));
+    }
+}
+
+#[test]
+fn branch_and_tag_rows_select_on_click_and_checkout_on_double_click() {
+    let tab = tab();
+    let groups = group_caches(&tab, &key(&tab));
+
+    for group in [
+        SidebarGroup::Local,
+        SidebarGroup::Remote,
+        SidebarGroup::Tags,
+    ] {
+        let leaves: Vec<&SidebarEntry> = groups[group.index()]
+            .entries
+            .iter()
+            .filter(|entry| entry.folder.is_none() && entry.remote_host.is_none())
+            .collect();
+        assert!(!leaves.is_empty());
+        for leaf in leaves {
+            // A single click jumps to the commit; the double click still
+            // checks the branch or tag out.
+            assert!(matches!(leaf.action, EntryAction::Select));
+            match (leaf.group, leaf.target.as_ref(), leaf.checkout_action()) {
+                (
+                    SidebarGroup::Local,
+                    Some(SidebarTarget::Branch(name)),
+                    Some(SidebarGitAction::CheckoutBranch(branch)),
+                ) => assert_eq!(&branch, name),
+                (
+                    SidebarGroup::Remote,
+                    Some(SidebarTarget::Branch(name)),
+                    Some(SidebarGitAction::CheckoutRemoteBranch(branch)),
+                ) => assert_eq!(&branch, name),
+                (
+                    SidebarGroup::Tags,
+                    Some(SidebarTarget::Tag(tag)),
+                    Some(SidebarGitAction::CheckoutTag(name)),
+                ) => assert_eq!(&name, tag),
+                _ => panic!("branch and tag rows must derive a checkout action"),
+            }
+        }
+    }
+
+    let local = &groups[SidebarGroup::Local.index()].entries;
+    let main = local
+        .iter()
+        .find(|entry| entry.label == "main")
+        .expect("current branch row");
+    assert!(main.active, "current branch stays highlighted");
+    assert!(
+        !local
+            .iter()
+            .any(|entry| entry.label == "feature" && entry.active)
+    );
+
+    let remote = &groups[SidebarGroup::Remote.index()].entries;
+    let remote_leaf = remote
+        .iter()
+        .find(|entry| entry.label == "main")
+        .expect("remote branch row");
+    assert_eq!(
+        remote_leaf
+            .checkout_action()
+            .map(|action| action.command_args()),
+        Some(SidebarGitAction::CheckoutRemoteBranch("origin/main".into()).command_args())
+    );
+
+    let tags = &groups[SidebarGroup::Tags.index()].entries;
+    assert_eq!(
+        tags[0]
+            .checkout_action()
+            .map(|action| action.command_args()),
+        Some(SidebarGitAction::CheckoutTag("v1".into()).command_args())
+    );
+}
+
+#[test]
+fn non_branch_rows_keep_their_click_actions() {
+    let tab = tab();
+    let groups = group_caches(&tab, &key(&tab));
+
+    let stash = &groups[SidebarGroup::Stashes.index()].entries[0];
+    assert!(matches!(stash.action, EntryAction::Select));
+    assert!(stash.checkout_action().is_none());
+
+    let worktree = &groups[SidebarGroup::Worktrees.index()].entries[0];
+    assert!(matches!(worktree.action, EntryAction::Inert));
+    assert!(worktree.checkout_action().is_none());
+    assert!(worktree.switch_worktree_action().is_some());
+
+    let submodule = &groups[SidebarGroup::Submodules.index()].entries[0];
+    assert!(matches!(
+        submodule.action,
+        EntryAction::OpenSubmodule { .. }
+    ));
+    assert!(submodule.checkout_action().is_none());
+
+    let remote_folder = groups[SidebarGroup::Remote.index()]
+        .entries
+        .iter()
+        .find(|entry| entry.folder.is_some())
+        .expect("remote folder row");
+    assert!(matches!(remote_folder.action, EntryAction::ToggleFolder(_)));
+    assert!(remote_folder.checkout_action().is_none());
+}
+
+#[test]
+fn menu_scope_rejects_other_tabs_and_worktrees() {
+    assert!(sidebar_scope_matches(
+        7,
+        Path::new("/repo"),
+        7,
+        Path::new("/repo")
+    ));
+    assert!(!sidebar_scope_matches(
+        8,
+        Path::new("/repo"),
+        7,
+        Path::new("/repo")
+    ));
+    assert!(!sidebar_scope_matches(
+        7,
+        Path::new("/other"),
+        7,
+        Path::new("/repo")
+    ));
+}
+
+#[test]
+fn git_action_arguments_keep_refs_and_paths_as_separate_operands() {
+    assert_eq!(
+        SidebarGitAction::CheckoutBranch("--orphan".into()).command_args(),
+        vec!["switch", "--", "--orphan"]
+    );
+    assert_eq!(
+        SidebarGitAction::DeleteTag("v1".into()).command_args(),
+        vec!["tag", "-d", "--", "v1"]
+    );
+    assert_eq!(
+        SidebarGitAction::Stash {
+            reference: "stash@{0}".into(),
+            action: SidebarStashAction::Drop,
+        }
+        .command_args(),
+        vec!["stash", "drop", "--", "stash@{0}"]
+    );
+    assert_eq!(
+        SidebarGitAction::RemoveWorktree(PathBuf::from("/repo/work tree")).command_args(),
+        vec!["worktree", "remove", "--", "/repo/work tree"]
+    );
+}
+
+#[test]
+fn destructive_git_actions_require_confirmation() {
+    assert!(SidebarGitAction::DeleteTag("v1".into()).is_dangerous());
+    assert!(
+        SidebarGitAction::Stash {
+            reference: "stash@{0}".into(),
+            action: SidebarStashAction::Drop,
+        }
+        .is_dangerous()
+    );
+    assert!(SidebarGitAction::RemoveWorktree(PathBuf::from("/repo")).is_dangerous());
+    assert!(!SidebarGitAction::CheckoutBranch("main".into()).is_dangerous());
+    assert!(
+        !SidebarGitAction::Stash {
+            reference: "stash@{0}".into(),
+            action: SidebarStashAction::Apply,
+        }
+        .is_dangerous()
+    );
+}
+
+#[test]
+fn rail_flyout_selection_closes_the_flyout_without_changing_the_rail() {
+    gpui_kit::run_test_once(
+        0,
+        Box::new(|dispatcher| {
+            let mut cx = gpui_kit::TestAppContext::build(
+                dispatcher.clone(),
+                Some("sidebar-rail-flyout-selection"),
+            );
+            let _entity_refcounts = cx.app.borrow().ref_counts_drop_handle();
+            let view = cx.new(|_| SidebarView::new());
+            let entry = entry_id(7, SidebarGroup::Local, "main");
+            cx.update(|cx| {
+                view.update(cx, |view, cx| {
+                    view.rail_group = Some(SidebarGroup::Tags);
+                    view.select_entry(entry.clone(), true, cx);
+                    assert_eq!(view.rail_group, None);
+                    assert_eq!(view.cache.selected_id, Some(entry.clone()));
+                    assert!(view.key.is_none());
+
+                    view.rail_group = Some(SidebarGroup::Tags);
+                    view.select_entry(entry.clone(), false, cx);
+                    assert_eq!(view.rail_group, Some(SidebarGroup::Tags));
+                    assert_eq!(view.cache.selected_id, Some(entry));
+                    assert!(view.key.is_none());
+                });
+            });
+            cx.run_until_parked();
+            cx.update(|cx| {
+                cx.background_executor().forbid_parking();
+                cx.quit();
+            });
+            cx.run_until_parked();
+            drop(cx);
+            dispatcher.drain_tasks();
+        }),
+    );
+}
+
+#[test]
+fn entry_ids_are_stable_across_refreshes_and_unique_across_groups_and_tabs() {
+    let mut tab = tab();
+    let first = group_caches(&tab, &key(&tab));
+    tab.apply_snapshot(tab.snapshot.clone().expect("test snapshot"));
+    let refreshed = group_caches(&tab, &key(&tab));
+    assert_eq!(first[0].entries[0].id, refreshed[0].entries[0].id);
+
+    let other_tab = RepoTab::new(8, PathBuf::from("/repo"));
+    let other = group_caches(&tab, &key(&other_tab));
+    assert_ne!(first[0].entries[0].id, other[0].entries[0].id);
+    assert_ne!(first[0].entries[0].id, first[3].entries[0].id);
+}
+
+#[test]
+fn tree_indentation_aligns_sibling_icons_and_indents_nested_leaves() {
+    assert_eq!(entry_left_padding_rems(0, false), 1.75);
+    for depth in 0..=4 {
+        assert_eq!(
+            entry_left_padding_rems(depth, true) + TREE_DISCLOSURE_SLOT,
+            entry_left_padding_rems(depth, false)
+        );
+        assert!(
+            entry_left_padding_rems(depth + 1, false)
+                > entry_left_padding_rems(depth, true) + TREE_DISCLOSURE_SLOT
+        );
+    }
+}
+
+#[test]
+fn sidebar_cache_search_filters_counts_and_preserves_ancestor_folders() {
+    let mut tab = tab();
+    tab.apply_snapshot(RepoSnapshot {
+        branches: vec![
+            "main".into(),
+            "feature/login".into(),
+            "20260115-dev-featSampleItemsPanelSimpleBatchEdit".into(),
+        ],
+        tags: vec!["v1.0.0".into(), "release-batch".into()],
+        ..tab.snapshot.clone().unwrap()
+    });
+    tab.set_sidebar_search_query("batch".into());
+    let mut cache = SidebarCache::new();
+    let search_key = SidebarKey {
+        grouping_separator: "-".into(),
+        ..key(&tab)
+    };
+    cache.sync(&tab, &search_key);
+
+    let local = &cache.groups[SidebarGroup::Local.index()];
+    assert_eq!(local.filtered_leaf_count, 1);
+    assert_eq!(local.visible_entries.len(), 3);
+    assert_eq!(local.visible_entries[0].label, "20260115");
+    assert_eq!(local.visible_entries[1].label, "dev");
+    assert_eq!(
+        local.visible_entries[2].label,
+        "featSampleItemsPanelSimpleBatchEdit"
+    );
+
+    let tags = &cache.groups[SidebarGroup::Tags.index()];
+    assert_eq!(tags.filtered_leaf_count, 1);
+    assert_eq!(tags.visible_entries[0].label, "release-batch");
+
+    let ranges = sidebar_highlight_ranges(
+        "featSampleItemsPanelSimpleBatchEdit",
+        Some("20260115-dev-featSampleItemsPanelSimpleBatchEdit"),
+        false,
+        "dev batch",
+    );
+    assert_eq!(ranges, vec![26..31]);
+}
+
+#[test]
+fn remote_host_rows_are_excluded_from_leaf_counts_and_reflect_visibility() {
+    let mut tab = tab();
+    let mut snapshot = tab.snapshot.clone().expect("test snapshot");
+    snapshot.remotes = vec![
+        git_core::RemoteInfo {
+            name: "empty".into(),
+            fetch_url: "https://example.invalid/empty.git".into(),
+            push_url: None,
+        },
+        git_core::RemoteInfo {
+            name: "origin".into(),
+            fetch_url: "https://example.invalid/origin.git".into(),
+            push_url: None,
+        },
+    ];
+    tab.apply_snapshot(snapshot);
+    tab.toggle_solo(VisibilityTarget::Remote("origin".into()));
+    let initial_key = key(&tab);
+    let groups = group_caches(&tab, &initial_key);
+    let remote_group = &groups[SidebarGroup::Remote.index()];
+    assert_eq!(remote_group.leaf_count, 1);
+    assert_eq!(remote_group.entries.len(), 3);
+    assert_eq!(
+        entry_visibility_state(&remote_group.entries[1], &initial_key.history_visibility),
+        EntryVisibilityState::Soloed
+    );
+
+    tab.toggle_hide(VisibilityTarget::Remote("origin".into()));
+    let key_after = key(&tab);
+    assert_eq!(
+        entry_visibility_state(&remote_group.entries[1], &key_after.history_visibility),
+        EntryVisibilityState::Hidden
+    );
+    assert_eq!(
+        entry_visibility_state(&remote_group.entries[2], &key_after.history_visibility),
+        EntryVisibilityState::Hidden
+    );
+}
+
+#[test]
+fn stashes_and_worktrees_omit_trailing_path_or_ref_suffixes_and_capture_worktree_status() {
+    let mut tab = tab();
+    let mut snapshot = tab.snapshot.clone().expect("test snapshot");
+    let linked_path = snapshot.context.work_dir.with_file_name("linked-feature");
+    snapshot.worktrees = vec![
+        WorktreeInfo {
+            path: snapshot.context.work_dir.clone(),
+            branch: Some("main".into()),
+            is_current: true,
+            is_main: true,
+            uncommitted_changes: 3,
+            ahead: 2,
+            behind: 1,
+        },
+        WorktreeInfo {
+            path: linked_path,
+            branch: Some("feature/wt".into()),
+            is_current: false,
+            is_main: false,
+            uncommitted_changes: 5,
+            ahead: 0,
+            behind: 4,
+        },
+    ];
+    tab.apply_snapshot(snapshot);
+
+    let groups = group_caches(&tab, &key(&tab));
+    let stash = &groups[SidebarGroup::Stashes.index()].entries[0];
+    assert!(stash.suffix.is_none());
+
+    let worktrees = &groups[SidebarGroup::Worktrees.index()].entries;
+    assert_eq!(worktrees.len(), 2);
+    assert!(worktrees[0].suffix.is_none());
+    assert!(worktrees[1].suffix.is_none());
+    assert_eq!(
+        worktrees[0].worktree_meta,
+        Some(WorktreeEntryMeta {
+            is_main: true,
+            uncommitted_changes: 3,
+            ahead: 2,
+            behind: 1,
+        })
+    );
+    assert_eq!(
+        worktrees[1].worktree_meta,
+        Some(WorktreeEntryMeta {
+            is_main: false,
+            uncommitted_changes: 5,
+            ahead: 0,
+            behind: 4,
+        })
+    );
+}
+
+#[test]
+fn resolves_remote_branch_checkout_to_tracking_local_or_new_local_branch() {
+    let mut tab = tab();
+    let mut snapshot = tab.snapshot.clone().expect("test snapshot");
+    snapshot.remotes = vec![git_core::RemoteInfo {
+        name: "origin".into(),
+        fetch_url: "https://example.invalid/repo.git".into(),
+        push_url: None,
+    }];
+    snapshot.branches = vec!["main".into(), "custom-local".into()];
+    snapshot.branch_upstreams = vec![("custom-local".into(), "origin/upstream-ref".into())];
+    snapshot.remote_branches = vec![
+        "origin/main".into(),
+        "origin/upstream-ref".into(),
+        "origin/20260101-dev-fixWindowTips".into(),
+    ];
+    tab.apply_snapshot(snapshot);
+    let snapshot = tab.snapshot.as_ref().unwrap();
+
+    assert_eq!(
+        resolve_remote_branch_checkout(snapshot, "origin/main"),
+        Some(("main".into(), false))
+    );
+    assert_eq!(
+        resolve_remote_branch_checkout(snapshot, "origin/upstream-ref"),
+        Some(("custom-local".into(), false))
+    );
+    assert_eq!(
+        resolve_remote_branch_checkout(snapshot, "origin/20260101-dev-fixWindowTips"),
+        Some(("20260101-dev-fixWindowTips".into(), true))
+    );
+}

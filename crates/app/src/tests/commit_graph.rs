@@ -1,0 +1,2225 @@
+use super::*;
+
+fn run_commit_graph_header_and_rows_are_contiguous(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (_, cx) = mount_repo(cx, &repo);
+    let header = cx
+        .debug_bounds("commit-graph-column-header")
+        .expect("graph header is laid out");
+    let body = cx
+        .debug_bounds("commit-graph-body")
+        .expect("graph body is laid out");
+    let viewport = cx
+        .debug_bounds("commit-history-scroll")
+        .expect("graph viewport is laid out");
+    let indicator = cx
+        .debug_bounds("commit-graph-horizontal-scroll")
+        .expect("horizontal scroll indicator is laid out");
+
+    assert_eq!(body.top(), header.bottom());
+    assert_eq!(viewport.top(), body.top());
+    assert_eq!(indicator.bottom(), body.bottom());
+}
+
+#[test]
+fn commit_graph_header_and_rows_are_contiguous() {
+    with_test_context(
+        "commit_graph_header_and_rows_are_contiguous",
+        run_commit_graph_header_and_rows_are_contiguous,
+    );
+}
+
+#[test]
+fn right_click_menu_checks_out_the_bound_commit_without_selecting_it() {
+    with_test_context("commit_context_checkout", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo_with_parent();
+        let selected_oid = repo.history.head.expect("test repository has HEAD");
+        let target_oid = repo.history.commits[1].oid;
+        let (app, cx) = mount_repo(cx, &repo);
+        click_graph_row(cx, 0, gpui_kit::Modifiers::default());
+        right_click_graph_row(cx, 1);
+
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert_eq!(tab.selected_commit(), Some(selected_oid));
+        });
+        let checkout_label = crate::t!("commit_menu.checkout").to_string();
+        assert!(cx.update(|window, _| window.try_find_by_label(&checkout_label).is_some()));
+        click_checkout_detached(cx);
+        cx.run_until_parked();
+
+        let cli = GitCli::default();
+        let head = cli
+            .output(&repo.path, &["rev-parse", "HEAD"], None)
+            .expect("read checked out HEAD");
+        assert_eq!(
+            String::from_utf8(head.stdout).unwrap().trim(),
+            git_core::oid_hex(&target_oid)
+        );
+        let snapshot = load_snapshot(&repo.path, &cli).expect("reload detached snapshot");
+        assert_eq!(snapshot.branch, "HEAD");
+        assert!(
+            !cli.output_unchecked(&repo.path, &["symbolic-ref", "HEAD"], None)
+                .unwrap()
+                .status
+                .success()
+        );
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert!(tab.busy.is_none());
+            assert_eq!(tab.selected_commit(), Some(selected_oid));
+            assert_eq!(
+                tab.notice.as_deref(),
+                Some(crate::t!("commit_menu.checked_out").as_ref())
+            );
+        });
+    });
+}
+
+#[test]
+fn commit_menu_disables_git_actions_while_the_tab_is_busy() {
+    with_test_context("commit_context_disabled", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo_with_parent();
+        let (app, cx) = mount_repo(cx, &repo);
+        let initial_oid = repo.history.head.expect("test repository has HEAD");
+        let target_oid = repo.history.commits[1].oid;
+        app.update(cx, |app, cx| {
+            app.active_tab().unwrap().update(cx, |tab, cx| {
+                tab.busy = Some("Working…".into());
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        right_click_graph_row(cx, 1);
+        click_checkout_detached(cx);
+        cx.run_until_parked();
+
+        let cli = GitCli::default();
+        let head = cli
+            .output(&repo.path, &["rev-parse", "HEAD"], None)
+            .expect("read HEAD after disabled checkout");
+        assert_eq!(
+            String::from_utf8(head.stdout).unwrap().trim(),
+            git_core::oid_hex(&initial_oid)
+        );
+        assert_ne!(initial_oid, target_oid);
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert_eq!(tab.busy.as_deref(), Some("Working…"));
+            assert!(tab.notice.is_none());
+        });
+    });
+}
+
+#[test]
+fn commit_menu_deletes_the_branch_that_points_at_the_commit() {
+    with_test_context("commit_menu_delete_branch", |cx| {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        let branch = "feature/to-delete".to_string();
+        cli.run(&repo.path, &["branch", branch.as_str()])
+            .expect("create branch at the head commit");
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        // The menu now carries every branch action, so the window has to be
+        // tall enough for the delete row to be on screen.
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+        right_click_graph_row(cx, 0);
+
+        // A single deletable branch is offered inline; a nested submenu only
+        // appears when several branches share the commit.
+        let item = crate::t!("commit_menu.delete_branch_named", name = &branch).to_string();
+        let checked_out = crate::t!("commit_menu.delete_branch_named", name = "main").to_string();
+        assert!(
+            cx.update(|window, _| window.try_find_by_label(&item).is_some()),
+            "the branch at the commit is offered for deletion"
+        );
+        assert!(
+            cx.update(|window, _| window.try_find_by_label(&checked_out).is_none()),
+            "the checked out branch is never offered"
+        );
+
+        eprintln!("DEBUG menu bounds {:?}", cx.debug_bounds("popup-menu"));
+        let bounds = cx.update(|window, _| window.find_by_label(&item).bounds());
+        cx.simulate_mouse_move(bounds.center(), None, gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        cx.simulate_click(bounds.center(), gpui_kit::Modifiers::default());
+        cx.run_until_parked();
+        assert!(
+            branch_exists(&repo.path, &branch),
+            "the branch survives until the confirmation"
+        );
+
+        click_label(cx, crate::t!("commit_menu.delete_branch").as_ref());
+        cx.run_until_parked();
+        assert!(
+            !branch_exists(&repo.path, &branch),
+            "confirming deletes the branch"
+        );
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert!(tab.busy.is_none());
+            assert_eq!(
+                tab.notice.as_deref(),
+                Some(
+                    crate::t!("commit_menu.branch_deleted", name = &branch)
+                        .to_string()
+                        .as_str()
+                )
+            );
+        });
+    });
+}
+
+#[test]
+fn commit_menu_says_why_delete_branch_is_disabled() {
+    with_test_context("commit_menu_delete_branch_reasons", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo_with_parent();
+        let (_app, cx) = mount_repo_with_root(cx, &repo);
+
+        // The head commit is only the tip of the checked out branch.
+        right_click_graph_row(cx, 0);
+        assert!(
+            menu_has_label(
+                cx,
+                crate::t!("commit_menu.delete_branch_is_current").as_ref()
+            ),
+            "the checked out branch names the reason it cannot be deleted"
+        );
+
+        // Dismiss the open menu and its submenu before opening the next one.
+        cx.simulate_keystrokes("escape");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        // The parent commit has no local branch pointing at it.
+        right_click_graph_row(cx, 1);
+        assert!(
+            menu_has_label(cx, crate::t!("commit_menu.delete_branch_no_local").as_ref()),
+            "a commit no local branch points at says so"
+        );
+    });
+}
+
+#[test]
+fn commit_menu_renames_the_branch_at_the_commit() {
+    with_test_context("commit_menu_rename_branch", |cx| {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        cli.run(&repo.path, &["branch", "feature/to-rename"])
+            .expect("create branch at the head commit");
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+        let (_app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+        right_click_graph_row(cx, 0);
+        click_label(
+            cx,
+            crate::t!("commit_menu.rename_named", name = "feature/to-rename").as_ref(),
+        );
+        cx.run_until_parked();
+
+        cx.simulate_input("feature/renamed");
+        cx.run_until_parked();
+        click_label(cx, crate::t!("commit_menu.rename_branch").as_ref());
+        cx.run_until_parked();
+
+        assert!(
+            branch_exists(&repo.path, "feature/renamed"),
+            "the dialog renames the branch it was opened on"
+        );
+        assert!(!branch_exists(&repo.path, "feature/to-rename"));
+    });
+}
+
+#[test]
+fn commit_menu_edits_the_message_of_the_commit() {
+    with_test_context("commit_menu_edit_message", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo_with_parent();
+        let (_app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+        right_click_graph_row(cx, 0);
+        click_label(cx, crate::t!("commit_menu.edit_message").as_ref());
+        cx.run_until_parked();
+
+        cx.simulate_input("rewritten subject");
+        cx.run_until_parked();
+        click_label(cx, crate::t!("commit_menu.edit_message").as_ref());
+        cx.run_until_parked();
+
+        let subject = GitCli::default()
+            .output(&repo.path, &["log", "-1", "--format=%s"], None)
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .expect("read the rewritten subject");
+        assert_eq!(subject, "rewritten subject");
+    });
+}
+
+#[test]
+fn commit_menu_drops_a_commit_and_replays_its_descendants() {
+    with_test_context("commit_menu_drop", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo_with_three_commits();
+        let (_, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+
+        // Row 1 is the middle commit: dropping it must keep the child.
+        right_click_graph_row(cx, 1);
+        click_label(cx, crate::t!("commit_menu.drop_commit").as_ref());
+        cx.run_until_parked();
+
+        assert_eq!(
+            commit_subjects(&repo.path),
+            vec!["Third commit".to_owned(), "Initial commit".to_owned()],
+            "only the dropped commit disappears"
+        );
+    });
+}
+
+#[test]
+fn commit_menu_moves_a_commit_one_step_down() {
+    with_test_context("commit_menu_move_down", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo_with_three_commits();
+        let (_, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+
+        right_click_graph_row(cx, 0);
+        click_label(cx, crate::t!("commit_menu.move_down").as_ref());
+        cx.run_until_parked();
+
+        assert_eq!(
+            commit_subjects(&repo.path),
+            vec![
+                "Second commit".to_owned(),
+                "Third commit".to_owned(),
+                "Initial commit".to_owned()
+            ],
+            "the commit trades places with its parent"
+        );
+    });
+}
+
+#[test]
+fn commit_menu_offers_to_abort_a_rebase_that_stopped_on_a_conflict() {
+    with_test_context("commit_menu_conflicting_drop", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo_with_conflicting_commits();
+        let (_, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+
+        right_click_graph_row(cx, 1);
+        click_label(cx, crate::t!("commit_menu.drop_commit").as_ref());
+        cx.run_until_parked();
+        assert!(
+            repo.path.join(".git/rebase-merge").exists(),
+            "dropping a commit its child depends on stops the rebase"
+        );
+
+        // The graph reloads around the stopped rebase, so the menu has to
+        // offer the way out from the snapshot that is now on screen.
+        right_click_graph_row(cx, 0);
+        click_label(cx, crate::t!("commit_menu.abort_rebase").as_ref());
+        cx.run_until_parked();
+
+        assert!(
+            !repo.path.join(".git/rebase-merge").exists(),
+            "aborting leaves no rebase behind"
+        );
+        assert_eq!(
+            commit_subjects(&repo.path),
+            vec![
+                "Third commit".to_owned(),
+                "Second commit".to_owned(),
+                "Initial commit".to_owned()
+            ],
+            "aborting restores the branch"
+        );
+    });
+}
+
+#[test]
+fn commit_menu_deletes_a_remote_branch() {
+    with_test_context("commit_menu_delete_remote", |cx| {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo_with_remote();
+        let cli = GitCli::default();
+        let parent_oid = repo.history.commits[1].oid;
+        let parent = git_core::oid_hex(&parent_oid);
+        cli.run(&repo.path, &["branch", "feature/pushed", &parent])
+            .expect("create the branch");
+        cli.run(&repo.path, &["push", "origin", "feature/pushed"])
+            .expect("publish the branch");
+        reload_test_repo(&mut repo);
+
+        let (_, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+
+        right_click_graph_row(cx, 1);
+        click_label(
+            cx,
+            crate::t!(
+                "commit_menu.delete_branch_named",
+                name = "origin/feature/pushed"
+            )
+            .as_ref(),
+        );
+        cx.run_until_parked();
+        click_label(cx, crate::t!("commit_menu.delete_branch").as_ref());
+        cx.run_until_parked();
+
+        let output = cli
+            .output(
+                remote_of(&repo),
+                &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+                None,
+            )
+            .expect("list the remote branches");
+        let branches = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !branches.contains("feature/pushed"),
+            "the remote branch is gone: {branches}"
+        );
+    });
+}
+
+#[test]
+fn commit_menu_sets_the_tracking_branch() {
+    with_test_context("commit_menu_set_upstream", |cx| {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo_with_remote();
+        let cli = GitCli::default();
+        let parent_oid = repo.history.commits[1].oid;
+        let parent = git_core::oid_hex(&parent_oid);
+        cli.run(&repo.path, &["branch", "feature/track", &parent])
+            .expect("create the branch");
+        cli.run(&repo.path, &["push", "origin", "feature/track"])
+            .expect("publish the branch");
+        cli.run(&repo.path, &["switch", "feature/track"])
+            .expect("check the branch out");
+        reload_test_repo(&mut repo);
+        assert!(
+            !upstream_of(&repo.path, "feature/track").contains("origin"),
+            "the branch starts without a tracking branch"
+        );
+
+        let (_app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+
+        // Row 0 is main's tip; the checked out branch is one commit older.
+        right_click_graph_row(cx, 1);
+        click_label(cx, crate::t!("commit_menu.set_upstream").as_ref());
+        cx.run_until_parked();
+
+        assert_eq!(
+            upstream_of(&repo.path, "feature/track"),
+            "origin/feature/track"
+        );
+    });
+}
+
+#[test]
+fn stash_lines_are_painted_with_dashes() {
+    with_test_context("graph_stash_dashed", |cx| {
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        fs::write(repo.path.join("notes.txt"), "stashed work\n").expect("write stashed content");
+        cli.run(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "stash",
+                "push",
+                "-qm",
+                "wip",
+            ],
+        )
+        .expect("stash the work in progress");
+        reload_test_repo(&mut repo);
+
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            let layout = tab.graph_layout().expect("graph is laid out");
+            assert!(
+                layout.rows.iter().any(|row| !row.dashed_lanes.is_empty()),
+                "the stash line is marked as a dashed lane"
+            );
+        });
+
+        // A dashed vertical line paints one two-pixel wide quad per dash
+        // instead of a single tall one, which is what the count looks for.
+        let dashes = cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            let scale = window.scale_factor();
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| {
+                    (quad.bounds.size.width.as_f32() - 2.0 * scale).abs() < 0.75
+                        && (quad.bounds.size.height.as_f32() - 4.0 * scale).abs() < 0.75
+                })
+                .count()
+        });
+        assert!(
+            dashes >= 2,
+            "the stash line is drawn as dashes, found {dashes} dash quads"
+        );
+    });
+}
+
+#[test]
+fn solo_narrows_the_history_to_one_branch() {
+    with_test_context("commit_menu_solo", |cx| {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        let parent_oid = repo.history.commits[1].oid;
+        cli.run(
+            &repo.path,
+            &["branch", "feature/solo", &git_core::oid_hex(&parent_oid)],
+        )
+        .expect("create branch at the parent commit");
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+
+        // Solo only lists branches associated with the right-clicked commit:
+        // row 0 is `main`'s tip, so unrelated `feature/solo` does not appear
+        // there, whereas row 1 (`feature/solo`) exposes `feature/solo`.
+        right_click_graph_row(cx, 0);
+        hover_label(cx, crate::t!("commit_menu.solo").as_ref());
+        let solo_main = crate::t!("commit_menu.solo_named", name = "main").to_string();
+        let solo_side = crate::t!("commit_menu.solo_named", name = "feature/solo").to_string();
+        assert!(
+            cx.update(|window, _| window.try_find_by_label(&solo_main).is_some()),
+            "main tip should offer soloing main"
+        );
+        assert!(
+            cx.update(|window, _| window.try_find_by_label(&solo_side).is_none()),
+            "unrelated feature/solo branch must not clutter main's Solo menu"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+
+        right_click_graph_row(cx, 1);
+        enter_solo(cx, "feature/solo");
+
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert_eq!(tab.solo(), Some("feature/solo"));
+            let history = tab.history().expect("history loaded");
+            assert_eq!(
+                history.commits.len(),
+                1,
+                "solo shows only the commits of that branch"
+            );
+        });
+    });
+}
+
+#[test]
+fn solo_menu_scopes_to_associated_branches_and_preserves_graph_colors() {
+    with_test_context("commit_menu_solo_scoped_and_colors", |cx| {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo();
+        let cli = GitCli::default();
+        let remote_dir = repo.path.with_extension("remote.git");
+        let _ = std::fs::remove_dir_all(&remote_dir);
+        cli.run(
+            &repo.path,
+            &["init", "--bare", remote_dir.to_str().unwrap()],
+        )
+        .unwrap();
+        cli.run(
+            &repo.path,
+            &["remote", "add", "origin", remote_dir.to_str().unwrap()],
+        )
+        .unwrap();
+        cli.run(&repo.path, &["checkout", "-b", "feature/side"])
+            .unwrap();
+        std::fs::write(repo.path.join("side.txt"), "side\n").unwrap();
+        cli.run(&repo.path, &["add", "side.txt"]).unwrap();
+        cli.run(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Side commit",
+            ],
+        )
+        .unwrap();
+        let side_oid = git_core::head_oid(&repo.snapshot.context, &cli)
+            .unwrap()
+            .unwrap();
+        cli.run(&repo.path, &["push", "-u", "origin", "feature/side"])
+            .unwrap();
+        cli.run(&repo.path, &["checkout", "-b", "unrelated", "main"])
+            .unwrap();
+        std::fs::write(repo.path.join("unrelated.txt"), "unrelated\n").unwrap();
+        cli.run(&repo.path, &["add", "unrelated.txt"]).unwrap();
+        cli.run(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Unrelated commit",
+            ],
+        )
+        .unwrap();
+        cli.run(&repo.path, &["push", "-u", "origin", "unrelated"])
+            .unwrap();
+        cli.run(&repo.path, &["checkout", "main"]).unwrap();
+        std::fs::write(repo.path.join("main.txt"), "main\n").unwrap();
+        cli.run(&repo.path, &["add", "main.txt"]).unwrap();
+        cli.run(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Main tip",
+            ],
+        )
+        .unwrap();
+        reload_test_repo(&mut repo);
+
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+
+        let (side_row, expected_color) = with_app(cx, |cx| {
+            let tab_ref = tab.read(cx);
+            let history = tab_ref.history().unwrap();
+            let layout = tab_ref.graph_layout().unwrap();
+            let row = history
+                .commits
+                .iter()
+                .position(|commit| commit.oid == side_oid)
+                .unwrap();
+            (row, layout.rows[row].color)
+        });
+
+        right_click_graph_row(cx, side_row);
+        hover_label(cx, crate::t!("commit_menu.solo").as_ref());
+
+        let solo_side = crate::t!("commit_menu.solo_named", name = "feature/side").to_string();
+        let solo_remote_side =
+            crate::t!("commit_menu.solo_named", name = "origin/feature/side").to_string();
+        let solo_pair = crate::t!(
+            "commit_menu.solo_with_remote",
+            branch = "feature/side",
+            remote = "origin/feature/side"
+        )
+        .to_string();
+        let solo_main = crate::t!("commit_menu.solo_named", name = "main").to_string();
+        let solo_unrelated_remote =
+            crate::t!("commit_menu.solo_named", name = "origin/unrelated").to_string();
+
+        cx.update(|window, _| {
+            assert!(window.try_find_by_label(&solo_side).is_some());
+            assert!(window.try_find_by_label(&solo_remote_side).is_some());
+            assert!(window.try_find_by_label(&solo_pair).is_some());
+            assert!(
+                window.try_find_by_label(&solo_main).is_none(),
+                "Solo menu must not list unrelated local branch main"
+            );
+            assert!(
+                window.try_find_by_label(&solo_unrelated_remote).is_none(),
+                "Solo menu must not list unrelated remote branch"
+            );
+        });
+
+        click_label(cx, &solo_side);
+        cx.run_until_parked();
+
+        with_app(cx, |cx| {
+            let tab_ref = tab.read(cx);
+            let history = tab_ref.history().unwrap();
+            let layout = tab_ref.graph_layout().unwrap();
+            let row = history
+                .commits
+                .iter()
+                .position(|commit| commit.oid == side_oid)
+                .unwrap();
+            assert_eq!(layout.rows[row].lane, 0);
+            assert_eq!(
+                layout.rows[row].color, expected_color,
+                "entering Solo must keep the commit's baseline graph line color"
+            );
+        });
+        let _ = std::fs::remove_dir_all(&remote_dir);
+    });
+}
+
+#[test]
+fn solo_banner_exits_solo_in_one_click() {
+    with_test_context("graph_solo_banner", |cx| {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        let parent_oid = repo.history.commits[1].oid;
+        cli.run(
+            &repo.path,
+            &["branch", "feature/solo", &git_core::oid_hex(&parent_oid)],
+        )
+        .expect("create branch at the parent commit");
+        repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("graph-solo-banner").is_none(),
+            "the banner only shows while solo is active"
+        );
+
+        right_click_graph_row(cx, 1);
+        enter_solo(cx, "feature/solo");
+        assert!(
+            cx.debug_bounds("graph-solo-banner").is_some(),
+            "entering solo shows the banner"
+        );
+
+        cx.update(|window, cx| window.click("graph-solo-exit", cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert_eq!(tab.solo(), None, "the banner exits solo");
+            let history = tab.history().expect("history loaded");
+            assert_eq!(
+                history.commits.len(),
+                2,
+                "exiting solo restores the whole repository"
+            );
+        });
+        assert!(
+            cx.debug_bounds("graph-solo-banner").is_none(),
+            "the banner disappears with solo"
+        );
+    });
+}
+
+#[test]
+fn hard_reset_requires_danger_confirmation_before_changing_the_repository() {
+    with_test_context("commit_context_hard_reset", |cx| {
+        rust_i18n::set_locale("en");
+        let repo = test_repo_with_parent();
+        let initial_oid = repo.history.head.expect("test repository has HEAD");
+        let target_oid = repo.history.commits[1].oid;
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        right_click_graph_row(cx, 1);
+        hover_label(
+            cx,
+            crate::t!("commit_menu.reset_named", name = "main").as_ref(),
+        );
+        click_label(cx, crate::t!("commit_menu.reset_hard").as_ref());
+
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert!(tab.busy.is_none());
+        });
+        let cli = GitCli::default();
+        let head = cli
+            .output(&repo.path, &["rev-parse", "HEAD"], None)
+            .expect("read HEAD before confirmation");
+        assert_eq!(
+            String::from_utf8(head.stdout).unwrap().trim(),
+            git_core::oid_hex(&initial_oid)
+        );
+        let confirm_label = crate::t!("commit_menu.hard_reset_confirm").to_string();
+        assert!(cx.update(|window, _| window.try_find_by_label(&confirm_label).is_some()));
+        click_label(cx, &confirm_label);
+        cx.run_until_parked();
+
+        let head = cli
+            .output(&repo.path, &["rev-parse", "HEAD"], None)
+            .expect("read reset HEAD");
+        assert_eq!(
+            String::from_utf8(head.stdout).unwrap().trim(),
+            git_core::oid_hex(&target_oid)
+        );
+        assert_eq!(
+            fs::read_to_string(repo.path.join("notes.txt")).unwrap(),
+            "one\n"
+        );
+        with_app(cx, |cx| {
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert!(tab.busy.is_none());
+            assert!(tab.error.is_none());
+            assert_eq!(
+                tab.notice.as_deref(),
+                Some(crate::t!("commit_menu.reset_complete").as_ref())
+            );
+        });
+    });
+}
+
+fn run_graph_column_resize_and_reset_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let viewport = cx
+        .debug_bounds("commit-history-scroll")
+        .expect("graph viewport is laid out");
+    let handle = gpui_kit::point(
+        viewport.origin.x + gpui_kit::px(176.0),
+        viewport.origin.y + gpui_kit::px(18.0),
+    );
+
+    drag(cx, handle, gpui_kit::px(40.0));
+    with_app(cx, |cx| {
+        let widths = app.read(cx).commit_graph_column_widths;
+        assert_eq!(widths[0], 216.0);
+        assert_eq!(widths[1], 260.0);
+        assert_eq!(widths[2], 0.0);
+        assert_eq!(widths[3], 80.0);
+        assert_eq!(widths[4], 100.0);
+        assert_eq!(widths[5], 52.0);
+    });
+
+    cx.update(|window, cx| window.double_click("commit-ref-resize-body", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let widths = app.read(cx).commit_graph_column_widths;
+        assert_eq!(widths[0], 176.0);
+        assert_eq!(widths[2], 0.0);
+    });
+}
+
+#[test]
+fn graph_column_resizes_and_double_click_resets_through_the_ui() {
+    with_test_context(
+        "graph_column_resizes_and_double_click_resets_through_the_ui",
+        run_graph_column_resize_and_reset_through_the_ui,
+    );
+}
+
+fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
+    let repo = author_filter_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    #[cfg(target_os = "macos")]
+    let modifiers = gpui_kit::Modifiers::command();
+    #[cfg(not(target_os = "macos"))]
+    let modifiers = gpui_kit::Modifiers::control();
+    let commits = repo.history.commits.clone();
+    let earlier = commits[0].oid;
+    let later = commits[1].oid;
+    let rem = f32::from(cx.update(|window, _| window.rem_size()));
+
+    click_graph_row(cx, 0, gpui_kit::Modifiers::default());
+    cx.update(|window, cx| window.render_frame(cx));
+    let single_card = cx
+        .debug_bounds("commit-card")
+        .expect("single commit renders the shared card");
+    assert!(f32::from(single_card.size.height) <= 5.5 * rem);
+    assert!(cx.debug_bounds("commit-card-a").is_none());
+    assert!(cx.debug_bounds("commit-card-b").is_none());
+
+    click_graph_row(cx, 0, modifiers);
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(tab.comparison_pair(), None);
+        assert_eq!(tab.selected_commits(), &[earlier]);
+    });
+    assert!(cx.debug_bounds("commit-detail-title").is_some());
+    assert!(cx.debug_bounds("comparison-diff").is_none());
+
+    click_graph_row(cx, 1, modifiers);
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(
+            tab.comparison_pair(),
+            Some(git_core::CommitPair::new(earlier, later))
+        );
+        assert!(
+            !tab.comparison_files(tab.comparison_pair().unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            tab.comparison_diff()
+                .is_some_and(|diff| !diff.patch.is_empty())
+        );
+        assert_eq!(tab.center_view(), CenterView::Graph);
+    });
+    assert!(cx.debug_bounds("commit-history-view").is_some());
+    assert!(cx.debug_bounds("comparison-diff").is_none());
+    assert!(cx.debug_bounds("diff-view").is_none());
+    cx.update(|window, cx| window.render_frame(cx));
+    for selector in ["commit-card-a", "commit-card-b"] {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is laid out"));
+        assert!(f32::from(bounds.size.height) <= 5.5 * rem);
+    }
+
+    fn settle(cx: &mut gpui_kit::VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    }
+
+    settle(cx);
+    assert!(
+        cx.update(|window, _| window.try_find("file:src/lib.rs").is_none()),
+        "nested files stay hidden while their directory is collapsed"
+    );
+
+    cx.update(|window, cx| window.click("dir:src", cx));
+    settle(cx);
+    assert!(cx.update(|window, _| window.try_find("file:src/lib.rs").is_some()));
+    cx.update(|window, cx| window.click("dir:src", cx));
+    settle(cx);
+    assert!(cx.update(|window, _| window.try_find("file:src/lib.rs").is_none()));
+
+    cx.update(|window, cx| window.click("toggle-all-commit-file-items", cx));
+    settle(cx);
+    assert!(cx.update(|window, _| window.try_find("file:src/lib.rs").is_some()));
+    with_app(cx, |cx| {
+        assert!(
+            app.read(cx)
+                .expanded_tree_items
+                .contains(&gpui_kit::SharedString::from("dir:src"))
+        );
+    });
+    cx.update(|window, cx| window.click("toggle-all-commit-file-items", cx));
+    settle(cx);
+    assert!(cx.update(|window, _| window.try_find("file:src/lib.rs").is_none()));
+
+    cx.update(|window, cx| window.click("toggle-commit-files-view", cx));
+    settle(cx);
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx).commit_file_tree_view,
+            crate::ui::FileTreeView::List
+        );
+    });
+    assert!(cx.update(|window, _| window.try_find("file:src/lib.rs").is_some()));
+    assert!(cx.update(|window, _| window.try_find("dir:src").is_none()));
+    cx.update(|window, cx| window.click("toggle-commit-files-view", cx));
+    settle(cx);
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx).commit_file_tree_view,
+            crate::ui::FileTreeView::Tree
+        );
+    });
+    assert!(cx.update(|window, _| window.try_find("file:src/lib.rs").is_none()));
+
+    cx.update(|window, cx| window.click("file:notes.txt", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(
+            tab.comparison_pair(),
+            Some(git_core::CommitPair::new(earlier, later))
+        );
+        assert_eq!(tab.center_view(), CenterView::Diff);
+    });
+    assert!(cx.debug_bounds("comparison-diff").is_none());
+    assert!(cx.debug_bounds("diff-view").is_some());
+
+    let original_patch = with_app(cx, |cx| {
+        app.read(cx)
+            .active_tab()
+            .unwrap()
+            .read(cx)
+            .comparison_diff()
+            .unwrap()
+            .patch
+            .clone()
+    });
+    cx.update(|window, cx| window.click("swap-comparison", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(
+            tab.comparison_pair(),
+            Some(git_core::CommitPair::new(later, earlier))
+        );
+        assert!(
+            tab.comparison_diff()
+                .is_some_and(|diff| diff.patch.contains("-Alice review"))
+        );
+        assert_eq!(tab.center_view(), CenterView::Graph);
+    });
+    assert!(cx.debug_bounds("comparison-diff").is_none());
+    assert!(cx.debug_bounds("diff-view").is_none());
+
+    cx.update(|window, cx| window.click("swap-comparison", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(
+            tab.comparison_pair(),
+            Some(git_core::CommitPair::new(earlier, later))
+        );
+        assert_eq!(tab.comparison_diff().unwrap().patch, original_patch);
+    });
+    assert!(cx.debug_bounds("comparison-diff").is_none());
+
+    click_graph_row(cx, 2, gpui_kit::Modifiers::default());
+    click_graph_row(cx, 1, modifiers);
+    click_graph_row(cx, 0, modifiers);
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(
+            tab.comparison_pair(),
+            Some(git_core::CommitPair::new(earlier, later))
+        );
+        assert_eq!(tab.comparison_diff().unwrap().patch, original_patch);
+        assert_eq!(tab.center_view(), CenterView::Graph);
+    });
+    assert!(cx.debug_bounds("comparison-diff").is_none());
+
+    click_graph_row(cx, 2, gpui_kit::Modifiers::default());
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(tab.comparison_pair(), None);
+        assert!(tab.selected_commits().is_empty());
+        assert_eq!(tab.selected_commit(), Some(commits[2].oid));
+    });
+    assert!(cx.debug_bounds("comparison-diff").is_none());
+    assert!(cx.debug_bounds("commit-history-view").is_some());
+}
+
+#[test]
+fn commit_comparison_selects_swaps_and_clears_through_the_graph() {
+    with_test_context(
+        "commit_comparison_selects_swaps_and_clears_through_the_graph",
+        run_commit_comparison_through_the_ui,
+    );
+}
+
+fn run_ctrl_click_adds_to_single_selection(cx: &mut gpui_kit::TestAppContext) {
+    let repo = author_filter_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let commits = repo.history.commits.clone();
+    let first = commits[0].oid;
+    let second = commits[1].oid;
+
+    click_graph_row(cx, 0, gpui_kit::Modifiers::default());
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(tab.selected_commit(), Some(first));
+        assert!(tab.selected_commits().is_empty());
+    });
+
+    click_graph_row(cx, 1, gpui_kit::Modifiers::control());
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(tab.selected_commits(), &[first, second]);
+        assert_eq!(
+            tab.comparison_pair(),
+            Some(git_core::CommitPair::new(first, second))
+        );
+        assert_eq!(tab.selected_commit(), Some(second));
+    });
+}
+
+#[test]
+fn ctrl_click_adds_to_single_selection() {
+    with_test_context(
+        "ctrl_click_adds_to_single_selection",
+        run_ctrl_click_adds_to_single_selection,
+    );
+}
+
+fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
+    let repo = search_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("commit-search-overlay").is_none());
+
+    focus_commit_search_shortcut(cx);
+    assert!(cx.debug_bounds("commit-search-overlay").is_some());
+    assert!(cx.debug_bounds("commit-search-control").is_some());
+    assert!(cx.debug_bounds("commit-search-previous").is_some());
+    assert!(cx.debug_bounds("commit-search-next").is_some());
+    cx.update(|window, cx| {
+        assert!(
+            app.read(cx)
+                .commit_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_input("graph");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+    let layout = with_app(cx, |cx| tab.read(cx).graph_layout().unwrap().clone());
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.commit_search_query(), "graph");
+        assert_eq!(tab.commit_search_match_count(), 3);
+        assert_eq!(tab.commit_search_match_position(), Some(1));
+        let first_match_oid = tab.commit_search_match_oid().unwrap();
+        assert_eq!(tab.selected_commit(), Some(first_match_oid));
+    });
+
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let matching_oid = with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        let history = tab.history().unwrap();
+        let graph_rows = git_core::matching_commit_indexes(history, "graph");
+        let expected_oid = history.commits[graph_rows[1]].oid;
+        assert_eq!(tab.commit_search_match_position(), Some(2));
+        assert_eq!(tab.selected_commit(), Some(expected_oid));
+        expected_oid
+    });
+    cx.simulate_keystrokes("shift-enter");
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.commit_search_match_position(), Some(1));
+        assert_eq!(tab.selected_commit(), tab.commit_search_match_oid());
+    });
+    cx.update(|window, cx| window.click("commit-search-next", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.commit_search_match_position(), Some(2));
+        assert_eq!(tab.selected_commit(), Some(matching_oid));
+    });
+
+    let short_oid = git_core::oid_hex(&matching_oid)[..7].to_owned();
+    replace_search_input(cx, &short_oid);
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.commit_search_match_count(), 1);
+        assert_eq!(tab.commit_search_match_oid(), Some(matching_oid));
+        assert_eq!(tab.selected_commit(), Some(matching_oid));
+        assert!(std::sync::Arc::ptr_eq(tab.graph_layout().unwrap(), &layout));
+        assert_eq!(tab.history().unwrap().commits.len(), 16);
+    });
+
+    replace_search_input(cx, "commit");
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.commit_search_match_count(), 13);
+        assert_eq!(tab.commit_search_match_position(), Some(1));
+    });
+    for _ in 0..10 {
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    }
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        let tab = tab.read(cx);
+        assert_eq!(tab.commit_search_match_position(), Some(11));
+        assert!(app.commit_graph_offset_y > 0.0);
+    });
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).commit_search_query(), "");
+        assert_eq!(tab.read(cx).commit_search_match_count(), 0);
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("commit-search-overlay").is_none());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(
+            !app.read(cx)
+                .commit_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
+
+    focus_commit_search_shortcut(cx);
+    cx.simulate_input("graph");
+    cx.run_until_parked();
+    let second = cx.new(|_| RepoTab::new(2, repo.path.clone()));
+    second.update(cx, |tab, cx| {
+        tab.apply_snapshot(repo.snapshot.clone());
+        tab.apply_history(repo.history.clone(), repo.graph.clone());
+        cx.notify();
+    });
+    app.update(cx, |app, cx| {
+        app.tabs.push(AppTab::repository(2, second.clone()));
+        app.active_tab = Some(1);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    with_app(cx, |cx| {
+        let active = app.read(cx).active_tab().unwrap();
+        assert_eq!(active.read(cx).commit_search_query(), "");
+        assert_eq!(
+            app.read(cx).commit_search_input.read(cx).value().as_ref(),
+            ""
+        );
+    });
+    cx.update(|window, cx| window.click(("repo-tab", 1_u64), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    with_app(cx, |cx| {
+        let active = app.read(cx).active_tab().unwrap();
+        assert_eq!(active.read(cx).commit_search_query(), "graph");
+        assert_eq!(
+            app.read(cx).commit_search_input.read(cx).value().as_ref(),
+            "graph"
+        );
+    });
+}
+
+#[test]
+fn commit_search_matches_navigates_reveals_and_restores_per_tab() {
+    with_test_context(
+        "commit_search_matches_navigates_reveals_and_restores_per_tab",
+        run_commit_search_through_the_ui,
+    );
+}
+
+fn run_commit_search_overlay_toggles_with_the_keyboard(cx: &mut gpui_kit::TestAppContext) {
+    let repo = search_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(960.), gpui_kit::px(640.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("commit-search-overlay").is_none());
+
+    focus_commit_search_shortcut(cx);
+    assert!(cx.debug_bounds("commit-search-overlay").is_some());
+    cx.update(|window, cx| {
+        assert!(app.read(cx).commit_search_open);
+        assert!(
+            app.read(cx)
+                .commit_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+    });
+
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("commit-search-overlay").is_none());
+    let root_focus = with_app(cx, |cx| app.read(cx).focus_handle.clone());
+    with_app(cx, |cx| {
+        assert!(!app.read(cx).commit_search_open);
+        assert_eq!(
+            app.read(cx)
+                .active_tab()
+                .unwrap()
+                .read(cx)
+                .commit_search_query(),
+            ""
+        );
+    });
+    cx.update(|window, cx| {
+        assert!(
+            !app.read(cx)
+                .commit_search_input
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        );
+        assert!(root_focus.is_focused(window));
+    });
+}
+
+#[test]
+fn commit_search_overlay_opens_and_closes_with_the_keyboard() {
+    with_test_context(
+        "commit_search_overlay_opens_and_closes_with_the_keyboard",
+        run_commit_search_overlay_toggles_with_the_keyboard,
+    );
+}
+
+fn run_commit_author_filter_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
+    let repo = author_filter_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+    tab.update(cx, |tab, cx| {
+        tab.show_graph();
+        cx.notify();
+    });
+    app.update(cx, |_, cx| cx.notify());
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(900.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    with_app(cx, |cx| {
+        assert_eq!(tab.read(cx).center_view(), CenterView::Graph)
+    });
+    assert!(cx.debug_bounds("commit-history-view").is_some());
+
+    let layout = with_app(cx, |cx| tab.read(cx).graph_layout().unwrap().clone());
+    let selected = with_app(cx, |cx| tab.read(cx).selected_commit());
+    let commit_count = with_app(cx, |cx| tab.read(cx).history().unwrap().commits.len());
+    let combo_state = with_app(cx, |cx| {
+        app.read(cx)
+            .commit_author_filter_comboboxes
+            .values()
+            .next()
+            .expect("author combobox created")
+            .clone()
+    });
+    cx.focus(&combo_state);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        for _ in 0..6 {
+            window.draw(cx).clear(cx);
+        }
+        assert!(window.try_find_by_label("Clear author filter").is_some());
+    });
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(tab.commit_author_filter_active());
+        assert_eq!(tab.commit_author_match_oids().len(), 1);
+    });
+
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert_eq!(tab.commit_author_match_oids().len(), 2);
+    });
+
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let clear = window
+            .find_by_label("Clear author filter")
+            .bounds()
+            .center();
+        window.pointer_down(clear, gpui_kit::MouseButton::Left, cx);
+        window.pointer_up(clear, gpui_kit::MouseButton::Left, cx);
+    });
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(!tab.commit_author_filter_active());
+        assert!(tab.commit_author_match_oids().is_empty());
+        assert_eq!(tab.selected_commit(), selected);
+        assert_eq!(tab.history().unwrap().commits.len(), commit_count);
+        assert!(std::sync::Arc::ptr_eq(tab.graph_layout().unwrap(), &layout));
+    });
+}
+
+#[test]
+fn commit_author_filter_multiselects_and_clears_without_changing_graph() {
+    with_test_context(
+        "commit_author_filter_multiselects_and_clears_without_changing_graph",
+        run_commit_author_filter_through_the_ui,
+    );
+}
+
+#[test]
+fn custom_command_results_are_rejected_after_tab_or_generation_changes() {
+    with_test_context(
+        "custom_command_results_are_rejected_after_tab_or_generation_changes",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+            let worktree = with_app(cx, |cx| tab.read(cx).active_worktree.clone());
+            let generation = with_app(cx, |cx| tab.read(cx).generation);
+            let operation = tab.update(cx, |tab, _| tab.begin_operation());
+
+            with_app(cx, |cx| {
+                assert!(!custom_command_result_is_stale(
+                    tab.read(cx),
+                    &worktree,
+                    generation,
+                    operation
+                ));
+            });
+            tab.update(cx, |tab, _| tab.active_worktree = repo.path.join("other"));
+            with_app(cx, |cx| {
+                assert!(custom_command_result_is_stale(
+                    tab.read(cx),
+                    &worktree,
+                    generation,
+                    operation
+                ));
+            });
+            tab.update(cx, |tab, _| tab.active_worktree = worktree.clone());
+            tab.update(cx, |tab, _| tab.generation += 1);
+            with_app(cx, |cx| {
+                assert!(custom_command_result_is_stale(
+                    tab.read(cx),
+                    &worktree,
+                    generation,
+                    operation
+                ));
+            });
+            tab.update(cx, |tab, _| tab.generation -= 1);
+            tab.update(cx, |tab, _| {
+                tab.begin_operation();
+            });
+            with_app(cx, |cx| {
+                assert!(custom_command_result_is_stale(
+                    tab.read(cx),
+                    &worktree,
+                    generation,
+                    operation
+                ));
+            });
+        },
+    );
+}
+
+#[test]
+fn commit_menu_lists_only_configured_custom_commands() {
+    with_test_context("commit_menu_lists_only_configured_custom_commands", |cx| {
+        let repo = test_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        assert!(with_app(cx, |cx| app
+            .read(cx)
+            .custom_menu_commands()
+            .is_empty()));
+
+        let commands = vec![
+            CustomCommand {
+                id: "first".into(),
+                name: "Open file".into(),
+                program: "/usr/bin/true".into(),
+                args: "\"{file}\"".into(),
+            },
+            CustomCommand {
+                id: "second".into(),
+                name: "Log commit".into(),
+                program: "/usr/bin/echo".into(),
+                args: "{short_commit}".into(),
+            },
+            CustomCommand::empty(),
+        ];
+        let visible = commands[..2].to_vec();
+        app.update(cx, |app, cx| {
+            app.settings.custom_commands = commands;
+            cx.notify();
+        });
+        assert_eq!(
+            with_app(cx, |cx| app.read(cx).custom_menu_commands()),
+            visible
+        );
+    });
+}
+
+#[test]
+fn custom_command_reports_unavailable_file_placeholder() {
+    with_test_context(
+        "custom_command_reports_unavailable_file_placeholder",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let oid = repo.history.head.expect("test repository has a commit");
+            let command = CustomCommand {
+                id: "file-command".into(),
+                name: "Open file".into(),
+                program: "/usr/bin/true".into(),
+                args: "{file}".into(),
+            };
+            let started = app.update(cx, |app, cx| {
+                let tab = app.active_tab().expect("active repository tab");
+                app.run_custom_command(tab, command, oid, cx)
+            });
+            assert!(!started);
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().expect("active repository tab");
+                let tab = tab.read(cx);
+                assert!(tab.busy.is_none());
+                assert!(
+                    tab.error
+                        .as_ref()
+                        .is_some_and(|error| error.contains("{file}"))
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn configured_custom_command_is_reachable_from_the_context_menu() {
+    with_test_context(
+        "configured_custom_command_is_reachable_from_the_context_menu",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            app.update(cx, |app, cx| {
+                app.settings.custom_commands = vec![CustomCommand {
+                    id: "menu-command".into(),
+                    name: "UI Command".into(),
+                    program: "git".into(),
+                    args: "--version".into(),
+                }];
+                cx.notify();
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            right_click_graph_row(cx, 0);
+            assert!(cx.update(|window, _| {
+                window
+                    .try_find_by_label(crate::t!("commit_menu.copy_short_sha").as_ref())
+                    .is_some()
+            }));
+            assert!(cx.update(|window, _| {
+                window
+                    .try_find_by_label(crate::t!("commit_menu.compare_worktree").as_ref())
+                    .is_some()
+            }));
+            assert!(cx.update(|window, _| window.try_find_by_label("UI Command").is_some()));
+            hover_label(cx, "UI Command");
+            click_label(cx, "UI Command");
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().expect("active repository tab");
+                let tab = tab.read(cx);
+                assert!(tab.busy.is_none());
+                assert!(tab.error.is_none());
+            });
+        },
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn custom_command_runs_in_background_and_reports_success() {
+    with_test_context(
+        "custom_command_runs_in_background_and_reports_success",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            let oid = repo.history.head.expect("test repository has a commit");
+            let command = CustomCommand {
+                id: "success-command".into(),
+                name: "Check commit".into(),
+                program: "/usr/bin/true".into(),
+                args: "{commit} {short_commit}".into(),
+            };
+            let started = app.update(cx, |app, cx| {
+                let tab = app.active_tab().expect("active repository tab");
+                app.run_custom_command(tab, command, oid, cx)
+            });
+            assert!(started);
+            assert!(with_app(cx, |cx| {
+                app.read(cx)
+                    .active_tab()
+                    .expect("active repository tab")
+                    .read(cx)
+                    .busy
+                    .is_some()
+            }));
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                let tab = app.read(cx).active_tab().expect("active repository tab");
+                let tab = tab.read(cx);
+                assert!(tab.busy.is_none());
+                assert!(tab.error.is_none());
+                assert!(
+                    tab.notice
+                        .as_ref()
+                        .is_some_and(|notice| notice.contains("Check commit"))
+                );
+            });
+        },
+    );
+}
+
+#[test]
+fn first_page_graph_layout_matches_full_history_prefix() {
+    let repo = test_repo();
+    let cli = GitCli::default();
+    let dated_cli = |when: &str| {
+        let env = std::collections::HashMap::from([
+            ("GIT_AUTHOR_DATE".to_string(), when.to_string()),
+            ("GIT_COMMITTER_DATE".to_string(), when.to_string()),
+        ]);
+        GitCli::with_environment(ShellEnvironment(Arc::new(env)))
+    };
+    let commit_at = |when: &str, message: &str| {
+        dated_cli(when)
+            .run(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    message,
+                ],
+            )
+            .expect("create dated commit");
+    };
+
+    cli.run(&repo.path, &["checkout", "-qb", "feature"])
+        .expect("create feature branch");
+    commit_at("2030-01-01T00:00:01Z", "feature 1");
+    commit_at("2030-01-01T00:00:02Z", "feature 2");
+    cli.run(&repo.path, &["checkout", "-q", "main"])
+        .expect("switch to main");
+    commit_at("2030-01-01T00:00:03Z", "main 1");
+    dated_cli("2030-01-01T00:00:04Z")
+        .run(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "merge",
+                "--no-ff",
+                "-qm",
+                "merge feature",
+                "feature",
+            ],
+        )
+        .expect("merge feature branch");
+    cli.run(&repo.path, &["checkout", "-qb", "side", "HEAD~2"])
+        .expect("create side branch from initial commit");
+    commit_at("2030-01-01T00:00:05Z", "side tip");
+
+    let context = repo.snapshot.context.clone();
+    let limit = 3;
+    let page = load_history_page(&context, &cli, limit).expect("load first page");
+    assert_eq!(page.commits.len(), limit);
+    let full = load_history(&context, &cli).expect("load full history");
+    assert!(full.commits.len() > limit);
+
+    let page_layout = layout_history_graph(&page, page.is_complete(), false);
+    let full_layout = layout_history_graph(&full, true, false);
+
+    assert_eq!(page_layout.rows, full_layout.rows[..limit]);
+    assert_eq!(
+        page_layout.lane_colors,
+        full_layout.lane_colors[..page_layout.lane_count]
+    );
+    for (commit, row) in page.commits.iter().zip(&page_layout.rows) {
+        if !commit.parents.is_empty() {
+            assert!(
+                !row.outgoing_lanes.is_empty(),
+                "non-root commit {} must keep outgoing lanes on truncated first page",
+                commit.subject
+            );
+        }
+    }
+}
+
+#[test]
+fn first_page_with_stash_keeps_truncated_flag_and_outgoing_lanes() {
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    for index in 0..4 {
+        fs::write(repo.path.join("notes.txt"), format!("step {index}\n")).expect("write file");
+        cli.run(&repo.path, &["add", "."]).expect("stage file");
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                &format!("commit {index}"),
+            ],
+            None,
+        )
+        .expect("commit step");
+    }
+    fs::write(repo.path.join("notes.txt"), "dirty tracked\n").expect("dirty tracked");
+    fs::write(repo.path.join("untracked.txt"), "untracked\n").expect("untracked");
+    cli.run(&repo.path, &["stash", "push", "-u", "-qm", "stash page"])
+        .expect("create stash with untracked files");
+    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+    let limit = 4;
+    let page = load_history_page(&repo.snapshot.context, &cli, limit).expect("load first page");
+    assert!(page.commits.len() < limit);
+    assert!(!page.is_complete());
+
+    let page_layout = layout_history_graph(&page, page.is_complete(), false);
+    for (commit, row) in page.commits.iter().zip(&page_layout.rows) {
+        if !commit.parents.is_empty() {
+            assert!(
+                !row.outgoing_lanes.is_empty(),
+                "commit {} must keep its outgoing lane even when stash stripping shrank page below limit",
+                commit.subject
+            );
+        }
+    }
+}
+
+#[test]
+fn commit_menu_solo_branch_with_associated_remote_and_hide() {
+    with_test_context("commit_menu_solo_associated_remote", |cx| {
+        rust_i18n::set_locale("en");
+        let mut repo = test_repo_with_remote();
+        let cli = GitCli::default();
+        let base_oid = repo.history.commits[1].oid;
+        let base_hex = git_core::oid_hex(&base_oid);
+
+        // Local branch `feature/pair` with a diverged commit.
+        cli.run(&repo.path, &["switch", "-c", "feature/pair", &base_hex])
+            .unwrap();
+        fs::write(repo.path.join("local-pair.txt"), "local\n").unwrap();
+        cli.run(&repo.path, &["add", "local-pair.txt"]).unwrap();
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Local feature commit",
+            ],
+            None,
+        )
+        .unwrap();
+        let local_hex = String::from_utf8_lossy(
+            &cli.output(&repo.path, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .trim()
+        .to_owned();
+
+        // Diverged remote commit pointed to by `origin/feature/pair`.
+        cli.run(&repo.path, &["switch", "--detach", &base_hex])
+            .unwrap();
+        fs::write(repo.path.join("remote-pair.txt"), "remote\n").unwrap();
+        cli.run(&repo.path, &["add", "remote-pair.txt"]).unwrap();
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Remote feature commit",
+            ],
+            None,
+        )
+        .unwrap();
+        let remote_hex = String::from_utf8_lossy(
+            &cli.output(&repo.path, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .trim()
+        .to_owned();
+        cli.run(
+            &repo.path,
+            &[
+                "update-ref",
+                "refs/remotes/origin/feature/pair",
+                &remote_hex,
+            ],
+        )
+        .unwrap();
+        cli.run(&repo.path, &["switch", "main"]).unwrap();
+        fs::write(repo.path.join("main-local.txt"), "unpushed\n").unwrap();
+        cli.run(&repo.path, &["add", "main-local.txt"]).unwrap();
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "Unpushed main commit",
+            ],
+            None,
+        )
+        .unwrap();
+        let main_unpushed_oid = git_core::oid_hex(
+            &git_core::head_oid(&repo.snapshot.context, &cli)
+                .unwrap()
+                .unwrap(),
+        );
+        let main_oid = cli
+            .output(&repo.path, &["rev-parse", "main"], None)
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap();
+        assert_eq!(main_oid, main_unpushed_oid);
+        cli.run(
+            &repo.path,
+            &[
+                "branch",
+                "--set-upstream-to=origin/feature/pair",
+                "feature/pair",
+            ],
+        )
+        .unwrap();
+        reload_test_repo(&mut repo);
+        let main_head_oid = repo.history.head.unwrap();
+
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
+        cx.run_until_parked();
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+
+        let local_row = with_app(cx, |cx| {
+            tab.read(cx)
+                .history()
+                .unwrap()
+                .commits
+                .iter()
+                .position(|commit| git_core::oid_hex(&commit.oid) == local_hex)
+                .unwrap()
+        });
+        right_click_graph_row(cx, local_row);
+        hover_label(cx, crate::t!("commit_menu.solo").as_ref());
+        click_label(
+            cx,
+            crate::t!(
+                "commit_menu.solo_with_remote",
+                branch = "feature/pair",
+                remote = "origin/feature/pair"
+            )
+            .as_ref(),
+        );
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let history = tab.read(cx).history().unwrap();
+            let oids: Vec<String> = history
+                .commits
+                .iter()
+                .map(|commit| git_core::oid_hex(&commit.oid))
+                .collect();
+            assert!(oids.contains(&local_hex));
+            assert!(oids.contains(&remote_hex));
+            assert!(!oids.contains(&main_unpushed_oid));
+        });
+
+        cx.update(|window, cx| window.click("graph-solo-exit", cx));
+        cx.run_until_parked();
+
+        // Hide `main` via commit menu and verify its unpushed commit disappears.
+        let main_row = with_app(cx, |cx| {
+            tab.read(cx)
+                .history()
+                .unwrap()
+                .commits
+                .iter()
+                .position(|commit| commit.oid == main_head_oid)
+                .unwrap()
+        });
+        right_click_graph_row(cx, main_row);
+        click_label(
+            cx,
+            crate::t!("commit_menu.hide_named", name = "main").as_ref(),
+        );
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let history = tab.read(cx).history().unwrap();
+            assert!(
+                history
+                    .commits
+                    .iter()
+                    .all(|commit| commit.oid != main_head_oid)
+            );
+        });
+    });
+}
+
+fn run_wip_row_appears_only_with_changes_and_selects_working_tree(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    assert!(
+        !repo.snapshot.changes.is_empty(),
+        "fixture test_repo starts with uncommitted changes"
+    );
+
+    let (app, cx) = mount_repo(cx, &repo);
+    assert!(
+        cx.debug_bounds("commit-history-wip-row").is_some(),
+        "dirty repo should render a WIP row at row 0"
+    );
+
+    click_graph_row(cx, 0, gpui_kit::Modifiers::default());
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap();
+        assert!(tab.read(cx).selected_commit().is_some());
+    });
+
+    click_graph_visual_row(cx, 0, gpui_kit::Modifiers::default());
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap();
+        assert_eq!(tab.read(cx).selected_commit(), None);
+    });
+
+    let cli = GitCli::default();
+    cli.run(&repo.path, &["reset", "--hard", "HEAD"])
+        .expect("reset fixture working tree");
+    cli.run(&repo.path, &["clean", "-fd"])
+        .expect("clean fixture untracked files");
+    let snapshot = load_snapshot(&repo.path, &cli).expect("reload clean snapshot");
+    assert!(snapshot.changes.is_empty());
+    let clean_app = app.clone();
+    clean_app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.apply_snapshot(snapshot);
+            cx.notify();
+        });
+        app.sync_file_tree(cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(
+        cx.debug_bounds("commit-history-wip-row"),
+        None,
+        "clean repo should not render a WIP row"
+    );
+}
+
+#[test]
+fn wip_row_appears_only_with_changes_and_selects_working_tree() {
+    with_test_context(
+        "wip_row_appears_only_with_changes_and_selects_working_tree",
+        run_wip_row_appears_only_with_changes_and_selects_working_tree,
+    );
+}
+
+fn run_stash_changes_uses_commit_draft_message_and_clears_it(cx: &mut gpui_kit::TestAppContext) {
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    fs::write(repo.path.join("notes.txt"), "one\nstash-me\n").expect("dirty working tree");
+    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload dirty snapshot");
+    let (app, cx) = mount_repo(cx, &repo);
+
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.set_commit_message("wip feature draft".into());
+            cx.notify();
+        });
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx).commit_input.read(cx).value().as_ref(),
+            "wip feature draft"
+        );
+    });
+
+    app.update(cx, |app, cx| {
+        app.stash_changes(false, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("active tab");
+        let tab = tab.read(cx);
+        assert!(tab.commit_message().is_empty());
+        assert!(app.read(cx).commit_input.read(cx).value().is_empty());
+        assert!(tab.changes().is_empty());
+        let stashes = &tab.snapshot.as_ref().expect("snapshot").stashes;
+        assert!(
+            stashes
+                .iter()
+                .any(|stash| stash.subject.contains("wip feature draft")),
+            "expected stash message containing draft, got {stashes:?}"
+        );
+    });
+}
+
+#[test]
+fn stash_changes_uses_commit_draft_message_and_clears_it() {
+    with_test_context(
+        "stash_changes_uses_commit_draft_message_and_clears_it",
+        run_stash_changes_uses_commit_draft_message_and_clears_it,
+    );
+}
+
+fn run_stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::ui::sidebar::{SidebarGitAction, SidebarStashAction};
+
+    rust_i18n::set_locale("en");
+    let repo = test_repo();
+    let cli = GitCli::default();
+    for (key, value) in [
+        ("user.name", "GitHunk Tests"),
+        ("user.email", "githunk@example.invalid"),
+        ("commit.gpgsign", "false"),
+    ] {
+        cli.run(&repo.path, &["config", key, value])
+            .expect("configure test repo");
+    }
+    let worktree = repo.snapshot.context.work_dir.clone();
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    let pump_and_draw = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    pump_and_draw(cx);
+
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+    assert!(cx.debug_bounds("commit-history-wip-row").is_some());
+    with_app(cx, |cx| {
+        assert!(tab.read(cx).snapshot.as_ref().unwrap().stashes.is_empty());
+    });
+
+    // 1. Stash changes: WIP row disappears and new stash commit appears in graph history.
+    app.update(cx, |app, cx| app.stash_changes(false, cx));
+    pump_and_draw(cx);
+
+    let stash_oid = with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(tab.changes().is_empty(), "worktree clean after stash");
+        let snapshot = tab.snapshot.as_ref().expect("refreshed snapshot");
+        assert_eq!(snapshot.stashes.len(), 1);
+        let stash_oid = snapshot.stashes[0].oid;
+        let history = tab.history().expect("history reloaded after stash push");
+        assert!(
+            history.commits.iter().any(|commit| commit.oid == stash_oid),
+            "graph history should contain newly stashed commit"
+        );
+        stash_oid
+    });
+    assert_eq!(
+        cx.debug_bounds("commit-history-wip-row"),
+        None,
+        "WIP row should disappear from graph after stash push"
+    );
+
+    // 2. Apply stash: WIP row returns, stash commit stays in snapshot & graph history.
+    cx.update(|window, cx| {
+        let ran = app.update(cx, |app, cx| {
+            app.execute_sidebar_git_action(
+                tab.clone(),
+                SidebarGitAction::Stash {
+                    reference: "stash@{0}".into(),
+                    action: SidebarStashAction::Apply,
+                },
+                worktree.clone(),
+                window,
+                cx,
+            )
+        });
+        assert!(ran, "stash apply started");
+    });
+    pump_and_draw(cx);
+
+    assert!(
+        cx.debug_bounds("commit-history-wip-row").is_some(),
+        "WIP row should reappear on graph after stash apply"
+    );
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(!tab.changes().is_empty(), "changes restored after apply");
+        let snapshot = tab.snapshot.as_ref().expect("refreshed snapshot");
+        assert_eq!(snapshot.stashes.len(), 1, "apply must keep stash@{{0}}");
+        let history = tab.history().expect("graph history available after apply");
+        assert!(
+            history.commits.iter().any(|commit| commit.oid == stash_oid),
+            "apply must keep stash commit in graph"
+        );
+    });
+
+    // Clean working tree before popping so pop succeeds without conflict.
+    cli.run(&repo.path, &["checkout", "--", "notes.txt", "README.md"])
+        .expect("reset applied tracked files");
+    app.update(cx, |app, cx| app.refresh_tab(tab.clone(), cx));
+    pump_and_draw(cx);
+    assert_eq!(cx.debug_bounds("commit-history-wip-row"), None);
+
+    // 3. Pop stash: WIP row returns AND stash@{0} disappears from snapshot & graph history.
+    cx.update(|window, cx| {
+        let ran = app.update(cx, |app, cx| {
+            app.execute_sidebar_git_action(
+                tab.clone(),
+                SidebarGitAction::Stash {
+                    reference: "stash@{0}".into(),
+                    action: SidebarStashAction::Pop,
+                },
+                worktree.clone(),
+                window,
+                cx,
+            )
+        });
+        assert!(ran, "stash pop started");
+    });
+    pump_and_draw(cx);
+
+    assert!(
+        cx.debug_bounds("commit-history-wip-row").is_some(),
+        "WIP row should reappear on graph after stash pop"
+    );
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(!tab.changes().is_empty(), "changes restored after pop");
+        let snapshot = tab.snapshot.as_ref().expect("refreshed snapshot");
+        assert!(snapshot.stashes.is_empty(), "pop must remove stash@{{0}}");
+        let history = tab.history().expect("history reloaded after stash pop");
+        assert!(
+            !history.commits.iter().any(|commit| commit.oid == stash_oid),
+            "pop must remove popped stash commit from graph history"
+        );
+    });
+
+    // 4. Older stashes (stash@{1}) appear in graph history and snapshot reload keeps existing graph visible without blanking.
+    std::fs::write(repo.path.join("notes.txt"), "older stash content\n")
+        .expect("write older stash change");
+    cli.run(&repo.path, &["stash", "push", "-u", "-qm", "older stash"])
+        .expect("push older stash");
+    std::fs::write(repo.path.join("notes.txt"), "newer stash content\n")
+        .expect("write newer stash change");
+    cli.run(&repo.path, &["stash", "push", "-u", "-qm", "newer stash"])
+        .expect("push newer stash");
+    let multi_stash_snapshot =
+        git_core::load_snapshot(&repo.path, &cli).expect("load multi-stash snapshot");
+    assert_eq!(multi_stash_snapshot.stashes.len(), 2);
+    let newer_oid = multi_stash_snapshot.stashes[0].oid;
+    let older_oid = multi_stash_snapshot.stashes[1].oid;
+
+    let kept_visible = tab.update(cx, |tab, cx| {
+        tab.apply_snapshot(multi_stash_snapshot);
+        cx.notify();
+        tab.history().is_some() && tab.graph_layout().is_some() && tab.history_needs_load()
+    });
+    assert!(
+        kept_visible,
+        "applying a new snapshot must keep previous history & graph visible until reload finishes"
+    );
+    app.update(cx, |app, cx| {
+        assert!(app.load_history(tab.clone(), cx));
+    });
+    pump_and_draw(cx);
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        let history = tab.history().expect("multi-stash history reloaded");
+        assert!(history.commits.iter().any(|commit| commit.oid == newer_oid));
+        assert!(
+            history.commits.iter().any(|commit| commit.oid == older_oid
+                && commit.refs.iter().any(|r| r == "refs/stash@{1}")),
+            "graph history must include older stash@{{1}} with its reflog tag"
+        );
+    });
+}
+
+#[test]
+fn stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop() {
+    with_test_context(
+        "stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop",
+        run_stash_apply_pop_and_push_update_graph_and_differentiate_apply_from_pop,
+    );
+}
