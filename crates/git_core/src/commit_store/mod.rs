@@ -7,12 +7,13 @@ pub use visibility::{HistoryVisibility, VisibilityTarget};
 
 #[cfg(test)]
 use crate::status::ChangeKind;
+use parser::attach_stash_refs;
 pub(crate) use parser::parse_commit_files;
+pub(crate) use parser::parse_oid;
 #[cfg(test)]
 use parser::{HistoryParser, normalize_stash_commits, parse_commit, topologically_order};
 #[cfg(not(test))]
 use parser::{HistoryParser, normalize_stash_commits, topologically_order};
-use parser::{attach_stash_refs, parse_oid};
 #[cfg(test)]
 use std::collections::HashMap;
 
