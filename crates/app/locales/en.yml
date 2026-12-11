@@ -119,6 +119,16 @@ diff.submodule_open: Open submodule
 diff.image_before: Before
 diff.image_after: After
 diff.image_deleted: Image deleted
+preview.loading: Loading file…
+preview.load_failed: "Could not load file: %{error}"
+preview.close: Close preview
+preview.source: Source
+preview.lines: "%{count} lines"
+preview.binary_title: Binary file
+preview.binary_description: "Binary file (%{size}) cannot be displayed as text."
+preview.too_large_title: File too large to preview
+preview.too_large_description: "This file is %{size}, which exceeds the inline preview limit."
+preview.missing: File not found in working tree.
 commit_detail.title: Commit details
 commit_detail.one_selected: 1 commit selected
 commit_detail.two_selected: 2 commits selected

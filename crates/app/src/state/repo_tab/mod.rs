@@ -106,6 +106,9 @@ struct WorktreeReview {
     repo_files: Arc<[PathBuf]>,
     repo_files_loaded: bool,
     repo_files_loading: bool,
+    file_preview_path: Option<PathBuf>,
+    file_preview: Option<githunk_git_core::RepoFilePreview>,
+    file_preview_generation: u64,
 }
 
 impl Default for WorktreeReview {
@@ -160,6 +163,9 @@ impl Default for WorktreeReview {
             repo_files: Arc::from([]),
             repo_files_loaded: false,
             repo_files_loading: false,
+            file_preview_path: None,
+            file_preview: None,
+            file_preview_generation: 0,
         }
     }
 }
@@ -209,6 +215,42 @@ impl RepoTab {
         review.repo_files_loaded = true;
         review.repo_files_loading = false;
     }
+
+    pub(crate) fn open_file_preview(&mut self, path: PathBuf) -> u64 {
+        let review = self.review_mut();
+        review.file_preview_generation += 1;
+        review.center_view = CenterView::FilePreview;
+        review.file_preview_path = Some(path);
+        review.file_preview = None;
+        review.file_preview_generation
+    }
+
+    pub(crate) fn apply_file_preview(
+        &mut self,
+        generation: u64,
+        preview: githunk_git_core::RepoFilePreview,
+    ) -> bool {
+        let review = self.review_mut();
+        if review.file_preview_generation != generation
+            || review.center_view != CenterView::FilePreview
+        {
+            return false;
+        }
+        review.file_preview = Some(preview);
+        true
+    }
+
+    pub(crate) fn file_preview(&self) -> Option<&githunk_git_core::RepoFilePreview> {
+        (self.center_view() == CenterView::FilePreview)
+            .then(|| self.review().file_preview.as_ref())
+            .flatten()
+    }
+
+    pub(crate) fn file_preview_path(&self) -> Option<&Path> {
+        (self.center_view() == CenterView::FilePreview)
+            .then(|| self.review().file_preview_path.as_deref())
+            .flatten()
+    }
 }
 
 impl WorktreeReview {
@@ -225,6 +267,9 @@ impl WorktreeReview {
         self.diff = None;
         self.diff_target = None;
         self.diff_request = None;
+        self.file_preview_path = None;
+        self.file_preview = None;
+        self.file_preview_generation += 1;
     }
 
     fn clear_diff_contents(&mut self) {

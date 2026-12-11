@@ -1133,7 +1133,11 @@ fn run_sidebar_context_menu_survives_a_scroll_without_travel(cx: &mut gpui_kit::
 
 fn run_repo_file_tree_lists_searches_and_opens_preview(cx: &mut gpui_kit::TestAppContext) {
     rust_i18n::set_locale("en");
-    let repo = test_repo_with_directory_history();
+    let mut repo = test_repo_with_directory_history();
+    // Modify notes.txt so it has an unstaged change in the worktree.
+    fs::write(repo.path.join("notes.txt"), "one\ntwo\nthree\nmodified\n").unwrap();
+    reload_test_repo(&mut repo);
+
     let (app, cx) = mount_repo(cx, &repo);
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
     cx.run_until_parked();
@@ -1161,13 +1165,19 @@ fn run_repo_file_tree_lists_searches_and_opens_preview(cx: &mut gpui_kit::TestAp
     assert!(files.iter().any(|p| p == std::path::Path::new("src/one.rs")));
     assert!(files.iter().any(|p| p == std::path::Path::new("README.md")));
 
-    // Toggle to List view and click README.md to open its preview in the center diff view.
+    // Toggle to List view.
     cx.update(|window, cx| window.click("repo-files-view-toggle", cx));
     cx.run_until_parked();
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
+
+    // Modified file shows its VS Code-style trailing Git status badge; clean file does not.
+    assert!(cx.debug_bounds("repo-file-status:notes.txt").is_some());
+    assert!(cx.debug_bounds("repo-file-status:README.md").is_none());
+
+    // Clicking a clean file opens pure read-only FilePreview (not Diff).
     let readme_id = gpui_kit::SharedString::from("file:README.md");
     assert!(element_exists(cx, gpui_kit::ElementId::Name(readme_id.clone())));
     cx.update(|window, cx| window.click(gpui_kit::ElementId::Name(readme_id), cx));
@@ -1176,13 +1186,48 @@ fn run_repo_file_tree_lists_searches_and_opens_preview(cx: &mut gpui_kit::TestAp
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
+    assert!(cx.debug_bounds("file-preview-view").is_some());
+    assert!(cx.debug_bounds("diff-view").is_none());
     with_app(cx, |cx| {
         let tab = app.read(cx).active_tab().expect("tab").read(cx);
-        assert_eq!(tab.center_view(), CenterView::Diff);
+        assert_eq!(tab.center_view(), CenterView::FilePreview);
         assert_eq!(
-            tab.diff().map(|d| d.path.as_path()),
+            tab.file_preview_path(),
             Some(std::path::Path::new("README.md"))
         );
+        assert!(tab.file_preview().is_some());
+    });
+
+    // Clicking a modified file in the left file tree STILL opens pure FilePreview (not Diff).
+    let notes_id = gpui_kit::SharedString::from("file:notes.txt");
+    cx.update(|window, cx| window.click(gpui_kit::ElementId::Name(notes_id), cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("file-preview-view").is_some());
+    assert!(cx.debug_bounds("diff-view").is_none());
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("tab").read(cx);
+        assert_eq!(tab.center_view(), CenterView::FilePreview);
+        assert_eq!(
+            tab.file_preview_path(),
+            Some(std::path::Path::new("notes.txt"))
+        );
+    });
+
+    // Clicking Close returns to the Graph view.
+    cx.update(|window, cx| window.click("file-preview-close", cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("file-preview-view").is_none());
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("tab").read(cx);
+        assert_eq!(tab.center_view(), CenterView::Graph);
     });
 }
 

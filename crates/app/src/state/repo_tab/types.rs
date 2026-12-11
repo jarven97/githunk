@@ -36,6 +36,7 @@ pub(crate) enum CenterView {
     #[default]
     Graph,
     Diff,
+    FilePreview,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
