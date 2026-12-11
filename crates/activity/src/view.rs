@@ -374,8 +374,6 @@ impl ActivityView {
         self.scan_generation += 1;
         let scan_gen = self.scan_generation;
 
-        let cli = (self.host.git_cli)(cx);
-        let sources = (self.host.repo_sources)(cx);
         let scope = self.prefs.branch_scope.clone();
         let use_mailmap = self.prefs.use_mailmap;
         let cache_dir = self.cache_dir.clone();
@@ -383,14 +381,30 @@ impl ActivityView {
 
         self.scan_progress = ScanProgress {
             phase: ScanPhase::ScanningHeaders,
-            total_repos: sources.open_paths.len() + sources.recent_paths.len(),
+            total_repos: 0,
             headers_done: 0,
             stats_done: 0,
         };
         cx.notify();
 
         let view_weak = cx.weak_entity();
+        // Defer reading host callbacks (`GitHunk`) to the spawned foreground task so
+        // callers like `GitHunk::open_activity` or `invalidate_activity_repo` never
+        // trigger a re-entrant `entity.read(cx)` while `GitHunk` is being updated.
         cx.spawn(async move |_, cx| {
+            let Ok(Some((cli, sources))) = view_weak.update(cx, |view, cx| {
+                if view.scan_generation != scan_gen {
+                    return None;
+                }
+                let cli = (view.host.git_cli)(cx);
+                let sources = (view.host.repo_sources)(cx);
+                view.scan_progress.total_repos =
+                    sources.open_paths.len() + sources.recent_paths.len();
+                Some((cli, sources))
+            }) else {
+                return;
+            };
+
             let batch = cx
                 .background_executor()
                 .spawn({
@@ -608,7 +622,6 @@ impl ActivityView {
     fn start_line_stats_backfill(&mut self, window_start_ts: Option<i64>, cx: &mut Context<Self>) {
         self.backfill_generation += 1;
         let backfill_gen = self.backfill_generation;
-        let cli = (self.host.git_cli)(cx);
         let scope = self.prefs.branch_scope.clone();
         let use_mailmap = self.prefs.use_mailmap;
         let cache_dir = self.cache_dir.clone();
@@ -633,6 +646,11 @@ impl ActivityView {
         let view_weak = cx.weak_entity();
         let concurrency = scan_concurrency();
         cx.spawn(async move |_, cx| {
+            let Ok(Some(cli)) = view_weak.update(cx, |view, cx| {
+                (view.backfill_generation == backfill_gen).then(|| (view.host.git_cli)(cx))
+            }) else {
+                return;
+            };
             let bg = cx.background_executor().clone();
             let tasks = inputs
                 .into_iter()
@@ -873,11 +891,16 @@ impl ActivityView {
             .into_iter()
             .map(|(ctx, _)| (ctx.common_dir.clone(), ctx))
             .collect();
-        let cli = (self.host.git_cli)(cx);
         let use_mailmap = self.prefs.use_mailmap;
         self.day_detail_loading = true;
         let view_weak = cx.weak_entity();
         cx.spawn(async move |_, cx| {
+            let Ok(Some(cli)) = view_weak.update(cx, |view, cx| {
+                (view.day_detail_generation == detail_gen && view.selected_date == Some(date))
+                    .then(|| (view.host.git_cli)(cx))
+            }) else {
+                return;
+            };
             let details = cx
                 .background_executor()
                 .spawn(async move { load_day_commit_details(&cli, &contexts, &refs, use_mailmap) })
