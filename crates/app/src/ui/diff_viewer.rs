@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -121,10 +122,7 @@ pub(crate) fn render_diff(
             div().into_any_element()
         }
     } else if showing_markdown_preview {
-        let md_text = markdown_preview
-            .or(markdown_before)
-            .unwrap_or_default();
-        render_markdown_preview(&md_text, colors)
+        render_markdown_preview(markdown_before.as_deref(), markdown_preview.as_deref(), colors)
     } else if has_diff {
         div()
             .flex_1()
@@ -524,17 +522,70 @@ fn render_submodule_diff(
     on_enter_submodule: DiffSubmoduleCallback,
     colors: ThemeColor,
 ) -> AnyElement {
-    let before_label = sub
-        .before_oid
-        .as_deref()
-        .unwrap_or("—")
-        .to_owned();
-    let after_label = sub
-        .after_oid
-        .as_deref()
-        .unwrap_or("—")
-        .to_owned();
     let path_buf = path.map(Path::to_path_buf);
+    let side_card = |selector: &'static str,
+                     label: String,
+                     oid: Option<&str>,
+                     accent: gpui_kit::Hsla,
+                     dirty: bool| {
+        div()
+            .debug_selector(move || selector.into())
+            .flex_1()
+            .min_w_0()
+            .p_4()
+            .rounded_md()
+            .border_1()
+            .border_color(accent.opacity(0.45))
+            .bg(colors.sidebar)
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(accent)
+                            .child(label),
+                    )
+                    .when(dirty, |row| {
+                        row.child(
+                            Tag::new()
+                                .small()
+                                .text_color(colors.warning)
+                                .child(crate::t!("diff.submodule_dirty").to_string()),
+                        )
+                    }),
+            )
+            .child(match oid {
+                Some(oid) => div()
+                    .p_2()
+                    .rounded_sm()
+                    .bg(colors.background)
+                    .border_1()
+                    .border_color(colors.border)
+                    .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
+                    .text_xs()
+                    .text_color(accent)
+                    .child(oid.to_owned())
+                    .into_any_element(),
+                None => div()
+                    .p_2()
+                    .rounded_sm()
+                    .bg(colors.background)
+                    .border_1()
+                    .border_color(colors.border)
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(crate::t!("diff.not_present").to_string())
+                    .into_any_element(),
+            })
+    };
 
     div()
         .debug_selector(|| "diff-submodule-view".into())
@@ -546,100 +597,65 @@ fn render_submodule_diff(
         .gap_4()
         .child(
             div()
-                .p_4()
-                .rounded_md()
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.sidebar)
                 .flex()
-                .flex_col()
-                .gap_3()
+                .items_center()
+                .justify_between()
+                .gap_2()
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .child(crate::t!("diff.submodule_title").to_string()),
-                        )
-                        .when(sub.dirty, |row| {
-                            row.child(
-                                Tag::new()
-                                    .small()
-                                    .text_color(colors.warning)
-                                    .child(crate::t!("diff.submodule_dirty").to_string()),
-                            )
-                        }),
+                        .text_sm()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child(crate::t!("diff.submodule_title").to_string()),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .text_xs()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .w_20()
-                                        .text_color(colors.muted_foreground)
-                                        .child(crate::t!("diff.submodule_before").to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(colors.danger)
-                                        .child(before_label),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .w_20()
-                                        .text_color(colors.muted_foreground)
-                                        .child(crate::t!("diff.submodule_after").to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(colors.success)
-                                        .child(after_label),
-                                ),
-                        ),
-                )
-                .when(submodule_exists, |card| {
+                .when(submodule_exists, |row| {
                     if let Some(path_buf) = path_buf {
-                        card.child(
-                            div().pt_1().child(
-                                Button::new("diff-open-submodule")
-                                    .label(crate::t!("diff.submodule_open").to_string())
-                                    .small()
-                                    .secondary()
-                                    .on_click(move |_, window, cx| {
-                                        on_enter_submodule(path_buf.clone(), window, cx);
-                                    }),
-                            ),
+                        row.child(
+                            Button::new("diff-open-submodule")
+                                .label(crate::t!("diff.submodule_open").to_string())
+                                .xsmall()
+                                .h_6()
+                                .secondary()
+                                .on_click(move |_, window, cx| {
+                                    on_enter_submodule(path_buf.clone(), window, cx);
+                                }),
                         )
                     } else {
-                        card
+                        row
                     }
                 }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap_4()
+                .min_w_0()
+                .child(side_card(
+                    "diff-submodule-before",
+                    crate::t!("diff.submodule_before").to_string(),
+                    sub.before_oid.as_deref(),
+                    colors.danger,
+                    false,
+                ))
+                .child(side_card(
+                    "diff-submodule-after",
+                    crate::t!("diff.submodule_after").to_string(),
+                    sub.after_oid.as_deref(),
+                    colors.success,
+                    sub.dirty,
+                )),
         )
         .into_any_element()
 }
 
 fn render_image_diff(image: &ImageDiff, colors: ThemeColor) -> AnyElement {
-    let side_card = |label: String, side: Option<&ImageDiffSide>, accent: gpui_kit::Hsla| {
+    let side_card = |selector: &'static str,
+                     label: String,
+                     side: Option<&ImageDiffSide>,
+                     empty_label: String,
+                     accent: gpui_kit::Hsla| {
         div()
+            .debug_selector(move || selector.into())
             .flex_1()
             .min_w_0()
             .p_3()
@@ -691,7 +707,7 @@ fn render_image_diff(image: &ImageDiff, colors: ThemeColor) -> AnyElement {
                     .justify_center()
                     .text_xs()
                     .text_color(colors.muted_foreground)
-                    .child("—")
+                    .child(empty_label)
                     .into_any_element(),
             })
     };
@@ -703,51 +719,158 @@ fn render_image_diff(image: &ImageDiff, colors: ThemeColor) -> AnyElement {
         .overflow_y_scrollbar()
         .p_4()
         .flex()
+        .flex_row()
         .gap_4()
-        .when(image.before.is_some(), |row| {
-            row.child(side_card(
-                crate::t!("diff.image_before").to_string(),
-                image.before.as_ref(),
-                colors.danger,
-            ))
-        })
-        .when(image.after.is_some(), |row| {
-            row.child(side_card(
-                crate::t!("diff.image_after").to_string(),
-                image.after.as_ref(),
-                colors.success,
-            ))
-        })
+        .child(side_card(
+            "diff-image-before",
+            crate::t!("diff.image_before").to_string(),
+            image.before.as_ref(),
+            crate::t!("diff.not_present").to_string(),
+            colors.danger,
+        ))
+        .child(side_card(
+            "diff-image-after",
+            crate::t!("diff.image_after").to_string(),
+            image.after.as_ref(),
+            crate::t!("diff.image_deleted").to_string(),
+            colors.success,
+        ))
         .into_any_element()
 }
 
-fn render_markdown_preview(markdown: &str, colors: ThemeColor) -> AnyElement {
+fn render_markdown_preview(
+    before: Option<&String>,
+    after: Option<&String>,
+    colors: ThemeColor,
+) -> AnyElement {
+    let pane = |selector: &'static str,
+                body_id: &'static str,
+                label: String,
+                content: Option<&String>,
+                accent: gpui_kit::Hsla| {
+        div()
+            .debug_selector(move || selector.into())
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(colors.background)
+            .child(
+                div()
+                    .h_8()
+                    .flex_shrink_0()
+                    .px_4()
+                    .flex()
+                    .items_center()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .bg(colors.sidebar)
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .text_color(accent)
+                            .child(label),
+                    ),
+            )
+            .child(match content {
+                Some(markdown) => div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .p_5()
+                    .child(
+                        TextView::markdown(body_id, SharedString::from(markdown.to_owned()))
+                            .selectable(true),
+                    )
+                    .into_any_element(),
+                None => div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_6()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(crate::t!("diff.not_present").to_string())
+                    .into_any_element(),
+            })
+    };
+
     div()
         .debug_selector(|| "diff-markdown-preview".into())
         .flex_1()
         .min_h_0()
-        .overflow_y_scrollbar()
-        .p_6()
-        .bg(colors.background)
-        .child(
-            TextView::markdown("diff-markdown-body", SharedString::from(markdown.to_owned()))
-                .selectable(true),
-        )
+        .min_w_0()
+        .flex()
+        .flex_row()
+        .child(pane(
+            "diff-markdown-before",
+            "diff-markdown-body-before",
+            crate::t!("diff.image_before").to_string(),
+            before,
+            colors.danger,
+        ))
+        .child(div().w_px().h_full().flex_shrink_0().bg(colors.border))
+        .child(pane(
+            "diff-markdown-after",
+            "diff-markdown-body-after",
+            crate::t!("diff.image_after").to_string(),
+            after,
+            colors.success,
+        ))
         .into_any_element()
 }
 
+struct CachedGpuiImage {
+    bytes_ptr: usize,
+    bytes_len: usize,
+    format: DiffImageFormat,
+    image: Arc<Image>,
+}
+
+thread_local! {
+    static IMAGE_CACHE: RefCell<Vec<CachedGpuiImage>> = const { RefCell::new(Vec::new()) };
+}
+
 fn to_gpui_image(side: &ImageDiffSide) -> Option<Arc<Image>> {
-    let format = match side.format {
-        DiffImageFormat::Png => ImageFormat::Png,
-        DiffImageFormat::Jpeg => ImageFormat::Jpeg,
-        DiffImageFormat::Webp => ImageFormat::Webp,
-        DiffImageFormat::Gif => ImageFormat::Gif,
-        DiffImageFormat::Svg => ImageFormat::Svg,
-        DiffImageFormat::Bmp => ImageFormat::Bmp,
-        DiffImageFormat::Tiff => ImageFormat::Tiff,
-        DiffImageFormat::Ico => ImageFormat::Ico,
-    };
-    Some(Arc::new(Image::from_bytes(format, side.bytes.as_ref().clone())))
+    let bytes_ptr = Arc::as_ptr(&side.bytes) as usize;
+    let bytes_len = side.bytes.len();
+    let format = side.format;
+
+    IMAGE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(entry) = cache
+            .iter()
+            .find(|e| e.bytes_ptr == bytes_ptr && e.bytes_len == bytes_len && e.format == format)
+        {
+            return Some(Arc::clone(&entry.image));
+        }
+        let gpui_format = match format {
+            DiffImageFormat::Png => ImageFormat::Png,
+            DiffImageFormat::Jpeg => ImageFormat::Jpeg,
+            DiffImageFormat::Webp => ImageFormat::Webp,
+            DiffImageFormat::Gif => ImageFormat::Gif,
+            DiffImageFormat::Svg => ImageFormat::Svg,
+            DiffImageFormat::Bmp => ImageFormat::Bmp,
+            DiffImageFormat::Tiff => ImageFormat::Tiff,
+            DiffImageFormat::Ico => ImageFormat::Ico,
+        };
+        let image = Arc::new(Image::from_bytes(gpui_format, side.bytes.as_ref().clone()));
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push(CachedGpuiImage {
+            bytes_ptr,
+            bytes_len,
+            format,
+            image: Arc::clone(&image),
+        });
+        Some(image)
+    })
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -818,5 +941,90 @@ mod tests {
         state.update(cx, |state, cx| state.set_mode(DiffMode::Unified, cx));
         assert_eq!(cx.update(|cx| state.read(cx).mode()), DiffMode::Unified);
         assert_eq!(cx.update(|cx| state.read(cx).files().len()), 1);
+    }
+
+    #[gpui_kit::test]
+    fn resource_diffs_render_side_by_side_before_and_after_panes(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::prelude::*;
+        use gpui_kit::{Context, Render, Window, div};
+
+        enum ResourceFixture {
+            Submodule,
+            Image,
+            Markdown,
+        }
+
+        struct Harness(ResourceFixture);
+
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                use super::ActiveTheme as _;
+                let colors = cx.theme().colors;
+                let body = match self.0 {
+                    ResourceFixture::Submodule => super::render_submodule_diff(
+                        Some(Path::new("vendor/lib")),
+                        &super::SubmoduleDiff {
+                            before_oid: Some("1111111".into()),
+                            after_oid: Some("2222222".into()),
+                            dirty: true,
+                        },
+                        true,
+                        super::Rc::new(|_, _, _| {}),
+                        colors,
+                    ),
+                    ResourceFixture::Image => super::render_image_diff(
+                        &super::ImageDiff {
+                            before: None,
+                            after: None,
+                        },
+                        colors,
+                    ),
+                    ResourceFixture::Markdown => {
+                        let before = "# Old Title\n\nOld body".to_owned();
+                        let after = "# New Title\n\nNew body".to_owned();
+                        super::render_markdown_preview(Some(&before), Some(&after), colors)
+                    }
+                };
+                div().w(super::px(900.0)).h(super::px(500.0)).flex().child(body)
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        for (fixture, before_sel, after_sel) in [
+            (
+                ResourceFixture::Submodule,
+                "diff-submodule-before",
+                "diff-submodule-after",
+            ),
+            (
+                ResourceFixture::Image,
+                "diff-image-before",
+                "diff-image-after",
+            ),
+            (
+                ResourceFixture::Markdown,
+                "diff-markdown-before",
+                "diff-markdown-after",
+            ),
+        ] {
+            let (_, vcx) = cx.add_window_view(move |_, _| Harness(fixture));
+            vcx.update(|window, cx| window.draw(cx).clear(cx));
+            let before = vcx
+                .debug_bounds(before_sel)
+                .unwrap_or_else(|| panic!("missing {before_sel}"));
+            let after = vcx
+                .debug_bounds(after_sel)
+                .unwrap_or_else(|| panic!("missing {after_sel}"));
+            assert!(
+                before.right() <= after.left() + super::px(1.0),
+                "{before_sel} ({before:?}) must be to the left of {after_sel} ({after:?})"
+            );
+            assert!(
+                (before.origin.y - after.origin.y).abs() <= super::px(1.0),
+                "{before_sel} and {after_sel} must align horizontally"
+            );
+        }
     }
 }
