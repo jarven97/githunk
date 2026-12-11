@@ -105,7 +105,7 @@ pub fn load_snapshot_head_only(
     path: impl AsRef<std::path::Path>,
 ) -> Result<RepoSnapshot, SnapshotError> {
     let context = RepoContext::open(path)?;
-    let repo = gix::open(&context.work_dir)?;
+    let repo = crate::open_repo_cached(&context.work_dir)?;
     let branch = branch_name(&repo)?;
     let head = repo
         .head_id()
@@ -270,7 +270,7 @@ pub fn load_working_tree_snapshot(
     let (changes, stash_list, submodule_list, mut worktree_list) = std::thread::scope(|scope| {
         let status_dir = work_dir.clone();
         let status = scope.spawn(move || {
-            let repo = gix::open(&status_dir)?;
+            let repo = crate::open_repo_cached(&status_dir)?;
             crate::status::list_changes(&repo)
         });
         let submodule_list = scope.spawn(|| submodules(&work_dir));
@@ -382,7 +382,7 @@ pub fn refresh_snapshot_scoped(
         let status_handle = refresh_changes.then(|| {
             let status_dir = work_dir.clone();
             scope.spawn(move || {
-                let repo = gix::open(&status_dir)?;
+                let repo = crate::open_repo_cached(&status_dir)?;
                 crate::status::list_changes(&repo)
             })
         });

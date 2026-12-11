@@ -25,13 +25,18 @@ fn parse_oid_hex(hex: &str) -> Option<[u8; 20]> {
     Some(out)
 }
 
-/// Loads up to `limit` entries from the `HEAD` reflog (`git reflog show`).
+/// Loads up to `limit` entries from the `HEAD` reflog, reading `.git/logs/HEAD`
+/// directly via `gix` and falling back to `git reflog show` only if needed.
 pub fn load_reflog(
     context: &RepoContext,
     cli: &GitCli,
     limit: usize,
 ) -> Result<Vec<ReflogEntry>, CliError> {
-    let limit_arg = format!("-n{}", limit.clamp(1, 500));
+    let capped = limit.clamp(1, 500);
+    if let Some(entries) = load_reflog_gix(context, capped) {
+        return Ok(entries);
+    }
+    let limit_arg = format!("-n{capped}");
     let output = cli.output(
         &context.work_dir,
         &[
@@ -63,6 +68,53 @@ pub fn load_reflog(
         });
     }
     Ok(entries)
+}
+
+fn load_reflog_gix(context: &RepoContext, limit: usize) -> Option<Vec<ReflogEntry>> {
+    use gix::bstr::ByteSlice;
+
+    let repo = crate::open_repo_cached(&context.work_dir).ok()?;
+    let head = repo.head().ok()?;
+    let mut platform = head.log_iter();
+    let iter = platform.rev().ok()??;
+    let mut entries = Vec::with_capacity(limit.min(128));
+    for (idx, line_res) in iter.enumerate() {
+        if entries.len() >= limit {
+            break;
+        }
+        let line = line_res.ok()?;
+        let new_id = line.new_oid;
+        let oid: [u8; 20] = new_id.as_slice().try_into().ok()?;
+        let hex = crate::commit_store::oid_hex(&oid);
+        let short_oid = hex[..7].to_owned();
+        let action = line.message.to_str_lossy().trim().to_owned();
+        let (subject, timestamp) = repo
+            .find_object(new_id)
+            .ok()
+            .and_then(|obj| obj.try_into_commit().ok())
+            .map(|commit| {
+                let subj = commit
+                    .message_raw_sloppy()
+                    .to_str_lossy()
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                let ts = commit.committer().ok().map(|sig| sig.seconds()).unwrap_or(0);
+                (subj, ts)
+            })
+            .unwrap_or_else(|| (String::new(), line.signature.time.seconds));
+        entries.push(ReflogEntry {
+            oid,
+            short_oid,
+            selector: format!("HEAD@{{{idx}}}"),
+            action,
+            subject,
+            timestamp,
+        });
+    }
+    Some(entries)
 }
 
 #[cfg(test)]

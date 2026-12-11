@@ -16,12 +16,18 @@ pub fn stage_file(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<()
     )
 }
 
-pub fn unstage_file(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
-    let has_head = cli
+fn has_head_commit(cli: &GitCli, context: &RepoContext) -> Result<bool, CliError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+        return Ok(repo.head_id().is_ok());
+    }
+    Ok(cli
         .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
         .status
-        .success();
-    if has_head {
+        .success())
+}
+
+pub fn unstage_file(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    if has_head_commit(cli, context)? {
         cli.run(
             &context.work_dir,
             &[
@@ -56,11 +62,7 @@ pub fn stage_all_changes(cli: &GitCli, context: &RepoContext) -> Result<(), CliE
 }
 
 pub fn unstage_all_changes(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    let has_head = cli
-        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
-        .status
-        .success();
-    if has_head {
+    if has_head_commit(cli, context)? {
         cli.run(
             &context.work_dir,
             &["--literal-pathspecs", "reset", "--quiet", "HEAD", "--"],
@@ -85,6 +87,16 @@ pub fn head_commit_message(
     cli: &GitCli,
     context: &RepoContext,
 ) -> Result<Option<String>, CliError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+        return match repo.head_commit() {
+            Ok(commit) => Ok(Some(
+                String::from_utf8_lossy(commit.message_raw_sloppy().as_ref())
+                    .trim_end()
+                    .to_owned(),
+            )),
+            Err(_) => Ok(None),
+        };
+    }
     let head = cli.output_unchecked(
         &context.work_dir,
         &["rev-parse", "--verify", "--quiet", "HEAD"],
@@ -196,6 +208,12 @@ fn validate_branch_name(branch: &str) -> Result<(), CliError> {
         .map_err(|_| invalid_remote_input("invalid branch name"))
 }
 
+fn validate_full_ref_name(full_ref: &str) -> Result<(), CliError> {
+    gix::refs::FullName::try_from(full_ref)
+        .map(|_| ())
+        .map_err(|_| invalid_remote_input("invalid reference name"))
+}
+
 fn run_git_switch(
     cli: &GitCli,
     context: &RepoContext,
@@ -227,7 +245,7 @@ pub fn create_branch(
     name: &str,
     oid: &str,
 ) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["check-ref-format", "--branch", name])?;
+    validate_branch_name(name)?;
     cli.run(&context.work_dir, &["branch", "--", name, oid])
 }
 
@@ -248,7 +266,7 @@ pub fn create_tag(
     message: Option<&str>,
 ) -> Result<(), CliError> {
     let reference = format!("refs/tags/{name}");
-    cli.run(&context.work_dir, &["check-ref-format", reference.as_str()])?;
+    validate_full_ref_name(&reference)?;
     if let Some(message) = message {
         cli.run(
             &context.work_dir,
@@ -274,9 +292,9 @@ pub fn delete_remote_tag(
     remote: &str,
     tag: &str,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, remote)?;
+    validate_remote_name(remote)?;
     let reference = format!("refs/tags/{tag}");
-    cli.run(&context.work_dir, &["check-ref-format", reference.as_str()])?;
+    validate_full_ref_name(&reference)?;
     cli.run(
         &context.work_dir,
         &["push", "--delete", "--", remote, reference.as_str()],
@@ -290,9 +308,9 @@ pub fn push_tag(
     remote: &str,
     tag: &str,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, remote)?;
+    validate_remote_name(remote)?;
     let reference = format!("refs/tags/{tag}");
-    cli.run(&context.work_dir, &["check-ref-format", reference.as_str()])?;
+    validate_full_ref_name(&reference)?;
     cli.run(
         &context.work_dir,
         &["push", "--progress", "--", remote, reference.as_str()],
@@ -308,13 +326,23 @@ pub fn annotate_tag(
     message: &str,
 ) -> Result<(), CliError> {
     let reference = format!("refs/tags/{tag}");
-    cli.run(&context.work_dir, &["check-ref-format", reference.as_str()])?;
-    let peel = format!("refs/tags/{tag}^{{commit}}");
-    let resolved = cli.output(&context.work_dir, &["rev-parse", "--verify", &peel], None)?;
-    let oid = String::from_utf8_lossy(&resolved.stdout).trim().to_owned();
-    if oid.is_empty() {
-        return Err(invalid_remote_input("tag does not resolve to a commit"));
-    }
+    validate_full_ref_name(&reference)?;
+    let oid = if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+        repo.try_find_reference(&reference)
+            .ok()
+            .flatten()
+            .and_then(|mut r| r.peel_to_commit().ok())
+            .map(|c| c.id.to_string())
+            .ok_or_else(|| invalid_remote_input("tag does not resolve to a commit"))?
+    } else {
+        let peel = format!("refs/tags/{tag}^{{commit}}");
+        let resolved = cli.output(&context.work_dir, &["rev-parse", "--verify", &peel], None)?;
+        let oid = String::from_utf8_lossy(&resolved.stdout).trim().to_owned();
+        if oid.is_empty() {
+            return Err(invalid_remote_input("tag does not resolve to a commit"));
+        }
+        oid
+    };
     cli.run(
         &context.work_dir,
         &["tag", "-f", "-a", "-m", message, "--", tag, &oid],
@@ -329,7 +357,7 @@ pub fn tag_annotation(
     tag: &str,
 ) -> Result<Option<String>, CliError> {
     let reference = format!("refs/tags/{tag}");
-    cli.run(&context.work_dir, &["check-ref-format", reference.as_str()])?;
+    validate_full_ref_name(&reference)?;
     let output = cli.output(
         &context.work_dir,
         &[
@@ -486,15 +514,9 @@ pub fn pull_branch(
     remote_branch: &str,
     local_branch: &str,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, remote)?;
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", remote_branch],
-    )?;
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", local_branch],
-    )?;
+    validate_remote_name(remote)?;
+    validate_branch_name(remote_branch)?;
+    validate_branch_name(local_branch)?;
     let refspec = format!("{remote_branch}:{local_branch}");
     cli.run(
         &context.work_dir,
@@ -511,15 +533,9 @@ pub fn push_branch(
     local_branch: &str,
     remote_branch: &str,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, remote)?;
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", local_branch],
-    )?;
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", remote_branch],
-    )?;
+    validate_remote_name(remote)?;
+    validate_branch_name(local_branch)?;
+    validate_branch_name(remote_branch)?;
     let refspec = format!("{local_branch}:{remote_branch}");
     cli.run(
         &context.work_dir,
@@ -536,15 +552,9 @@ pub fn push_branch_force(
     local_branch: &str,
     remote_branch: &str,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, remote)?;
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", local_branch],
-    )?;
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", remote_branch],
-    )?;
+    validate_remote_name(remote)?;
+    validate_branch_name(local_branch)?;
+    validate_branch_name(remote_branch)?;
     let refspec = format!("{local_branch}:{remote_branch}");
     cli.run(
         &context.work_dir,
@@ -586,13 +596,10 @@ pub fn pull_from_remote_branch_and_track(
     remote_branch: &str,
     local_branch: Option<&str>,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, remote)?;
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", remote_branch],
-    )?;
+    validate_remote_name(remote)?;
+    validate_branch_name(remote_branch)?;
     if let Some(local) = local_branch {
-        cli.run(&context.work_dir, &["check-ref-format", "--branch", local])?;
+        validate_branch_name(local)?;
     }
     let mode_flag = match mode {
         PullMode::FetchAll | PullMode::FastForwardIfPossible => "--ff",
@@ -633,15 +640,9 @@ pub fn push_to_remote_branch_and_track(
     local_branch: &str,
     remote_branch: &str,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, remote)?;
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", local_branch],
-    )?;
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", "--branch", remote_branch],
-    )?;
+    validate_remote_name(remote)?;
+    validate_branch_name(local_branch)?;
+    validate_branch_name(remote_branch)?;
     let refspec = format!("{local_branch}:{remote_branch}");
     cli.run(
         &context.work_dir,
@@ -746,20 +747,20 @@ pub fn rename_branch(
     if from.starts_with('-') {
         return Err(invalid_remote_input("invalid source branch name"));
     }
-    cli.run(&context.work_dir, &["check-ref-format", "--branch", to])?;
+    validate_branch_name(to)?;
     cli.run(&context.work_dir, &["branch", "-m", "--", from, to])
 }
 
 /// Deletes the branch on the remote. Separators are refused by
-/// `check-ref-format`, so a branch name cannot smuggle in another argument.
+/// `validate_branch_name`, so a branch name cannot smuggle in another argument.
 pub fn delete_remote_branch(
     cli: &GitCli,
     context: &RepoContext,
     remote: &str,
     branch: &str,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, remote)?;
-    cli.run(&context.work_dir, &["check-ref-format", "--branch", branch])?;
+    validate_remote_name(remote)?;
+    validate_branch_name(branch)?;
     cli.run(
         &context.work_dir,
         &["push", "--delete", "--", remote, branch],
@@ -781,7 +782,7 @@ pub fn add_worktree(
     let path = path.as_os_str();
     match branch {
         Some(branch) => {
-            cli.run(&context.work_dir, &["check-ref-format", "--branch", branch])?;
+            validate_branch_name(branch)?;
             cli.run(
                 &context.work_dir,
                 &[
@@ -946,7 +947,7 @@ fn invalid_remote_input(message: &str) -> CliError {
     }
 }
 
-fn validate_remote_name(cli: &GitCli, context: &RepoContext, name: &str) -> Result<(), CliError> {
+fn validate_remote_name(name: &str) -> Result<(), CliError> {
     let trimmed = name.trim();
     if trimmed.is_empty() || trimmed != name {
         return Err(invalid_remote_input(
@@ -959,10 +960,7 @@ fn validate_remote_name(cli: &GitCli, context: &RepoContext, name: &str) -> Resu
         ));
     }
     let synthetic_ref = format!("refs/remotes/{name}/HEAD");
-    cli.run(
-        &context.work_dir,
-        &["check-ref-format", synthetic_ref.as_str()],
-    )
+    validate_full_ref_name(&synthetic_ref)
 }
 
 fn validate_remote_url(url: &str) -> Result<(), CliError> {
@@ -993,7 +991,7 @@ fn validate_remote_url(url: &str) -> Result<(), CliError> {
 }
 
 pub fn fetch_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<(), CliError> {
-    validate_remote_name(cli, context, name)?;
+    validate_remote_name(name)?;
     cli.run(&context.work_dir, &["fetch", "--prune", "--", name])
 }
 
@@ -1004,7 +1002,7 @@ pub fn add_remote(
     fetch_url: &str,
     push_url: Option<&str>,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, name)?;
+    validate_remote_name(name)?;
     validate_remote_url(fetch_url)?;
     let fetch_url = fetch_url.trim();
     let push_url = push_url.map(str::trim).filter(|value| !value.is_empty());
@@ -1031,8 +1029,8 @@ pub fn edit_remote(
     fetch_url: &str,
     push_url: Option<&str>,
 ) -> Result<(), CliError> {
-    validate_remote_name(cli, context, current_name)?;
-    validate_remote_name(cli, context, new_name)?;
+    validate_remote_name(current_name)?;
+    validate_remote_name(new_name)?;
     validate_remote_url(fetch_url)?;
     let fetch_url = fetch_url.trim();
     let push_url = push_url.map(str::trim).filter(|value| !value.is_empty());
@@ -1076,11 +1074,20 @@ pub fn edit_remote(
 }
 
 pub fn remove_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<(), CliError> {
-    validate_remote_name(cli, context, name)?;
+    validate_remote_name(name)?;
     cli.run(&context.work_dir, &["remote", "remove", "--", name])
 }
 
 fn is_submodule_path(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<bool, CliError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
+        && let Ok(index) = repo.index_or_empty()
+    {
+        let normalized = path.to_string_lossy().replace('\\', "/");
+        if let Some(entry) = index.entry_by_path(gix::bstr::BStr::new(normalized.as_bytes())) {
+            return Ok(entry.mode == gix::index::entry::Mode::COMMIT);
+        }
+        return Ok(false);
+    }
     let output = cli.output_unchecked(
         &context.work_dir,
         &[
@@ -1100,6 +1107,20 @@ fn is_submodule_path(cli: &GitCli, context: &RepoContext, path: &Path) -> Result
 }
 
 fn list_submodule_paths(cli: &GitCli, context: &RepoContext) -> Result<Vec<PathBuf>, CliError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
+        && let Ok(index) = repo.index_or_empty()
+    {
+        let mut paths = Vec::new();
+        for entry in index.entries() {
+            if entry.mode == gix::index::entry::Mode::COMMIT {
+                let bytes = entry.path(&index);
+                if let Ok(p) = gix::path::from_byte_slice(bytes.as_ref()) {
+                    paths.push(p.to_path_buf());
+                }
+            }
+        }
+        return Ok(paths);
+    }
     let output = cli.output_unchecked(&context.work_dir, &["ls-files", "--stage"], None)?;
     if !output.status.success() {
         return Ok(Vec::new());
@@ -1129,10 +1150,7 @@ fn discard_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result
         let _ = cli.output_unchecked(&sub_dir, &["reset", "--hard", "HEAD"], None)?;
         let _ = cli.output_unchecked(&sub_dir, &["clean", "-fd"], None)?;
     }
-    let has_head = cli
-        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
-        .status
-        .success();
+    let has_head = has_head_commit(cli, context)?;
     if has_head {
         let _ = cli.output_unchecked(
             &context.work_dir,
@@ -1214,10 +1232,7 @@ pub fn discard_file_changes(
     if is_submodule_path(cli, context, path)? {
         return discard_submodule(cli, context, path);
     }
-    let has_head = cli
-        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
-        .status
-        .success();
+    let has_head = has_head_commit(cli, context)?;
     if has_head {
         let tracked_in_head = cli
             .output_unchecked(
@@ -1252,10 +1267,7 @@ pub fn discard_file_changes(
 }
 
 pub fn discard_all_changes(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    let has_head = cli
-        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
-        .status
-        .success();
+    let has_head = has_head_commit(cli, context)?;
     if has_head {
         cli.run(&context.work_dir, &["reset", "--hard", "HEAD"])?;
     } else {
@@ -1379,21 +1391,11 @@ pub fn list_repository_files(
     cli: &GitCli,
     context: &RepoContext,
 ) -> Result<Vec<PathBuf>, CliError> {
-    let output = cli.output(
-        &context.work_dir,
-        &[
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ],
-        None,
-    )?;
     let mut files = Vec::new();
-    for entry in output.stdout.split(|b| *b == 0) {
+    let mut pending = Vec::new();
+    let push_entry = |entry: &[u8], out: &mut Vec<PathBuf>| {
         if entry.is_empty() {
-            continue;
+            return;
         }
         #[cfg(unix)]
         let path = {
@@ -1402,7 +1404,37 @@ pub fn list_repository_files(
         };
         #[cfg(not(unix))]
         let path = PathBuf::from(String::from_utf8_lossy(entry).as_ref());
-        files.push(path);
+        out.push(path);
+    };
+    cli.stream_stdout(
+        &context.work_dir,
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
+        |chunk| {
+            let mut start = 0;
+            while let Some(pos) = chunk[start..].iter().position(|&b| b == 0) {
+                let end = start + pos;
+                if pending.is_empty() {
+                    push_entry(&chunk[start..end], &mut files);
+                } else {
+                    pending.extend_from_slice(&chunk[start..end]);
+                    push_entry(&pending, &mut files);
+                    pending.clear();
+                }
+                start = end + 1;
+            }
+            if start < chunk.len() {
+                pending.extend_from_slice(&chunk[start..]);
+            }
+        },
+    )?;
+    if !pending.is_empty() {
+        push_entry(&pending, &mut files);
     }
     Ok(files)
 }

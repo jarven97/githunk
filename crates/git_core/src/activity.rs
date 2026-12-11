@@ -193,7 +193,7 @@ fn repo_display_name(context: &RepoContext) -> String {
 }
 
 fn read_local_branches(work_dir: &Path) -> Result<Vec<String>, ActivityError> {
-    let repo = gix::open(work_dir)?;
+    let repo = crate::open_repo_cached(work_dir)?;
     let mut branches = Vec::new();
     for reference in repo.references()?.all()? {
         let reference = reference?;
@@ -290,7 +290,7 @@ pub fn compute_activity_refs_fingerprint(
     context: &RepoContext,
     scope: &ActivityBranchScope,
 ) -> Result<u64, ActivityError> {
-    let repo = gix::open(&context.work_dir)?;
+    let repo = crate::open_repo_cached(&context.work_dir)?;
     Ok(inspect_scope_refs(&repo, scope)?.refs_fingerprint)
 }
 
@@ -312,7 +312,7 @@ pub fn read_configured_user_emails(repo_dirs: &[PathBuf], cli: &GitCli) -> HashS
     }
 
     for dir in repo_dirs {
-        let Ok(repo) = gix::open(dir) else {
+        let Ok(repo) = crate::open_repo_cached(dir) else {
             continue;
         };
         let config = repo.config_snapshot();
@@ -520,7 +520,7 @@ pub fn scan_repo_activity_headers(
     scope: &ActivityBranchScope,
     use_mailmap: bool,
 ) -> Result<RepoActivityHeaderScan, ActivityError> {
-    let repo = gix::open(&context.work_dir)?;
+    let repo = crate::open_repo_cached(&context.work_dir)?;
     let availability = inspect_scope_refs(&repo, scope)?;
     let refs_fingerprint = availability.refs_fingerprint;
 
@@ -669,7 +669,7 @@ pub fn scan_repo_line_stats_since(
     scope: &ActivityBranchScope,
     since_ts: Option<i64>,
 ) -> Result<HashMap<[u8; 20], CommitLineStats>, ActivityError> {
-    let repo = gix::open(&context.work_dir)?;
+    let repo = crate::open_repo_cached(&context.work_dir)?;
     let availability = inspect_scope_refs(&repo, scope)?;
 
     let mut owned_args = vec![
@@ -776,6 +776,27 @@ pub fn merge_base_oid(
     if right.is_empty() || right.starts_with('-') {
         return Err(ActivityError::InvalidRef(right.to_owned()));
     }
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+        let left_id = repo
+            .rev_parse_single(left)
+            .ok()
+            .and_then(|spec| spec.object().ok())
+            .and_then(|obj| obj.peel_to_commit().ok())
+            .map(|c| c.id);
+        let right_id = repo
+            .rev_parse_single(right)
+            .ok()
+            .and_then(|spec| spec.object().ok())
+            .and_then(|obj| obj.peel_to_commit().ok())
+            .map(|c| c.id);
+        if let (Some(left_id), Some(right_id)) = (left_id, right_id) {
+            return Ok(repo
+                .merge_base(left_id, right_id)
+                .ok()
+                .flatten()
+                .and_then(|id| id.detach().as_slice().try_into().ok()));
+        }
+    }
     let output = cli.output_unchecked(&context.work_dir, &["merge-base", left, right], None)?;
     if !output.status.success() {
         return Ok(None);
@@ -790,6 +811,18 @@ pub fn is_ancestor_oid(
     ancestor: [u8; 20],
     descendant: [u8; 20],
 ) -> Result<bool, ActivityError> {
+    if ancestor == descendant {
+        return Ok(true);
+    }
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+        let anc_id = gix::ObjectId::from(ancestor);
+        let desc_id = gix::ObjectId::from(descendant);
+        return Ok(repo
+            .merge_base(anc_id, desc_id)
+            .ok()
+            .flatten()
+            .is_some_and(|base| base.detach() == anc_id));
+    }
     let anc_hex = oid_hex(&ancestor);
     let desc_hex = oid_hex(&descendant);
     let output = cli.output_unchecked(
