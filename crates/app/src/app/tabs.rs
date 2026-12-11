@@ -527,7 +527,7 @@ impl GitHunk {
         if let Some(index) = self.app_tab_index(AppTabId::Repository(tab_id)) {
             self.activate_app_tab(index, cx);
         }
-        self.refresh_tab_inner(tab, cx, false, false);
+        self.refresh_tab_inner(tab, cx, false, false, false);
         cx.notify();
     }
 
