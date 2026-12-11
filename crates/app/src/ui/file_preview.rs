@@ -13,7 +13,7 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div, px};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div};
 
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_single_image_view};
 
@@ -97,29 +97,45 @@ pub(crate) fn render_file_preview(
             } => {
                 if *is_markdown && props.markdown_rendered {
                     div()
-                        .debug_selector(|| "file-preview-markdown".into())
+                        .relative()
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
-                        .overflow_y_scrollbar()
+                        .flex()
+                        .flex_col()
                         .bg(colors.background)
+                        .child(crate::ui::diff_viewer::render_viewport_height_observer(
+                            "file-preview-markdown",
+                        ))
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .px_3()
-                                .py_2()
-                                .child(
-                                    TextView::markdown(
-                                        "file-preview-markdown-body",
-                                        crate::ui::diff_viewer::cached_shared_markdown(text),
-                                    )
-                                    .selectable(true),
-                                )
+                                .debug_selector(|| "file-preview-markdown".into())
+                                .flex_1()
+                                .min_h_0()
+                                .min_w_0()
+                                .overflow_y_scrollbar()
                                 .child(
                                     div()
-                                        .h(px(crate::ui::diff_viewer::DIFF_BOTTOM_SCROLL_SPACE))
-                                        .flex_shrink_0(),
+                                        .flex()
+                                        .flex_col()
+                                        .px_3()
+                                        .py_2()
+                                        .child(
+                                            TextView::markdown(
+                                                "file-preview-markdown-body",
+                                                crate::ui::diff_viewer::cached_shared_markdown(
+                                                    text,
+                                                ),
+                                            )
+                                            .selectable(true),
+                                        )
+                                        .child(
+                                            div()
+                                                .h(crate::ui::diff_viewer::bottom_spacer_height_for(
+                                                    "file-preview-markdown",
+                                                ))
+                                                .flex_shrink_0(),
+                                        ),
                                 ),
                         )
                         .into_any_element()
@@ -136,25 +152,28 @@ pub(crate) fn render_file_preview(
                 } else {
                     let on_text_hover = callbacks.on_text_hover.clone();
                     let on_line_click = callbacks.on_line_click.clone();
-                    let files_snapshot = props.diff_state.read(cx).files().to_vec();
-                    let spacer = crate::ui::diff_viewer::bottom_spacer_annotation(&files_snapshot);
-                    let spacer_id = gpui_kit::ElementId::Name(
-                        crate::ui::diff_viewer::DIFF_BOTTOM_SPACER_ID.into(),
-                    );
                     let mut diff_el = Diff::new(&props.diff_state)
                         .size_full()
                         .header_visible(false)
                         .span_highlights(props.span_highlights)
                         .decorations(props.decorations);
-                    if let Some(spacer) = spacer {
-                        diff_el = diff_el.annotations(vec![spacer]).render_annotation(
-                            move |annotation, _, _| {
-                                if annotation.id() == &spacer_id {
-                                    return crate::ui::diff_viewer::render_bottom_spacer();
-                                }
-                                div().into_any_element()
-                            },
-                        );
+                    let spacer_bounds = crate::ui::diff_viewer::new_bottom_spacer_bounds();
+                    if let Some(spacer) = crate::ui::diff_viewer::bottom_spacer_annotation(
+                        props.diff_state.read(cx).files(),
+                    ) {
+                        let spacer_bounds_for_ann = spacer_bounds.clone();
+                        diff_el =
+                            diff_el
+                                .annotations([spacer])
+                                .render_annotation(move |_, window, cx| {
+                                    crate::ui::diff_viewer::render_bottom_spacer(
+                                        "file-preview",
+                                        cx.theme().colors.background,
+                                        spacer_bounds_for_ann.clone(),
+                                        window,
+                                        cx,
+                                    )
+                                });
                     }
                     div()
                         .debug_selector(|| "file-preview-text".into())
@@ -178,6 +197,11 @@ pub(crate) fn render_file_preview(
                                     on_line_click(pos, window, cx);
                                 }),
                         )
+                        .child(crate::ui::diff_viewer::render_bottom_spacer_border_mask(
+                            "file-preview",
+                            spacer_bounds,
+                            colors.background,
+                        ))
                         .child(crate::ui::diff_viewer::selection_auto_scroll(false, 0.5))
                         .children(props.search_overlays)
                         .into_any_element()
