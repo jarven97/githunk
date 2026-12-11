@@ -243,6 +243,16 @@ impl GitHunk {
                     .ok();
                 }
             }),
+            on_pinch_zoom: std::rc::Rc::new({
+                let app = app.clone();
+                move |delta, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.image_view.zoom_by_pinch(delta);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
             on_drag_start: std::rc::Rc::new({
                 let app = app.clone();
                 move |x, y, _, cx| {
