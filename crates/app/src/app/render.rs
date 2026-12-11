@@ -532,6 +532,9 @@ impl GitHunk {
                 let scroll_handle = self.graph_ui.commit_graph_scroll.clone();
                 let horizontal_scroll = self.graph_ui.commit_graph_horizontal_scroll.clone();
                 let column_widths = self.graph_ui.commit_graph_column_widths;
+                let column_order = self.graph_ui.commit_graph_column_order;
+                let hidden_columns = self.graph_ui.commit_graph_hidden_columns.clone();
+                let column_drag_indicator = self.graph_ui.commit_graph_column_drag_indicator;
                 let is_resizing = self.graph_ui.commit_graph_resize_origin.is_some();
                 let commit_search_input = self.search_inputs.commit_search_input.clone();
                 let commit_search_open = self.search_inputs.commit_search_open;
@@ -542,6 +545,9 @@ impl GitHunk {
                         scroll_handle,
                         horizontal_scroll,
                         column_widths,
+                        column_order,
+                        hidden_columns: &hidden_columns,
+                        column_drag_indicator,
                         is_resizing,
                         row_height: &mut self.graph_ui.commit_graph_row_height,
                         lane_step: &mut self.graph_ui.commit_graph_lane_step,
@@ -572,12 +578,17 @@ impl GitHunk {
                                     else {
                                         return;
                                     };
-                                    let available_width = ui::available_table_width(f32::from(
-                                        app.graph_ui.commit_graph_scroll.bounds().size.width,
-                                    ));
+                                    let visible = app.graph_ui.visible_columns();
+                                    let available_width = ui::available_table_width_for(
+                                        f32::from(
+                                            app.graph_ui.commit_graph_scroll.bounds().size.width,
+                                        ),
+                                        visible.len(),
+                                    );
                                     app.graph_ui.commit_graph_column_widths =
-                                        ui::resize_column_widths(
+                                        ui::resize_column_widths_for(
                                             start_widths,
+                                            &visible,
                                             column,
                                             f32::from(position_x - px(start_x)),
                                             available_width,
@@ -605,12 +616,17 @@ impl GitHunk {
                             let app = app_weak.clone();
                             move |column, cx| {
                                 app.update(cx, |app, cx| {
-                                    let available_width = ui::available_table_width(f32::from(
-                                        app.graph_ui.commit_graph_scroll.bounds().size.width,
-                                    ));
+                                    let visible = app.graph_ui.visible_columns();
+                                    let available_width = ui::available_table_width_for(
+                                        f32::from(
+                                            app.graph_ui.commit_graph_scroll.bounds().size.width,
+                                        ),
+                                        visible.len(),
+                                    );
                                     app.graph_ui.commit_graph_column_widths =
-                                        ui::reset_column_widths(
+                                        ui::reset_column_widths_for(
                                             app.graph_ui.commit_graph_column_widths,
+                                            &visible,
                                             column,
                                             available_width,
                                         );
@@ -618,6 +634,42 @@ impl GitHunk {
                                         Some(app.graph_ui.commit_graph_column_widths);
                                     app.save_settings();
                                     cx.notify();
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_drag_column_move: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |indicator, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.set_commit_graph_column_drag_indicator(indicator, cx);
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_drop_column: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |dragged, target, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.drop_commit_graph_column(dragged, target, cx);
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_toggle_column_visibility: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |column, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.toggle_commit_graph_column_visibility(column, cx);
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_reset_columns: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |cx| {
+                                app.update(cx, |app, cx| {
+                                    app.reset_commit_graph_columns(cx);
                                 })
                                 .ok();
                             }
@@ -1881,14 +1933,9 @@ impl GitHunk {
             .into_iter()
             .collect::<Vec<_>>();
         let state = cx.new(|state_cx| {
-            ComboboxState::new(
-                SearchableVec::new(items.clone()),
-                indices,
-                window,
-                state_cx,
-            )
-            .multiple(false)
-            .searchable(true)
+            ComboboxState::new(SearchableVec::new(items.clone()), indices, window, state_cx)
+                .multiple(false)
+                .searchable(true)
         });
         let subscription = cx.subscribe(
             &state,
@@ -2010,11 +2057,6 @@ impl GitHunk {
         let mut breadcrumb = div()
             .flex_shrink_0()
             .min_w_0()
-            .px_1()
-            .rounded_md()
-            .bg(colors.background)
-            .border_1()
-            .border_color(colors.border.opacity(0.85))
             .flex()
             .items_center()
             .gap_1()
@@ -2076,6 +2118,10 @@ impl GitHunk {
 
 impl Render for GitHunk {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.tab_state.tab_drag_indicator = None;
+            self.graph_ui.commit_graph_column_drag_indicator = None;
+        }
         self.sync_commit_input(window, cx);
         self.sync_commit_search_input(window, cx);
         self.sync_sidebar_search_input(window, cx);
@@ -2209,75 +2255,270 @@ impl Render for GitHunk {
                             cx.stop_propagation();
                         }
                     })
-                    .children(tab_names.into_iter().map(|(index, id, name, path)| {
-                        let selected = active == Some(id);
-                        let key = id.key();
-                        let element_kind = match id {
-                            AppTabId::Repository(_) => "repo-tab",
-                            _ => "tool-tab",
-                        };
-                        let container_kind = match id {
-                            AppTabId::Repository(_) => "repo-tab-container",
-                            _ => "tool-tab-container",
-                        };
-                        let hover_group = gpui_kit::SharedString::from(format!("app-tab-{key}"));
-                        let drag_label = name.clone();
-                        div()
-                            .id((container_kind, key))
-                            .group(hover_group.clone())
-                            .relative()
-                            .flex()
-                            .flex_row()
-                            .flex_shrink_0()
-                            .max_w(rems(15.).to_pixels(window.rem_size()))
-                            .items_center()
-                            .rounded_sm()
-                            .when(selected, |tab| tab.bg(colors.accent))
-                            .when(!selected, |tab| {
-                                tab.group_hover(hover_group, |tab| tab.bg(hover_background))
-                            })
-                            .on_drag(id, move |_, _, _, cx| {
-                                cx.new(|_| DraggedAppTabLabel(drag_label.clone()))
-                            })
-                            .on_drop(cx.listener(move |app, dragged: &AppTabId, _, cx| {
-                                app.move_app_tab(*dragged, id, cx);
-                            }))
-                            .child(
-                                Button::new((element_kind, key))
-                                    .label(name.clone())
-                                    .custom(tab_button_variant)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .when_some(path, |button, path| {
-                                        button
-                                            .tooltip(path.display().to_string())
-                                            .accessibility_label(format!(
-                                                "{name}: {}",
-                                                path.display()
-                                            ))
-                                    })
-                                    .when(selected, |tab| tab.text_color(colors.accent_foreground))
-                                    .when(!selected, |tab| tab.text_color(colors.muted_foreground))
-                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                        app.activate_app_tab(index, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(("close-app-tab", key))
-                                    .icon(Icon::new(AssetIconName::X))
-                                    .custom(tab_button_variant)
-                                    .p_0()
+                    .children({
+                        let total_tabs = tab_names.len();
+                        let tab_drag_indicator = self.tab_state.tab_drag_indicator;
+                        let tab_max_w = rems(15.).to_pixels(window.rem_size());
+                        let selected_open_in_app = open_in::resolve_selected_app(
+                            self.settings_form.settings.open_in_app.as_deref(),
+                        );
+                        let open_in_app_id = selected_open_in_app.id;
+                        let open_in_app_label = open_in::display_label(&selected_open_in_app);
+                        let menu_app = cx.weak_entity();
+                        tab_names
+                            .into_iter()
+                            .map(|(index, id, name, path)| {
+                                let selected = active == Some(id);
+                                let key = id.key();
+                                let element_kind = match id {
+                                    AppTabId::Repository(_) => "repo-tab",
+                                    _ => "tool-tab",
+                                };
+                                let container_kind = match id {
+                                    AppTabId::Repository(_) => "repo-tab-container",
+                                    _ => "tool-tab-container",
+                                };
+                                let hover_group =
+                                    gpui_kit::SharedString::from(format!("app-tab-{key}"));
+                                let drag_label = name.clone();
+                                let indicator_side = tab_drag_indicator
+                                    .filter(|&(target, _)| target == id)
+                                    .map(|(_, side)| side);
+                                let menu_app = menu_app.clone();
+                                let menu_path = path.clone();
+                                let menu_open_in_label = open_in_app_label.clone();
+                                div()
+                                    .id((container_kind, key))
+                                    .group(hover_group.clone())
+                                    .relative()
+                                    .flex()
+                                    .flex_row()
                                     .flex_shrink_0()
-                                    .accessibility_label(
-                                        t!("titlebar.close_tab", name = name).to_string(),
+                                    .max_w(tab_max_w)
+                                    .items_center()
+                                    .rounded_sm()
+                                    .when(selected, |tab| tab.bg(colors.accent))
+                                    .when(!selected, |tab| {
+                                        tab.group_hover(hover_group, |tab| tab.bg(hover_background))
+                                    })
+                                    .on_drag(id, move |_, _, _, cx| {
+                                        cx.new(|_| DraggedAppTabLabel(drag_label.clone()))
+                                    })
+                                    .on_drag_move::<AppTabId>(cx.listener(
+                                        move |app, event: &DragMoveEvent<AppTabId>, _, cx| {
+                                            let next = if *event.drag(cx) == id {
+                                                None
+                                            } else if event.event.position.x
+                                                < event.bounds.center().x
+                                            {
+                                                Some((id, DragInsertSide::Before))
+                                            } else {
+                                                Some((id, DragInsertSide::After))
+                                            };
+                                            if app.tab_state.tab_drag_indicator != next {
+                                                app.tab_state.tab_drag_indicator = next;
+                                                cx.notify();
+                                            }
+                                        },
+                                    ))
+                                    .on_drop(cx.listener(move |app, dragged: &AppTabId, _, cx| {
+                                        app.drop_app_tab(*dragged, id, cx);
+                                    }))
+                                    .when_some(indicator_side, |tab, side| {
+                                        let bar = div()
+                                            .absolute()
+                                            .top_1()
+                                            .bottom_1()
+                                            .w(px(2.0))
+                                            .rounded_full()
+                                            .bg(colors.primary);
+                                        let bar = match side {
+                                            DragInsertSide::Before => bar.left(px(-2.0)),
+                                            DragInsertSide::After => bar.right(px(-2.0)),
+                                        };
+                                        tab.child(bar)
+                                    })
+                                    .context_menu(move |menu, _, _| {
+                                        let app_close = menu_app.clone();
+                                        let app_others = menu_app.clone();
+                                        let app_right = menu_app.clone();
+                                        let app_left = menu_app.clone();
+                                        let app_all = menu_app.clone();
+                                        let mut menu = menu
+                                            .item(
+                                                PopupMenuItem::new(t!("tabs.close").to_string())
+                                                    .on_click(move |_, _, cx| {
+                                                        app_close
+                                                            .update(cx, |app, cx| {
+                                                                if let Some(i) =
+                                                                    app.app_tab_index(id)
+                                                                {
+                                                                    app.close_tab(i, cx);
+                                                                }
+                                                            })
+                                                            .ok();
+                                                    }),
+                                            )
+                                            .item(
+                                                PopupMenuItem::new(
+                                                    t!("tabs.close_others").to_string(),
+                                                )
+                                                .disabled(total_tabs <= 1)
+                                                .on_click(move |_, _, cx| {
+                                                    app_others
+                                                        .update(cx, |app, cx| {
+                                                            app.close_other_tabs(id, cx);
+                                                        })
+                                                        .ok();
+                                                }),
+                                            )
+                                            .item(
+                                                PopupMenuItem::new(
+                                                    t!("tabs.close_to_right").to_string(),
+                                                )
+                                                .disabled(index + 1 >= total_tabs)
+                                                .on_click(move |_, _, cx| {
+                                                    app_right
+                                                        .update(cx, |app, cx| {
+                                                            app.close_tabs_to_right(id, cx);
+                                                        })
+                                                        .ok();
+                                                }),
+                                            )
+                                            .item(
+                                                PopupMenuItem::new(
+                                                    t!("tabs.close_to_left").to_string(),
+                                                )
+                                                .disabled(index == 0)
+                                                .on_click(move |_, _, cx| {
+                                                    app_left
+                                                        .update(cx, |app, cx| {
+                                                            app.close_tabs_to_left(id, cx);
+                                                        })
+                                                        .ok();
+                                                }),
+                                            )
+                                            .item(
+                                                PopupMenuItem::new(
+                                                    t!("tabs.close_all").to_string(),
+                                                )
+                                                .on_click(move |_, _, cx| {
+                                                    app_all
+                                                        .update(cx, |app, cx| {
+                                                            app.close_all_tabs(cx);
+                                                        })
+                                                        .ok();
+                                                }),
+                                            );
+                                        if let Some(repo_path) = menu_path.clone() {
+                                            let copy_path = repo_path.clone();
+                                            let reveal_path = repo_path.clone();
+                                            let open_path = repo_path;
+                                            let app_reveal = menu_app.clone();
+                                            let app_open = menu_app.clone();
+                                            menu = menu
+                                                .separator()
+                                                .item(
+                                                    PopupMenuItem::new(
+                                                        t!("files.copy_path").to_string(),
+                                                    )
+                                                    .icon(AssetIconName::Copy)
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.write_to_clipboard(
+                                                            gpui_kit::ClipboardItem::new_string(
+                                                                copy_path.display().to_string(),
+                                                            ),
+                                                        );
+                                                    }),
+                                                )
+                                                .item(
+                                                    PopupMenuItem::new(
+                                                        t!("files.show_in_finder").to_string(),
+                                                    )
+                                                    .icon(AssetIconName::FolderOpen)
+                                                    .on_click(move |_, _, cx| {
+                                                        app_reveal
+                                                            .update(cx, |app, _| {
+                                                                app.reveal_path_in_file_manager(
+                                                                    &reveal_path,
+                                                                );
+                                                            })
+                                                            .ok();
+                                                    }),
+                                                )
+                                                .item(
+                                                    PopupMenuItem::new(
+                                                        t!(
+                                                            "open_in.tooltip",
+                                                            app = menu_open_in_label
+                                                        )
+                                                        .to_string(),
+                                                    )
+                                                    .icon(AssetIconName::ExternalLink)
+                                                    .on_click(move |_, _, cx| {
+                                                        app_open
+                                                            .update(cx, |app, _| {
+                                                                app.open_path_in_app(
+                                                                    &open_path,
+                                                                    open_in_app_id,
+                                                                );
+                                                            })
+                                                            .ok();
+                                                    }),
+                                                );
+                                        }
+                                        menu
+                                    })
+                                    .child(
+                                        Button::new((element_kind, key))
+                                            .label(name.clone())
+                                            .custom(tab_button_variant)
+                                            .flex_1()
+                                            .min_w_0()
+                                            .when_some(path, |button, path| {
+                                                button
+                                                    .tooltip(path.display().to_string())
+                                                    .accessibility_label(format!(
+                                                        "{name}: {}",
+                                                        path.display()
+                                                    ))
+                                            })
+                                            .when(selected, |tab| {
+                                                tab.text_color(colors.accent_foreground)
+                                            })
+                                            .when(!selected, |tab| {
+                                                tab.text_color(colors.muted_foreground)
+                                            })
+                                            .on_click(cx.listener(
+                                                move |app, _: &ClickEvent, _, cx| {
+                                                    app.activate_app_tab(index, cx);
+                                                },
+                                            )),
                                     )
-                                    .when(selected, |tab| tab.text_color(colors.accent_foreground))
-                                    .when(!selected, |tab| tab.text_color(colors.muted_foreground))
-                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
-                                        app.close_tab(index, cx);
-                                    })),
-                            )
-                    })),
+                                    .child(
+                                        Button::new(("close-app-tab", key))
+                                            .icon(Icon::new(AssetIconName::X))
+                                            .custom(tab_button_variant)
+                                            .p_0()
+                                            .flex_shrink_0()
+                                            .accessibility_label(
+                                                t!("titlebar.close_tab", name = name).to_string(),
+                                            )
+                                            .when(selected, |tab| {
+                                                tab.text_color(colors.accent_foreground)
+                                            })
+                                            .when(!selected, |tab| {
+                                                tab.text_color(colors.muted_foreground)
+                                            })
+                                            .on_click(cx.listener(
+                                                move |app, _: &ClickEvent, _, cx| {
+                                                    app.close_tab(index, cx);
+                                                },
+                                            )),
+                                    )
+                            })
+                            .collect::<Vec<_>>()
+                    }),
             );
         let titlebar_actions = div()
             .flex()
@@ -2345,18 +2586,7 @@ impl Render for GitHunk {
                 .flex_shrink_0()
                 .bg(colors.border.opacity(0.75))
         };
-        let pill_group = || {
-            div()
-                .px_0p5()
-                .rounded_md()
-                .bg(colors.background)
-                .border_1()
-                .border_color(colors.border.opacity(0.85))
-                .flex()
-                .items_center()
-                .gap_0p5()
-                .flex_shrink_0()
-        };
+        let pill_group = || div().flex().items_center().gap_0p5().flex_shrink_0();
         let has_active_tab = self.active_tab().is_some();
         let toolbar = Toolbar::new("app-toolbar")
             .size_full()
@@ -2376,160 +2606,138 @@ impl Render for GitHunk {
             })
             .content(div().flex_1().min_w_2())
             .content(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .flex_shrink_0()
-                    .child(
-                        pill_group()
-                            .child({
-                                let default_pull = self.settings_form.settings.pull_action;
-                                DropdownButton::new("toolbar-pull")
+                pill_group()
+                    .child({
+                        let default_pull = self.settings_form.settings.pull_action;
+                        DropdownButton::new("toolbar-pull")
+                            .ghost()
+                            .button(
+                                Button::new("pull")
                                     .ghost()
-                                    .button(
-                                        Button::new("pull")
-                                            .ghost()
-                                            .px_2()
-                                            .rounded_sm()
-                                            .icon(
-                                                Icon::new(AssetIconName::ArrowDownToLine)
-                                                    .size_3p5(),
-                                            )
-                                            .label(default_pull.toolbar_label())
-                                            .tooltip(default_pull.menu_label())
-                                            .on_click(cx.listener(
-                                                move |app, _: &ClickEvent, _, cx| {
-                                                    app.run_pull_action(default_pull, cx);
-                                                },
-                                            )),
-                                    )
-                                    .menu_accessibility_label(
-                                        t!("toolbar.pull_options").to_string(),
-                                    )
-                                    .dropdown_menu({
-                                        let app = cx.weak_entity();
-                                        move |menu, _, menu_cx| {
-                                            let current = app
-                                                .update(menu_cx, |app, _| {
-                                                    app.settings_form.settings.pull_action
-                                                })
-                                                .unwrap_or_default();
-                                            let mut menu = menu;
-                                            for action in settings::PullAction::ALL {
+                                    .px_2()
+                                    .rounded_sm()
+                                    .icon(Icon::new(AssetIconName::ArrowDownToLine).size_3p5())
+                                    .label(default_pull.toolbar_label())
+                                    .tooltip(default_pull.menu_label())
+                                    .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                                        app.run_pull_action(default_pull, cx);
+                                    })),
+                            )
+                            .menu_accessibility_label(t!("toolbar.pull_options").to_string())
+                            .dropdown_menu({
+                                let app = cx.weak_entity();
+                                move |menu, _, menu_cx| {
+                                    let current = app
+                                        .update(menu_cx, |app, _| {
+                                            app.settings_form.settings.pull_action
+                                        })
+                                        .unwrap_or_default();
+                                    let mut menu = menu;
+                                    for action in settings::PullAction::ALL {
+                                        let app = app.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new(action.menu_label())
+                                                .checked(action == current)
+                                                .on_click(move |_, _, cx| {
+                                                    app.update(cx, |app, cx| {
+                                                        app.select_and_run_pull_action(action, cx)
+                                                    })
+                                                    .ok();
+                                                }),
+                                        );
+                                    }
+                                    menu
+                                }
+                            })
+                            .disabled(busy || !has_active_tab)
+                    })
+                    .child(pill_divider())
+                    .child(
+                        Button::new("push")
+                            .ghost()
+                            .px_2()
+                            .rounded_sm()
+                            .icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
+                            .label(t!("toolbar.push").to_string())
+                            .tooltip(t!("toolbar.push_tooltip").to_string())
+                            .disabled(busy || !has_active_tab)
+                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                app.run_push_action(cx);
+                            })),
+                    )
+                    .child(pill_divider())
+                    .child(
+                        DropdownButton::new("toolbar-branch")
+                            .ghost()
+                            .button(
+                                Button::new("branch")
+                                    .ghost()
+                                    .px_2()
+                                    .rounded_sm()
+                                    .icon(Icon::new(AssetIconName::GitBranch).size_3p5())
+                                    .label(t!("toolbar.branch").to_string()),
+                            )
+                            .menu_accessibility_label(t!("navigation.switch_branch").to_string())
+                            .dropdown_menu({
+                                let app = cx.weak_entity();
+                                move |menu, _, menu_cx| {
+                                    let mut menu = menu;
+                                    if let Some(tab) = app
+                                        .update(menu_cx, |app, _| app.active_tab())
+                                        .ok()
+                                        .flatten()
+                                    {
+                                        let snapshot = tab.read(menu_cx).snapshot.clone();
+                                        if let Some(snapshot) = snapshot {
+                                            for branch in snapshot.branches {
                                                 let app = app.clone();
+                                                let current = branch == snapshot.branch;
+                                                let label = branch.clone();
                                                 menu = menu.item(
-                                                    PopupMenuItem::new(action.menu_label())
-                                                        .checked(action == current)
+                                                    PopupMenuItem::new(branch)
+                                                        .checked(current)
                                                         .on_click(move |_, _, cx| {
                                                             app.update(cx, |app, cx| {
-                                                                app.select_and_run_pull_action(
-                                                                    action, cx,
-                                                                )
+                                                                app.switch_branch(label.clone(), cx)
                                                             })
                                                             .ok();
                                                         }),
                                                 );
                                             }
-                                            menu
                                         }
-                                    })
-                                    .disabled(busy || !has_active_tab)
+                                    }
+                                    menu
+                                }
                             })
-                            .child(pill_divider())
-                            .child(
-                                Button::new("push")
-                                    .ghost()
-                                    .px_2()
-                                    .rounded_sm()
-                                    .icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
-                                    .label(t!("toolbar.push").to_string())
-                                    .tooltip(t!("toolbar.push_tooltip").to_string())
-                                    .disabled(busy || !has_active_tab)
-                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                        app.run_push_action(cx);
-                                    })),
-                            ),
+                            .disabled(busy || !has_active_tab),
                     )
+                    .child(pill_divider())
                     .child(
-                        pill_group()
-                            .child(
-                                DropdownButton::new("toolbar-branch")
-                                    .ghost()
-                                    .button(
-                                        Button::new("branch")
-                                            .ghost()
-                                            .px_2()
-                                            .rounded_sm()
-                                            .icon(Icon::new(AssetIconName::GitBranch).size_3p5())
-                                            .label(t!("toolbar.branch").to_string()),
-                                    )
-                                    .menu_accessibility_label(
-                                        t!("navigation.switch_branch").to_string(),
-                                    )
-                                    .dropdown_menu({
-                                        let app = cx.weak_entity();
-                                        move |menu, _, menu_cx| {
-                                            let mut menu = menu;
-                                            if let Some(tab) = app
-                                                .update(menu_cx, |app, _| app.active_tab())
-                                                .ok()
-                                                .flatten()
-                                            {
-                                                let snapshot = tab.read(menu_cx).snapshot.clone();
-                                                if let Some(snapshot) = snapshot {
-                                                    for branch in snapshot.branches {
-                                                        let app = app.clone();
-                                                        let current = branch == snapshot.branch;
-                                                        let label = branch.clone();
-                                                        menu = menu.item(
-                                                            PopupMenuItem::new(branch)
-                                                                .checked(current)
-                                                                .on_click(move |_, _, cx| {
-                                                                    app.update(cx, |app, cx| {
-                                                                        app.switch_branch(
-                                                                            label.clone(),
-                                                                            cx,
-                                                                        )
-                                                                    })
-                                                                    .ok();
-                                                                }),
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                            menu
-                                        }
-                                    })
-                                    .disabled(busy || !has_active_tab),
-                            )
-                            .child(pill_divider())
-                            .child(
-                                Button::new("stash")
-                                    .ghost()
-                                    .px_2()
-                                    .rounded_sm()
-                                    .icon(Icon::new(AssetIconName::Archive).size_3p5())
-                                    .label(t!("toolbar.stash").to_string())
-                                    .tooltip(t!("toolbar.stash_tooltip").to_string())
-                                    .disabled(busy || !has_active_tab)
-                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                        app.stash_changes(false, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("pop")
-                                    .ghost()
-                                    .px_2()
-                                    .rounded_sm()
-                                    .icon(Icon::new(AssetIconName::ArchiveRestore).size_3p5())
-                                    .label(t!("toolbar.pop").to_string())
-                                    .tooltip(t!("toolbar.pop_tooltip").to_string())
-                                    .disabled(busy || !has_active_tab)
-                                    .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
-                                        app.stash_changes(true, cx);
-                                    })),
-                            ),
+                        Button::new("stash")
+                            .ghost()
+                            .px_2()
+                            .rounded_sm()
+                            .icon(Icon::new(AssetIconName::Archive).size_3p5())
+                            .label(t!("toolbar.stash").to_string())
+                            .tooltip(t!("toolbar.stash_tooltip").to_string())
+                            .disabled(busy || !has_active_tab)
+                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                app.stash_changes(false, cx);
+                            })),
+                    )
+                    .child(pill_divider())
+                    .child(
+                        Button::new("pop")
+                            .ghost()
+                            .px_2()
+                            .rounded_sm()
+                            .icon(Icon::new(AssetIconName::ArchiveRestore).size_3p5())
+                            .label(t!("toolbar.pop").to_string())
+                            .tooltip(t!("toolbar.pop_tooltip").to_string())
+                            .disabled(busy || !has_active_tab)
+                            .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
+                                app.stash_changes(true, cx);
+                            })),
                     ),
             )
             .content(div().flex_1().min_w_2())
@@ -3297,9 +3505,10 @@ impl Render for GitHunk {
                                             .tooltip(label.clone())
                                             .accessibility_label(label)
                                             .on_click(cx.listener(|app, _, window, cx| {
-                                                let collapsed = app.active_tab().is_some_and(
-                                                    |tab| tab.read(cx).is_sidebar_collapsed(),
-                                                );
+                                                let collapsed =
+                                                    app.active_tab().is_some_and(|tab| {
+                                                        tab.read(cx).is_sidebar_collapsed()
+                                                    });
                                                 app.set_sidebar_collapsed(!collapsed, window, cx);
                                             })),
                                     )

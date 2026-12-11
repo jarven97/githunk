@@ -884,6 +884,7 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
             let id = offset as u64 + 2;
             let repository = cx.new(|_| RepoTab::new(id, PathBuf::from(path)));
             app.tab_state.tabs.push(AppTab::repository(id, repository));
+            app.tab_state.restored_tabs.insert(id);
         }
         app.tab_state.next_tab_id = paths.len() as u64 + 2;
         cx.notify();
@@ -901,7 +902,7 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
     let root_bounds = cx.update(|window, _| window.find("title-bar").bounds());
     assert_eq!(
         tab_bar_bounds.origin.y,
-        root_bounds.origin.y + gpui_kit::px(4.5)
+        root_bounds.origin.y + gpui_kit::px(0.5)
     );
 
     let viewport = cx.update(|window, _| window.find("title-bar").bounds());
@@ -1291,5 +1292,97 @@ fn open_repository_opens_placeholder_tab_immediately_and_handles_worktree_and_er
     with_test_context(
         "open_repository_opens_placeholder_tab_immediately_and_handles_worktree_and_error",
         run_open_repository_opens_placeholder_tab_immediately_and_handles_worktree_and_error,
+    );
+}
+
+fn run_tab_context_menu_batch_close_and_side_aware_reorder(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    app.update(cx, |app, cx| {
+        for id in 2..=5 {
+            let tab = cx.new(|_| RepoTab::new(id, PathBuf::from(format!("/repos/tab-{id}"))));
+            app.tab_state.tabs.push(AppTab::repository(id, tab));
+        }
+        app.tab_state.next_tab_id = 6;
+        cx.notify();
+    });
+
+    // Side-aware reorder: move tab 1 after tab 3 -> [2, 3, 1, 4, 5], active stays tab 1.
+    app.update(cx, |app, cx| {
+        app.move_app_tab_with_side(
+            AppTabId::Repository(1),
+            AppTabId::Repository(3),
+            crate::DragInsertSide::After,
+            cx,
+        );
+    });
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        let ids: Vec<_> = app.tab_state.tabs.iter().map(|t| t.id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                AppTabId::Repository(2),
+                AppTabId::Repository(3),
+                AppTabId::Repository(1),
+                AppTabId::Repository(4),
+                AppTabId::Repository(5),
+            ]
+        );
+        assert_eq!(
+            app.active_app_tab().map(|t| t.id),
+            Some(AppTabId::Repository(1))
+        );
+    });
+
+    // Close to the right of tab 1 -> closes 4 and 5 -> [2, 3, 1].
+    app.update(cx, |app, cx| {
+        app.close_tabs_to_right(AppTabId::Repository(1), cx);
+    });
+    with_app(cx, |cx| {
+        let ids: Vec<_> = app.read(cx).tab_state.tabs.iter().map(|t| t.id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                AppTabId::Repository(2),
+                AppTabId::Repository(3),
+                AppTabId::Repository(1),
+            ]
+        );
+    });
+
+    // Close to the left of tab 3 -> closes 2 -> [3, 1].
+    app.update(cx, |app, cx| {
+        app.close_tabs_to_left(AppTabId::Repository(3), cx);
+    });
+    with_app(cx, |cx| {
+        let ids: Vec<_> = app.read(cx).tab_state.tabs.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![AppTabId::Repository(3), AppTabId::Repository(1)]);
+    });
+
+    // Close others keeping tab 1 -> [1].
+    app.update(cx, |app, cx| {
+        app.close_other_tabs(AppTabId::Repository(1), cx);
+    });
+    with_app(cx, |cx| {
+        let ids: Vec<_> = app.read(cx).tab_state.tabs.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![AppTabId::Repository(1)]);
+    });
+
+    // Close all -> falls back to Welcome tab.
+    app.update(cx, |app, cx| {
+        app.close_all_tabs(cx);
+    });
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        assert_eq!(app.active_app_tab().map(|t| t.id), Some(AppTabId::Welcome));
+    });
+}
+
+#[test]
+fn tab_context_menu_batch_close_and_side_aware_reorder() {
+    with_test_context(
+        "tab_context_menu_batch_close_and_side_aware_reorder",
+        run_tab_context_menu_batch_close_and_side_aware_reorder,
     );
 }

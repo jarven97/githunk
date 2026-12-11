@@ -406,7 +406,14 @@ impl CommandPaletteCatalog {
                 None,
                 AssetIconName::Search,
                 &[
-                    "open", "search", "filter", "sidebar", "branch", "tag", "打开", "侧边栏",
+                    "open",
+                    "search",
+                    "filter",
+                    "sidebar",
+                    "branch",
+                    "tag",
+                    "打开",
+                    "侧边栏",
                     "搜索",
                 ],
                 false,
@@ -421,7 +428,14 @@ impl CommandPaletteCatalog {
                 Some(shortcut("⌘⇧A", "Ctrl+Shift+A")),
                 AssetIconName::Activity,
                 &[
-                    "open", "activity", "stats", "review", "report", "打开", "活跃度", "统计",
+                    "open",
+                    "activity",
+                    "stats",
+                    "review",
+                    "report",
+                    "打开",
+                    "活跃度",
+                    "统计",
                     "报表",
                 ],
                 false,
@@ -456,7 +470,13 @@ impl CommandPaletteCatalog {
                 None,
                 AssetIconName::Settings,
                 &[
-                    "open", "settings", "general", "language", "theme", "打开", "通用设置",
+                    "open",
+                    "settings",
+                    "general",
+                    "language",
+                    "theme",
+                    "打开",
+                    "通用设置",
                 ],
                 false,
                 false,
@@ -614,7 +634,15 @@ impl CommandPaletteCatalog {
                 None,
                 AssetIconName::PanelLeftOpen,
                 &[
-                    "open", "show", "expand", "toggle", "sidebar", "left", "panel", "打开", "展开",
+                    "open",
+                    "show",
+                    "expand",
+                    "toggle",
+                    "sidebar",
+                    "left",
+                    "panel",
+                    "打开",
+                    "展开",
                     "侧边栏",
                 ],
                 false,
@@ -630,8 +658,17 @@ impl CommandPaletteCatalog {
                 None,
                 AssetIconName::PanelLeftClose,
                 &[
-                    "close", "hide", "collapse", "toggle", "sidebar", "left", "panel", "关闭",
-                    "收起", "折叠", "侧边栏",
+                    "close",
+                    "hide",
+                    "collapse",
+                    "toggle",
+                    "sidebar",
+                    "left",
+                    "panel",
+                    "关闭",
+                    "收起",
+                    "折叠",
+                    "侧边栏",
                 ],
                 false,
                 !has_repo,
@@ -699,8 +736,17 @@ impl CommandPaletteCatalog {
                 None,
                 AssetIconName::PanelBottomClose,
                 &[
-                    "close", "hide", "toggle", "bottom", "log", "panel", "console", "关闭", "收起",
-                    "底部面板", "日志",
+                    "close",
+                    "hide",
+                    "toggle",
+                    "bottom",
+                    "log",
+                    "panel",
+                    "console",
+                    "关闭",
+                    "收起",
+                    "底部面板",
+                    "日志",
                 ],
                 false,
                 false,
@@ -715,8 +761,16 @@ impl CommandPaletteCatalog {
                 None,
                 AssetIconName::PanelBottomOpen,
                 &[
-                    "open", "show", "toggle", "bottom", "log", "panel", "console", "打开",
-                    "底部面板", "日志",
+                    "open",
+                    "show",
+                    "toggle",
+                    "bottom",
+                    "log",
+                    "panel",
+                    "console",
+                    "打开",
+                    "底部面板",
+                    "日志",
                 ],
                 false,
                 false,
@@ -806,8 +860,16 @@ impl CommandPaletteCatalog {
                 Some("Esc".into()),
                 AssetIconName::GitBranch,
                 &[
-                    "close", "diff", "preview", "graph", "history", "关闭", "差异", "预览",
-                    "提交图", "历史",
+                    "close",
+                    "diff",
+                    "preview",
+                    "graph",
+                    "history",
+                    "关闭",
+                    "差异",
+                    "预览",
+                    "提交图",
+                    "历史",
                 ],
                 false,
                 !in_diff_or_preview,
@@ -1126,7 +1188,15 @@ impl CommandPaletteCatalog {
             (
                 ThemePreference::System,
                 crate::t!("settings.theme.system").to_string(),
-                &["theme", "system", "auto", "appearance", "外观", "主题", "跟随系统"][..],
+                &[
+                    "theme",
+                    "system",
+                    "auto",
+                    "appearance",
+                    "外观",
+                    "主题",
+                    "跟随系统",
+                ][..],
             ),
             (
                 ThemePreference::Light,
@@ -1237,8 +1307,10 @@ impl CommandPaletteCatalog {
         let mut groups = Vec::new();
         let mut recent_keys_used = HashSet::new();
 
-        if matches!(mode, PaletteQueryMode::Unified | PaletteQueryMode::CommandsOnly)
-            && !self.mru_ranks.is_empty()
+        if matches!(
+            mode,
+            PaletteQueryMode::Unified | PaletteQueryMode::CommandsOnly
+        ) && !self.mru_ranks.is_empty()
         {
             let mut recent_candidates: Vec<(usize, PaletteEntry)> = Vec::new();
             for group in &self.groups {
@@ -1263,11 +1335,7 @@ impl CommandPaletteCatalog {
                 .collect();
             if !recent_items.is_empty() {
                 groups.push(FilteredGroup {
-                    label: Some(
-                        crate::t!("command_palette.group.recent")
-                            .to_string()
-                            .into(),
-                    ),
+                    label: Some(crate::t!("command_palette.group.recent").to_string().into()),
                     items: recent_items,
                 });
             }
@@ -1408,7 +1476,7 @@ fn score_entry(entry: &PaletteEntry, tokens: &[String]) -> Option<(i32, Vec<Rang
 
         if label_lower == *token {
             best_token_score = 220;
-            token_highlights = vec![0..label_str.len()];
+            token_highlights.push(0..label_str.len());
         } else if let Some(range) = find_case_insensitive_substring(label_str, token) {
             let is_prefix = range.start == 0;
             let is_word_boundary = is_prefix
@@ -1592,7 +1660,12 @@ fn build_command_item(filtered: &FilteredEntry) -> CommandItem {
                 .w_full()
                 .min_w_0()
                 .gap_2()
-                .child(Icon::new(entry.icon).size_4().flex_shrink_0().text_color(muted))
+                .child(
+                    Icon::new(entry.icon)
+                        .size_4()
+                        .flex_shrink_0()
+                        .text_color(muted),
+                )
                 .child(
                     div()
                         .flex()
@@ -1716,12 +1789,16 @@ impl Render for CommandPaletteView {
         let mode = self.filtered.mode();
         let mode_badge: Option<SharedString> = match mode {
             PaletteQueryMode::Unified => None,
-            PaletteQueryMode::CommandsOnly => {
-                Some(crate::t!("command_palette.mode.commands").to_string().into())
-            }
-            PaletteQueryMode::BranchesOnly => {
-                Some(crate::t!("command_palette.mode.branches").to_string().into())
-            }
+            PaletteQueryMode::CommandsOnly => Some(
+                crate::t!("command_palette.mode.commands")
+                    .to_string()
+                    .into(),
+            ),
+            PaletteQueryMode::BranchesOnly => Some(
+                crate::t!("command_palette.mode.branches")
+                    .to_string()
+                    .into(),
+            ),
             PaletteQueryMode::WorktreesOnly => Some(
                 crate::t!("command_palette.mode.worktrees")
                     .to_string()

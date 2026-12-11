@@ -874,6 +874,7 @@ fn hover_recomputes_the_row_after_scrolling_and_notifies_only_on_row_changes() {
         viewport,
         0.0,
         row_height,
+        &CommitGraphColumn::DEFAULT_ORDER,
         column_widths,
         rem_size,
     ));
@@ -891,6 +892,7 @@ fn hover_recomputes_the_row_after_scrolling_and_notifies_only_on_row_changes() {
         viewport,
         0.0,
         row_height,
+        &CommitGraphColumn::DEFAULT_ORDER,
         column_widths,
         rem_size,
     ));
@@ -908,6 +910,7 @@ fn hover_recomputes_the_row_after_scrolling_and_notifies_only_on_row_changes() {
         viewport,
         36.0,
         row_height,
+        &CommitGraphColumn::DEFAULT_ORDER,
         column_widths,
         rem_size,
     ));
@@ -918,6 +921,7 @@ fn hover_recomputes_the_row_after_scrolling_and_notifies_only_on_row_changes() {
         viewport,
         36.0,
         row_height,
+        &CommitGraphColumn::DEFAULT_ORDER,
         column_widths,
         rem_size,
     ));
@@ -935,6 +939,7 @@ fn hover_recomputes_the_row_after_scrolling_and_notifies_only_on_row_changes() {
         viewport,
         36.0,
         row_height,
+        &CommitGraphColumn::DEFAULT_ORDER,
         column_widths,
         rem_size,
     ));
@@ -945,6 +950,7 @@ fn hover_recomputes_the_row_after_scrolling_and_notifies_only_on_row_changes() {
         viewport,
         36.0,
         row_height,
+        &CommitGraphColumn::DEFAULT_ORDER,
         column_widths,
         rem_size,
     ));
@@ -966,6 +972,7 @@ fn hover_notifies_when_moving_between_tooltip_columns() {
         viewport,
         0.0,
         px(36.0),
+        &CommitGraphColumn::DEFAULT_ORDER,
         DEFAULT_COLUMN_WIDTHS,
         rem_size,
     ));
@@ -976,12 +983,22 @@ fn hover_notifies_when_moving_between_tooltip_columns() {
         viewport,
         0.0,
         px(36.0),
+        &CommitGraphColumn::DEFAULT_ORDER,
         widths,
         rem_size,
     ));
     assert_eq!(
         hover
-            .tooltip_target(&commits, 0, viewport, 0.0, px(36.0), widths, rem_size)
+            .tooltip_target(
+                &commits,
+                0,
+                viewport,
+                0.0,
+                px(36.0),
+                &CommitGraphColumn::DEFAULT_ORDER,
+                widths,
+                rem_size,
+            )
             .map(|target| target.column),
         Some(CommitGraphTooltipColumn::Subject)
     );
@@ -2478,7 +2495,14 @@ fn curve_buffers_reuse_their_storage_between_rows() {
 #[test]
 fn date_formatting_handles_boundaries_without_slicing_inside_utf8() {
     rust_i18n::set_locale("en");
-    for value in ["", "2024", "2024-01-1", "not-a-date", "2024-13-01", "2024-01-xé"] {
+    for value in [
+        "",
+        "2024",
+        "2024-01-1",
+        "not-a-date",
+        "2024-13-01",
+        "2024-01-xé",
+    ] {
         assert_eq!(format_date(value), value);
     }
     assert_eq!(format_date("2024-01-01"), "2024-01-01");
@@ -2490,7 +2514,10 @@ fn date_formatting_handles_boundaries_without_slicing_inside_utf8() {
 
     for index in 0..12 {
         let value = format!("2024-{:02}-02T09:08:07Z", index + 1);
-        assert_eq!(format_date(&value), format!("2024-{:02}-02 09:08:07", index + 1));
+        assert_eq!(
+            format_date(&value),
+            format!("2024-{:02}-02 09:08:07", index + 1)
+        );
     }
 }
 
@@ -3020,6 +3047,16 @@ fn horizontal_scrollbar_click_and_drag_scrolls_wide_graph(cx: &mut gpui_kit::Tes
         scrollbar_bounds.center().y,
     );
     cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: track_right,
+                pressed_button: None,
+                modifiers: window.modifiers(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        window.render_frame(cx);
         window.pointer_down(track_right, gpui_kit::MouseButton::Left, cx);
         window.pointer_up(track_right, gpui_kit::MouseButton::Left, cx);
         window.render_frame(cx);
@@ -3043,6 +3080,7 @@ fn reveal_commit_lane_scrolls_horizontally_only_when_node_is_outside_safe_viewpo
 
     let reveal = |app: &mut GitHunk, lane: LaneIndex, count: usize| {
         reveal_commit_lane(
+            &CommitGraphColumn::DEFAULT_ORDER,
             app.graph_ui.commit_graph_column_widths,
             &app.graph_ui.commit_graph_scroll,
             &app.graph_ui.commit_graph_horizontal_scroll,
@@ -3820,4 +3858,69 @@ fn double_clicking_column_header_scrolls_commit_graph_to_top(cx: &mut gpui_kit::
     });
     assert_eq!(offset_y, 0.0);
     assert_eq!(handle_y, px(0.0));
+}
+
+#[test]
+fn commit_graph_columns_reorder_hide_and_resolve_dynamic_geometry() {
+    use crate::DragInsertSide;
+
+    let order = CommitGraphColumn::reorder(
+        CommitGraphColumn::DEFAULT_ORDER,
+        CommitGraphColumn::Author,
+        CommitGraphColumn::Description,
+        DragInsertSide::Before,
+    );
+    assert_eq!(
+        order,
+        [
+            CommitGraphColumn::Ref,
+            CommitGraphColumn::Graph,
+            CommitGraphColumn::Author,
+            CommitGraphColumn::Description,
+            CommitGraphColumn::Date,
+            CommitGraphColumn::Commit,
+        ]
+    );
+
+    // Moving Ref after Commit puts Ref at the end.
+    let order = CommitGraphColumn::reorder(
+        order,
+        CommitGraphColumn::Ref,
+        CommitGraphColumn::Commit,
+        DragInsertSide::After,
+    );
+    assert_eq!(order[5], CommitGraphColumn::Ref);
+
+    // Description can never be hidden.
+    let hidden = [
+        CommitGraphColumn::Date,
+        CommitGraphColumn::Description,
+        CommitGraphColumn::Commit,
+    ];
+    let visible = CommitGraphColumn::visible_columns(order, &hidden);
+    assert_eq!(
+        visible,
+        vec![
+            CommitGraphColumn::Graph,
+            CommitGraphColumn::Author,
+            CommitGraphColumn::Description,
+            CommitGraphColumn::Ref,
+        ]
+    );
+
+    let available = available_table_width_for(1000.0, visible.len());
+    let resolved = resolved_column_widths_for(DEFAULT_COLUMN_WIDTHS, &visible, available);
+    assert!((visible_widths_sum(&visible, resolved) - available).abs() < 0.01);
+    assert_eq!(
+        column_left_offset(&visible, resolved, CommitGraphColumn::Graph),
+        Some(px(0.0))
+    );
+    assert_eq!(
+        column_left_offset(&visible, resolved, CommitGraphColumn::Author),
+        Some(px(resolved[CommitGraphColumn::Graph.index()] + COLUMN_GAP))
+    );
+    assert_eq!(
+        column_left_offset(&visible, resolved, CommitGraphColumn::Date),
+        None
+    );
 }

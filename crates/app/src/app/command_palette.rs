@@ -185,51 +185,6 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn close_other_tabs(&mut self, cx: &mut Context<Self>) {
-        let Some(active_id) = self.active_app_tab().map(|tab| tab.id) else {
-            return;
-        };
-        let ids_to_close: Vec<AppTabId> = self
-            .tab_state
-            .tabs
-            .iter()
-            .filter(|tab| tab.id != active_id)
-            .map(|tab| tab.id)
-            .collect();
-        for id in ids_to_close {
-            if let Some(index) = self.app_tab_index(id) {
-                self.close_tab(index, cx);
-            }
-        }
-    }
-
-    pub(crate) fn close_tabs_to_right(&mut self, cx: &mut Context<Self>) {
-        let Some(active_index) = self.tab_state.active_tab else {
-            return;
-        };
-        let ids_to_close: Vec<AppTabId> = self
-            .tab_state
-            .tabs
-            .iter()
-            .skip(active_index + 1)
-            .map(|tab| tab.id)
-            .collect();
-        for id in ids_to_close {
-            if let Some(index) = self.app_tab_index(id) {
-                self.close_tab(index, cx);
-            }
-        }
-    }
-
-    pub(crate) fn close_all_tabs(&mut self, cx: &mut Context<Self>) {
-        let ids_to_close: Vec<AppTabId> = self.tab_state.tabs.iter().map(|tab| tab.id).collect();
-        for id in ids_to_close {
-            if let Some(index) = self.app_tab_index(id) {
-                self.close_tab(index, cx);
-            }
-        }
-    }
-
     pub(crate) fn close_active_terminal_or_panel(
         &mut self,
         window: &mut Window,
@@ -302,8 +257,16 @@ impl GitHunk {
                     self.close_tab(index, cx);
                 }
             }
-            CommandPaletteAction::CloseOtherTabs => self.close_other_tabs(cx),
-            CommandPaletteAction::CloseTabsToRight => self.close_tabs_to_right(cx),
+            CommandPaletteAction::CloseOtherTabs => {
+                if let Some(id) = self.active_app_tab().map(|tab| tab.id) {
+                    self.close_other_tabs(id, cx);
+                }
+            }
+            CommandPaletteAction::CloseTabsToRight => {
+                if let Some(id) = self.active_app_tab().map(|tab| tab.id) {
+                    self.close_tabs_to_right(id, cx);
+                }
+            }
             CommandPaletteAction::CloseAllTabs => self.close_all_tabs(cx),
             CommandPaletteAction::OpenRepository => self.open_picker(window, cx),
             CommandPaletteAction::OpenWorkspace => self.open_workspace_picker(window, cx),

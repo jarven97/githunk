@@ -21,6 +21,102 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn set_commit_graph_column_drag_indicator(
+        &mut self,
+        indicator: Option<(CommitGraphColumn, DragInsertSide)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.graph_ui.commit_graph_column_drag_indicator != indicator {
+            self.graph_ui.commit_graph_column_drag_indicator = indicator;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn drop_commit_graph_column(
+        &mut self,
+        dragged: CommitGraphColumn,
+        target: CommitGraphColumn,
+        cx: &mut Context<Self>,
+    ) {
+        let side = self
+            .graph_ui
+            .commit_graph_column_drag_indicator
+            .take()
+            .filter(|&(col, _)| col == target)
+            .map(|(_, side)| side)
+            .unwrap_or_else(|| {
+                let from = self
+                    .graph_ui
+                    .commit_graph_column_order
+                    .iter()
+                    .position(|&c| c == dragged)
+                    .unwrap_or(0);
+                let to = self
+                    .graph_ui
+                    .commit_graph_column_order
+                    .iter()
+                    .position(|&c| c == target)
+                    .unwrap_or(0);
+                if from < to {
+                    DragInsertSide::After
+                } else {
+                    DragInsertSide::Before
+                }
+            });
+        let next_order = CommitGraphColumn::reorder(
+            self.graph_ui.commit_graph_column_order,
+            dragged,
+            target,
+            side,
+        );
+        if next_order != self.graph_ui.commit_graph_column_order {
+            self.graph_ui.commit_graph_column_order = next_order;
+            self.settings_form.settings.commit_graph_column_order =
+                (next_order != CommitGraphColumn::DEFAULT_ORDER).then_some(next_order);
+            self.save_settings();
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_commit_graph_column_visibility(
+        &mut self,
+        column: CommitGraphColumn,
+        cx: &mut Context<Self>,
+    ) {
+        if column == CommitGraphColumn::Description {
+            return;
+        }
+        if let Some(pos) = self
+            .graph_ui
+            .commit_graph_hidden_columns
+            .iter()
+            .position(|&c| c == column)
+        {
+            self.graph_ui.commit_graph_hidden_columns.remove(pos);
+        } else {
+            self.graph_ui.commit_graph_hidden_columns.push(column);
+        }
+        self.settings_form.settings.commit_graph_hidden_columns =
+            self.graph_ui.commit_graph_hidden_columns.clone();
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn reset_commit_graph_columns(&mut self, cx: &mut Context<Self>) {
+        self.graph_ui.commit_graph_column_order = CommitGraphColumn::DEFAULT_ORDER;
+        self.graph_ui.commit_graph_hidden_columns.clear();
+        self.graph_ui.commit_graph_column_widths = ui::DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS;
+        self.graph_ui.commit_graph_column_drag_indicator = None;
+        self.settings_form.settings.commit_graph_column_order = None;
+        self.settings_form
+            .settings
+            .commit_graph_hidden_columns
+            .clear();
+        self.settings_form.settings.commit_graph_column_widths = None;
+        self.save_settings();
+        cx.notify();
+    }
+
     pub(crate) fn show_graph(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
@@ -154,7 +250,9 @@ impl GitHunk {
         }) else {
             return false;
         };
+        let visible_columns = self.graph_ui.visible_columns();
         ui::reveal_commit_lane(
+            &visible_columns,
             self.graph_ui.commit_graph_column_widths,
             &self.graph_ui.commit_graph_scroll,
             &self.graph_ui.commit_graph_horizontal_scroll,
@@ -273,12 +371,22 @@ impl GitHunk {
         cx.notify();
     }
 
+    fn scroll_commit_graph_to_top(&mut self, tab: &Entity<RepoTab>) {
+        if self.active_tab().is_some_and(|active| active == *tab) {
+            self.graph_ui.pending_reveal = None;
+            self.graph_ui
+                .commit_graph_scroll
+                .set_offset(point(px(0.0), px(0.0)));
+            self.graph_ui.commit_graph_offset_y = 0.0;
+        }
+    }
+
     pub(crate) fn update_visibility(
         &mut self,
         tab: &Entity<RepoTab>,
         cx: &mut Context<Self>,
         mutate: impl FnOnce(&mut RepoTab) -> bool,
-    ) {
+    ) -> bool {
         let (changed, summary) = tab.update(cx, |tab, cx| {
             if !mutate(tab) {
                 return (false, String::new());
@@ -297,6 +405,7 @@ impl GitHunk {
             app_log::info("history", "visibility", summary);
             self.load_history(tab.clone(), cx);
         }
+        changed
     }
 
     /// Toggles narrowing the graph to a branch or remote host.
@@ -306,7 +415,11 @@ impl GitHunk {
         target: VisibilityTarget,
         cx: &mut Context<Self>,
     ) {
-        self.update_visibility(tab, cx, move |tab| tab.toggle_solo(target));
+        if self.update_visibility(tab, cx, move |tab| tab.toggle_solo(target))
+            && !tab.read(cx).history_visibility().solo.is_empty()
+        {
+            self.scroll_commit_graph_to_top(tab);
+        }
     }
 
     /// Adds multiple solo targets together (for example, a branch and its linked remote).
@@ -316,7 +429,11 @@ impl GitHunk {
         targets: Vec<VisibilityTarget>,
         cx: &mut Context<Self>,
     ) {
-        self.update_visibility(tab, cx, move |tab| tab.add_solo_targets(targets));
+        if self.update_visibility(tab, cx, move |tab| tab.add_solo_targets(targets))
+            && !tab.read(cx).history_visibility().solo.is_empty()
+        {
+            self.scroll_commit_graph_to_top(tab);
+        }
     }
 
     /// Toggles excluding a branch or remote host from the graph.

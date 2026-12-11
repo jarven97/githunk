@@ -303,6 +303,12 @@ graph.column_description: Description
 graph.column_date: Date
 graph.column_author: Author
 graph.column_commit: Hash
+graph.reset_columns: Reset Columns
+tabs.close: Close
+tabs.close_others: Close Others
+tabs.close_to_right: Close to the Right
+tabs.close_to_left: Close to the Left
+tabs.close_all: Close All
 graph.month.jan: Jan
 graph.month.feb: Feb
 graph.month.mar: Mar
@@ -611,7 +617,7 @@ settings.activity.cache_title: Line Stats Disk Cache
 settings.activity.cache_summary: "Cached %{repos} repositories · %{commits} commits · %{size}"
 settings.activity.cache_clear: Clear activity cache
 activity.tab: Activity
-activity.nav.all_repos: All Repositories
+activity.nav.all_repos: Repositories
 activity.nav.repository: Repository
 activity.nav.author: Author
 activity.nav.monthly: Report
@@ -709,6 +715,7 @@ activity.monthly.detail_given: Reviews Given
 activity.monthly.large_commits_title: Large Commits
 activity.monthly.empty: No commits or review records in this date range.
 activity.monthly.no_reviews: No review records.
+activity.monthly.no_large_commits: No large commits.
 activity.monthly.files_reviewed: "%{done}/%{total} files · +%{ins} / -%{del}"
 activity.review.verdict_approved: Approved
 activity.review.verdict_commented: Commented
