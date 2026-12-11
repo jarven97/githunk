@@ -93,6 +93,13 @@ impl GitHunk {
             tab.apply_fast_snapshot(snapshot);
             cx.notify();
         });
+        if self.active_sidebar_panel == settings::SidebarPanel::FileTree
+            && !tab.read(cx).is_sidebar_collapsed()
+            && !tab.read(cx).repo_files_loaded()
+            && !tab.read(cx).repo_files_loading()
+        {
+            self.load_repo_files(tab.clone(), cx);
+        }
         self.watch_active(cx);
         self.tab_state
             .deferred_working_tree

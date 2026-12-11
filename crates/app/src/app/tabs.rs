@@ -361,6 +361,18 @@ impl GitHunk {
             self.tab_state.last_active_repository = Some(path);
             self.sync_file_tree(cx);
             self.sync_commit_file_tree(cx);
+            if self.active_sidebar_panel == settings::SidebarPanel::FileTree
+                && !tab.read(cx).is_sidebar_collapsed()
+            {
+                if tab.read(cx).snapshot.is_some()
+                    && !tab.read(cx).repo_files_loaded()
+                    && !tab.read(cx).repo_files_loading()
+                {
+                    self.load_repo_files(tab.clone(), cx);
+                } else {
+                    self.sync_repo_file_tree(cx);
+                }
+            }
             self.load_active_diff(tab.clone(), cx);
             if let Some(target) = tab.read(cx).comparison_target() {
                 self.load_comparison_files(tab.clone(), target, cx);

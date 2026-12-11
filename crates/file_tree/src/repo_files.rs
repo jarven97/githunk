@@ -254,8 +254,8 @@ pub fn render_repo_files(
                         let id = item.id.clone();
                         let is_folder = entry.is_folder();
                         let colors = cx.theme().colors;
-                        let effective_depth = entry.depth().saturating_sub(1);
-                        let padding = gpui_kit::rems(0.5 * (effective_depth + 1) as f32)
+                        let depth = entry.depth();
+                        let padding = gpui_kit::rems(0.5 + 0.75 * depth as f32)
                             .to_pixels(window.rem_size());
                         let disclosure = if is_folder {
                             Icon::new(if entry.is_expanded() {
