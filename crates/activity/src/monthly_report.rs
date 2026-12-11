@@ -27,7 +27,8 @@ use gpui_kit::{
 use crate::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
 use crate::model::{MonthlyReport, MonthlyReportRow};
 use crate::types::{
-    ActivityLabels, ExportFileFn, NotifyToastFn, OpenReviewTargetFn, REPORT_COLUMN_COUNT,
+    ActivityLabels, ExportFileFn, NotifyToastFn, OpenReviewTargetFn, PreviewMarkdownFn,
+    REPORT_COLUMN_COUNT,
     RevealCommitFn,
 };
 
@@ -66,6 +67,7 @@ pub struct MonthlyReportCallbacks {
     pub on_reveal_commit: RevealCommitFn,
     pub on_open_review_target: OpenReviewTargetFn,
     pub on_export_file: ExportFileFn,
+    pub on_preview_markdown: PreviewMarkdownFn,
     pub on_notify_toast: NotifyToastFn,
 }
 
@@ -942,14 +944,19 @@ fn render_review_list(
             };
             let counts = record.issue_counts();
             let rec_for_open = record.clone();
+            let rec_for_preview = record.clone();
             let rec_for_copy = record.clone();
             let rec_for_export = record.clone();
             let on_open = callbacks.on_open_review_target.clone();
             let on_toast = callbacks.on_notify_toast.clone();
             let on_export = callbacks.on_export_file.clone();
+            let on_preview = callbacks.on_preview_markdown.clone();
+            let preview_tip = labels.monthly_preview_markdown.clone();
             let copy_tip = labels.monthly_copy_markdown.clone();
             let export_tip = labels.monthly_export_markdown.clone();
             let copied_msg = labels.monthly_copied.to_string();
+            let preview_btn_id =
+                ElementId::Name(format!("monthly-review-preview-md:{}", record.id).into());
             let copy_btn_id =
                 ElementId::Name(format!("monthly-review-copy-md:{}", record.id).into());
             let export_btn_id =
@@ -1007,6 +1014,27 @@ fn render_review_list(
                                     counts.majors as u32,
                                     counts.suggestions as u32,
                                 ))
+                                .child(
+                                    Button::new(preview_btn_id)
+                                        .icon(Icon::new(AssetIconName::Eye).size_3())
+                                        .ghost()
+                                        .xsmall()
+                                        .tooltip(preview_tip)
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            let md = format_review_markdown(&rec_for_preview);
+                                            let filename = suggested_review_markdown_filename(
+                                                &rec_for_preview,
+                                            );
+                                            on_preview(
+                                                rec_for_preview.repo_name.clone(),
+                                                filename,
+                                                md,
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                )
                                 .child(
                                     Button::new(copy_btn_id)
                                         .icon(Icon::new(AssetIconName::Copy).size_3())

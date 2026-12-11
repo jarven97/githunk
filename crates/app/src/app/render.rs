@@ -1462,6 +1462,13 @@ impl GitHunk {
                     .ok();
             }
         });
+        let on_preview_markdown: ui::ReviewWindowActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |window, cx| {
+                app.update(cx, |app, cx| app.preview_review_markdown(window, cx))
+                    .ok();
+            }
+        });
         let on_copy: ui::ReviewActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |cx| {
@@ -1539,6 +1546,7 @@ impl GitHunk {
                 on_delete_comment,
                 on_toggle_bookmark,
                 on_toggle_update_existing,
+                on_preview_markdown,
                 on_copy,
                 on_export_markdown,
                 on_save,

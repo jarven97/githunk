@@ -74,6 +74,7 @@ pub type WindowActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type CreateAliasGroupFn = Rc<dyn Fn(String, Vec<String>, &mut Window, &mut App)>;
 pub type UpdatePreferencesFn = Rc<dyn Fn(ActivityPreferences, &mut Window, &mut App)>;
 pub type ExportFileFn = Rc<dyn Fn(String, Vec<u8>, &mut Window, &mut App)>;
+pub type PreviewMarkdownFn = Rc<dyn Fn(String, String, String, &mut Window, &mut App)>;
 pub type NotifyToastFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 #[derive(Clone)]
@@ -88,6 +89,7 @@ pub struct ActivityHost {
     pub on_create_alias_group: CreateAliasGroupFn,
     pub on_update_preferences: UpdatePreferencesFn,
     pub on_export_file: ExportFileFn,
+    pub on_preview_markdown: PreviewMarkdownFn,
     pub on_notify_toast: NotifyToastFn,
 }
 
@@ -167,6 +169,7 @@ pub struct ActivityLabels {
     pub monthly_title: SharedString,
     pub monthly_local_source_hint: SharedString,
     pub monthly_export: SharedString,
+    pub monthly_preview_markdown: SharedString,
     pub monthly_copy_markdown: SharedString,
     pub monthly_export_markdown: SharedString,
     pub monthly_export_csv: SharedString,
@@ -290,6 +293,7 @@ impl ActivityLabels {
             monthly_title: "Output & Review Report".into(),
             monthly_local_source_hint: "Source: Local Reviews (Remote sync reserved)".into(),
             monthly_export: "Export".into(),
+            monthly_preview_markdown: "Preview Markdown".into(),
             monthly_copy_markdown: "Copy Markdown".into(),
             monthly_export_markdown: "Save Markdown (.md)".into(),
             monthly_export_csv: "Save CSV (.csv)".into(),

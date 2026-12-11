@@ -727,6 +727,7 @@ impl GitHunk {
             monthly_title: t!("activity.monthly.title").to_string().into(),
             monthly_local_source_hint: t!("activity.monthly.local_source_hint").to_string().into(),
             monthly_export: t!("activity.monthly.export").to_string().into(),
+            monthly_preview_markdown: t!("activity.monthly.preview_markdown").to_string().into(),
             monthly_copy_markdown: t!("activity.monthly.copy_markdown").to_string().into(),
             monthly_export_markdown: t!("activity.monthly.export_markdown").to_string().into(),
             monthly_export_csv: t!("activity.monthly.export_csv").to_string().into(),
@@ -941,6 +942,9 @@ impl GitHunk {
                     })
                     .detach();
                 }
+            }),
+            on_preview_markdown: std::rc::Rc::new(|title, filename, markdown, window, cx| {
+                super::review::open_markdown_preview_dialog(title, filename, markdown, window, cx);
             }),
             on_notify_toast: std::rc::Rc::new(move |msg, _, _| {
                 app_log::info("activity", "notice", msg);

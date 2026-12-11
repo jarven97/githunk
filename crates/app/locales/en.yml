@@ -828,6 +828,7 @@ activity.weekday.sun: Sun
 activity.monthly.title: Output & Review Report
 activity.monthly.local_source_hint: "Source: Local Reviews (Remote sync reserved)"
 activity.monthly.export: Export
+activity.monthly.preview_markdown: Preview Markdown
 activity.monthly.copy_markdown: Copy Markdown
 activity.monthly.export_markdown: Save Markdown (.md)
 activity.monthly.export_csv: Save CSV (.csv)
@@ -1106,3 +1107,5 @@ review.save_as_new: Save as new review
 review.restored_badge: Restored
 review.hide_annotations: Hide inline annotations
 review.show_annotations: Show inline annotations
+review.preview_markdown: Preview Markdown
+review.preview_title: "Review Preview · %{name}"
