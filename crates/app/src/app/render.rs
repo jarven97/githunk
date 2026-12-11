@@ -2196,8 +2196,9 @@ impl Render for GitHunk {
             let tab = tab.read(cx);
             tab.error
                 .clone()
-                .map(|error| (error, colors.danger))
-                .or_else(|| tab.notice.clone().map(|notice| (notice, colors.success)))
+                .map(|error| (error, colors.danger, true))
+                .or_else(|| tab.notice.clone().map(|notice| (notice, colors.success, true)))
+                .or_else(|| tab.busy.clone().map(|busy| (busy, colors.muted_foreground, false)))
         });
         let has_repository_tab = self.active_tab().is_some();
         let has_commit_selection = self.active_tab().is_some_and(|tab| {
@@ -2691,7 +2692,7 @@ impl Render for GitHunk {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .when_some(status, |right, (message, color)| {
+                            .when_some(status, |right, (message, color, dismissible)| {
                                 let full_message = message.clone();
                                 right
                                     .child(
@@ -2706,23 +2707,27 @@ impl Render for GitHunk {
                                             })
                                             .child(message),
                                     )
-                                    .child(
-                                        div()
-                                            .debug_selector(|| "status-bar-dismiss-status".into())
-                                            .child(
-                                                Button::new("status-bar-dismiss-status")
-                                                    .icon(Icon::new(AssetIconName::X).size_3())
-                                                    .small()
-                                                    .ghost()
-                                                    .tooltip(t!("common.dismiss").to_string())
-                                                    .accessibility_label(
-                                                        t!("common.dismiss").to_string(),
-                                                    )
-                                                    .on_click(cx.listener(|app, _, _, cx| {
-                                                        app.dismiss_active_status(cx)
-                                                    })),
-                                            ),
-                                    )
+                                    .when(dismissible, |right| {
+                                        right.child(
+                                            div()
+                                                .debug_selector(|| {
+                                                    "status-bar-dismiss-status".into()
+                                                })
+                                                .child(
+                                                    Button::new("status-bar-dismiss-status")
+                                                        .icon(Icon::new(AssetIconName::X).size_3())
+                                                        .small()
+                                                        .ghost()
+                                                        .tooltip(t!("common.dismiss").to_string())
+                                                        .accessibility_label(
+                                                            t!("common.dismiss").to_string(),
+                                                        )
+                                                        .on_click(cx.listener(|app, _, _, cx| {
+                                                            app.dismiss_active_status(cx)
+                                                        })),
+                                                ),
+                                        )
+                                    })
                             })
                             .child({
                                 let open = self.bottom_panel.log_panel_open;
