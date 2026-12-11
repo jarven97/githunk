@@ -173,22 +173,9 @@ pub(crate) fn default_pull_remote_name(remotes: &[githunk_git_core::RemoteInfo])
         .map(|remote| remote.name.clone())
 }
 
-pub(crate) fn remote_branch_names_for_remote(
-    remote_branches: &[String],
-    remote: &str,
-) -> Vec<String> {
-    let prefix = format!("{remote}/");
-    remote_branches
-        .iter()
-        .filter_map(|full| full.strip_prefix(&prefix))
-        .filter(|branch| !branch.is_empty() && *branch != "HEAD")
-        .map(str::to_owned)
-        .collect()
-}
-
 #[cfg(test)]
 mod pull_no_tracking_tests {
-    use super::{default_pull_remote_name, remote_branch_names_for_remote};
+    use super::default_pull_remote_name;
     use githunk_git_core::RemoteInfo;
 
     fn remote(name: &str) -> RemoteInfo {
@@ -210,25 +197,6 @@ mod pull_no_tracking_tests {
             default_pull_remote_name(&[remote("upstream"), remote("origin")]),
             Some("origin".to_owned())
         );
-    }
-
-    #[test]
-    fn remote_branch_names_filters_by_remote_and_skips_head() {
-        let branches = vec![
-            "origin/HEAD".to_owned(),
-            "origin/main".to_owned(),
-            "origin/feature/foo".to_owned(),
-            "upstream/dev".to_owned(),
-        ];
-        assert_eq!(
-            remote_branch_names_for_remote(&branches, "origin"),
-            vec!["main".to_owned(), "feature/foo".to_owned()]
-        );
-        assert_eq!(
-            remote_branch_names_for_remote(&branches, "upstream"),
-            vec!["dev".to_owned()]
-        );
-        assert!(remote_branch_names_for_remote(&branches, "missing").is_empty());
     }
 }
 
@@ -2483,7 +2451,7 @@ impl GitHunk {
 
         let tab = pending.tab;
         let kind = pending.kind;
-        let (remotes, remote_branches, local_branch, is_local_branch) = {
+        let (remotes, local_branch, is_local_branch) = {
             let tab_ref = tab.read(cx);
             let Some(snapshot) = tab_ref.snapshot.as_ref() else {
                 return;
@@ -2492,12 +2460,7 @@ impl GitHunk {
             let is_local_branch = !local_branch.is_empty()
                 && local_branch != "HEAD"
                 && snapshot.branches.iter().any(|b| b == &local_branch);
-            (
-                snapshot.remotes.clone(),
-                snapshot.remote_branches.clone(),
-                local_branch,
-                is_local_branch,
-            )
+            (snapshot.remotes.clone(), local_branch, is_local_branch)
         };
         if matches!(kind, RemoteBranchPromptKind::Push) && !is_local_branch {
             return;
@@ -2529,7 +2492,6 @@ impl GitHunk {
             key_prefix,
             dialog_selector,
             branch_input_id,
-            branch_picker_id,
             submit_id,
             title,
             description,
@@ -2539,7 +2501,6 @@ impl GitHunk {
                 "pull_no_tracking",
                 "pull-no-tracking-dialog",
                 "pull-no-tracking-branch-input",
-                "pull-no-tracking-branch-picker",
                 "pull-no-tracking-submit",
                 t!("pull_no_tracking.title").to_string(),
                 if is_local_branch {
@@ -2557,7 +2518,6 @@ impl GitHunk {
                 "push_no_upstream",
                 "push-no-upstream-dialog",
                 "push-no-upstream-branch-input",
-                "push-no-upstream-branch-picker",
                 "push-no-upstream-submit",
                 t!("push_no_upstream.title").to_string(),
                 t!("push_no_upstream.description", local = &local_branch).to_string(),
@@ -2576,61 +2536,16 @@ impl GitHunk {
         }
 
         let selected_remote = cx.new(|_| default_remote.clone());
-        let initial_existing = remote_branch_names_for_remote(&remote_branches, &default_remote);
-        let branch_picker = cx.new(|cx| {
-            ComboboxState::new(
-                SearchableVec::new(branch_switcher_items(&initial_existing)),
-                Vec::new(),
-                window,
-                cx,
-            )
-            .multiple(false)
-            .searchable(true)
-        });
-
         let remote_sub = cx.subscribe(&remote_combobox, {
             let selected_remote = selected_remote.clone();
-            let branch_picker = branch_picker.clone();
-            let remote_branches = remote_branches.clone();
-            let window_handle = window.window_handle();
             move |_, _, event: &ComboboxEvent<SearchableVec<BranchSwitcherItem>>, cx| {
                 if let ComboboxEvent::Change(values) = event
                     && let Some(next_remote) = values.first()
                 {
                     let next_remote = next_remote.clone();
                     selected_remote.update(cx, |slot, cx| {
-                        *slot = next_remote.clone();
+                        *slot = next_remote;
                         cx.notify();
-                    });
-                    let branches = remote_branch_names_for_remote(&remote_branches, &next_remote);
-                    let branch_picker = branch_picker.clone();
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        branch_picker.update(cx, |state, cx| {
-                            state.set_items(
-                                SearchableVec::new(branch_switcher_items(&branches)),
-                                window,
-                                cx,
-                            );
-                            state.set_selected_values(&[], window, cx);
-                        });
-                    });
-                }
-            }
-        });
-
-        let branch_sub = cx.subscribe(&branch_picker, {
-            let branch_input = branch_input.clone();
-            let window_handle = window.window_handle();
-            move |_, _, event: &ComboboxEvent<SearchableVec<BranchSwitcherItem>>, cx| {
-                if let ComboboxEvent::Change(values) = event
-                    && let Some(picked) = values.first()
-                {
-                    let picked = picked.clone();
-                    let branch_input = branch_input.clone();
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        branch_input.update(cx, |input, cx| {
-                            input.set_value(picked, window, cx);
-                        });
                     });
                 }
             }
@@ -2640,7 +2555,6 @@ impl GitHunk {
         let app = cx.weak_entity();
         let remote_label = t!(format!("{key_prefix}.remote_label")).to_string();
         let branch_label = t!(format!("{key_prefix}.branch_label")).to_string();
-        let existing_branches_tooltip = t!(format!("{key_prefix}.existing_branches")).to_string();
         let cancel_label = t!("common.cancel").to_string();
         let branch_required = t!(format!("{key_prefix}.branch_required")).to_string();
 
@@ -2652,13 +2566,11 @@ impl GitHunk {
                     focus_target.update(cx, |input, cx| input.select_all(window, cx));
                 }
             });
-            let subs = std::rc::Rc::new((remote_sub, branch_sub));
+            let remote_sub = std::rc::Rc::new(remote_sub);
             window.open_dialog(cx, move |dialog, window, cx| {
                 let colors = cx.theme().colors;
                 let current_remote = selected_remote.read(cx).clone();
                 let current_branch = branch_input.read(cx).value().trim().to_string();
-                let current_existing =
-                    remote_branch_names_for_remote(&remote_branches, &current_remote);
                 let error_message = validation_error.read(cx).clone();
                 let submit_app = app.clone();
                 let submit_tab = tab.clone();
@@ -2667,7 +2579,7 @@ impl GitHunk {
                 let submit_error = validation_error.clone();
                 let submit_local = local_branch.clone();
                 let submit_required = branch_required.clone();
-                let keep_subs = subs.clone();
+                let keep_sub = remote_sub.clone();
 
                 dialog
                     .title(title.clone())
@@ -2708,48 +2620,12 @@ impl GitHunk {
                                             .child(branch_label.clone()),
                                     )
                                     .child(
-                                        div()
-                                            .w_full()
-                                            .min_w_0()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .child(
-                                                Input::new(&branch_input)
-                                                    .id(branch_input_id)
-                                                    .aria_label(branch_label.clone())
-                                                    .prefix(Icon::new(AssetIconName::GitBranch))
-                                                    .cleanable(true)
-                                                    .flex_1()
-                                                    .min_w_0(),
-                                            )
-                                            .when(!current_existing.is_empty(), |row| {
-                                                let tooltip = existing_branches_tooltip.clone();
-                                                row.child(
-                                                    Combobox::new(&branch_picker)
-                                                        .appearance(false)
-                                                        .menu_width(px(260.))
-                                                        .menu_max_h(px(280.))
-                                                        .search_placeholder(
-                                                            t!("navigation.search_branch")
-                                                                .to_string(),
-                                                        )
-                                                        .render_trigger(move |_, _, _| {
-                                                            Button::new(branch_picker_id)
-                                                                .outline()
-                                                                .icon(Icon::new(
-                                                                    AssetIconName::GitBranch,
-                                                                ))
-                                                                .dropdown_caret(true)
-                                                                .tooltip(tooltip.clone())
-                                                                .accessibility_label(
-                                                                    tooltip.clone(),
-                                                                )
-                                                                .on_click(|_, _, _| {})
-                                                                .into_any_element()
-                                                        }),
-                                                )
-                                            }),
+                                        Input::new(&branch_input)
+                                            .id(branch_input_id)
+                                            .aria_label(branch_label.clone())
+                                            .prefix(Icon::new(AssetIconName::GitBranch))
+                                            .cleanable(true)
+                                            .w_full(),
                                     ),
                             )
                             .when(is_local_branch && !current_branch.is_empty(), |container| {
@@ -2793,7 +2669,7 @@ impl GitHunk {
                             ),
                     )
                     .on_ok(move |_, window, cx| {
-                        let _ = &keep_subs;
+                        let _ = &keep_sub;
                         let branch = submit_branch.read(cx).value().trim().to_string();
                         if branch.is_empty() {
                             submit_error.update(cx, |slot, cx| {

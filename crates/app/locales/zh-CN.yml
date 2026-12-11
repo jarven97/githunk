@@ -314,7 +314,6 @@ pull_no_tracking.description_detached: 当前处于分离 HEAD 状态且未关�
 pull_no_tracking.remote_label: 远程仓库
 pull_no_tracking.branch_label: 远程分支
 pull_no_tracking.branch_placeholder: 例如：main 或 dev
-pull_no_tracking.existing_branches: 选择已有远程分支
 pull_no_tracking.tracking_hint: "将从 “%{remote}/%{branch}” 拉取更新，并将其设为 “%{local}” 的上游分支。"
 pull_no_tracking.branch_required: 请输入远程分支名称。
 pull_no_tracking.submit: 拉取并关联上游
@@ -324,7 +323,6 @@ push_no_upstream.description: "当前本地分支“%{local}”尚未关联远�
 push_no_upstream.remote_label: 远程仓库
 push_no_upstream.branch_label: 远程分支
 push_no_upstream.branch_placeholder: 例如：main 或 dev
-push_no_upstream.existing_branches: 选择已有远程分支
 push_no_upstream.tracking_hint: "将把本地分支 “%{local}” 推送到 “%{remote}/%{branch}” 并设为上游分支。"
 push_no_upstream.branch_required: 请输入远程分支名称。
 push_no_upstream.submit: 推送并关联上游
