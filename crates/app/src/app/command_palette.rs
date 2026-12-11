@@ -269,6 +269,8 @@ impl GitHunk {
             }
             CommandPaletteAction::CloseAllTabs => self.close_all_tabs(cx),
             CommandPaletteAction::OpenRepository => self.open_picker(window, cx),
+            CommandPaletteAction::CloneRepository => self.open_clone_dialog(window, cx),
+            CommandPaletteAction::InitRepository => self.open_init_dialog(window, cx),
             CommandPaletteAction::OpenWorkspace => self.open_workspace_picker(window, cx),
             CommandPaletteAction::SearchCommits => self.focus_commit_search(window, cx),
             CommandPaletteAction::SearchSidebar => self.focus_left_sidebar_search(window, cx),

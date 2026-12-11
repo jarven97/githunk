@@ -851,3 +851,35 @@ conflict.aborting_merge: 正在中止合并…
 conflict.merge_aborted: 已中止合并
 conflict.completing_merge: 正在完成合并…
 conflict.merge_completed: 合并已完成
+welcome.clone: 克隆仓库
+welcome.init: 初始化仓库
+repo_dialog.browse: 浏览…
+repo_dialog.clone_title: 克隆仓库
+repo_dialog.clone_url_label: 仓库地址（URL）
+repo_dialog.clone_url_placeholder: "https://github.com/org/repo.git"
+repo_dialog.clone_dir_label: 目标目录
+repo_dialog.clone_dir_placeholder: 选择克隆保存的父目录
+repo_dialog.clone_target_preview: "将克隆到 %{path}"
+repo_dialog.clone_branch_label: 分支（选填）
+repo_dialog.clone_branch_placeholder: 默认分支
+repo_dialog.clone_recursive: 同时初始化子模块（--recurse-submodules）
+repo_dialog.clone_submit: 克隆
+repo_dialog.clone_url_required: 请输入仓库地址。
+repo_dialog.clone_url_invalid: 仓库地址格式无效或包含不受支持的协议。
+repo_dialog.clone_dir_not_empty: "目标路径 %{path} 已存在且非空。"
+repo_dialog.cloning_status: "正在克隆到 %{target}…"
+repo_dialog.init_title: 初始化仓库
+repo_dialog.init_dir_label: 目录路径
+repo_dialog.init_dir_placeholder: 选择或输入要初始化的目录
+repo_dialog.init_branch_label: 初始分支名（选填）
+repo_dialog.init_branch_placeholder: main
+repo_dialog.init_submit: 初始化
+repo_dialog.init_path_is_file: "%{path} 是已存在的文件，不是目录。"
+repo_dialog.initializing_status: "正在初始化仓库 %{target}…"
+repo_dialog.dir_required: 请选择或输入目录路径。
+repo_dialog.branch_invalid: "分支名不能以 '-' 开头或包含空白字符。"
+log_panel.minimize: 最小化到头部
+log_panel.restore: 展开面板
+terminal.close_running_title: 终端仍有运行中的任务，确认关闭？
+terminal.close_running_description: "当前有 %{count} 个终端任务正在运行（%{commands}）。直接关闭日志面板会同时终止终端任务；如需保留任务运行，可将面板最小化到底部头部。"
+terminal.close_running_confirm: 关闭并终止任务

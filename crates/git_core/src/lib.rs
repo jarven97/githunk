@@ -57,18 +57,19 @@ pub use commit_store::{
 };
 pub use context::{ContextError, RepoContext};
 pub use error::ActivityError;
+pub use fuzzy::{fuzzy_match_ranges, fuzzy_matches, oid_prefix_match_range};
 pub use githunk_executor::{
     CancelOnDrop, CancellationToken, GitExecutor, GitExecutorMetrics, GitExecutorPool,
     LatestTaskSlot, MutationGate, MutationGateMetrics, diff_worker_threads, init_git_executor,
     interactive_worker_threads, repo_load_worker_threads,
 };
-pub use fuzzy::{fuzzy_match_ranges, fuzzy_matches, oid_prefix_match_range};
 pub use operations::{
     PullMode, ResetMode, abort_merge, add_remote, add_submodule, add_worktree, apply_patch,
     checkout_branch, checkout_commit, checkout_remote_branch, checkout_tag, cherry_pick_commit,
-    commit, continue_merge, create_branch, create_tag, delete_branch, delete_remote_branch,
-    delete_tag, delete_worktree_file, discard_all_changes, discard_file_changes, edit_remote,
-    fetch_all, fetch_remote, head_commit_message, ignore_pattern, ignore_patterns_for_path,
+    clone_repository, commit, continue_merge, create_branch, create_tag, delete_branch,
+    delete_remote_branch, delete_tag, delete_worktree_file, discard_all_changes,
+    discard_file_changes, edit_remote, fetch_all, fetch_remote, head_commit_message,
+    ignore_pattern, ignore_patterns_for_path, infer_repo_name_from_url, init_repository,
     list_repository_files, merge_branch, pull, pull_branch, pull_with_mode, push, push_branch,
     remove_remote, remove_worktree, rename_branch, reset_branch_to_remote, reset_commit,
     revert_commit, set_upstream, stage_all_changes, stage_file, stash_apply, stash_drop,

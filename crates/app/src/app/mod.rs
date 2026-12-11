@@ -92,6 +92,7 @@ pub(crate) struct TabState {
     pub(crate) last_active_repository: Option<PathBuf>,
     pub(crate) tool_return_tabs: HashMap<AppTabId, AppTabId>,
     pub(crate) open_error: Option<String>,
+    pub(crate) open_busy: Option<String>,
     pub(crate) tab_bar_scroll: ScrollHandle,
     pub(crate) tab_drag_indicator: Option<(AppTabId, DragInsertSide)>,
     pub(crate) recent_repositories: RecentRepositories,
@@ -126,6 +127,7 @@ impl TabState {
             last_active_repository: None,
             tool_return_tabs: HashMap::new(),
             open_error: None,
+            open_busy: None,
             tab_bar_scroll: ScrollHandle::new(),
             tab_drag_indicator: None,
             recent_repositories: if cfg!(test) {

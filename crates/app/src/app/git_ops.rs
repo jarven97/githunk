@@ -821,7 +821,12 @@ impl GitHunk {
                 githunk_executor::GitExecutorPool::Interactive,
                 move || {
                     githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
-                        githunk_git_core::discard_file_changes(&cli, &context, &path_for_op, is_untracked)
+                        githunk_git_core::discard_file_changes(
+                            &cli,
+                            &context,
+                            &path_for_op,
+                            is_untracked,
+                        )
                     })
                 },
             )
@@ -1408,104 +1413,111 @@ impl GitHunk {
                 move || {
                     let context = context;
                     let oid = operation_oid;
-                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || match action {
-                        CommitHistoryAction::Checkout => checkout_commit(&cli, &context, &oid),
-                        CommitHistoryAction::CheckoutBranch(branch) => {
-                            checkout_branch(&cli, &context, &branch)
-                        }
-                        CommitHistoryAction::CheckoutRemoteBranch {
-                            remote_branch,
-                            local_branch,
-                            create_tracking,
-                        } => checkout_remote_branch(
-                            &cli,
-                            &context,
-                            &remote_branch,
-                            &local_branch,
-                            create_tracking,
-                        ),
-                        CommitHistoryAction::CreateBranch(name) => {
-                            create_branch(&cli, &context, &name, &oid)
-                        }
-                        CommitHistoryAction::DeleteBranch(name) => {
-                            delete_branch(&cli, &context, &name)
-                        }
-                        CommitHistoryAction::DeleteRemoteBranch { remote, branch } => {
-                            delete_remote_branch(&cli, &context, &remote, &branch)
-                        }
-                        CommitHistoryAction::DeleteBranchEverywhere { remote, branch } => {
-                            delete_remote_branch(&cli, &context, &remote, &branch)
-                                .and_then(|()| delete_branch(&cli, &context, &branch))
-                        }
-                        CommitHistoryAction::RenameBranch { from, to } => {
-                            rename_branch(&cli, &context, &from, &to)
-                        }
-                        CommitHistoryAction::CreateTag { name, message } => {
-                            create_tag(&cli, &context, &name, &oid, message.as_deref())
-                        }
-                        CommitHistoryAction::CherryPick => cherry_pick_commit(&cli, &context, &oid),
-                        CommitHistoryAction::Reset(mode) => {
-                            reset_commit(&cli, &context, &oid, mode)
-                        }
-                        CommitHistoryAction::Revert => revert_commit(&cli, &context, &oid),
-                        CommitHistoryAction::Pull => pull(&cli, &context),
-                        CommitHistoryAction::PullBranch {
-                            remote,
-                            remote_branch,
-                            local_branch,
-                        } => pull_branch(&cli, &context, &remote, &remote_branch, &local_branch),
-                        CommitHistoryAction::Push => push(&cli, &context),
-                        CommitHistoryAction::PushBranch {
-                            remote,
-                            local_branch,
-                            remote_branch,
-                        } => push_branch(&cli, &context, &remote, &local_branch, &remote_branch),
-                        CommitHistoryAction::MergeBranch(branch) => {
-                            merge_branch(&cli, &context, &branch)
-                        }
-                        CommitHistoryAction::SetUpstream { tracking, branch } => {
-                            set_upstream(&cli, &context, &tracking, &branch)
-                        }
-                        CommitHistoryAction::AddWorktree {
-                            path,
-                            branch,
-                            start,
-                        } => add_worktree(&cli, &context, &path, branch.as_deref(), &start),
-                        CommitHistoryAction::ApplyPatch(patch) => {
-                            apply_patch(&cli, &context, &patch)
-                        }
-                        CommitHistoryAction::EditMessage(message) => {
-                            rewrite(&cli, &context, &oid, Rewrite::Message, Some(&message)).map_err(
-                                |error| match error {
-                                    githunk_git_core::RewriteError::Cli(error) => error,
-                                    _ => CliError::Spawn {
-                                        program: "git rebase".into(),
-                                        source: std::io::Error::other(error.to_string()),
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        match action {
+                            CommitHistoryAction::Checkout => checkout_commit(&cli, &context, &oid),
+                            CommitHistoryAction::CheckoutBranch(branch) => {
+                                checkout_branch(&cli, &context, &branch)
+                            }
+                            CommitHistoryAction::CheckoutRemoteBranch {
+                                remote_branch,
+                                local_branch,
+                                create_tracking,
+                            } => checkout_remote_branch(
+                                &cli,
+                                &context,
+                                &remote_branch,
+                                &local_branch,
+                                create_tracking,
+                            ),
+                            CommitHistoryAction::CreateBranch(name) => {
+                                create_branch(&cli, &context, &name, &oid)
+                            }
+                            CommitHistoryAction::DeleteBranch(name) => {
+                                delete_branch(&cli, &context, &name)
+                            }
+                            CommitHistoryAction::DeleteRemoteBranch { remote, branch } => {
+                                delete_remote_branch(&cli, &context, &remote, &branch)
+                            }
+                            CommitHistoryAction::DeleteBranchEverywhere { remote, branch } => {
+                                delete_remote_branch(&cli, &context, &remote, &branch)
+                                    .and_then(|()| delete_branch(&cli, &context, &branch))
+                            }
+                            CommitHistoryAction::RenameBranch { from, to } => {
+                                rename_branch(&cli, &context, &from, &to)
+                            }
+                            CommitHistoryAction::CreateTag { name, message } => {
+                                create_tag(&cli, &context, &name, &oid, message.as_deref())
+                            }
+                            CommitHistoryAction::CherryPick => {
+                                cherry_pick_commit(&cli, &context, &oid)
+                            }
+                            CommitHistoryAction::Reset(mode) => {
+                                reset_commit(&cli, &context, &oid, mode)
+                            }
+                            CommitHistoryAction::Revert => revert_commit(&cli, &context, &oid),
+                            CommitHistoryAction::Pull => pull(&cli, &context),
+                            CommitHistoryAction::PullBranch {
+                                remote,
+                                remote_branch,
+                                local_branch,
+                            } => {
+                                pull_branch(&cli, &context, &remote, &remote_branch, &local_branch)
+                            }
+                            CommitHistoryAction::Push => push(&cli, &context),
+                            CommitHistoryAction::PushBranch {
+                                remote,
+                                local_branch,
+                                remote_branch,
+                            } => {
+                                push_branch(&cli, &context, &remote, &local_branch, &remote_branch)
+                            }
+                            CommitHistoryAction::MergeBranch(branch) => {
+                                merge_branch(&cli, &context, &branch)
+                            }
+                            CommitHistoryAction::SetUpstream { tracking, branch } => {
+                                set_upstream(&cli, &context, &tracking, &branch)
+                            }
+                            CommitHistoryAction::AddWorktree {
+                                path,
+                                branch,
+                                start,
+                            } => add_worktree(&cli, &context, &path, branch.as_deref(), &start),
+                            CommitHistoryAction::ApplyPatch(patch) => {
+                                apply_patch(&cli, &context, &patch)
+                            }
+                            CommitHistoryAction::EditMessage(message) => {
+                                rewrite(&cli, &context, &oid, Rewrite::Message, Some(&message))
+                                    .map_err(|error| match error {
+                                        githunk_git_core::RewriteError::Cli(error) => error,
+                                        _ => CliError::Spawn {
+                                            program: "git rebase".into(),
+                                            source: std::io::Error::other(error.to_string()),
+                                        },
+                                    })
+                            }
+                            CommitHistoryAction::DropCommit => {
+                                rewrite(&cli, &context, &oid, Rewrite::Drop, None).map_err(
+                                    |error| match error {
+                                        githunk_git_core::RewriteError::Cli(error) => error,
+                                        _ => CliError::Spawn {
+                                            program: "git rebase".into(),
+                                            source: std::io::Error::other(error.to_string()),
+                                        },
                                     },
-                                },
-                            )
-                        }
-                        CommitHistoryAction::DropCommit => {
-                            rewrite(&cli, &context, &oid, Rewrite::Drop, None).map_err(|error| {
-                                match error {
-                                    githunk_git_core::RewriteError::Cli(error) => error,
-                                    _ => CliError::Spawn {
-                                        program: "git rebase".into(),
-                                        source: std::io::Error::other(error.to_string()),
+                                )
+                            }
+                            CommitHistoryAction::MoveDown => {
+                                rewrite(&cli, &context, &oid, Rewrite::MoveDown, None).map_err(
+                                    |error| match error {
+                                        githunk_git_core::RewriteError::Cli(error) => error,
+                                        _ => CliError::Spawn {
+                                            program: "git rebase".into(),
+                                            source: std::io::Error::other(error.to_string()),
+                                        },
                                     },
-                                }
-                            })
-                        }
-                        CommitHistoryAction::MoveDown => {
-                            rewrite(&cli, &context, &oid, Rewrite::MoveDown, None).map_err(
-                                |error| match error {
-                                    githunk_git_core::RewriteError::Cli(error) => error,
-                                    _ => CliError::Spawn {
-                                        program: "git rebase".into(),
-                                        source: std::io::Error::other(error.to_string()),
-                                    },
-                                },
-                            )
+                                )
+                            }
                         }
                     })
                 },
@@ -1673,9 +1685,8 @@ impl GitHunk {
                 cx,
                 githunk_executor::GitExecutorPool::Interactive,
                 move || {
-                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
-                        operation(&cli, &context)
-                    })
+                    githunk_executor::MutationGate::global()
+                        .with_write(&context.common_dir, || operation(&cli, &context))
                 },
             )
             .await
@@ -2330,9 +2341,8 @@ impl GitHunk {
                 cx,
                 githunk_executor::GitExecutorPool::Interactive,
                 move || {
-                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
-                        operation(&cli, &context)
-                    })
+                    githunk_executor::MutationGate::global()
+                        .with_write(&context.common_dir, || operation(&cli, &context))
                 },
             )
             .await

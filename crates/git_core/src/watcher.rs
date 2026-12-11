@@ -10,9 +10,7 @@ pub enum WatchEvent {
     Failed(String),
 }
 
-pub fn spawn_watcher(
-    paths: Vec<PathBuf>,
-) -> (Box<dyn Watcher + Send>, mpsc::Receiver<WatchEvent>) {
+pub fn spawn_watcher(paths: Vec<PathBuf>) -> (Box<dyn Watcher + Send>, mpsc::Receiver<WatchEvent>) {
     let (event_tx, event_rx) = mpsc::channel();
     let mut watch_paths = paths.clone();
     let mut metadata_paths = Vec::new();

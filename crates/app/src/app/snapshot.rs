@@ -18,17 +18,14 @@ impl GitHunk {
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let fast_path = path.clone();
-            let Some(Some(fast)) = run_git_task(
-                cx,
-                githunk_executor::GitExecutorPool::RepoLoad,
-                move || {
+            let Some(Some(fast)) =
+                run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
                     if cancel.is_cancelled() {
                         return None;
                     }
                     Some(load_snapshot_fast(&fast_path))
-                },
-            )
-            .await
+                })
+                .await
             else {
                 return;
             };
@@ -154,20 +151,17 @@ impl GitHunk {
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             let full_path = path.clone();
-            let Some(Some(full)) = run_git_task(
-                cx,
-                githunk_executor::GitExecutorPool::RepoLoad,
-                move || {
+            let Some(Some(full)) =
+                run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
                     if cancel.is_cancelled() {
                         return None;
                     }
-                    Some(githunk_executor::MutationGate::global().with_read(
-                        &common_dir,
-                        || load_working_tree_snapshot(snapshot, &cli),
-                    ))
-                },
-            )
-            .await
+                    Some(
+                        githunk_executor::MutationGate::global()
+                            .with_read(&common_dir, || load_working_tree_snapshot(snapshot, &cli)),
+                    )
+                })
+                .await
             else {
                 return;
             };
@@ -392,10 +386,9 @@ impl GitHunk {
                 cx,
                 githunk_executor::GitExecutorPool::Interactive,
                 move || {
-                    githunk_executor::MutationGate::global().with_write(
-                        &context.common_dir,
-                        || githunk_git_core::fetch_all(&cli, &context),
-                    )
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::fetch_all(&cli, &context)
+                    })
                 },
             )
             .await
@@ -514,7 +507,12 @@ impl GitHunk {
             .unwrap_or_else(|| path.clone());
         let cancel = self.tab_cancel_token(id);
         let cli = self.cli.clone();
-        let refresh_slot = self.git_slots.refresh_snapshot.entry(id).or_default().clone();
+        let refresh_slot = self
+            .git_slots
+            .refresh_snapshot
+            .entry(id)
+            .or_default()
+            .clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             const MIN_REFRESH_SPIN: Duration = Duration::from_millis(350);
@@ -526,10 +524,11 @@ impl GitHunk {
                     if cancel.is_cancelled() {
                         return None;
                     }
-                    Some(githunk_executor::MutationGate::global().with_read(
-                        &gate_dir,
-                        || load_snapshot_with_parents(&path, parent_stack, &cli),
-                    ))
+                    Some(
+                        githunk_executor::MutationGate::global().with_read(&gate_dir, || {
+                            load_snapshot_with_parents(&path, parent_stack, &cli)
+                        }),
+                    )
                 },
             )
             .await
@@ -642,15 +641,12 @@ impl GitHunk {
         self.watcher.watched_worktree = Some(path.clone());
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let Some((watcher, receiver)) = run_git_task(
-                cx,
-                githunk_executor::GitExecutorPool::RepoLoad,
-                move || {
+            let Some((watcher, receiver)) =
+                run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
                     drop(old_watcher);
                     spawn_watcher(vec![path])
-                },
-            )
-            .await
+                })
+                .await
             else {
                 return;
             };

@@ -942,5 +942,123 @@ pub fn list_repository_files(
     Ok(files)
 }
 
+/// Extracts a safe default directory name from a Git clone URL or path
+/// (e.g. `https://github.com/org/repo.git` -> `repo`, `git@host:org/repo.git` -> `repo`).
+pub fn infer_repo_name_from_url(url: &str) -> Option<String> {
+    let trimmed = url.trim().trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let last_segment = trimmed
+        .rsplit(['/', '\\', ':'])
+        .next()
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())?;
+    let stripped = last_segment
+        .strip_suffix(".git")
+        .or_else(|| last_segment.strip_suffix(".GIT"))
+        .unwrap_or(last_segment)
+        .trim();
+    if stripped.is_empty()
+        || stripped == "."
+        || stripped == ".."
+        || stripped.contains(['/', '\\', '\0'])
+    {
+        return None;
+    }
+    Some(stripped.to_owned())
+}
+
+/// Initializes a new Git repository at `path`, creating the directory if needed.
+pub fn init_repository(
+    cli: &GitCli,
+    path: &Path,
+    initial_branch: Option<&str>,
+) -> Result<(), CliError> {
+    if path.as_os_str().is_empty() {
+        return Err(CliError::Output {
+            program: "git init".to_owned(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "repository path cannot be empty",
+            ),
+        });
+    }
+    let branch = initial_branch
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(branch) = branch
+        && (branch.starts_with('-') || branch.chars().any(|c| c.is_whitespace() || c.is_control()))
+    {
+        return Err(CliError::Output {
+            program: "git init".to_owned(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid initial branch name",
+            ),
+        });
+    }
+    std::fs::create_dir_all(path).map_err(|err| CliError::Output {
+        program: format!("create {}", path.display()),
+        source: err,
+    })?;
+    match branch {
+        Some(branch) => cli.run(path, &["init", "-b", branch]),
+        None => cli.run(path, &["init"]),
+    }
+}
+
+/// Clones a Git repository from `url` into `destination`.
+pub fn clone_repository(
+    cli: &GitCli,
+    url: &str,
+    destination: &Path,
+    branch: Option<&str>,
+    recursive: bool,
+) -> Result<(), CliError> {
+    validate_remote_url(url)?;
+    let url = url.trim();
+    if destination.as_os_str().is_empty() {
+        return Err(CliError::Output {
+            program: "git clone".to_owned(),
+            source: std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "destination path cannot be empty",
+            ),
+        });
+    }
+    let branch = branch.map(str::trim).filter(|value| !value.is_empty());
+    if let Some(branch) = branch
+        && (branch.starts_with('-') || branch.chars().any(|c| c.is_whitespace() || c.is_control()))
+    {
+        return Err(CliError::Output {
+            program: "git clone".to_owned(),
+            source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid branch name"),
+        });
+    }
+    let cwd = destination
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&cwd).map_err(|err| CliError::Output {
+        program: format!("create {}", cwd.display()),
+        source: err,
+    })?;
+
+    let mut args: Vec<&OsStr> = vec![OsStr::new("clone"), OsStr::new("--progress")];
+    if recursive {
+        args.push(OsStr::new("--recurse-submodules"));
+    }
+    if let Some(branch) = branch {
+        args.push(OsStr::new("--branch"));
+        args.push(OsStr::new(branch));
+    }
+    args.push(OsStr::new("--"));
+    args.push(OsStr::new(url));
+    args.push(destination.as_os_str());
+    cli.run(&cwd, &args)
+}
+
 #[cfg(test)]
 mod tests;

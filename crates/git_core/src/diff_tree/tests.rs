@@ -876,7 +876,10 @@ fn extracts_image_and_markdown_metadata_in_diff_contents() {
 
     let md = diff_contents(Path::new("README.md"), b"# Old", b"# New\n\nBody").unwrap();
     assert!(md.image.is_none());
-    assert_eq!(md.markdown_before.as_deref().map(String::as_str), Some("# Old"));
+    assert_eq!(
+        md.markdown_before.as_deref().map(String::as_str),
+        Some("# Old")
+    );
     assert_eq!(
         md.markdown_preview.as_deref().map(String::as_str),
         Some("# New\n\nBody")
@@ -911,7 +914,10 @@ fn load_repo_file_content_handles_text_markdown_binary_missing_and_traversal() {
     );
 
     let bin = load_repo_file_content(&context, Path::new("data.bin")).unwrap();
-    assert_eq!(bin.content, RepoFilePreviewContent::Binary { size_bytes: 4 });
+    assert_eq!(
+        bin.content,
+        RepoFilePreviewContent::Binary { size_bytes: 4 }
+    );
 
     let missing = load_repo_file_content(&context, Path::new("does-not-exist.txt")).unwrap();
     assert_eq!(missing.content, RepoFilePreviewContent::Missing);
