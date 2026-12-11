@@ -8,11 +8,12 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
     Diff, DiffDecoration, DiffLinePosition, DiffSpanHighlight, DiffState, DiffTextPosition,
 };
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div, px};
 
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_single_image_view};
 
@@ -98,23 +99,44 @@ pub(crate) fn render_file_preview(
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
-                        .overflow_hidden()
+                        .overflow_y_scrollbar()
                         .bg(colors.background)
                         .child(
-                            TextView::markdown(
-                                "file-preview-markdown-body",
-                                crate::ui::diff_viewer::cached_shared_markdown(text),
-                            )
-                            .scrollable(true)
-                            .selectable(true)
-                            .size_full()
-                            .px_3()
-                            .py_2(),
+                            div()
+                                .flex()
+                                .flex_col()
+                                .px_3()
+                                .py_2()
+                                .child(
+                                    TextView::markdown(
+                                        "file-preview-markdown-body",
+                                        crate::ui::diff_viewer::cached_shared_markdown(text),
+                                    )
+                                    .selectable(true),
+                                )
+                                .child(
+                                    div()
+                                        .h(px(crate::ui::diff_viewer::DIFF_BOTTOM_SCROLL_SPACE))
+                                        .flex_shrink_0(),
+                                ),
                         )
                         .into_any_element()
                 } else {
                     let on_text_hover = callbacks.on_text_hover.clone();
                     let on_line_click = callbacks.on_line_click.clone();
+                    let spacer = crate::ui::diff_viewer::bottom_spacer_annotation(
+                        props.diff_state.read(cx).files(),
+                    );
+                    let mut diff_el = Diff::new(&props.diff_state)
+                        .size_full()
+                        .header_visible(false)
+                        .span_highlights(props.span_highlights)
+                        .decorations(props.decorations);
+                    if let Some(spacer) = spacer {
+                        diff_el = diff_el.annotations([spacer]).render_annotation(|_, _, _| {
+                            crate::ui::diff_viewer::render_bottom_spacer()
+                        });
+                    }
                     div()
                         .debug_selector(|| "file-preview-text".into())
                         .relative()
@@ -124,11 +146,7 @@ pub(crate) fn render_file_preview(
                         .overflow_hidden()
                         .bg(colors.background)
                         .child(
-                            Diff::new(&props.diff_state)
-                                .size_full()
-                                .header_visible(false)
-                                .span_highlights(props.span_highlights)
-                                .decorations(props.decorations)
+                            diff_el
                                 .on_text_hover(move |pos, _, window, cx| {
                                     if let Some(pos) = pos {
                                         on_text_hover(pos, window, cx);
