@@ -75,7 +75,7 @@ pub(super) fn render_app_log_view(
                     div()
                         .flex_shrink_0()
                         .text_color(colors.muted_foreground)
-                        .child(entry.timestamp.clone()),
+                        .child(crate::ui::format_commit_date(&entry.timestamp)),
                 )
                 .child(
                     div()

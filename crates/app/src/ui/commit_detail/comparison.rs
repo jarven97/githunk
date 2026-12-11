@@ -165,57 +165,110 @@ pub(super) fn commit_card(
         Some("B") => "commit-card-b",
         _ => "commit-card",
     };
-    let meta = crate::t!(
-        "commit_detail.compact_meta",
-        date = commit.authored_at.clone(),
-        author = commit.author_name.as_ref()
-    )
-    .to_string();
+    let formatted_date = crate::ui::format_commit_date(&commit.authored_at);
+    let author_label = if commit.author_email.trim().is_empty() {
+        commit.author_name.to_string()
+    } else {
+        format!("{} <{}>", commit.author_name, commit.author_email)
+    };
 
     div()
         .debug_selector(move || selector.to_owned())
         .flex_shrink_0()
-        .p_2()
+        .p_2p5()
         .flex()
         .flex_col()
-        .gap_1()
+        .gap_1p5()
         .rounded_md()
         .border_1()
         .border_color(colors.sidebar_border)
+        .bg(colors.background.opacity(0.45))
         .child(
             div()
                 .flex()
                 .items_center()
+                .justify_between()
                 .gap_2()
-                .when_some(label, |row, label| {
-                    row.child(
-                        div()
-                            .w_5()
-                            .h_5()
-                            .flex_shrink_0()
-                            .rounded_sm()
-                            .bg(accent.opacity(0.18))
-                            .text_color(accent)
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(label.to_owned()),
-                    )
-                })
                 .child(
                     div()
-                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
                         .min_w_0()
-                        .truncate()
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .child(commit.subject.clone()),
+                        .when_some(label, |row, label| {
+                            row.child(
+                                div()
+                                    .w_5()
+                                    .h_5()
+                                    .flex_shrink_0()
+                                    .rounded_sm()
+                                    .bg(accent.opacity(0.18))
+                                    .text_color(accent)
+                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(label.to_owned()),
+                            )
+                        })
+                        .child(
+                            div()
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_xs()
+                                .bg(colors.muted.opacity(0.65))
+                                .text_xs()
+                                .font_family(
+                                    "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                )
+                                .text_color(colors.muted_foreground)
+                                .child(commit.short_oid()),
+                        ),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
+                        .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(commit.short_oid()),
+                        .child(formatted_date),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .whitespace_normal()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(colors.foreground)
+                .child(commit.subject.clone()),
+        )
+        .when(!commit.body.trim().is_empty(), |card| {
+            card.child(
+                div()
+                    .id(("commit-card-body-scroll", commit.oid[0] as usize))
+                    .debug_selector(|| "commit-card-body".into())
+                    .max_h(gpui_kit::rems(7.5))
+                    .overflow_y_scroll()
+                    .text_xs()
+                    .text_color(colors.sidebar_foreground.opacity(0.85))
+                    .whitespace_normal()
+                    .child(commit.body.trim().to_owned()),
+            )
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .min_w_0()
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(Icon::new(AssetIconName::User).size_3().flex_shrink_0())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(author_label),
                 ),
         )
         .when(!commit.refs.is_empty(), |card| {
@@ -227,22 +280,5 @@ pub(super) fn commit_card(
                 ),
             )
         })
-        .when(!commit.body.trim().is_empty(), |card| {
-            card.child(
-                div()
-                    .debug_selector(|| "commit-card-body".into())
-                    .text_color(colors.sidebar_foreground.opacity(0.85))
-                    .whitespace_normal()
-                    .child(commit.body.trim().to_owned()),
-            )
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(colors.muted_foreground)
-                .child(meta),
-        )
         .into_any_element()
 }
