@@ -537,7 +537,6 @@ impl GitHunk {
         let record = self.build_record(&context, &draft, cx);
         let markdown = format_review_markdown(&record);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(markdown));
-        self.notify_review_toast(crate::t!("review.copied").to_string(), cx);
     }
 
     pub(crate) fn save_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {

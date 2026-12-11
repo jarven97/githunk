@@ -633,37 +633,196 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn active_terminal_view(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Entity<ui::TerminalView> {
-        let labels = Self::terminal_labels();
-        if let Some(tab) = self.active_tab() {
-            let (tab_id, worktree) = {
-                let tab = tab.read(cx);
-                (tab.id, tab.active_worktree.clone())
-            };
-            return self
-                .bottom_panel
-                .terminal_sessions
-                .entry((tab_id, worktree.clone()))
-                .or_insert_with(|| {
-                    cx.new(|cx| ui::TerminalView::with_labels(worktree, labels.clone(), cx))
-                })
-                .clone();
-        }
-        if let Some(existing) = &self.bottom_panel.fallback_terminal_session {
-            return existing.clone();
-        }
-        let default_dir = std::env::var_os("HOME")
+    fn default_terminal_dir() -> PathBuf {
+        std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)
             .filter(|dir| dir.is_dir())
             .or_else(|| std::env::current_dir().ok())
-            .unwrap_or_else(std::env::temp_dir);
-        let entity = cx.new(|cx| ui::TerminalView::with_labels(default_dir, labels, cx));
-        self.bottom_panel.fallback_terminal_session = Some(entity.clone());
-        entity
+            .unwrap_or_else(std::env::temp_dir)
+    }
+
+    fn active_terminal_scope(&self, cx: &App) -> (Option<(u64, PathBuf)>, PathBuf) {
+        if let Some(tab) = self.active_tab() {
+            let tab = tab.read(cx);
+            let dir = tab.active_worktree.clone();
+            (Some((tab.id, dir.clone())), dir)
+        } else {
+            (None, Self::default_terminal_dir())
+        }
+    }
+
+    fn spawn_terminal_instance(
+        &mut self,
+        dir: PathBuf,
+        display_number: usize,
+        cx: &mut Context<Self>,
+    ) -> TerminalInstance {
+        let id = self.bottom_panel.next_terminal_id;
+        self.bottom_panel.next_terminal_id += 1;
+        let labels = Self::terminal_labels();
+        let view = cx.new(|cx| ui::TerminalView::with_labels(dir, labels, cx));
+        TerminalInstance {
+            id,
+            title: format!("#{display_number}"),
+            view,
+        }
+    }
+
+    fn ensure_active_terminal_group(&mut self, cx: &mut Context<Self>) {
+        let (scope, dir) = self.active_terminal_scope(cx);
+        let is_empty = match &scope {
+            Some(key) => self
+                .bottom_panel
+                .terminal_sessions
+                .get(key)
+                .is_none_or(|group| group.instances.is_empty()),
+            None => self
+                .bottom_panel
+                .fallback_terminal_sessions
+                .instances
+                .is_empty(),
+        };
+        if !is_empty {
+            return;
+        }
+        let instance = self.spawn_terminal_instance(dir, 1, cx);
+        let group = match scope {
+            Some(key) => self.bottom_panel.terminal_sessions.entry(key).or_default(),
+            None => &mut self.bottom_panel.fallback_terminal_sessions,
+        };
+        group.instances.push(instance);
+        group.active_index = 0;
+    }
+
+    pub(crate) fn active_terminal_view(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Entity<ui::TerminalView> {
+        self.ensure_active_terminal_group(cx);
+        let (scope, _) = self.active_terminal_scope(cx);
+        let group = match scope {
+            Some(key) => self
+                .bottom_panel
+                .terminal_sessions
+                .get(&key)
+                .expect("terminal group ensured"),
+            None => &self.bottom_panel.fallback_terminal_sessions,
+        };
+        group.active_view().expect("active terminal ensured")
+    }
+
+    pub(crate) fn active_terminal_tabs(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> (Vec<ui::TerminalTabItem>, usize, Entity<ui::TerminalView>) {
+        self.ensure_active_terminal_group(cx);
+        let (scope, _) = self.active_terminal_scope(cx);
+        let group = match scope {
+            Some(key) => self
+                .bottom_panel
+                .terminal_sessions
+                .get(&key)
+                .expect("terminal group ensured"),
+            None => &self.bottom_panel.fallback_terminal_sessions,
+        };
+        let items = group
+            .instances
+            .iter()
+            .map(|instance| ui::TerminalTabItem {
+                id: instance.id,
+                title: instance.title.clone(),
+            })
+            .collect();
+        let active_index = group
+            .active_index
+            .min(group.instances.len().saturating_sub(1));
+        let view = group.active_view().expect("active terminal ensured");
+        (items, active_index, view)
+    }
+
+    pub(crate) fn add_terminal_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ensure_active_terminal_group(cx);
+        let (scope, dir) = self.active_terminal_scope(cx);
+        let next_num = match &scope {
+            Some(key) => {
+                self.bottom_panel
+                    .terminal_sessions
+                    .get(key)
+                    .map_or(0, |g| g.instances.len())
+                    + 1
+            }
+            None => self.bottom_panel.fallback_terminal_sessions.instances.len() + 1,
+        };
+        let instance = self.spawn_terminal_instance(dir, next_num, cx);
+        let view = instance.view.clone();
+        let group = match scope {
+            Some(key) => self.bottom_panel.terminal_sessions.entry(key).or_default(),
+            None => &mut self.bottom_panel.fallback_terminal_sessions,
+        };
+        group.instances.push(instance);
+        group.active_index = group.instances.len() - 1;
+        window.focus(&view.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn select_terminal_session(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (scope, _) = self.active_terminal_scope(cx);
+        let view = {
+            let group = match scope {
+                Some(key) => self.bottom_panel.terminal_sessions.get_mut(&key),
+                None => Some(&mut self.bottom_panel.fallback_terminal_sessions),
+            };
+            let Some(group) = group else {
+                return;
+            };
+            if index >= group.instances.len() {
+                return;
+            }
+            group.active_index = index;
+            group.active_view()
+        };
+        if let Some(view) = view {
+            window.focus(&view.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_terminal_session(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (scope, _) = self.active_terminal_scope(cx);
+        let view = {
+            let group = match scope {
+                Some(key) => self.bottom_panel.terminal_sessions.get_mut(&key),
+                None => Some(&mut self.bottom_panel.fallback_terminal_sessions),
+            };
+            let Some(group) = group else {
+                return;
+            };
+            if group.instances.len() <= 1 || index >= group.instances.len() {
+                return;
+            }
+            group.instances.remove(index);
+            if group.active_index >= group.instances.len() {
+                group.active_index = group.instances.len() - 1;
+            } else if index < group.active_index {
+                group.active_index = group.active_index.saturating_sub(1);
+            }
+            group.active_view()
+        };
+        if let Some(view) = view {
+            window.focus(&view.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn set_inspector_collapsed(

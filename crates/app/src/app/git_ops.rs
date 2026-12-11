@@ -225,7 +225,7 @@ impl GitHunk {
         tab: &Entity<RepoTab>,
         scope: (u64, PathBuf, u64),
         value: String,
-        notice: String,
+        _notice: String,
         cx: &mut Context<Self>,
     ) {
         let current = self
@@ -236,9 +236,6 @@ impl GitHunk {
                 return;
             }
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(value));
-            tab.error = None;
-            tab.notice = Some(notice);
-            cx.notify();
         });
     }
 
@@ -248,7 +245,7 @@ impl GitHunk {
         oid: [u8; 20],
         kind: CommitPatchKind,
         scope: (u64, PathBuf, u64),
-        notice: String,
+        _notice: String,
         cx: &mut Context<Self>,
     ) {
         let Some(context) = tab
@@ -278,15 +275,13 @@ impl GitHunk {
                     match result {
                         Ok(patch) => {
                             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(patch));
-                            tab.error = None;
-                            tab.notice = Some(notice);
                         }
                         Err(error) => {
                             tab.notice = None;
                             tab.error = Some(error.to_string());
+                            cx.notify();
                         }
                     }
-                    cx.notify();
                 });
             })
             .ok();
@@ -1032,12 +1027,6 @@ impl GitHunk {
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
             path.display().to_string(),
         ));
-        if let Some(tab) = self.active_tab() {
-            tab.update(cx, |tab, cx| {
-                tab.notice = Some(t!("files.copied_path").to_string());
-                cx.notify();
-            });
-        }
     }
 
     pub(crate) fn create_patch_for_path(
@@ -1067,10 +1056,6 @@ impl GitHunk {
         match res {
             Ok(diff) => {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(diff.patch));
-                tab.update(cx, |tab, cx| {
-                    tab.notice = Some(t!("files.copied_patch").to_string());
-                    cx.notify();
-                });
             }
             Err(error) => {
                 tab.update(cx, |tab, cx| {

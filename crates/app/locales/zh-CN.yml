@@ -546,6 +546,9 @@ log_panel.tab_repo: 仓库日志
 log_panel.tab_app: APP 日志
 log_panel.filter_all: 全部
 log_panel.filter_errors: 仅失败
+log_panel.filter_warnings: 警告
+log_panel.app_empty_warnings: 暂无警告日志。
+log_panel.app_empty_errors: 暂无错误日志。
 log_panel.app_filter_alerts: 警告/错误
 log_panel.copy_all: 复制全部
 log_panel.copied: 日志已复制到剪贴板
@@ -561,6 +564,8 @@ log_panel.status_action: 操作
 log_panel.status_ok: 成功
 log_panel.status_exit: "退出 %{code}"
 log_panel.status_failed: 失败
+terminal.new: 新建终端
+terminal.close: 关闭终端
 terminal.restart: 重启
 terminal.clear: 清屏
 terminal.exited: "终端已退出（状态码 %{code}）"

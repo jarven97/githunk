@@ -524,6 +524,27 @@ pub(crate) struct WatcherState {
     pub(crate) watch_suppress_until: Option<Instant>,
 }
 
+pub(crate) struct TerminalInstance {
+    pub(crate) id: u64,
+    pub(crate) title: String,
+    pub(crate) view: Entity<ui::TerminalView>,
+}
+
+#[derive(Default)]
+pub(crate) struct TerminalSessionGroup {
+    pub(crate) instances: Vec<TerminalInstance>,
+    pub(crate) active_index: usize,
+}
+
+impl TerminalSessionGroup {
+    pub(crate) fn active_view(&self) -> Option<Entity<ui::TerminalView>> {
+        self.instances
+            .get(self.active_index)
+            .or_else(|| self.instances.first())
+            .map(|instance| instance.view.clone())
+    }
+}
+
 pub(crate) struct BottomPanelState {
     pub(crate) log_panel_open: bool,
     pub(crate) bottom_panel_tab: BottomPanelTab,
@@ -531,11 +552,12 @@ pub(crate) struct BottomPanelState {
     pub(crate) log_panel_expanded_entry: Option<u64>,
     pub(crate) log_panel_scroll: ScrollHandle,
     pub(crate) log_panel_last_revision: u64,
-    pub(crate) app_log_errors_only: bool,
+    pub(crate) app_log_filter: ui::AppLogFilter,
     pub(crate) app_log_scroll: ScrollHandle,
     pub(crate) app_log_last_revision: u64,
-    pub(crate) terminal_sessions: HashMap<(u64, PathBuf), Entity<ui::TerminalView>>,
-    pub(crate) fallback_terminal_session: Option<Entity<ui::TerminalView>>,
+    pub(crate) terminal_sessions: HashMap<(u64, PathBuf), TerminalSessionGroup>,
+    pub(crate) fallback_terminal_sessions: TerminalSessionGroup,
+    pub(crate) next_terminal_id: u64,
 }
 
 impl Default for BottomPanelState {
@@ -547,11 +569,12 @@ impl Default for BottomPanelState {
             log_panel_expanded_entry: None,
             log_panel_scroll: ScrollHandle::new(),
             log_panel_last_revision: 0,
-            app_log_errors_only: false,
+            app_log_filter: ui::AppLogFilter::All,
             app_log_scroll: ScrollHandle::new(),
             app_log_last_revision: 0,
             terminal_sessions: HashMap::new(),
-            fallback_terminal_session: None,
+            fallback_terminal_sessions: TerminalSessionGroup::default(),
+            next_terminal_id: 1,
         }
     }
 }
