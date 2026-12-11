@@ -1,18 +1,25 @@
 use std::rc::Rc;
 
-use githunk_review_ledger::{ReviewCategory, ReviewSeverity, ReviewVerdict};
+use githunk_review_ledger::{ReviewCategory, ReviewComment, ReviewSeverity, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _};
+use gpui_kit::component::menu::PopupMenuItem;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Entity, Window, div, relative, rems};
+use gpui_kit::{AnyElement, App, ElementId, Entity, Window, div, relative, rems};
 
-use crate::app::review::{category_label, severity_label, verdict_label};
+use crate::app::review::{ReviewCommentFilter, category_label, severity_label, verdict_label};
 
 pub(crate) type ReviewVerdictCallback = Rc<dyn Fn(ReviewVerdict, &mut App)>;
 pub(crate) type ReviewSeverityCallback = Rc<dyn Fn(ReviewSeverity, &mut App)>;
 pub(crate) type ReviewCategoryCallback = Rc<dyn Fn(ReviewCategory, &mut App)>;
+pub(crate) type ReviewFilterCallback = Rc<dyn Fn(ReviewCommentFilter, &mut App)>;
+pub(crate) type ReviewBoolCallback = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type ReviewStringCallback = Rc<dyn Fn(String, &mut App)>;
+pub(crate) type ReviewStringWindowCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub(crate) type ReviewActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type ReviewWindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -35,17 +42,31 @@ pub(crate) struct ReviewBarProps {
     pub(crate) bookmark_label: Option<String>,
     pub(crate) context_label: Option<String>,
     pub(crate) has_content: bool,
+    pub(crate) is_editing_record: bool,
+    pub(crate) update_existing_record: bool,
+    pub(crate) is_editing_comment: bool,
+    pub(crate) finish_tab_active: bool,
+    pub(crate) comment_filter: ReviewCommentFilter,
+    pub(crate) comments: Vec<ReviewComment>,
 }
 
 pub(crate) struct ReviewBarCallbacks {
     pub(crate) on_toggle_collapsed: ReviewActionCallback,
+    pub(crate) on_set_finish_tab: ReviewBoolCallback,
+    pub(crate) on_set_filter: ReviewFilterCallback,
     pub(crate) on_set_verdict: ReviewVerdictCallback,
     pub(crate) on_set_severity: ReviewSeverityCallback,
     pub(crate) on_set_category: ReviewCategoryCallback,
     pub(crate) on_save_comment: ReviewWindowActionCallback,
     pub(crate) on_cancel_comment: ReviewActionCallback,
+    pub(crate) on_jump_comment: ReviewStringCallback,
+    pub(crate) on_edit_comment: ReviewStringWindowCallback,
+    pub(crate) on_toggle_resolved: ReviewStringCallback,
+    pub(crate) on_delete_comment: ReviewStringCallback,
     pub(crate) on_toggle_bookmark: ReviewActionCallback,
+    pub(crate) on_toggle_update_existing: ReviewActionCallback,
     pub(crate) on_copy: ReviewActionCallback,
+    pub(crate) on_export_markdown: ReviewActionCallback,
     pub(crate) on_save: ReviewWindowActionCallback,
 }
 
@@ -118,7 +139,14 @@ pub(crate) fn render_review_bar(
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .truncate()
                         .child(crate::t!("review.verdict_label").to_string()),
-                ),
+                )
+                .when(props.is_editing_record, |row| {
+                    row.child(
+                        Tag::info()
+                            .small()
+                            .child(crate::t!("review.restored_badge").to_string()),
+                    )
+                }),
         )
         .child(
             div()
@@ -156,6 +184,412 @@ pub(crate) fn render_review_bar(
             .child(header)
             .into_any_element();
     }
+
+    let comments_tab_label = if total_issues > 0 {
+        format!("{} ({total_issues})", crate::t!("review.comments_tab"))
+    } else {
+        crate::t!("review.comments_tab").to_string()
+    };
+    let show_finish = props.finish_tab_active && props.pending_label.is_none();
+    let on_tab = callbacks.on_set_finish_tab.clone();
+    let tab_bar = div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            TabBar::new("review-bar-tabs")
+                .segmented()
+                .small()
+                .selected_index(usize::from(show_finish))
+                .on_click(move |index, _, cx| on_tab(*index == 1, cx))
+                .child(Tab::new().label(comments_tab_label))
+                .child(Tab::new().label(crate::t!("review.finish_tab").to_string())),
+        )
+        .when_some(props.context_label.clone(), |row, label| {
+            row.child(
+                div()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .truncate()
+                    .child(label),
+            )
+        });
+
+    let body: AnyElement = if show_finish {
+        render_finish_tab(&props, &callbacks, total_issues, cx)
+    } else {
+        render_comments_tab(&props, &callbacks, cx)
+    };
+
+    div()
+        .debug_selector(|| "review-bar".into())
+        .size_full()
+        .min_h_0()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .bg(colors.sidebar)
+        .text_color(colors.sidebar_foreground)
+        .border_t_1()
+        .border_color(colors.sidebar_border)
+        .child(header)
+        .child(
+            div()
+                .id("review-bar-body")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .child(tab_bar)
+                .child(body),
+        )
+        .into_any_element()
+}
+
+fn render_comments_tab(
+    props: &ReviewBarProps,
+    callbacks: &ReviewBarCallbacks,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+
+    let composer = props.pending_label.as_ref().map(|label| {
+        let on_sev = callbacks.on_set_severity.clone();
+        let sev_dropdown = DropdownButton::new("review-sev-dropdown")
+            .outline()
+            .xsmall()
+            .button(
+                Button::new("review-sev-btn")
+                    .xsmall()
+                    .label(severity_label(props.pending_severity)),
+            )
+            .dropdown_menu(move |menu, _, _| {
+                SEVERITIES.into_iter().fold(menu, |menu, severity| {
+                    let cb = on_sev.clone();
+                    menu.item(
+                        PopupMenuItem::new(severity_label(severity))
+                            .on_click(move |_, _, cx| cb(severity, cx)),
+                    )
+                })
+            });
+
+        let on_cat = callbacks.on_set_category.clone();
+        let cat_dropdown = DropdownButton::new("review-cat-dropdown")
+            .outline()
+            .xsmall()
+            .button(
+                Button::new("review-cat-btn")
+                    .xsmall()
+                    .label(category_label(props.pending_category)),
+            )
+            .dropdown_menu(move |menu, _, _| {
+                CATEGORIES.into_iter().fold(menu, |menu, category| {
+                    let cb = on_cat.clone();
+                    menu.item(
+                        PopupMenuItem::new(category_label(category))
+                            .on_click(move |_, _, cx| cb(category, cx)),
+                    )
+                })
+            });
+
+        let on_cancel = callbacks.on_cancel_comment.clone();
+        let on_save = callbacks.on_save_comment.clone();
+        let save_label = if props.is_editing_comment {
+            crate::t!("review.comment_update").to_string()
+        } else {
+            crate::t!("review.comment_add").to_string()
+        };
+
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(colors.info.opacity(0.45))
+            .bg(colors.background.opacity(0.75))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .truncate()
+                            .child(label.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(sev_dropdown)
+                            .child(cat_dropdown),
+                    ),
+            )
+            .child(
+                div()
+                    .id("review-comment-input")
+                    .h(rems(3.5))
+                    .w_full()
+                    .child(
+                        Textarea::new(&props.comment_input)
+                            .aria_label(crate::t!("review.comment_label").to_string())
+                            .h_full()
+                            .w_full(),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_1p5()
+                    .child(
+                        Button::new("review-comment-cancel")
+                            .compact()
+                            .label(crate::t!("review.comment_cancel").to_string())
+                            .ghost()
+                            .on_click(move |_, _, cx| on_cancel(cx)),
+                    )
+                    .child(
+                        Button::new("review-comment-save")
+                            .compact()
+                            .label(save_label)
+                            .primary()
+                            .on_click(move |_, window, cx| on_save(window, cx)),
+                    ),
+            )
+    });
+
+    let filters = [
+        (
+            ReviewCommentFilter::All,
+            "review-filter-all",
+            crate::t!("review.filter.all").to_string(),
+        ),
+        (
+            ReviewCommentFilter::Unresolved,
+            "review-filter-open",
+            crate::t!("review.filter.unresolved").to_string(),
+        ),
+        (
+            ReviewCommentFilter::Blockers,
+            "review-filter-blockers",
+            crate::t!("review.filter.blockers").to_string(),
+        ),
+        (
+            ReviewCommentFilter::Majors,
+            "review-filter-majors",
+            crate::t!("review.filter.majors").to_string(),
+        ),
+    ];
+
+    let filter_bar = (!props.comments.is_empty()).then(|| {
+        div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_1()
+            .flex_wrap()
+            .children(filters.into_iter().map(|(filter, id, label)| {
+                let on_filter = callbacks.on_set_filter.clone();
+                Button::new(id)
+                    .xsmall()
+                    .ghost()
+                    .selected(props.comment_filter == filter)
+                    .label(label)
+                    .on_click(move |_, _, cx| on_filter(filter, cx))
+            }))
+    });
+
+    let filtered: Vec<&ReviewComment> = props
+        .comments
+        .iter()
+        .filter(|comment| match props.comment_filter {
+            ReviewCommentFilter::All => true,
+            ReviewCommentFilter::Unresolved => !comment.resolved,
+            ReviewCommentFilter::Blockers => comment.severity == ReviewSeverity::Blocker,
+            ReviewCommentFilter::Majors => comment.severity == ReviewSeverity::Major,
+        })
+        .collect();
+
+    let list_body: AnyElement = if filtered.is_empty() {
+        div()
+            .py_3()
+            .text_xs()
+            .text_color(colors.muted_foreground)
+            .child(crate::t!("review.comments_empty").to_string())
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .children(filtered.into_iter().map(|comment| {
+                let sev_color = match comment.severity {
+                    ReviewSeverity::Blocker => colors.danger,
+                    ReviewSeverity::Major => colors.warning,
+                    ReviewSeverity::Suggestion => colors.info,
+                    ReviewSeverity::Note => colors.muted_foreground,
+                };
+                let line_label = match (comment.start_line, comment.end_line) {
+                    (Some(s), Some(e)) if e > s => format!("L{s}–L{e}"),
+                    (Some(s), _) => format!("L{s}"),
+                    _ => String::new(),
+                };
+                let location = if line_label.is_empty() {
+                    comment.path.clone()
+                } else {
+                    format!("{}:{line_label}", comment.path)
+                };
+                let path_for_jump = comment.path.clone();
+                let id_for_edit = comment.id.clone();
+                let id_for_resolve = comment.id.clone();
+                let id_for_delete = comment.id.clone();
+                let on_jump = callbacks.on_jump_comment.clone();
+                let on_edit = callbacks.on_edit_comment.clone();
+                let on_resolve = callbacks.on_toggle_resolved.clone();
+                let on_delete = callbacks.on_delete_comment.clone();
+                let resolve_tip = if comment.resolved {
+                    crate::t!("review.comment_unresolve").to_string()
+                } else {
+                    crate::t!("review.comment_resolve").to_string()
+                };
+
+                div()
+                    .id(ElementId::Name(
+                        format!("review-nav-comment:{}", comment.id).into(),
+                    ))
+                    .p_2()
+                    .rounded_sm()
+                    .border_1()
+                    .border_color(colors.border.opacity(0.7))
+                    .bg(colors.background.opacity(if comment.resolved { 0.35 } else { 0.65 }))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
+                    .on_click(move |_, _, cx| on_jump(path_for_jump.clone(), cx))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .size_2()
+                                            .rounded_full()
+                                            .flex_shrink_0()
+                                            .bg(sev_color),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .truncate()
+                                            .child(location),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .child(
+                                        Button::new(ElementId::Name(
+                                            format!("review-nav-resolve:{}", comment.id).into(),
+                                        ))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::new(AssetIconName::Check).size_3())
+                                        .tooltip(resolve_tip)
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            on_resolve(id_for_resolve.clone(), cx);
+                                        }),
+                                    )
+                                    .child(
+                                        Button::new(ElementId::Name(
+                                            format!("review-nav-edit:{}", comment.id).into(),
+                                        ))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::new(AssetIconName::Pencil).size_3())
+                                        .tooltip(crate::t!("review.comment_edit").to_string())
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            on_edit(id_for_edit.clone(), window, cx);
+                                        }),
+                                    )
+                                    .child(
+                                        Button::new(ElementId::Name(
+                                            format!("review-nav-del:{}", comment.id).into(),
+                                        ))
+                                        .xsmall()
+                                        .ghost()
+                                        .icon(Icon::new(AssetIconName::Trash).size_3())
+                                        .tooltip(crate::t!("review.comment_delete").to_string())
+                                        .on_click(move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            on_delete(id_for_delete.clone(), cx);
+                                        }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(if comment.resolved {
+                                colors.muted_foreground
+                            } else {
+                                colors.foreground
+                            })
+                            .truncate()
+                            .child(comment.body.trim().replace('\n', " ")),
+                    )
+            }))
+            .into_any_element()
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(composer)
+        .children(filter_bar)
+        .child(list_body)
+        .into_any_element()
+}
+
+fn render_finish_tab(
+    props: &ReviewBarProps,
+    callbacks: &ReviewBarCallbacks,
+    total_issues: usize,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
 
     let verdict_grid = div()
         .flex_shrink_0()
@@ -224,7 +658,7 @@ pub(crate) fn render_review_bar(
     let summary = div()
         .id("review-summary-input")
         .flex_1()
-        .min_h(rems(2.5))
+        .min_h(rems(3.25))
         .w_full()
         .child(
             Textarea::new(&props.summary_input)
@@ -233,85 +667,18 @@ pub(crate) fn render_review_bar(
                 .w_full(),
         );
 
-    let composer = props.pending_label.as_ref().map(|label| {
-        let severity_grid = div().w_full().grid().grid_cols(2).gap_1().children(
-            SEVERITIES.into_iter().enumerate().map(|(index, severity)| {
-                let selected = props.pending_severity == severity;
-                let callback = callbacks.on_set_severity.clone();
-                Button::new(format!("review-sev-{index}"))
-                    .compact()
-                    .w_full()
-                    .label(severity_label(severity))
-                    .selected(selected)
-                    .on_click(move |_, _, cx| callback(severity, cx))
-            }),
-        );
-        let category_grid = div().w_full().grid().grid_cols(3).gap_1().children(
-            CATEGORIES.into_iter().enumerate().map(|(index, category)| {
-                let selected = props.pending_category == category;
-                let callback = callbacks.on_set_category.clone();
-                Button::new(format!("review-cat-{index}"))
-                    .compact()
-                    .w_full()
-                    .label(category_label(category))
-                    .selected(selected)
-                    .on_click(move |_, _, cx| callback(category, cx))
-            }),
-        );
-        let on_cancel = callbacks.on_cancel_comment.clone();
-        let on_save = callbacks.on_save_comment.clone();
-        div()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .p_2()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.info.opacity(0.4))
-            .bg(colors.background.opacity(0.65))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(colors.muted_foreground)
-                    .truncate()
-                    .child(label.clone()),
-            )
-            .child(
-                div()
-                    .id("review-comment-input")
-                    .h(rems(3.25))
-                    .w_full()
-                    .child(
-                        Textarea::new(&props.comment_input)
-                            .aria_label(crate::t!("review.comment_label").to_string())
-                            .h_full()
-                            .w_full(),
-                    ),
-            )
-            .child(severity_grid)
-            .child(category_grid)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new("review-comment-cancel")
-                            .compact()
-                            .label(crate::t!("review.comment_cancel").to_string())
-                            .ghost()
-                            .on_click(move |_, _, cx| on_cancel(cx)),
-                    )
-                    .child(
-                        Button::new("review-comment-save")
-                            .compact()
-                            .label(crate::t!("review.comment_add").to_string())
-                            .primary()
-                            .on_click(move |_, window, cx| on_save(window, cx)),
-                    ),
-            )
+    let update_toggle = props.is_editing_record.then(|| {
+        let on_toggle_update = callbacks.on_toggle_update_existing.clone();
+        let label = if props.update_existing_record {
+            crate::t!("review.update_existing").to_string()
+        } else {
+            crate::t!("review.save_as_new").to_string()
+        };
+        Button::new("review-update-existing-toggle")
+            .compact()
+            .label(label)
+            .selected(props.update_existing_record)
+            .on_click(move |_, _, cx| on_toggle_update(cx))
     });
 
     let bookmark = props.can_advance_bookmark.then(|| {
@@ -329,13 +696,16 @@ pub(crate) fn render_review_bar(
     });
 
     let on_copy = callbacks.on_copy.clone();
+    let on_export = callbacks.on_export_markdown.clone();
     let on_save = callbacks.on_save.clone();
     let footer = div()
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap_2()
+        .gap_1p5()
+        .flex_wrap()
         .when_some(bookmark, |row, bookmark| row.child(bookmark))
+        .when_some(update_toggle, |row, toggle| row.child(toggle))
         .child(div().flex_1())
         .child(
             Button::new("review-copy")
@@ -348,6 +718,16 @@ pub(crate) fn render_review_bar(
                 .on_click(move |_, _, cx| on_copy(cx)),
         )
         .child(
+            Button::new("review-export-md")
+                .compact()
+                .icon(Icon::new(AssetIconName::Download).size_3())
+                .tooltip(crate::t!("review.export_markdown").to_string())
+                .accessibility_label(crate::t!("review.export_markdown").to_string())
+                .ghost()
+                .disabled(!props.has_content)
+                .on_click(move |_, _, cx| on_export(cx)),
+        )
+        .child(
             Button::new("review-save")
                 .compact()
                 .label(crate::t!("review.save").to_string())
@@ -355,45 +735,15 @@ pub(crate) fn render_review_bar(
                 .on_click(move |_, window, cx| on_save(window, cx)),
         );
 
-    let context_row = props.context_label.clone().map(|label| {
-        div()
-            .flex_shrink_0()
-            .text_xs()
-            .text_color(colors.muted_foreground)
-            .truncate()
-            .child(label)
-    });
-
     div()
-        .debug_selector(|| "review-bar".into())
-        .size_full()
-        .min_h_0()
-        .flex_shrink_0()
+        .flex_1()
         .flex()
         .flex_col()
-        .bg(colors.sidebar)
-        .text_color(colors.sidebar_foreground)
-        .border_t_1()
-        .border_color(colors.sidebar_border)
-        .child(header)
-        .child(
-            div()
-                .id("review-bar-body")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .children(context_row)
-                .child(verdict_grid)
-                .children(issues_row)
-                .child(summary)
-                .children(composer)
-                .child(footer),
-        )
+        .gap_2()
+        .child(verdict_grid)
+        .children(issues_row)
+        .child(summary)
+        .child(footer)
         .into_any_element()
 }
 

@@ -507,6 +507,18 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn jump_to_review_comment(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let target = PathBuf::from(path);
+        if context.pair.is_some() {
+            self.select_comparison_path(target, cx);
+        } else {
+            self.select_commit_path(target, cx);
+        }
+    }
+
     pub(crate) fn begin_review_comment(
         &mut self,
         selection: CommentSelection,

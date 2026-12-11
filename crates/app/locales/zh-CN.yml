@@ -1089,3 +1089,18 @@ bisect.starting: 正在启动 Bisect…
 bisect.marking: 正在标记 Bisect 状态…
 bisect.resetting: 正在结束 Bisect…
 bisect.reset_done: 已结束 Bisect 会话
+review.export_markdown: "导出为 Markdown 文件…"
+review.comments_tab: 批注
+review.finish_tab: 完成评审
+review.filter.all: 全部
+review.filter.unresolved: 未解决
+review.filter.blockers: 阻断
+review.filter.majors: 一般
+review.comment_update: 更新批注
+review.comment_edit: 编辑批注
+review.comment_resolve: 标记已解决
+review.comment_unresolve: 重新打开
+review.comments_empty: "暂无审阅批注，点击 Diff 代码行即可添加。"
+review.update_existing: 更新原评审记录
+review.save_as_new: 另存为新评审
+review.restored_badge: 历史回放

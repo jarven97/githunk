@@ -1089,3 +1089,18 @@ bisect.starting: Starting bisect…
 bisect.marking: Marking bisect step…
 bisect.resetting: Resetting bisect…
 bisect.reset_done: Bisect session ended
+review.export_markdown: "Export as Markdown File…"
+review.comments_tab: Comments
+review.finish_tab: Finish
+review.filter.all: All
+review.filter.unresolved: Open
+review.filter.blockers: Blocker
+review.filter.majors: Major
+review.comment_update: Update
+review.comment_edit: Edit comment
+review.comment_resolve: Mark resolved
+review.comment_unresolve: Reopen comment
+review.comments_empty: "No review comments yet. Click any diff line to add one."
+review.update_existing: Update existing review
+review.save_as_new: Save as new review
+review.restored_badge: Restored
