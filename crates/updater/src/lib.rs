@@ -32,20 +32,22 @@ use download::{
 };
 #[cfg(target_os = "windows")]
 use installer::{UPDATE_INSTALL_ARG, run_update_installer_helper};
-pub(crate) use source::{Release, is_configured};
+#[cfg(any(test, feature = "test-support"))]
+use source::Asset;
+pub use source::{Release, is_configured};
 use source::{Source, evaluate, fetch_manifest, platform_key, resolve_source};
 #[cfg(test)]
 use {
     download::{curl_protocol_options, hex, verify_file, verify_values, work_dir},
     installer::{InstallerArgs, UPDATE_INSTALL_ARG, installer_args, installer_script},
     source::{
-        Asset, ReleaseEntry, atom_source, atom_tags, expanded_manifest_url, newest_release,
+        ReleaseEntry, atom_source, atom_tags, expanded_manifest_url, newest_release,
         parse_manifest, parse_repo, select_asset,
     },
     version::{Version, is_newer, needs_confirmation},
 };
 
-pub(crate) const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
 const STARTUP_DELAY: Duration = Duration::from_secs(5);
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
@@ -138,7 +140,7 @@ fn save_check(path: &Path, last_check: i64) {
     }
 }
 
-pub(crate) fn default_check_path() -> PathBuf {
+pub fn default_check_path() -> PathBuf {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -154,7 +156,7 @@ pub(crate) fn default_check_path() -> PathBuf {
 
 // -- global state --------------------------------------------------------------
 
-pub(crate) struct UpdateState {
+pub struct UpdateState {
     checking: bool,
     checked: bool,
     release: Option<Release>,
@@ -186,7 +188,7 @@ impl Default for UpdateState {
 
 impl Global for UpdateState {}
 
-pub(crate) struct Job {
+pub struct Job {
     id: u64,
     downloaded: Arc<AtomicU64>,
     total: u64,
@@ -198,7 +200,7 @@ pub(crate) struct Job {
     asset: Asset,
 }
 
-pub(crate) enum Phase {
+pub enum Phase {
     Downloading,
     Ready,
     #[cfg(target_os = "windows")]
@@ -207,33 +209,33 @@ pub(crate) enum Phase {
 }
 
 impl UpdateState {
-    pub(crate) fn is_checking(&self) -> bool {
+    pub fn is_checking(&self) -> bool {
         self.checking
     }
-    pub(crate) fn has_checked(&self) -> bool {
+    pub fn has_checked(&self) -> bool {
         self.checked
     }
-    pub(crate) fn release(&self) -> Option<&Release> {
+    pub fn release(&self) -> Option<&Release> {
         self.release.as_ref()
     }
-    pub(crate) fn error(&self) -> Option<&str> {
+    pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }
-    pub(crate) fn job(&self) -> Option<&Job> {
+    pub fn job(&self) -> Option<&Job> {
         self.job.as_ref()
     }
-    pub(crate) fn page_url(&self) -> Option<&str> {
+    pub fn page_url(&self) -> Option<&str> {
         self.source.as_ref().map(|source| source.page_url.as_str())
     }
-    pub(crate) fn is_awaiting_prerelease_confirmation(&self) -> bool {
+    pub fn is_awaiting_prerelease_confirmation(&self) -> bool {
         self.awaiting_prerelease_confirmation
     }
-    pub(crate) fn downloaded(&self) -> u64 {
+    pub fn downloaded(&self) -> u64 {
         self.job
             .as_ref()
             .map_or(0, |job| job.downloaded.load(AtomicOrdering::Relaxed))
     }
-    pub(crate) fn is_busy(&self) -> bool {
+    pub fn is_busy(&self) -> bool {
         self.job
             .as_ref()
             .is_some_and(|job| !matches!(job.phase, Phase::Failed(_)))
@@ -248,18 +250,18 @@ impl UpdateState {
 }
 
 impl Job {
-    pub(crate) fn total(&self) -> u64 {
+    pub fn total(&self) -> u64 {
         self.total
     }
-    pub(crate) fn phase(&self) -> &Phase {
+    pub fn phase(&self) -> &Phase {
         &self.phase
     }
-    pub(crate) fn archive(&self) -> Option<&Path> {
+    pub fn archive(&self) -> Option<&Path> {
         self.archive.as_deref()
     }
 }
 
-pub(crate) fn state(cx: &App) -> &UpdateState {
+pub fn state(cx: &App) -> &UpdateState {
     cx.global::<UpdateState>()
 }
 
@@ -271,7 +273,7 @@ fn ensure_initialized(cx: &mut App) {
 
 /// Initialize persistence. Pass a stable file in the app's data directory.
 /// On Windows this also handles an update-helper launch before windows open.
-pub(crate) fn init(cx: &mut App, last_check_path: impl Into<PathBuf>) {
+pub fn init(cx: &mut App, last_check_path: impl Into<PathBuf>) {
     #[cfg(target_os = "windows")]
     run_update_installer_helper();
     let path = last_check_path.into();
@@ -285,7 +287,7 @@ pub(crate) fn init(cx: &mut App, last_check_path: impl Into<PathBuf>) {
 }
 
 /// Called from the launch closure after opening the main window.
-pub(crate) fn schedule_automatic_check(cx: &mut App) {
+pub fn schedule_automatic_check(cx: &mut App) {
     ensure_initialized(cx);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(STARTUP_DELAY).await;
@@ -300,7 +302,7 @@ pub(crate) fn schedule_automatic_check(cx: &mut App) {
     .detach();
 }
 
-pub(crate) fn set_open_window_handler(cx: &mut App, handler: fn(&mut App)) {
+pub fn set_open_window_handler(cx: &mut App, handler: fn(&mut App)) {
     ensure_initialized(cx);
     cx.global_mut::<UpdateState>().open_window = Some(handler);
 }
@@ -312,7 +314,7 @@ fn open_update_window(cx: &mut App) {
 }
 
 /// Check GitHub releases. Manual checks always open the update window.
-pub(crate) fn check(manual: bool, cx: &mut App) {
+pub fn check(manual: bool, cx: &mut App) {
     ensure_initialized(cx);
     if !is_configured() {
         let state = cx.global_mut::<UpdateState>();
@@ -389,7 +391,7 @@ pub(crate) fn check(manual: bool, cx: &mut App) {
 }
 
 /// Start a download, asking first when a stable build moves to a prerelease.
-pub(crate) fn start_update(cx: &mut App) {
+pub fn start_update(cx: &mut App) {
     ensure_initialized(cx);
     let Some(release) = cx.global::<UpdateState>().release.clone() else {
         return;
@@ -548,7 +550,7 @@ fn fail(id: u64, error: anyhow::Error, cx: &mut App) {
 }
 
 /// Cancel a download or remove a finished package.
-pub(crate) fn dismiss_job(cx: &mut App) {
+pub fn dismiss_job(cx: &mut App) {
     ensure_initialized(cx);
     let (archive, work) = {
         let state = cx.global::<UpdateState>();
@@ -582,7 +584,7 @@ fn state_awaiting_false(cx: &mut App) {
     cx.refresh_windows();
 }
 
-pub(crate) fn cancel_prerelease_confirmation(cx: &mut App) {
+pub fn cancel_prerelease_confirmation(cx: &mut App) {
     ensure_initialized(cx);
     cx.global_mut::<UpdateState>()
         .awaiting_prerelease_confirmation = false;
@@ -591,7 +593,7 @@ pub(crate) fn cancel_prerelease_confirmation(cx: &mut App) {
 
 /// macOS reveals the verified disk image; it never replaces or mounts the app.
 #[cfg(target_os = "macos")]
-pub(crate) fn reveal_ready(cx: &mut App) {
+pub fn reveal_ready(cx: &mut App) {
     let archive = {
         let state = cx.global::<UpdateState>();
         let job = state.job();
@@ -622,7 +624,7 @@ pub(crate) fn reveal_ready(cx: &mut App) {
 
 /// Start the verified Windows installer through a detached, elevated helper.
 #[cfg(target_os = "windows")]
-pub(crate) fn install_ready(cx: &mut App) {
+pub fn install_ready(cx: &mut App) {
     let Some((id, archive, work, size, sha256)) = (|| {
         let state = cx.global::<UpdateState>();
         let job = state.job()?;
@@ -683,8 +685,8 @@ pub(crate) fn install_ready(cx: &mut App) {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn set_test_release(cx: &mut App, version: &str, notes: &str) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_test_release(cx: &mut App, version: &str, notes: &str) {
     ensure_initialized(cx);
     cx.global_mut::<UpdateState>().release = Some(Release {
         version: version.to_string(),

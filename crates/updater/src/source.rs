@@ -55,7 +55,7 @@ pub(super) fn override_source() -> Option<Source> {
     None
 }
 
-pub(crate) fn is_configured() -> bool {
+pub fn is_configured() -> bool {
     override_source().is_some() || configured_repo().is_some()
 }
 
@@ -202,37 +202,37 @@ pub(super) struct Manifest {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub(crate) struct Asset {
+pub struct Asset {
     pub(super) url: String,
     pub(super) sha256: String,
     pub(super) size: u64,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Release {
+pub struct Release {
     pub(super) version: String,
     pub(super) notes: String,
     pub(super) asset: Option<Asset>,
 }
 
 impl Release {
-    pub(crate) fn version(&self) -> &str {
+    pub fn version(&self) -> &str {
         &self.version
     }
 
-    pub(crate) fn notes(&self) -> &str {
+    pub fn notes(&self) -> &str {
         &self.notes
     }
 
-    pub(crate) fn asset(&self) -> Option<&Asset> {
+    pub fn asset(&self) -> Option<&Asset> {
         self.asset.as_ref()
     }
 
-    pub(crate) fn is_prerelease(&self) -> bool {
+    pub fn is_prerelease(&self) -> bool {
         Version::parse(&self.version).is_some_and(|version| version.prerelease.is_some())
     }
 
-    pub(crate) fn needs_prerelease_confirmation(&self) -> bool {
+    pub fn needs_prerelease_confirmation(&self) -> bool {
         needs_confirmation(CURRENT_VERSION, &self.version)
     }
 }

@@ -18,7 +18,6 @@ mod state;
 mod tray;
 mod ui;
 mod update_view;
-mod updater;
 
 mod actions;
 mod app;
