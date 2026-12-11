@@ -470,6 +470,10 @@ pub fn push(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     cli.run(&context.work_dir, &["push", "--progress"])
 }
 
+pub fn push_force(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
+    cli.run(&context.work_dir, &["push", "--force", "--progress"])
+}
+
 /// Fast-forwards a non-HEAD local branch directly from its remote tracking
 /// branch without checking it out (`git fetch <remote> <remote_branch>:<local_branch>`).
 pub fn pull_branch(
@@ -518,6 +522,44 @@ pub fn push_branch(
         &context.work_dir,
         &["push", "--progress", "--", remote, &refspec],
     )
+}
+
+/// Force-pushes a specific local branch to a remote
+/// (`git push --force <remote> <local_branch>:<remote_branch>`).
+pub fn push_branch_force(
+    cli: &GitCli,
+    context: &RepoContext,
+    remote: &str,
+    local_branch: &str,
+    remote_branch: &str,
+) -> Result<(), CliError> {
+    validate_remote_name(cli, context, remote)?;
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", local_branch],
+    )?;
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", remote_branch],
+    )?;
+    let refspec = format!("{local_branch}:{remote_branch}");
+    cli.run(
+        &context.work_dir,
+        &["push", "--force", "--progress", "--", remote, &refspec],
+    )
+}
+
+/// Returns `true` when `error` is a `git push` rejection caused by the remote
+/// having commits not present locally (non-fast-forward / fetch first).
+pub fn is_push_rejected_non_fast_forward(error: &CliError) -> bool {
+    let CliError::Failed { stderr, .. } = error else {
+        return false;
+    };
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("non-fast-forward")
+        || lower.contains("fetch first")
+        || lower.contains("tip of your current branch is behind")
+        || (lower.contains("[rejected]") && lower.contains("updates were rejected"))
 }
 
 /// Merges `branch` (local or remote ref) into the currently checked out branch.

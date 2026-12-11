@@ -301,6 +301,13 @@ remote_checkout.diverged_description: "'%{local}' is at %{local_oid}, while '%{r
 remote_checkout.reset_local: Reset Local to Here
 remote_checkout.switch_local: "Switch to '%{local}'"
 remote_checkout.reset_complete: "Reset '%{local}' to remote branch"
+push_rejected.title: Push rejected — remote has updates
+push_rejected.description: The remote branch contains commits you do not have locally. Pull the remote changes first, or force push to overwrite the remote branch?
+push_rejected.description_branch: "'%{remote}/%{remote_branch}' contains commits that '%{local}' does not have. Pull the remote changes first, or force push to overwrite the remote branch?"
+push_rejected.pull: Pull
+push_rejected.force_push: Force Push
+push_rejected.force_pushing: Force pushing…
+push_rejected.force_push_complete: Force push complete
 submodule_dialog.add_title: Add submodule
 submodule_dialog.url_label: Repository URL
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"

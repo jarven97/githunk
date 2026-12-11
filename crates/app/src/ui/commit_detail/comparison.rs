@@ -59,6 +59,7 @@ pub(super) fn render_comparison(
             .child(commit_card(
                 Some("A"),
                 &base,
+                tab_state,
                 &ref_metadata,
                 colors.info,
                 colors,
@@ -87,6 +88,7 @@ pub(super) fn render_comparison(
             .child(commit_card(
                 Some("B"),
                 &target,
+                tab_state,
                 &ref_metadata,
                 colors.success,
                 colors,
@@ -106,6 +108,7 @@ pub(super) fn render_comparison(
             .child(commit_card(
                 Some("A"),
                 &commit,
+                tab_state,
                 &ref_metadata,
                 colors.info,
                 colors,
@@ -129,6 +132,7 @@ pub(super) fn render_comparison(
             .child(commit_card(
                 Some("A"),
                 &commit,
+                tab_state,
                 &ref_metadata,
                 colors.info,
                 colors,
@@ -187,6 +191,7 @@ pub(super) fn working_tree_card(accent: gpui_kit::Hsla, colors: ThemeColor) -> A
 pub(super) fn commit_card(
     label: Option<&str>,
     commit: &CommitInfo,
+    tab: &RepoTab,
     ref_metadata: &RefSlotMetadata,
     accent: gpui_kit::Hsla,
     colors: ThemeColor,
@@ -215,70 +220,110 @@ pub(super) fn commit_card(
     } else {
         format!("{}\n\n{trimmed_body}", commit.subject)
     };
-    let badges = build_ref_slot_badges(&commit.refs, ref_metadata);
-    let primary_ref_badge = badges.first().map(|primary| {
-        let extra = badges.len().saturating_sub(1);
-        let all_tooltip_lines: Vec<String> = badges
+    let direct_badges = build_ref_slot_badges(&commit.refs, ref_metadata);
+    let (badges, is_ghost) = if !direct_badges.is_empty() {
+        (direct_badges, false)
+    } else if let Some(owner_badges) = commit_owner_badges(tab, oid, ref_metadata) {
+        (owner_badges, true)
+    } else {
+        (Vec::new(), false)
+    };
+    let lane_color = commit_lane_color(tab, oid, colors);
+    let ref_badges_row = (!badges.is_empty()).then(|| {
+        let pills: Vec<AnyElement> = badges
             .iter()
-            .flat_map(|badge| badge.tooltip_lines.iter().cloned())
-            .collect();
-        let tooltip_text = if all_tooltip_lines.is_empty() {
-            commit.refs.join("\n")
-        } else {
-            all_tooltip_lines.join("\n")
-        };
-        let badge_color = colors.info;
-        div()
-            .id(("commit-card-ref-badge", oid_key))
-            .debug_selector(|| "commit-card-ref-badge".into())
-            .max_w_full()
-            .px_1p5()
-            .py_0p5()
-            .rounded_sm()
-            .bg(badge_color.opacity(if primary.is_head { 0.24 } else { 0.12 }))
-            .when(primary.is_head, |el| {
-                el.border_1().border_color(badge_color.opacity(0.65))
+            .enumerate()
+            .map(|(idx, badge)| {
+                let is_head = !is_ghost && badge.is_head;
+                let leading_icon = if is_ghost && badge.leading_icon == Some(AssetIconName::Check) {
+                    None
+                } else {
+                    badge.leading_icon
+                };
+                let (fill_color, border_color, fg_color) = if is_ghost {
+                    (
+                        colors.muted.opacity(0.45),
+                        Some(colors.border.opacity(0.65)),
+                        colors.muted_foreground.opacity(0.85),
+                    )
+                } else {
+                    (
+                        lane_color.opacity(if is_head { 0.28 } else { 0.12 }),
+                        is_head.then(|| lane_color.opacity(0.85)),
+                        lane_color,
+                    )
+                };
+                let tooltip_text = if badge.tooltip_lines.is_empty() {
+                    badge.label.clone()
+                } else {
+                    badge.tooltip_lines.join("\n")
+                };
+                div()
+                    .id(gpui_kit::ElementId::Name(
+                        format!("commit-card-ref-badge-{oid_key}-{idx}").into(),
+                    ))
+                    .when(idx == 0, |el| {
+                        el.debug_selector(|| "commit-card-ref-badge".into())
+                    })
+                    .h(px(20.0))
+                    .max_w_full()
+                    .px(px(6.0))
+                    .rounded_sm()
+                    .bg(fill_color)
+                    .when_some(border_color, |el, border| {
+                        el.border_1().border_color(border)
+                    })
+                    .flex()
+                    .items_center()
+                    .gap(px(3.0))
+                    .text_size(px(11.0))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(fg_color)
+                    .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+                    .when_some(leading_icon, |row, icon| {
+                        row.child(
+                            Icon::new(icon)
+                                .size(px(11.0))
+                                .flex_shrink_0()
+                                .text_color(fg_color),
+                        )
+                    })
+                    .child(div().min_w_0().truncate().child(badge.label.clone()))
+                    .when(badge.has_local || badge.has_remote, |row| {
+                        row.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.0))
+                                .flex_shrink_0()
+                                .when(badge.has_local, |icons| {
+                                    icons.child(
+                                        Icon::new(AssetIconName::Laptop)
+                                            .size(px(11.0))
+                                            .flex_shrink_0()
+                                            .text_color(fg_color),
+                                    )
+                                })
+                                .when(badge.has_remote, |icons| {
+                                    icons.child(
+                                        Icon::new(AssetIconName::Cloud)
+                                            .size(px(11.0))
+                                            .flex_shrink_0()
+                                            .text_color(fg_color),
+                                    )
+                                }),
+                        )
+                    })
+                    .into_any_element()
             })
+            .collect();
+        div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_1()
-            .text_xs()
-            .font_weight(gpui_kit::FontWeight::MEDIUM)
-            .text_color(badge_color)
-            .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
-            .when_some(primary.leading_icon, |row, icon| {
-                row.child(
-                    Icon::new(icon)
-                        .size_3()
-                        .flex_shrink_0()
-                        .text_color(badge_color),
-                )
-            })
-            .child(div().min_w_0().truncate().child(primary.label.clone()))
-            .when(primary.has_local, |row| {
-                row.child(
-                    Icon::new(AssetIconName::Laptop)
-                        .size_3()
-                        .flex_shrink_0()
-                        .text_color(badge_color),
-                )
-            })
-            .when(primary.has_remote, |row| {
-                row.child(
-                    Icon::new(AssetIconName::Cloud)
-                        .size_3()
-                        .flex_shrink_0()
-                        .text_color(badge_color),
-                )
-            })
-            .when(extra > 0, |row| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_color(badge_color.opacity(0.85))
-                        .child(format!("+{extra}")),
-                )
-            })
+            .min_w_0()
+            .children(pills)
             .into_any_element()
     });
 
@@ -388,8 +433,6 @@ pub(super) fn commit_card(
                 .child(Icon::new(AssetIconName::User).size_3().flex_shrink_0())
                 .child(div().flex_1().min_w_0().truncate().child(author_label)),
         )
-        .when_some(primary_ref_badge, |card, badge| {
-            card.child(div().flex().items_center().min_w_0().child(badge))
-        })
+        .when_some(ref_badges_row, |card, badges_row| card.child(badges_row))
         .into_any_element()
 }

@@ -301,6 +301,13 @@ remote_checkout.diverged_description: "本地分支“%{local}”当前位于 %{
 remote_checkout.reset_local: 将本地重置到此处
 remote_checkout.switch_local: "切换到“%{local}”"
 remote_checkout.reset_complete: "已将“%{local}”重置到远程分支"
+push_rejected.title: 推送被拒绝：远程分支有更新
+push_rejected.description: 远程分支包含本地尚未同步的新提交。建议先拉取（Pull）合并远程更新，或者选择强制推送以覆盖远程分支？
+push_rejected.description_branch: "远程分支“%{remote}/%{remote_branch}”包含本地分支“%{local}”尚未同步的新提交。是否先拉取远程更新，或强制推送覆盖远程分支？"
+push_rejected.pull: 拉取 (Pull)
+push_rejected.force_push: 强制推送
+push_rejected.force_pushing: 正在强制推送…
+push_rejected.force_push_complete: 强制推送完成
 submodule_dialog.add_title: 添加子模块
 submodule_dialog.url_label: 仓库地址（URL）
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"

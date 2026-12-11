@@ -1735,6 +1735,19 @@ impl GitHunk {
         let started = Instant::now();
         let log_action = format!("{action:?}");
         let log_oid = githunk_git_core::oid_hex(&oid);
+        let push_branch_target = match &action {
+            CommitHistoryAction::Push => Some(None),
+            CommitHistoryAction::PushBranch {
+                remote,
+                local_branch,
+                remote_branch,
+            } => Some(Some((
+                remote.clone(),
+                local_branch.clone(),
+                remote_branch.clone(),
+            ))),
+            _ => None,
+        };
         let success_message = action.success_message();
         let cli = self.cli.clone();
         let operation_worktree = worktree.clone();
@@ -2012,7 +2025,7 @@ impl GitHunk {
                             cx.notify();
                             true
                         }
-                        Err(error) => {
+                        Err(ref error) => {
                             app_log::timed_level(
                                 app_log::AppLogLevel::Error,
                                 "git",
@@ -2031,6 +2044,14 @@ impl GitHunk {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 } else if failed {
+                    if let (Err(error), Some(branch_target)) = (&result, push_branch_target)
+                        && githunk_git_core::is_push_rejected_non_fast_forward(error)
+                    {
+                        app.pending_push_rejected = Some(PendingPushRejected {
+                            tab: current.clone(),
+                            branch_target,
+                        });
+                    }
                     app.refresh_tab_after_failure(current, cx);
                 }
                 cx.notify();
@@ -2067,6 +2088,189 @@ impl GitHunk {
             Some(t!("commit.push_complete").to_string()),
             cx,
         );
+    }
+
+    pub(crate) fn run_force_push_for_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        branch_target: Option<(String, String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        match branch_target {
+            Some((remote, local_branch, remote_branch)) => {
+                let log_detail = format!("push --force {remote} {local_branch}:{remote_branch}");
+                self.run_toolbar_git_operation(
+                    tab,
+                    t!("push_rejected.force_pushing").to_string(),
+                    log_detail,
+                    move |cli, context| {
+                        githunk_git_core::push_branch_force(
+                            cli,
+                            context,
+                            &remote,
+                            &local_branch,
+                            &remote_branch,
+                        )
+                    },
+                    Some(t!("push_rejected.force_push_complete").to_string()),
+                    cx,
+                );
+            }
+            None => {
+                self.run_toolbar_git_operation(
+                    tab,
+                    t!("push_rejected.force_pushing").to_string(),
+                    "push --force".to_owned(),
+                    githunk_git_core::push_force,
+                    Some(t!("push_rejected.force_push_complete").to_string()),
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn run_pull_after_push_rejected(
+        &mut self,
+        tab: Entity<RepoTab>,
+        branch_target: Option<(String, String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        match branch_target {
+            Some((remote, local_branch, remote_branch)) => {
+                let log_detail = format!("fetch {remote} {remote_branch}:{local_branch}");
+                self.run_toolbar_git_operation(
+                    tab,
+                    t!("commit.pulling").to_string(),
+                    log_detail,
+                    move |cli, context| {
+                        pull_branch(cli, context, &remote, &remote_branch, &local_branch)
+                    },
+                    Some(t!("commit.pull_complete").to_string()),
+                    cx,
+                );
+            }
+            None => {
+                let action = match self.settings_form.settings.pull_action {
+                    settings::PullAction::FetchAll => settings::PullAction::FastForwardIfPossible,
+                    other => other,
+                };
+                let mode = action.to_pull_mode();
+                self.run_toolbar_git_operation(
+                    tab,
+                    action.busy_message(),
+                    action.log_label().to_owned(),
+                    move |cli, context| pull_with_mode(cli, context, mode),
+                    Some(action.success_message()),
+                    cx,
+                );
+            }
+        }
+    }
+
+    pub(crate) fn open_push_rejected_dialog(
+        &mut self,
+        pending: PendingPushRejected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+        let app = cx.weak_entity();
+        let title = t!("push_rejected.title").to_string();
+        let description = match &pending.branch_target {
+            Some((remote, local, remote_branch)) => t!(
+                "push_rejected.description_branch",
+                remote = remote,
+                local = local,
+                remote_branch = remote_branch
+            )
+            .to_string(),
+            None => t!("push_rejected.description").to_string(),
+        };
+        let pull_label = t!("push_rejected.pull").to_string();
+        let force_push_label = t!("push_rejected.force_push").to_string();
+        let cancel_label = t!("common.cancel").to_string();
+        let tab = pending.tab;
+        let branch_target = pending.branch_target;
+
+        window.defer(cx, move |window, cx| {
+            let pull_app = app.clone();
+            let pull_tab = tab.clone();
+            let pull_target = branch_target.clone();
+            let force_app = app.clone();
+            let force_tab = tab.clone();
+            let force_target = branch_target.clone();
+
+            window.open_dialog(cx, move |dialog, _window, cx| {
+                let colors = cx.theme().colors;
+                let pull_app = pull_app.clone();
+                let pull_tab = pull_tab.clone();
+                let pull_target = pull_target.clone();
+                let force_app = force_app.clone();
+                let force_tab = force_tab.clone();
+                let force_target = force_target.clone();
+
+                let footer = DialogFooter::new()
+                    .child(DialogClose::new().trigger({
+                        let cancel_label = cancel_label.clone();
+                        move |button| button.label(cancel_label.clone())
+                    }))
+                    .child(DialogClose::new().trigger({
+                        let pull_label = pull_label.clone();
+                        move |button| {
+                            button
+                                .secondary()
+                                .label(pull_label.clone())
+                                .debug_selector(|| "push-rejected-pull".into())
+                                .on_click({
+                                    let pull_app = pull_app.clone();
+                                    let pull_tab = pull_tab.clone();
+                                    let pull_target = pull_target.clone();
+                                    move |_, _, cx| {
+                                        pull_app
+                                            .update(cx, |app, cx| {
+                                                app.run_pull_after_push_rejected(
+                                                    pull_tab.clone(),
+                                                    pull_target.clone(),
+                                                    cx,
+                                                );
+                                            })
+                                            .ok();
+                                    }
+                                })
+                        }
+                    }))
+                    .child(
+                        DialogAction::new().child(
+                            Button::new("push-rejected-force-push")
+                                .danger()
+                                .label(force_push_label.clone())
+                                .debug_selector(|| "push-rejected-force-push".into()),
+                        ),
+                    );
+
+                dialog
+                    .title(title.clone())
+                    .child(
+                        div()
+                            .debug_selector(|| "push-rejected-dialog".into())
+                            .text_sm()
+                            .text_color(colors.muted_foreground)
+                            .child(description.clone()),
+                    )
+                    .footer(footer)
+                    .on_ok(move |_, _, cx| {
+                        force_app
+                            .update(cx, |app, cx| {
+                                app.run_force_push_for_tab(
+                                    force_tab.clone(),
+                                    force_target.clone(),
+                                    cx,
+                                );
+                            })
+                            .is_ok()
+                    })
+            });
+        });
     }
 
     pub(crate) fn select_and_run_pull_action(
@@ -2202,7 +2406,7 @@ impl GitHunk {
                             cx.notify();
                             true
                         }
-                        Err(error) => {
+                        Err(ref error) => {
                             app_log::timed_level(
                                 app_log::AppLogLevel::Error,
                                 "git",
@@ -2221,6 +2425,15 @@ impl GitHunk {
                     app.suppress_watcher_after_internal_op();
                     app.refresh_tab(current, cx);
                 } else if failed {
+                    if let Err(error) = &result
+                        && log_detail == "push"
+                        && githunk_git_core::is_push_rejected_non_fast_forward(error)
+                    {
+                        app.pending_push_rejected = Some(PendingPushRejected {
+                            tab: current.clone(),
+                            branch_target: None,
+                        });
+                    }
                     app.refresh_tab_after_failure(current, cx);
                 }
                 cx.notify();

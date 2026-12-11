@@ -391,7 +391,7 @@ fn script(directory: &Path, name: &str, source: &Path) -> std::io::Result<PathBu
         writeln!(file, "set \"DST=%~1\"")?;
         writeln!(file, "set \"DST=%DST:/=\\%\"")?;
         writeln!(file, "copy /y \"{contents}\" \"%DST%\" >nul")?;
-        return Ok(path);
+        Ok(path)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -438,7 +438,7 @@ fn sequential_message_editor(
             file,
             "if exist \"{dir_str}\\msg_%IDX%\" copy /y \"{dir_str}\\msg_%IDX%\" \"%DST%\" >nul"
         )?;
-        return Ok(path);
+        Ok(path)
     }
     #[cfg(not(target_os = "windows"))]
     {
