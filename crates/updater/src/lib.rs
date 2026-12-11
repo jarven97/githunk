@@ -704,6 +704,7 @@ pub fn set_test_release(cx: &mut App, version: &str, notes: &str) {
             sha256: "0".repeat(64),
             size: 1,
         }),
+        current_version: "0.0.0".to_string(),
     });
     cx.global_mut::<UpdateState>().checked = true;
     cx.global_mut::<UpdateState>().error = None;

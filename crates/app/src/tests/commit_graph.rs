@@ -892,8 +892,8 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     #[cfg(not(target_os = "macos"))]
     let modifiers = gpui_kit::Modifiers::control();
     let commits = repo.history.commits.clone();
-    let earlier = commits[0].oid;
-    let later = commits[1].oid;
+    let newer = commits[0].oid;
+    let older = commits[1].oid;
     let rem = f32::from(cx.update(|window, _| window.rem_size()));
 
     click_graph_row(cx, 0, gpui_kit::Modifiers::default());
@@ -909,7 +909,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     with_app(cx, |cx| {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(tab.comparison_pair(), None);
-        assert_eq!(tab.selected_commits(), &[earlier]);
+        assert_eq!(tab.selected_commits(), &[newer]);
     });
     assert!(cx.debug_bounds("commit-detail-title").is_some());
     assert!(cx.debug_bounds("comparison-diff").is_none());
@@ -919,7 +919,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(githunk_git_core::CommitPair::new(earlier, later))
+            Some(githunk_git_core::CommitPair::new(older, newer))
         );
         assert!(
             !tab.comparison_files(tab.comparison_pair().unwrap())
@@ -1006,7 +1006,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(githunk_git_core::CommitPair::new(earlier, later))
+            Some(githunk_git_core::CommitPair::new(older, newer))
         );
         assert_eq!(tab.center_view(), CenterView::Diff);
     });
@@ -1030,11 +1030,11 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(githunk_git_core::CommitPair::new(later, earlier))
+            Some(githunk_git_core::CommitPair::new(newer, older))
         );
         assert!(
             tab.comparison_diff()
-                .is_some_and(|diff| diff.patch.contains("-Alice review"))
+                .is_some_and(|diff| diff.patch.contains("-Bob review"))
         );
         assert_eq!(tab.center_view(), CenterView::Graph);
     });
@@ -1048,7 +1048,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(githunk_git_core::CommitPair::new(earlier, later))
+            Some(githunk_git_core::CommitPair::new(older, newer))
         );
         assert_eq!(tab.comparison_diff().unwrap().patch, original_patch);
     });
@@ -1061,7 +1061,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let tab = app.read(cx).active_tab().unwrap().read(cx);
         assert_eq!(
             tab.comparison_pair(),
-            Some(githunk_git_core::CommitPair::new(earlier, later))
+            Some(githunk_git_core::CommitPair::new(older, newer))
         );
         assert_eq!(tab.comparison_diff().unwrap().patch, original_patch);
         assert_eq!(tab.center_view(), CenterView::Graph);
@@ -1107,7 +1107,7 @@ fn run_ctrl_click_adds_to_single_selection(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(tab.selected_commits(), &[first, second]);
         assert_eq!(
             tab.comparison_pair(),
-            Some(githunk_git_core::CommitPair::new(first, second))
+            Some(githunk_git_core::CommitPair::new(second, first))
         );
         assert_eq!(tab.selected_commit(), Some(second));
     });
