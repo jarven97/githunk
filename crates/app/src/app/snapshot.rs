@@ -689,7 +689,7 @@ impl GitHunk {
                     if let Some(receiver) = app_cx.watcher.watch_receiver.as_ref() {
                         while let Ok(event) = receiver.try_recv() {
                             match event {
-                                WatchEvent::Changed => changed_event = true,
+                                WatchEvent::Changed(_) => changed_event = true,
                                 WatchEvent::Failed(error) => {
                                     failed_error = Some(error);
                                     break;
