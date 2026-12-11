@@ -535,6 +535,19 @@ commit_menu.reset_hard: Hard - discard all changes
 commit_menu.revert: Revert commit
 commit_menu.create_tag: Create tag here
 commit_menu.create_annotated_tag: Create annotated tag here
+commit_menu.delete_tag: Delete tag
+commit_menu.delete_tag_named: "Delete tag %{name}"
+commit_menu.delete_remote_tag: Delete remote tag
+commit_menu.delete_remote_tag_named: "Delete remote tag %{name} (%{remote})"
+commit_menu.delete_remote_tag_title: "Delete remote tag %{name}?"
+commit_menu.delete_remote_tag_description: "This deletes tag %{name} on %{remote}. Collaborators see it immediately."
+commit_menu.delete_tag_everywhere: Delete local and remote tag
+commit_menu.delete_tag_everywhere_named: "Delete tag %{name} (local + %{remote})"
+commit_menu.delete_tag_everywhere_title: "Delete local and remote tag %{name}?"
+commit_menu.delete_tag_everywhere_description: "This deletes both local tag %{name} and remote tag %{name} on %{remote}."
+commit_menu.deleting_remote_tag: Deleting remote tag…
+commit_menu.remote_tag_deleted: "Deleted remote tag %{name} on %{remote}"
+commit_menu.tag_deleted_everywhere: "Deleted local and remote tag %{name}"
 commit_menu.branch_name_label: Branch name
 commit_menu.branch_name_placeholder: feature/my-branch
 commit_menu.tag_name_label: Tag name

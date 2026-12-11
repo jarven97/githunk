@@ -3082,6 +3082,123 @@ impl GitHunk {
         })
         .detach();
     }
+
+    pub(crate) fn delete_local_tag_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        tag: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_tag_delete_op(tab, tag, None, false, cx);
+    }
+
+    pub(crate) fn delete_remote_tag_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        remote: String,
+        tag: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_tag_delete_op(tab, tag, Some(remote), false, cx);
+    }
+
+    pub(crate) fn delete_tag_everywhere_tab(
+        &mut self,
+        tab: Entity<RepoTab>,
+        remote: String,
+        tag: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_tag_delete_op(tab, tag, Some(remote), true, cx);
+    }
+
+    fn run_tag_delete_op(
+        &mut self,
+        tab: Entity<RepoTab>,
+        tag: String,
+        remote: Option<String>,
+        delete_local_too: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let busy_label = if remote.is_some() {
+            t!("commit_menu.deleting_remote_tag").to_string()
+        } else {
+            t!("sidebar_menu.deleting_tag").to_string()
+        };
+        let done_label = match (&remote, delete_local_too) {
+            (Some(_), true) => t!("commit_menu.tag_deleted_everywhere", name = &tag).to_string(),
+            (Some(remote), false) => {
+                t!("commit_menu.remote_tag_deleted", name = &tag, remote = remote).to_string()
+            }
+            (None, _) => t!("sidebar_menu.tag_deleted", name = &tag).to_string(),
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(busy_label);
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        match (remote.as_deref(), delete_local_too) {
+                            (Some(remote), true) => {
+                                githunk_git_core::delete_remote_tag(&cli, &context, remote, &tag)?;
+                                githunk_git_core::delete_tag(&cli, &context, &tag)
+                            }
+                            (Some(remote), false) => {
+                                githunk_git_core::delete_remote_tag(&cli, &context, remote, &tag)
+                            }
+                            (None, _) => githunk_git_core::delete_tag(&cli, &context, &tag),
+                        }
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(()) => tab.notice = Some(done_label),
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
 }
 
 fn scroll_diff_to_first_change(state: &mut DiffState, patch: &str, cx: &mut Context<DiffState>) {

@@ -19,7 +19,9 @@ use gpui_kit::{App, Entity, Focusable, Window, div, px, rems};
 use crate::custom_commands::CustomCommand;
 use crate::{CommitHistoryAction, state::RepoTab};
 
-pub(crate) use dialogs::open_worktree_dialog_for_tab;
+pub(crate) use dialogs::{
+    confirm_delete_remote_tag, confirm_delete_tag_everywhere, open_worktree_dialog_for_tab,
+};
 use dialogs::*;
 use facts::*;
 pub(crate) use facts::{CommitMenuHost, CommitMenuScope};
@@ -726,6 +728,16 @@ pub(super) fn build(
     // Branch-scoped actions only appear for branches actually on this commit.
     menu = branch_section(menu, &target, &facts, &caps, custom_disabled, window, cx);
 
+    let commit_tags: Vec<String> = commit
+        .as_ref()
+        .map(|c| {
+            c.refs
+                .iter()
+                .filter_map(|reference| reference.strip_prefix("tag: ").map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+
     // Copying and patch extraction follow the branch actions, again flat, the
     // way GitKraken lists them.
     if let Some(commit) = commit {
@@ -755,6 +767,176 @@ pub(super) fn build(
             NameDialogKind::AnnotatedTag,
             disabled,
         ));
+
+    if !commit_tags.is_empty() {
+        let remotes = facts.remotes.clone();
+        menu = branch_picker(
+            menu,
+            IconName::Trash,
+            crate::t!("commit_menu.delete_tag").to_string(),
+            |tag| crate::t!("commit_menu.delete_tag_named", name = tag).to_string(),
+            commit_tags.clone(),
+            String::new(),
+            custom_disabled,
+            window,
+            cx,
+            {
+                let target = target.clone();
+                move |tag, window, cx| {
+                    confirm_delete_local_tag(
+                        target.tab.clone(),
+                        target.host.clone(),
+                        target.scope.clone(),
+                        tag,
+                        window,
+                        cx,
+                    );
+                }
+            },
+        );
+        if !remotes.is_empty() {
+            let remote_pairs: Vec<(String, String)> = commit_tags
+                .iter()
+                .flat_map(|tag| {
+                    remotes
+                        .iter()
+                        .map(move |remote| (remote.clone(), tag.clone()))
+                })
+                .collect();
+            if remote_pairs.len() == 1 {
+                let (remote, tag) = remote_pairs[0].clone();
+                let target_remote = target.clone();
+                let target_both = target.clone();
+                let remote_for_both = remote.clone();
+                let tag_for_both = tag.clone();
+                menu = menu
+                    .item(
+                        PopupMenuItem::new(
+                            crate::t!(
+                                "commit_menu.delete_remote_tag_named",
+                                name = &tag,
+                                remote = &remote
+                            )
+                            .to_string(),
+                        )
+                        .icon(Icon::new(IconName::CloudOff))
+                        .disabled(custom_disabled)
+                        .on_click(move |_, window, cx| {
+                            confirm_delete_remote_tag(
+                                target_remote.tab.clone(),
+                                target_remote.host.clone(),
+                                target_remote.scope.clone(),
+                                remote.clone(),
+                                tag.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+                    .item(
+                        PopupMenuItem::new(
+                            crate::t!(
+                                "commit_menu.delete_tag_everywhere_named",
+                                name = &tag_for_both,
+                                remote = &remote_for_both
+                            )
+                            .to_string(),
+                        )
+                        .icon(Icon::new(IconName::TriangleAlert))
+                        .disabled(custom_disabled)
+                        .on_click(move |_, window, cx| {
+                            confirm_delete_tag_everywhere(
+                                target_both.tab.clone(),
+                                target_both.host.clone(),
+                                target_both.scope.clone(),
+                                remote_for_both.clone(),
+                                tag_for_both.clone(),
+                                window,
+                                cx,
+                            );
+                        }),
+                    );
+            } else {
+                let pairs_remote = remote_pairs.clone();
+                let target_remote = target.clone();
+                menu = menu.submenu_with_icon(
+                    Some(Icon::new(IconName::CloudOff)),
+                    crate::t!("commit_menu.delete_remote_tag").to_string(),
+                    window,
+                    cx,
+                    move |submenu, _, _| {
+                        let mut submenu = submenu.min_w(px(260.0));
+                        for (remote, tag) in &pairs_remote {
+                            let target = target_remote.clone();
+                            let remote = remote.clone();
+                            let tag = tag.clone();
+                            submenu = submenu.item(
+                                PopupMenuItem::new(
+                                    crate::t!(
+                                        "commit_menu.delete_remote_tag_named",
+                                        name = &tag,
+                                        remote = &remote
+                                    )
+                                    .to_string(),
+                                )
+                                .disabled(custom_disabled)
+                                .on_click(move |_, window, cx| {
+                                    confirm_delete_remote_tag(
+                                        target.tab.clone(),
+                                        target.host.clone(),
+                                        target.scope.clone(),
+                                        remote.clone(),
+                                        tag.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            );
+                        }
+                        submenu
+                    },
+                );
+                let target_both = target.clone();
+                menu = menu.submenu_with_icon(
+                    Some(Icon::new(IconName::TriangleAlert)),
+                    crate::t!("commit_menu.delete_tag_everywhere").to_string(),
+                    window,
+                    cx,
+                    move |submenu, _, _| {
+                        let mut submenu = submenu.min_w(px(260.0));
+                        for (remote, tag) in &remote_pairs {
+                            let target = target_both.clone();
+                            let remote = remote.clone();
+                            let tag = tag.clone();
+                            submenu = submenu.item(
+                                PopupMenuItem::new(
+                                    crate::t!(
+                                        "commit_menu.delete_tag_everywhere_named",
+                                        name = &tag,
+                                        remote = &remote
+                                    )
+                                    .to_string(),
+                                )
+                                .disabled(custom_disabled)
+                                .on_click(move |_, window, cx| {
+                                    confirm_delete_tag_everywhere(
+                                        target.tab.clone(),
+                                        target.host.clone(),
+                                        target.scope.clone(),
+                                        remote.clone(),
+                                        tag.clone(),
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                            );
+                        }
+                        submenu
+                    },
+                );
+            }
+        }
+    }
 
     if !custom_commands.is_empty() {
         menu = menu

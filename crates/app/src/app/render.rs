@@ -73,6 +73,31 @@ impl GitHunk {
                         .ok();
                 }
             }),
+            delete_tag: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, tag, cx| {
+                    app.update(cx, |app, cx| app.delete_local_tag_tab(tab, tag, cx))
+                        .ok();
+                }
+            }),
+            delete_remote_tag: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, remote, tag, cx| {
+                    app.update(cx, |app, cx| {
+                        app.delete_remote_tag_tab(tab, remote, tag, cx)
+                    })
+                    .ok();
+                }
+            }),
+            delete_tag_everywhere: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab, remote, tag, cx| {
+                    app.update(cx, |app, cx| {
+                        app.delete_tag_everywhere_tab(tab, remote, tag, cx)
+                    })
+                    .ok();
+                }
+            }),
             append_commit_context_menu: std::rc::Rc::new({
                 let app = app.clone();
                 move |tab, commit, menu, cx| {
