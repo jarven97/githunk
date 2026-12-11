@@ -134,7 +134,7 @@ pub(super) fn render_sidebar<V: Render>(
                         .min_w_0()
                         .debug_selector(|| "sidebar-search-control".into())
                         .key_context("SidebarSearch")
-                        .on_action(move |_: &crate::ClearSidebarSearch, window, cx| {
+                        .on_action(move |_: &crate::actions::ClearSidebarSearch, window, cx| {
                             app_for_clear
                                 .update(cx, |app, cx| app.clear_sidebar_search(window, cx))
                                 .ok();

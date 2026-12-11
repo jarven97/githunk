@@ -1,0 +1,14 @@
+gpui_kit::actions!(
+    githunk,
+    [
+        OpenRepository,
+        Refresh,
+        CommitActive,
+        FocusCommitSearch,
+        NextCommitSearchMatch,
+        PreviousCommitSearchMatch,
+        ClearCommitSearch,
+        ClearSidebarSearch,
+        CloseDiff,
+    ]
+);

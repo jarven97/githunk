@@ -40,7 +40,52 @@ impl GitHunk {
                             rems(9.).to_pixels(window.rem_size())
                                 ..rems(32.).to_pixels(window.rem_size()),
                         )
-                        .child(ui::render_commit_box(self, cx)),
+                        .child(if let Some(tab) = self.active_tab() {
+                            let tab_ref = tab.read(cx);
+                            let id = tab_ref.id;
+                            let can_commit = tab_ref.can_commit();
+                            let no_verify = tab_ref.no_verify();
+                            let amend = tab_ref.amend();
+                            let can_amend = tab_ref.can_amend();
+                            let staged = tab_ref
+                                .changes()
+                                .iter()
+                                .filter(|change| change.is_staged())
+                                .count();
+                            let busy = tab_ref.busy.clone();
+                            let commit_input = self.search_inputs.commit_input.clone();
+                            ui::render_commit_box(
+                                ui::CommitBoxProps {
+                                    tab_id: id,
+                                    commit_input: &commit_input,
+                                    can_commit,
+                                    no_verify,
+                                    amend,
+                                    can_amend,
+                                    staged,
+                                    busy: busy.as_deref(),
+                                },
+                                cx.listener(move |app, checked: &bool, _, cx| {
+                                    app.update_tab(
+                                        id,
+                                        |tab, cx| {
+                                            tab.set_no_verify(*checked);
+                                            cx.notify();
+                                        },
+                                        cx,
+                                    );
+                                }),
+                                cx.listener(move |app, checked: &bool, _, cx| {
+                                    app.set_amend(id, *checked, cx);
+                                    cx.notify();
+                                }),
+                                cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx)),
+                                cx,
+                            )
+                            .into_any_element()
+                        } else {
+                            div().into_any_element()
+                        }),
                 )
                 .into_any_element(),
             Some(ActiveDiff::Commit { .. } | ActiveDiff::Comparison { .. }) => {
@@ -789,7 +834,27 @@ impl Render for GitHunk {
                     Some(AppTabId::Settings) => {
                         ui::render_settings(self, cx, window).into_any_element()
                     }
-                    _ => ui::render_welcome(self, cx, window).into_any_element(),
+                    _ => {
+                        let recent = self.tab_state.recent_repositories.paths();
+                        let open_error = self.tab_state.open_error.clone();
+                        let app_handle = cx.weak_entity();
+                        ui::render_welcome(
+                            ui::WelcomeProps {
+                                recent,
+                                open_error: open_error.as_deref(),
+                            },
+                            cx.listener(|app, _: &ClickEvent, window, cx| {
+                                app.open_picker(window, cx)
+                            }),
+                            move |path, _, cx| {
+                                app_handle
+                                    .update(cx, |app, cx| app.open_repository(path, cx))
+                                    .ok();
+                            },
+                            cx,
+                        )
+                        .into_any_element()
+                    }
                 };
                 if self.bottom_panel.log_panel_open {
                     let bottom_panel = self.render_workspace_log_panel(window, cx);

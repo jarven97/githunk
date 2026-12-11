@@ -13,7 +13,7 @@ mod terminal;
 mod welcome;
 mod workspace_dock;
 
-pub(crate) use commit_box::render as render_commit_box;
+pub(crate) use commit_box::{CommitBoxProps, render as render_commit_box};
 pub(crate) use commit_detail::render as render_commit_detail;
 pub(crate) use commit_graph::render as render_commit_graph;
 pub(crate) use commit_graph::{
@@ -31,5 +31,5 @@ pub(crate) use file_tree::{
 pub(crate) use log_panel::render as render_log_panel;
 pub(crate) use settings::render as render_settings;
 pub(crate) use terminal::TerminalView;
-pub(crate) use welcome::render as render_welcome;
+pub(crate) use welcome::{WelcomeProps, render as render_welcome};
 pub(crate) use workspace_dock::{LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock};
