@@ -5,12 +5,16 @@ pub enum VisibilityTarget {
     LocalBranch(String),
     RemoteBranch(String),
     Remote(String),
+    Tag(String),
 }
 
 impl VisibilityTarget {
     pub fn label(&self) -> &str {
         match self {
-            Self::LocalBranch(name) | Self::RemoteBranch(name) | Self::Remote(name) => name,
+            Self::LocalBranch(name)
+            | Self::RemoteBranch(name)
+            | Self::Remote(name)
+            | Self::Tag(name) => name,
         }
     }
 
@@ -19,6 +23,7 @@ impl VisibilityTarget {
             Self::LocalBranch(name) => format!("refs/heads/{name}"),
             Self::RemoteBranch(name) => format!("refs/remotes/{name}"),
             Self::Remote(name) => format!("--remotes={name}"),
+            Self::Tag(name) => format!("refs/tags/{name}"),
         }
     }
 
@@ -27,6 +32,7 @@ impl VisibilityTarget {
             Self::LocalBranch(name) => format!("--exclude=refs/heads/{name}"),
             Self::RemoteBranch(name) => format!("--exclude=refs/remotes/{name}"),
             Self::Remote(name) => format!("--exclude=refs/remotes/{name}/*"),
+            Self::Tag(name) => format!("--exclude=refs/tags/{name}"),
         }
     }
 
@@ -35,6 +41,7 @@ impl VisibilityTarget {
         branches: &[String],
         remote_branches: &[String],
         remotes: &[RemoteInfo],
+        tags: &[String],
     ) -> bool {
         match self {
             Self::LocalBranch(name) => branches.iter().any(|branch| branch == name),
@@ -47,6 +54,7 @@ impl VisibilityTarget {
                             .is_some_and(|rest| rest.starts_with('/'))
                     })
             }
+            Self::Tag(name) => tags.iter().any(|tag| tag == name),
         }
     }
 }
@@ -131,13 +139,14 @@ impl HistoryVisibility {
         branches: &[String],
         remote_branches: &[String],
         remotes: &[RemoteInfo],
+        tags: &[String],
     ) -> bool {
         let before_solo = self.solo.len();
         let before_hidden = self.hidden.len();
         self.solo
-            .retain(|target| target.exists_in(branches, remote_branches, remotes));
+            .retain(|target| target.exists_in(branches, remote_branches, remotes, tags));
         self.hidden
-            .retain(|target| target.exists_in(branches, remote_branches, remotes));
+            .retain(|target| target.exists_in(branches, remote_branches, remotes, tags));
         self.solo.len() != before_solo || self.hidden.len() != before_hidden
     }
 

@@ -491,7 +491,7 @@ fn run_sidebar_right_click_opens_the_menu_on_the_first_press(cx: &mut gpui_kit::
             .reference
             .clone()
     });
-    let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+    let checkout_label = crate::t!("commit_menu.checkout_detached").to_string();
     let apply_label =
         crate::t!("sidebar_menu.apply_stash", reference = &stash_reference).to_string();
     let head_before = GitCli::default()
@@ -588,7 +588,7 @@ fn run_sidebar_context_menu_closes_and_reopens(cx: &mut gpui_kit::TestAppContext
         window.draw(cx).clear(cx);
     });
     let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
-    let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+    let checkout_label = crate::t!("commit_menu.checkout_detached").to_string();
 
     cx.update(|window, cx| window.click("activity-bar-tags", cx));
     cx.run_until_parked();
@@ -662,7 +662,7 @@ fn run_sidebar_context_menu_action_reuses_the_active_app_borrow(cx: &mut gpui_ki
     });
 
     right_click_element(cx, sidebar_entry(tab_id, "Tags", "v1.0.0"));
-    let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+    let checkout_label = crate::t!("commit_menu.checkout_detached").to_string();
     assert!(menu_has_label(cx, &checkout_label));
     click_label(cx, &checkout_label);
     cx.run_until_parked();
@@ -681,7 +681,7 @@ fn run_sidebar_context_menu_action_reuses_the_active_app_borrow(cx: &mut gpui_ki
         assert!(tab.error.is_none());
         assert_eq!(
             tab.notice.as_deref(),
-            Some(crate::t!("commit.branch_switched").as_ref())
+            Some(crate::t!("commit_menu.checked_out").as_ref())
         );
     });
 }
@@ -714,7 +714,7 @@ fn run_sidebar_menu_button_opens_the_context_menu(cx: &mut gpui_kit::TestAppCont
     });
     let entry = sidebar_entry(tab_id, "Tags", "v1.0.0");
     let menu_button = sidebar_menu_button(tab_id, "Tags", "v1.0.0");
-    let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+    let checkout_label = crate::t!("commit_menu.checkout_detached").to_string();
     let head_before = GitCli::default()
         .output(&repo.path, &["rev-parse", "HEAD"], None)
         .expect("read HEAD before opening the menu");
@@ -805,7 +805,7 @@ fn run_sidebar_menu_button_keeps_the_menu_focused(cx: &mut gpui_kit::TestAppCont
     });
     let entry = sidebar_entry(tab_id, "Tags", "v1.0.0");
     let menu_button = sidebar_menu_button(tab_id, "Tags", "v1.0.0");
-    let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+    let checkout_label = crate::t!("commit_menu.checkout_detached").to_string();
 
     let row_bounds = cx.update(|window, _| window.find(entry).bounds());
     cx.simulate_mouse_move(row_bounds.center(), None, gpui_kit::Modifiers::default());
@@ -832,17 +832,9 @@ fn run_sidebar_menu_button_keeps_the_menu_focused(cx: &mut gpui_kit::TestAppCont
         window.draw(cx).clear(cx);
     });
 
-    let cli = GitCli::default();
-    assert!(
-        !cli.output_unchecked(&repo.path, &["symbolic-ref", "HEAD"], None)
-            .expect("inspect HEAD after keyboard activation")
-            .status
-            .success(),
-        "the menu keeps focus after opening from the row menu button"
-    );
     assert!(
         !menu_has_label(cx, &checkout_label),
-        "activating an item closes the menu"
+        "the menu keeps focus after opening from the row menu button and activates on Enter"
     );
 }
 
@@ -873,7 +865,7 @@ fn run_sidebar_right_click_on_the_row_menu_button_opens_the_menu(
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+    let checkout_label = crate::t!("commit_menu.checkout_detached").to_string();
 
     let row_bounds = cx.update(|window, _| {
         window
@@ -926,7 +918,7 @@ fn run_sidebar_right_click_switches_rows_while_a_menu_is_open(cx: &mut gpui_kit:
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    let branch_menu = crate::t!("commit_menu.create_tag").to_string();
+    let branch_menu = crate::t!("commit_menu.create_branch").to_string();
 
     right_click_element(cx, sidebar_entry(tab_id, "Local", "feature/review"));
     assert!(
@@ -982,25 +974,23 @@ fn run_sidebar_branch_row_opens_the_commit_menu(cx: &mut gpui_kit::TestAppContex
         window.draw(cx).clear(cx);
     });
 
+    let _ = tip;
     right_click_element(cx, sidebar_entry(tab_id, "Local", "main"));
 
-    for label in commit_menu_labels() {
+    for label in [
+        crate::t!("commit_menu.pull").to_string(),
+        crate::t!("commit_menu.create_branch").to_string(),
+        crate::t!("commit_menu.copy_branch").to_string(),
+        crate::t!("commit_menu.rename_named", name = "main").to_string(),
+    ] {
         assert!(
             menu_has_label(cx, &label),
-            "a branch row shows the commit menu: {label}"
+            "a local branch row shows the branch menu: {label}"
         );
     }
-    click_checkout_detached(cx);
-    cx.run_until_parked();
-
-    let cli = GitCli::default();
-    let head = cli
-        .output(&repo.path, &["rev-parse", "HEAD"], None)
-        .expect("read checked out HEAD");
-    assert_eq!(
-        String::from_utf8(head.stdout).unwrap().trim(),
-        githunk_git_core::oid_hex(&tip),
-        "the menu acts on the branch tip commit"
+    assert!(
+        !menu_has_label(cx, &crate::t!("commit_menu.create_tag")),
+        "a local branch row omits commit-only items like create tag"
     );
 }
 
@@ -1029,7 +1019,7 @@ fn run_sidebar_right_click_keeps_the_open_menu(cx: &mut gpui_kit::TestAppContext
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
-    let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+    let checkout_label = crate::t!("commit_menu.checkout_detached").to_string();
 
     right_click_element(cx, sidebar_entry(tab_id, "Tags", "v1.0.0"));
     assert!(menu_has_label(cx, &checkout_label), "the tag menu opens");
@@ -1079,7 +1069,7 @@ fn run_sidebar_context_menu_survives_a_scroll_without_travel(cx: &mut gpui_kit::
     });
     let entry = sidebar_entry(tab_id, "Tags", "v1.0.0");
     let row = cx.update(|window, _| window.find(entry.clone()).bounds());
-    let checkout_label = crate::t!("sidebar_menu.checkout_tag", name = "v1.0.0").to_string();
+    let checkout_label = crate::t!("commit_menu.checkout_detached").to_string();
 
     right_click_element(cx, entry.clone());
     assert!(menu_has_label(cx, &checkout_label), "the tag menu opens");

@@ -792,6 +792,9 @@ mod tests {
     fn cached_icon_path_uses_app_id_png() {
         let app = resolve_selected_app(Some("finder"));
         let path = app.cached_icon_path();
-        assert_eq!(path.file_name().and_then(|n| n.to_str()), Some("finder.png"));
+        assert_eq!(
+            path.file_name().and_then(|n| n.to_str()),
+            Some("finder.png")
+        );
     }
 }

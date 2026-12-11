@@ -167,6 +167,15 @@ pub(crate) enum CommitHistoryAction {
         name: String,
         message: Option<String>,
     },
+    PushTag {
+        remote: String,
+        tag: String,
+    },
+    AnnotateTag {
+        tag: String,
+        message: String,
+    },
+    RebaseOnto(String),
     CherryPick,
     Reset(ResetMode),
     Revert,
@@ -228,6 +237,9 @@ impl CommitHistoryAction {
             }
             Self::RenameBranch { .. } => t!("commit_menu.renaming_branch").to_string(),
             Self::CreateTag { .. } => t!("commit_menu.creating_tag").to_string(),
+            Self::PushTag { .. } => t!("commit_menu.pushing_tag").to_string(),
+            Self::AnnotateTag { .. } => t!("commit_menu.annotating_tag").to_string(),
+            Self::RebaseOnto(_) => t!("commit_menu.rebasing").to_string(),
             Self::CherryPick => t!("commit_menu.cherry_picking").to_string(),
             Self::Reset(_) => t!("commit_menu.resetting").to_string(),
             Self::Revert => t!("commit_menu.reverting").to_string(),
@@ -269,6 +281,13 @@ impl CommitHistoryAction {
                 t!("commit_menu.branch_renamed", from = from, to = to).to_string()
             }
             Self::CreateTag { name, .. } => t!("commit_menu.tag_created", name = name).to_string(),
+            Self::PushTag { remote, tag } => {
+                t!("commit_menu.tag_pushed", name = tag, remote = remote).to_string()
+            }
+            Self::AnnotateTag { tag, .. } => {
+                t!("commit_menu.tag_annotated", name = tag).to_string()
+            }
+            Self::RebaseOnto(target) => t!("commit_menu.rebased", target = target).to_string(),
             Self::CherryPick => t!("commit_menu.cherry_picked").to_string(),
             Self::Reset(_) => t!("commit_menu.reset_complete").to_string(),
             Self::Revert => t!("commit_menu.reverted").to_string(),

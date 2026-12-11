@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, DragMoveEvent, ElementId, Entity, Focusable as _,
-    Point, Pixels, Render, ScrollHandle, Window, div, px,
+    Pixels, Point, Render, ScrollHandle, Window, div, px,
 };
 
 use githunk_git_core::ReflogEntry;
@@ -42,7 +42,11 @@ pub(crate) struct DraggedTerminalTab(pub(crate) u64);
 struct DraggedTerminalTabLabel(String);
 
 impl Render for DraggedTerminalTabLabel {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
         let colors = cx.theme().colors;
         div()
             .px_2p5()
@@ -77,8 +81,7 @@ pub(crate) type ToggleExpandEntryCallback = Rc<dyn Fn(u64, &mut App)>;
 pub(crate) type ClearRepoLogCallback = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
 pub(crate) type ClearAppLogCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type TerminalIndexCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
-pub(crate) type TerminalDragIndicatorCallback =
-    Rc<dyn Fn(Option<(u64, DragInsertSide)>, &mut App)>;
+pub(crate) type TerminalDragIndicatorCallback = Rc<dyn Fn(Option<(u64, DragInsertSide)>, &mut App)>;
 pub(crate) type TerminalDragAutoScrollCallback =
     Rc<dyn Fn(Point<Pixels>, Bounds<Pixels>, &mut App)>;
 pub(crate) type TerminalDropCallback = Rc<dyn Fn(u64, u64, &mut App)>;
@@ -197,9 +200,11 @@ fn render_terminal_tab(
         .overflow_x_scroll()
         .lock_scroll_axis()
         .track_scroll(&terminal_tabs_scroll)
-        .on_drag_move::<DraggedTerminalTab>(move |event: &DragMoveEvent<DraggedTerminalTab>, _, cx| {
-            on_auto_scroll_viewport(event.event.position, event.bounds, cx);
-        })
+        .on_drag_move::<DraggedTerminalTab>(
+            move |event: &DragMoveEvent<DraggedTerminalTab>, _, cx| {
+                on_auto_scroll_viewport(event.event.position, event.bounds, cx);
+            },
+        )
         .on_scroll(move |event, window, cx| {
             let gpui_kit::ScrollDelta::Lines(lines) = event.delta else {
                 return;
@@ -254,45 +259,48 @@ fn render_terminal_tab(
                 .on_drag(DraggedTerminalTab(id), move |_, _, _, cx| {
                     cx.new(|_| DraggedTerminalTabLabel(drag_label.clone()))
                 })
-                .on_drag_move::<DraggedTerminalTab>(move |event: &DragMoveEvent<DraggedTerminalTab>, _, cx| {
-                    let pos = event.event.position;
-                    let hit = pos.y >= event.bounds.top() - px(4.0)
-                        && pos.y <= event.bounds.bottom() + px(4.0)
-                        && pos.x >= event.bounds.left() - px(2.0)
-                        && pos.x <= event.bounds.right() + px(2.0);
-                    if !hit {
-                        let handing_to_trailing = is_last
-                            && drag_indicator == Some((id, DragInsertSide::After))
-                            && pos.x >= event.bounds.right()
-                            && pos.y >= event.bounds.top() - px(8.0)
-                            && pos.y <= event.bounds.bottom() + px(8.0);
-                        if !handing_to_trailing
-                            && drag_indicator.is_some_and(|(target, _)| target == id)
-                        {
-                            on_indicator(None, cx);
+                .on_drag_move::<DraggedTerminalTab>(
+                    move |event: &DragMoveEvent<DraggedTerminalTab>, _, cx| {
+                        let pos = event.event.position;
+                        let hit = pos.y >= event.bounds.top() - px(4.0)
+                            && pos.y <= event.bounds.bottom() + px(4.0)
+                            && pos.x >= event.bounds.left() - px(2.0)
+                            && pos.x <= event.bounds.right() + px(2.0);
+                        if !hit {
+                            let handing_to_trailing = is_last
+                                && drag_indicator == Some((id, DragInsertSide::After))
+                                && pos.x >= event.bounds.right()
+                                && pos.y >= event.bounds.top() - px(8.0)
+                                && pos.y <= event.bounds.bottom() + px(8.0);
+                            if !handing_to_trailing
+                                && drag_indicator.is_some_and(|(target, _)| target == id)
+                            {
+                                on_indicator(None, cx);
+                            }
+                            return;
                         }
-                        return;
-                    }
-                    let dragged = event.drag(cx).0;
-                    let next = if dragged == id {
-                        None
-                    } else {
-                        let dragged_index = tab_ids_for_move.iter().position(|&tid| tid == dragged);
-                        let side = if dragged_index.is_some_and(|from| from + 1 == ix) {
-                            DragInsertSide::After
-                        } else if dragged_index.is_some_and(|from| ix + 1 == from)
-                            || pos.x < event.bounds.center().x
-                        {
-                            DragInsertSide::Before
+                        let dragged = event.drag(cx).0;
+                        let next = if dragged == id {
+                            None
                         } else {
-                            DragInsertSide::After
+                            let dragged_index =
+                                tab_ids_for_move.iter().position(|&tid| tid == dragged);
+                            let side = if dragged_index.is_some_and(|from| from + 1 == ix) {
+                                DragInsertSide::After
+                            } else if dragged_index.is_some_and(|from| ix + 1 == from)
+                                || pos.x < event.bounds.center().x
+                            {
+                                DragInsertSide::Before
+                            } else {
+                                DragInsertSide::After
+                            };
+                            Some((id, side))
                         };
-                        Some((id, side))
-                    };
-                    if drag_indicator != next {
-                        on_indicator(next, cx);
-                    }
-                })
+                        if drag_indicator != next {
+                            on_indicator(next, cx);
+                        }
+                    },
+                )
                 .on_drop::<DraggedTerminalTab>(move |dragged, _, cx| {
                     on_drop_item(dragged.0, id, cx);
                 })
@@ -351,8 +359,8 @@ fn render_terminal_tab(
                             && pos.x <= event.bounds.right() + px(64.0);
                         if in_trailing {
                             let dragged = event.drag(cx).0;
-                            let next = (dragged != last_id)
-                                .then_some((last_id, DragInsertSide::After));
+                            let next =
+                                (dragged != last_id).then_some((last_id, DragInsertSide::After));
                             if drag_indicator != next {
                                 on_indicator_trailing(next, cx);
                             }

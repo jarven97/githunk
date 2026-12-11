@@ -405,9 +405,7 @@ pub(crate) fn render_diff(
         }
     } else if showing_markdown_preview {
         render_markdown_preview(markdown_before.as_ref(), markdown_preview.as_ref(), colors)
-    } else if showing_blame_view
-        && let Some(blame_layer) = blame.as_ref()
-    {
+    } else if showing_blame_view && let Some(blame_layer) = blame.as_ref() {
         render_idea_blame_container(
             selected_path.as_deref(),
             blame_layer,
@@ -911,9 +909,7 @@ pub(crate) fn render_diff(
                                                             crate::t!("diff.mode_split")
                                                                 .to_string(),
                                                         )
-                                                        .debug_selector(|| {
-                                                            "diff-mode-split".into()
-                                                        })
+                                                        .debug_selector(|| "diff-mode-split".into())
                                                         .on_click({
                                                             let state = diff_state.clone();
                                                             move |_: &ClickEvent, window, cx| {
@@ -929,14 +925,12 @@ pub(crate) fn render_diff(
                                                 .child(
                                                     Button::new("diff-mode-unified")
                                                         .icon(Icon::new(AssetIconName::Rows3))
-                                                        .when(
-                                                            mode == DiffMode::Unified,
-                                                            |button| button.secondary(),
-                                                        )
-                                                        .when(
-                                                            mode != DiffMode::Unified,
-                                                            |button| button.ghost(),
-                                                        )
+                                                        .when(mode == DiffMode::Unified, |button| {
+                                                            button.secondary()
+                                                        })
+                                                        .when(mode != DiffMode::Unified, |button| {
+                                                            button.ghost()
+                                                        })
                                                         .toggled(mode == DiffMode::Unified)
                                                         .tooltip(
                                                             crate::t!("diff.mode_unified")
@@ -1212,9 +1206,8 @@ fn render_hunk_action_bar(
                                 .disabled(busy)
                                 .on_click(move |_, window, cx| {
                                     on_select_prev(prev_ix, window, cx);
-                                    state_prev.update(cx, |s, cx| {
-                                        s.scroll_to_line(prev_pos.clone(), cx)
-                                    });
+                                    state_prev
+                                        .update(cx, |s, cx| s.scroll_to_line(prev_pos.clone(), cx));
                                 }),
                         )
                     })
@@ -1241,9 +1234,8 @@ fn render_hunk_action_bar(
                                 .disabled(busy)
                                 .on_click(move |_, window, cx| {
                                     on_select_next(next_ix, window, cx);
-                                    state_next.update(cx, |s, cx| {
-                                        s.scroll_to_line(next_pos.clone(), cx)
-                                    });
+                                    state_next
+                                        .update(cx, |s, cx| s.scroll_to_line(next_pos.clone(), cx));
                                 }),
                         )
                     }),
@@ -1609,7 +1601,10 @@ pub(crate) fn render_blame_annotation(
     let on_close = blame.on_close_detail.clone();
     let date = format_blame_date(line.author_time);
     let full_oid = line.oid.map(|oid| githunk_git_core::oid_hex(&oid));
-    let prev_target = line.previous_oid.clone().zip(line.previous_filename.clone());
+    let prev_target = line
+        .previous_oid
+        .clone()
+        .zip(line.previous_filename.clone());
     div()
         .debug_selector(|| "blame-detail-card".into())
         .flex_1()
@@ -1952,7 +1947,11 @@ pub(crate) fn render_idea_blame_view(
     }
     let matched_spans = Arc::new(spans_by_line);
     let rev_controls = blame.rev_override.as_ref().map(|(_, rev)| {
-        let short_rev = if rev.len() > 7 { &rev[..7] } else { rev.as_str() };
+        let short_rev = if rev.len() > 7 {
+            &rev[..7]
+        } else {
+            rev.as_str()
+        };
         let on_back = blame.on_blame_back.clone();
         let on_reset = blame.on_blame_reset.clone();
         let can_go_back = blame.can_go_back;
@@ -2068,205 +2067,209 @@ pub(crate) fn render_idea_blame_view(
                         .border_color(colors.border),
                 )
                 .child(
-                    gpui_kit::uniform_list("idea-blame-rows", line_count, move |range, window, cx| {
-                        let theme = cx.theme();
-                        let colors = theme.colors;
-                        let rem = window.rem_size();
-                        let font_size = rem * (f32::from(theme.mono_font_size) / 16.);
-                        let font_family = theme.mono_font_family.clone();
-                        let row_height = font_size * 1.6;
-                        let line_digits = line_count.max(1).ilog10() as usize + 1;
-                        let line_number_width = font_size * 0.7 * line_digits as f32 + rem;
-                        let date_width = font_size * 6.4;
-                        let hl_theme = theme.highlight_theme.as_ref();
-                        range
-                            .map(|ix| {
-                                let entry = &lines_arc.lines[ix];
-                                let row = &prepared_rows[ix];
-                                let is_selected = expanded_line_no == Some(entry.line);
-                                let line_search_spans = matched_spans.get(&entry.line);
-                                let same_commit = entry.oid.is_some()
-                                    && highlight_oid.is_some()
-                                    && entry.oid == highlight_oid;
-                                let gutter_bg = if entry.oid.is_none() {
-                                    colors.warning.opacity(if same_commit || is_selected {
-                                        0.24
-                                    } else {
-                                        0.12
-                                    })
-                                } else if same_commit || is_selected {
-                                    colors.primary.opacity(0.24)
-                                } else {
-                                    colors.primary.opacity(0.04 + 0.14 * row.recency)
-                                };
-                                let bar_color = if entry.oid.is_none() {
-                                    colors.warning
-                                } else {
-                                    colors.primary.opacity(if same_commit || is_selected {
-                                        1.0
-                                    } else {
-                                        0.25 + 0.65 * row.recency
-                                    })
-                                };
-                                let code_bg = if is_selected {
-                                    colors.primary.opacity(0.14)
-                                } else if same_commit {
-                                    colors.primary.opacity(0.08)
-                                } else if line_search_spans.is_some() {
-                                    colors.warning.opacity(0.08)
-                                } else {
-                                    colors.background
-                                };
-                                let pos = DiffLinePosition::new(
-                                    path_str.clone(),
-                                    DiffSide::Modified,
-                                    entry.line,
-                                );
-                                let on_toggle = on_toggle_line.clone();
-                                let tooltip = row.tooltip.clone();
-
-                                // Compute Tree-sitter syntax highlights + search span highlights
-                                // only for the currently visible rows.
-                                let content_len = row.content.len();
-                                let mut highlights = if content_len > 0
-                                    && let Some(hl) = syntax_highlighter.as_ref()
-                                {
-                                    hl.styles(&row.byte_range, hl_theme)
-                                        .into_iter()
-                                        .filter(|(r, _)| {
-                                            r.start < r.end
-                                                && r.end <= content_len
-                                                && row.content.is_char_boundary(r.start)
-                                                && row.content.is_char_boundary(r.end)
+                    gpui_kit::uniform_list(
+                        "idea-blame-rows",
+                        line_count,
+                        move |range, window, cx| {
+                            let theme = cx.theme();
+                            let colors = theme.colors;
+                            let rem = window.rem_size();
+                            let font_size = rem * (f32::from(theme.mono_font_size) / 16.);
+                            let font_family = theme.mono_font_family.clone();
+                            let row_height = font_size * 1.6;
+                            let line_digits = line_count.max(1).ilog10() as usize + 1;
+                            let line_number_width = font_size * 0.7 * line_digits as f32 + rem;
+                            let date_width = font_size * 6.4;
+                            let hl_theme = theme.highlight_theme.as_ref();
+                            range
+                                .map(|ix| {
+                                    let entry = &lines_arc.lines[ix];
+                                    let row = &prepared_rows[ix];
+                                    let is_selected = expanded_line_no == Some(entry.line);
+                                    let line_search_spans = matched_spans.get(&entry.line);
+                                    let same_commit = entry.oid.is_some()
+                                        && highlight_oid.is_some()
+                                        && entry.oid == highlight_oid;
+                                    let gutter_bg = if entry.oid.is_none() {
+                                        colors.warning.opacity(if same_commit || is_selected {
+                                            0.24
+                                        } else {
+                                            0.12
                                         })
-                                        .collect::<Vec<_>>()
-                                } else {
-                                    Vec::new()
-                                };
-                                if let Some(spans) = line_search_spans {
-                                    for (span, bg) in spans {
-                                        let start = span.start.min(content_len);
-                                        let end = span.end.min(content_len);
-                                        if start < end
-                                            && row.content.is_char_boundary(start)
-                                            && row.content.is_char_boundary(end)
-                                        {
-                                            highlights.push((
-                                                start..end,
-                                                gpui_kit::HighlightStyle {
-                                                    background_color: Some(bg.unwrap_or_else(
-                                                        || colors.warning.opacity(0.45),
-                                                    )),
-                                                    ..Default::default()
-                                                },
-                                            ));
+                                    } else if same_commit || is_selected {
+                                        colors.primary.opacity(0.24)
+                                    } else {
+                                        colors.primary.opacity(0.04 + 0.14 * row.recency)
+                                    };
+                                    let bar_color = if entry.oid.is_none() {
+                                        colors.warning
+                                    } else {
+                                        colors.primary.opacity(if same_commit || is_selected {
+                                            1.0
+                                        } else {
+                                            0.25 + 0.65 * row.recency
+                                        })
+                                    };
+                                    let code_bg = if is_selected {
+                                        colors.primary.opacity(0.14)
+                                    } else if same_commit {
+                                        colors.primary.opacity(0.08)
+                                    } else if line_search_spans.is_some() {
+                                        colors.warning.opacity(0.08)
+                                    } else {
+                                        colors.background
+                                    };
+                                    let pos = DiffLinePosition::new(
+                                        path_str.clone(),
+                                        DiffSide::Modified,
+                                        entry.line,
+                                    );
+                                    let on_toggle = on_toggle_line.clone();
+                                    let tooltip = row.tooltip.clone();
+
+                                    // Compute Tree-sitter syntax highlights + search span highlights
+                                    // only for the currently visible rows.
+                                    let content_len = row.content.len();
+                                    let mut highlights = if content_len > 0
+                                        && let Some(hl) = syntax_highlighter.as_ref()
+                                    {
+                                        hl.styles(&row.byte_range, hl_theme)
+                                            .into_iter()
+                                            .filter(|(r, _)| {
+                                                r.start < r.end
+                                                    && r.end <= content_len
+                                                    && row.content.is_char_boundary(r.start)
+                                                    && row.content.is_char_boundary(r.end)
+                                            })
+                                            .collect::<Vec<_>>()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    if let Some(spans) = line_search_spans {
+                                        for (span, bg) in spans {
+                                            let start = span.start.min(content_len);
+                                            let end = span.end.min(content_len);
+                                            if start < end
+                                                && row.content.is_char_boundary(start)
+                                                && row.content.is_char_boundary(end)
+                                            {
+                                                highlights.push((
+                                                    start..end,
+                                                    gpui_kit::HighlightStyle {
+                                                        background_color: Some(bg.unwrap_or_else(
+                                                            || colors.warning.opacity(0.45),
+                                                        )),
+                                                        ..Default::default()
+                                                    },
+                                                ));
+                                            }
                                         }
                                     }
-                                }
-                                let code_el: AnyElement = if highlights.is_empty() {
-                                    row.content.clone().into_any_element()
-                                } else {
-                                    gpui_kit::StyledText::new(row.content.clone())
-                                        .with_highlights(highlights)
-                                        .into_any_element()
-                                };
+                                    let code_el: AnyElement = if highlights.is_empty() {
+                                        row.content.clone().into_any_element()
+                                    } else {
+                                        gpui_kit::StyledText::new(row.content.clone())
+                                            .with_highlights(highlights)
+                                            .into_any_element()
+                                    };
 
-                                div()
-                                    .id(("idea-blame-row", ix))
-                                    .h(row_height)
-                                    .w_full()
-                                    .flex()
-                                    .items_center()
-                                    .bg(code_bg)
-                                    .font_family(font_family.clone())
-                                    .text_size(font_size)
-                                    .line_height(row_height)
-                                    .child(
-                                        div()
-                                            .id(("idea-blame-gutter", ix))
-                                            .w(blame_gutter_width)
-                                            .h_full()
-                                            .flex_shrink_0()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1p5()
-                                            .pr_2()
-                                            .bg(gutter_bg)
-                                            .hover(|g| g.bg(colors.primary.opacity(0.18)))
-                                            .border_r_1()
-                                            .border_color(colors.border)
-                                            .when(!row.prev_same && ix > 0, |g| {
-                                                g.border_t_1()
-                                                    .border_color(colors.border.opacity(0.5))
-                                            })
-                                            .cursor_pointer()
-                                            .tooltip(move |window, cx| {
-                                                gpui_kit::component::tooltip::Tooltip::new(
-                                                    tooltip.clone(),
-                                                )
-                                                .build(window, cx)
-                                            })
-                                            .on_click(move |_, window, cx| {
-                                                on_toggle(pos.clone(), window, cx);
-                                            })
-                                            .child(
-                                                div()
-                                                    .w(px(3.0))
-                                                    .h_full()
-                                                    .flex_shrink_0()
-                                                    .bg(bar_color),
-                                            )
-                                            .when(!row.prev_same, |g| {
-                                                g.child(
-                                                    div()
-                                                        .w(date_width)
-                                                        .flex_shrink_0()
-                                                        .text_color(colors.muted_foreground)
-                                                        .child(row.date.clone()),
-                                                )
+                                    div()
+                                        .id(("idea-blame-row", ix))
+                                        .h(row_height)
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .bg(code_bg)
+                                        .font_family(font_family.clone())
+                                        .text_size(font_size)
+                                        .line_height(row_height)
+                                        .child(
+                                            div()
+                                                .id(("idea-blame-gutter", ix))
+                                                .w(blame_gutter_width)
+                                                .h_full()
+                                                .flex_shrink_0()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .pr_2()
+                                                .bg(gutter_bg)
+                                                .hover(|g| g.bg(colors.primary.opacity(0.18)))
+                                                .border_r_1()
+                                                .border_color(colors.border)
+                                                .when(!row.prev_same && ix > 0, |g| {
+                                                    g.border_t_1()
+                                                        .border_color(colors.border.opacity(0.5))
+                                                })
+                                                .cursor_pointer()
+                                                .tooltip(move |window, cx| {
+                                                    gpui_kit::component::tooltip::Tooltip::new(
+                                                        tooltip.clone(),
+                                                    )
+                                                    .build(window, cx)
+                                                })
+                                                .on_click(move |_, window, cx| {
+                                                    on_toggle(pos.clone(), window, cx);
+                                                })
                                                 .child(
                                                     div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .truncate()
-                                                        .text_color(if entry.oid.is_some() {
-                                                            colors.foreground
-                                                        } else {
-                                                            colors.warning
-                                                        })
-                                                        .child(row.author.clone()),
-                                                )
-                                                .child(
-                                                    div()
+                                                        .w(px(3.0))
+                                                        .h_full()
                                                         .flex_shrink_0()
-                                                        .text_color(colors.muted_foreground)
-                                                        .child(row.short_oid.clone()),
+                                                        .bg(bar_color),
                                                 )
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(line_number_width)
-                                            .flex_shrink_0()
-                                            .pr_2()
-                                            .text_right()
-                                            .text_color(colors.muted_foreground)
-                                            .child(row.line_label.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .px_2()
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .text_color(colors.foreground)
-                                            .child(code_el),
-                                    )
-                                    .into_any_element()
-                            })
-                            .collect()
-                    })
+                                                .when(!row.prev_same, |g| {
+                                                    g.child(
+                                                        div()
+                                                            .w(date_width)
+                                                            .flex_shrink_0()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(row.date.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_color(if entry.oid.is_some() {
+                                                                colors.foreground
+                                                            } else {
+                                                                colors.warning
+                                                            })
+                                                            .child(row.author.clone()),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(row.short_oid.clone()),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(line_number_width)
+                                                .flex_shrink_0()
+                                                .pr_2()
+                                                .text_right()
+                                                .text_color(colors.muted_foreground)
+                                                .child(row.line_label.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .px_2()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_color(colors.foreground)
+                                                .child(code_el),
+                                        )
+                                        .into_any_element()
+                                })
+                                .collect()
+                        },
+                    )
                     .size_full()
                     .track_scroll(&scroll_handle),
                 )
@@ -4160,7 +4163,9 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         use gpui_kit::prelude::*;
-        use gpui_kit::{Context, Entity, Render, ScrollDelta, ScrollStrategy, Window, div, point, px};
+        use gpui_kit::{
+            Context, Entity, Render, ScrollDelta, ScrollStrategy, Window, div, point, px,
+        };
 
         struct Harness {
             diff_state: Entity<DiffState>,

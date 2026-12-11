@@ -1,5 +1,6 @@
 mod dialogs;
 mod facts;
+mod ref_menus;
 mod visibility;
 
 use std::path::{Path, PathBuf};
@@ -19,12 +20,13 @@ use gpui_kit::{App, Entity, Focusable, Window, div, px, rems};
 use crate::custom_commands::CustomCommand;
 use crate::{CommitHistoryAction, state::RepoTab};
 
+use dialogs::*;
 pub(crate) use dialogs::{
     confirm_delete_remote_tag, confirm_delete_tag_everywhere, open_worktree_dialog_for_tab,
 };
-use dialogs::*;
 use facts::*;
 pub(crate) use facts::{CommitMenuHost, CommitMenuScope};
+pub(crate) use ref_menus::{RefMenuTarget, build_ref_menu};
 use visibility::*;
 
 fn can_use_action(target: &CommitMenuTarget, cx: &mut App) -> bool {
@@ -625,6 +627,16 @@ pub(super) fn build(
             &target,
             CommitHistoryAction::CherryPick,
             disabled,
+        ));
+    }
+    if let Some(checked_out) = facts.checked_out.as_deref() {
+        let target_hex = githunk_git_core::oid_hex(&oid);
+        menu = menu.item(menu_action(
+            crate::t!("commit_menu.rebase_onto_commit", current = checked_out).to_string(),
+            IconName::GitBranch,
+            &target,
+            CommitHistoryAction::RebaseOnto(target_hex),
+            disabled || facts.mid_rebase,
         ));
     }
     let reset_target = target.clone();

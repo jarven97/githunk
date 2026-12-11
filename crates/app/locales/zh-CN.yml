@@ -548,6 +548,26 @@ commit_menu.delete_tag_everywhere_description: "将同时删除本地标签 %{na
 commit_menu.deleting_remote_tag: 正在删除远程标签…
 commit_menu.remote_tag_deleted: "已删除 %{remote} 上的远程标签 %{name}"
 commit_menu.tag_deleted_everywhere: "已删除本地与远程标签 %{name}"
+commit_menu.push_tag: 推送标签
+commit_menu.push_tag_named: "推送 %{name} 到 %{remote}"
+commit_menu.pushing_tag: 正在推送标签…
+commit_menu.tag_pushed: "已推送标签 %{name} 到 %{remote}"
+commit_menu.annotate_tag: "编辑 %{name} 附注"
+commit_menu.annotate_tag_title: "为标签 %{name} 添加/编辑附注"
+commit_menu.annotate_tag_description: 将此标签更新为同一提交上的附注标签。
+commit_menu.annotating_tag: 正在更新标签附注…
+commit_menu.tag_annotated: "已更新标签 %{name} 附注"
+commit_menu.rebase_onto: "将 %{current} 变基到 %{target}"
+commit_menu.rebase_onto_commit: "将 %{current} 变基到此提交"
+commit_menu.rebasing: 正在变基…
+commit_menu.rebased: "已变基到 %{target}"
+commit_menu.copy_tag_name: 复制标签名
+commit_menu.copy_tag_link: "复制此标签在远程 %{remote} 上的链接"
+commit_menu.copy_branch_link: "复制此分支在远程 %{remote} 上的链接"
+commit_menu.delete_tag_locally: "删除本地标签 %{name}"
+commit_menu.delete_tag_from_remote: "从 %{remote} 删除标签 %{name}"
+commit_menu.worktree_from_commit: 从此提交创建 worktree
+commit_menu.worktree_from_branch: "基于 %{name} 创建 worktree"
 commit_menu.branch_name_label: 分支名称
 commit_menu.branch_name_placeholder: feature/my-branch
 commit_menu.tag_name_label: 标签名称

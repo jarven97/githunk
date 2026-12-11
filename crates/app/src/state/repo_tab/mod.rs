@@ -729,6 +729,7 @@ impl RepoTab {
             &snapshot.branches,
             &snapshot.remote_branches,
             &snapshot.remotes,
+            &snapshot.tags,
         );
         // The graph is loaded against this snapshot right after this call.
         // Recording the head and refs it was built from keeps the working-tree
@@ -766,6 +767,7 @@ impl RepoTab {
             &snapshot.branches,
             &snapshot.remote_branches,
             &snapshot.remotes,
+            &snapshot.tags,
         );
         if self.review().history_loaded
             && (self.review().history_head != snapshot.head
