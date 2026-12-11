@@ -13,10 +13,11 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -59,11 +60,22 @@ pub struct OpLogEntry {
     pub kind: OpLogKind,
 }
 
+enum WriterCommand {
+    Line(String),
+    SetRetention(Option<u32>),
+    Reopen {
+        directory: PathBuf,
+        date: String,
+        retention_days: Option<u32>,
+        ack: SyncSender<io::Result<()>>,
+    },
+    Flush(SyncSender<()>),
+}
+
 struct Sink {
     directory: PathBuf,
-    date: String,
-    file: File,
     retention_days: Option<u32>,
+    tx: Sender<WriterCommand>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -165,6 +177,7 @@ pub fn storage_summary() -> LogStorageSummary {
     let Some(directory) = log_directory() else {
         return LogStorageSummary::default();
     };
+    flush_sink();
     storage_summary_in(&directory)
 }
 
@@ -195,6 +208,7 @@ pub fn set_retention_days(retention_days: Option<u32>) {
             return;
         };
         sink.retention_days = retention_days;
+        let _ = sink.tx.send(WriterCommand::SetRetention(retention_days));
         sink.directory.clone()
     };
     if prune_directory(&directory, retention_days) {
@@ -212,22 +226,35 @@ pub fn clear_disk_logs() -> io::Result<()> {
         REVISION.fetch_add(1, Ordering::Release);
         return Ok(());
     };
-    let mut guard = lock(slot);
-    let Some(sink) = guard.as_mut() else {
-        lock(fallback_buffer()).clear();
-        crate::app_log::reset_after_disk_clear();
-        REVISION.fetch_add(1, Ordering::Release);
-        return Ok(());
+    let (directory, retention_days, tx) = {
+        let guard = lock(slot);
+        let Some(sink) = guard.as_ref() else {
+            drop(guard);
+            lock(fallback_buffer()).clear();
+            crate::app_log::reset_after_disk_clear();
+            REVISION.fetch_add(1, Ordering::Release);
+            return Ok(());
+        };
+        (sink.directory.clone(), sink.retention_days, sink.tx.clone())
     };
-    let directory = sink.directory.clone();
+    // Drain any in-flight writes before removing files so the writer does not
+    // append stale lines to the unlinked file handle.
+    flush_tx(&tx);
     let files = sorted_log_files(&directory);
     for path in files {
         let _ = std::fs::remove_file(path);
     }
     let date = today();
-    sink.file = open(&directory, &date)?;
-    sink.date = date;
-    drop(guard);
+    let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+    let _ = tx.send(WriterCommand::Reopen {
+        directory,
+        date,
+        retention_days,
+        ack: ack_tx,
+    });
+    if let Ok(result) = ack_rx.recv() {
+        result?;
+    }
 
     invalidate_disk_cache();
     lock(fallback_buffer()).clear();
@@ -450,17 +477,27 @@ pub fn enable_with_retention(
     std::fs::create_dir_all(&directory)?;
     let date = today();
     let file = open(&directory, &date)?;
+    let tx = spawn_writer_thread(directory.clone(), date, file, retention_days);
     let slot = SINK.get_or_init(|| Mutex::new(None));
     let mut sink = lock(slot);
     *sink = Some(Sink {
         directory: directory.clone(),
-        date,
-        file,
         retention_days,
+        tx,
     });
     drop(sink);
     invalidate_disk_cache();
-    prune_directory(&directory, retention_days);
+    if retention_days.is_some() {
+        let prune_dir = directory;
+        let _ = std::thread::Builder::new()
+            .name("githunk-oplog-prune".to_owned())
+            .spawn(move || {
+                if prune_directory(&prune_dir, retention_days) {
+                    REVISION.fetch_add(1, Ordering::Release);
+                    crate::app_log::bump_revision();
+                }
+            });
+    }
     REVISION.fetch_add(1, Ordering::Release);
     crate::app_log::bump_revision();
     Ok(())
@@ -893,35 +930,110 @@ fn is_enabled() -> bool {
         .is_some_and(|sink| sink.is_some())
 }
 
-fn write_with_timestamp(timestamp: &str, arguments: std::fmt::Arguments<'_>) {
-    let Some(slot) = SINK.get() else {
-        return;
-    };
-    let Ok(mut guard) = slot.lock() else {
-        return;
-    };
-    let Some(sink) = guard.as_mut() else {
-        return;
-    };
-    let date = today();
-    let rolled_over = date != sink.date;
-    let prune_target = if rolled_over {
-        let Ok(file) = open(&sink.directory, &date) else {
-            return;
-        };
-        sink.file = file;
-        sink.date = date;
-        Some((sink.directory.clone(), sink.retention_days))
-    } else {
-        None
-    };
-    let _ = writeln!(sink.file, "{timestamp} {arguments}");
-    let _ = sink.file.flush();
-    drop(guard);
+fn spawn_writer_thread(
+    mut directory: PathBuf,
+    mut date: String,
+    file: File,
+    mut retention_days: Option<u32>,
+) -> Sender<WriterCommand> {
+    let (tx, rx) = mpsc::channel::<WriterCommand>();
+    let _ = std::thread::Builder::new()
+        .name("githunk-oplog-writer".to_owned())
+        .spawn(move || {
+            let mut writer = BufWriter::new(file);
+            while let Ok(first) = rx.recv() {
+                let mut dirty = false;
+                let mut pending = Some(first);
+                while let Some(cmd) = pending.take().or_else(|| rx.try_recv().ok()) {
+                    match cmd {
+                        WriterCommand::Line(line) => {
+                            let current_date = today();
+                            if current_date != date {
+                                let _ = writer.flush();
+                                if let Ok(new_file) = open(&directory, &current_date) {
+                                    writer = BufWriter::new(new_file);
+                                    date = current_date;
+                                    if retention_days.is_some() {
+                                        let prune_dir = directory.clone();
+                                        let days = retention_days;
+                                        let _ = std::thread::Builder::new()
+                                            .name("githunk-oplog-prune".to_owned())
+                                            .spawn(move || {
+                                                if prune_directory(&prune_dir, days) {
+                                                    REVISION.fetch_add(1, Ordering::Release);
+                                                    crate::app_log::bump_revision();
+                                                }
+                                            });
+                                    }
+                                }
+                            }
+                            let _ = writer.write_all(line.as_bytes());
+                            dirty = true;
+                        }
+                        WriterCommand::SetRetention(days) => {
+                            retention_days = days;
+                        }
+                        WriterCommand::Reopen {
+                            directory: new_dir,
+                            date: new_date,
+                            retention_days: new_retention,
+                            ack,
+                        } => {
+                            let _ = writer.flush();
+                            dirty = false;
+                            let res = open(&new_dir, &new_date).map(|new_file| {
+                                directory = new_dir;
+                                date = new_date;
+                                retention_days = new_retention;
+                                writer = BufWriter::new(new_file);
+                            });
+                            let _ = ack.send(res);
+                        }
+                        WriterCommand::Flush(ack) => {
+                            if dirty {
+                                let _ = writer.flush();
+                                dirty = false;
+                            }
+                            let _ = ack.send(());
+                        }
+                    }
+                }
+                if dirty {
+                    let _ = writer.flush();
+                }
+            }
+            let _ = writer.flush();
+        });
+    tx
+}
 
-    if let Some((directory, retention_days)) = prune_target {
-        prune_directory(&directory, retention_days);
+fn flush_tx(tx: &Sender<WriterCommand>) {
+    let (ack_tx, ack_rx) = mpsc::sync_channel(1);
+    if tx.send(WriterCommand::Flush(ack_tx)).is_ok() {
+        let _ = ack_rx.recv();
     }
+}
+
+fn flush_sink() {
+    let tx = SINK
+        .get()
+        .and_then(|slot| slot.lock().ok())
+        .and_then(|guard| guard.as_ref().map(|sink| sink.tx.clone()));
+    if let Some(tx) = tx {
+        flush_tx(&tx);
+    }
+}
+
+fn write_with_timestamp(timestamp: &str, arguments: std::fmt::Arguments<'_>) {
+    let tx = SINK
+        .get()
+        .and_then(|slot| slot.lock().ok())
+        .and_then(|guard| guard.as_ref().map(|sink| sink.tx.clone()));
+    let Some(tx) = tx else {
+        return;
+    };
+    let line = format!("{timestamp} {arguments}\n");
+    let _ = tx.send(WriterCommand::Line(line));
 }
 
 fn open(directory: &Path, date: &str) -> io::Result<File> {
@@ -1027,6 +1139,7 @@ pub(crate) fn stream_app_entries_from_disk(
     directory: &Path,
     watermark: Option<&str>,
 ) -> Vec<crate::app_log::AppLogEntry> {
+    flush_sink();
     let mut guard = lock(disk_cache());
     let cache = sync_disk_cache(&mut guard, directory);
     match watermark {
@@ -1041,6 +1154,7 @@ pub(crate) fn stream_app_entries_from_disk(
 }
 
 fn stream_entries_from_disk(directory: &Path, targets: &[PathBuf]) -> Vec<OpLogEntry> {
+    flush_sink();
     let watermark = {
         let map = lock(cleared_before());
         targets
