@@ -23,7 +23,7 @@ impl GitHunk {
                     if cancel.is_cancelled() {
                         return None;
                     }
-                    Some(load_snapshot_fast(&fast_path))
+                    Some(githunk_git_core::load_snapshot_head_only(&fast_path))
                 })
                 .await
             else {
@@ -33,13 +33,12 @@ impl GitHunk {
                 Ok(snapshot) => {
                     app_log::timed(
                         "repo",
-                        "snapshot-fast",
+                        "snapshot-head",
                         format!(
-                            "{} (branches={}, remotes={}, tags={})",
+                            "{} (branch={}, remotes={})",
                             snapshot.context.work_dir.display(),
-                            snapshot.branches.len(),
-                            snapshot.remote_branches.len(),
-                            snapshot.tags.len()
+                            snapshot.branch,
+                            snapshot.remotes.len()
                         ),
                         started,
                     );
@@ -103,7 +102,7 @@ impl GitHunk {
             tab.update(cx, |tab, _| tab.last_active_seq = seq);
         }
         tab.update(cx, |tab, cx| {
-            tab.apply_fast_snapshot(snapshot);
+            tab.apply_head_only_snapshot(snapshot);
             cx.notify();
         });
         if self.active_sidebar_panel == settings::SidebarPanel::FileTree
@@ -118,12 +117,12 @@ impl GitHunk {
             .deferred_working_tree
             .insert(id, carry.clone());
         // The graph is what the first paint shows; its page is requested before
-        // the working tree is allowed to start. When history is already loaded
-        // (switching back to a tab) there is nothing to wait for, so the scan
-        // starts right away.
+        // refs and the working tree are allowed to start. When history is already
+        // loaded (switching back to a tab) there is nothing to wait for, so the
+        // deferred background loads start right away.
         if !self.load_history(tab, cx) {
             self.tab_state.deferred_working_tree.remove(&id);
-            self.start_working_tree_load(id, carry, cx);
+            self.start_deferred_background_loads(id, carry, cx);
         }
         self.enforce_warm_repository_budget(cx);
         self.sync_recent_repositories(cx);
@@ -223,7 +222,159 @@ impl GitHunk {
                 .remove(&snapshot.context.work_dir);
             return;
         }
+        self.start_deferred_background_loads(id, snapshot, cx);
+    }
+
+    /// Launches local refs (`for-each-ref refs/heads`), remote/tag refs
+    /// (`for-each-ref refs/remotes refs/tags`), and the working-tree scan in
+    /// parallel once the graph's first page is already on screen.
+    pub(crate) fn start_deferred_background_loads(
+        &mut self,
+        id: u64,
+        snapshot: RepoSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        let context = snapshot.context.clone();
+        self.start_local_refs_load(id, context.clone(), cx);
+        self.start_remote_and_tag_refs_load(id, context, cx);
         self.start_working_tree_load(id, snapshot, cx);
+    }
+
+    fn start_local_refs_load(
+        &mut self,
+        id: u64,
+        context: githunk_git_core::RepoContext,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repository_tab(id, cx).is_none() {
+            return;
+        }
+        let started = Instant::now();
+        let work_dir = context.work_dir.clone();
+        let cancel = self.tab_cancel_token(id);
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(Some(result)) =
+                run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                    Some(githunk_git_core::load_local_refs(&context, &cli))
+                })
+                .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(tab) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                if tab.read(cx).active_worktree != work_dir {
+                    return;
+                }
+                match result {
+                    Ok(local) => {
+                        app_log::timed(
+                            "repo",
+                            "refs-local",
+                            format!("{} (branches={})", work_dir.display(), local.branches.len()),
+                            started,
+                        );
+                        tab.update(cx, |tab, cx| {
+                            tab.apply_local_refs(local);
+                            cx.notify();
+                        });
+                    }
+                    Err(error) => {
+                        app_log::timed_level(
+                            app_log::AppLogLevel::Warn,
+                            "repo",
+                            "refs-local",
+                            format!("{}: {error}", work_dir.display()),
+                            started,
+                        );
+                        tab.update(cx, |tab, cx| {
+                            tab.finish_local_refs_load();
+                            cx.notify();
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn start_remote_and_tag_refs_load(
+        &mut self,
+        id: u64,
+        context: githunk_git_core::RepoContext,
+        cx: &mut Context<Self>,
+    ) {
+        if self.repository_tab(id, cx).is_none() {
+            return;
+        }
+        let started = Instant::now();
+        let work_dir = context.work_dir.clone();
+        let cancel = self.tab_cancel_token(id);
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(Some(result)) =
+                run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                    Some(githunk_git_core::load_remote_and_tag_refs(&context, &cli))
+                })
+                .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(tab) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                if tab.read(cx).active_worktree != work_dir {
+                    return;
+                }
+                match result {
+                    Ok(remote_tags) => {
+                        app_log::timed(
+                            "repo",
+                            "refs-remote-tags",
+                            format!(
+                                "{} (remotes={}, tags={})",
+                                work_dir.display(),
+                                remote_tags.remote_branches.len(),
+                                remote_tags.tags.len()
+                            ),
+                            started,
+                        );
+                        tab.update(cx, |tab, cx| {
+                            tab.apply_remote_and_tag_refs(remote_tags);
+                            cx.notify();
+                        });
+                    }
+                    Err(error) => {
+                        app_log::timed_level(
+                            app_log::AppLogLevel::Warn,
+                            "repo",
+                            "refs-remote-tags",
+                            format!("{}: {error}", work_dir.display()),
+                            started,
+                        );
+                        tab.update(cx, |tab, cx| {
+                            tab.finish_remote_refs_load();
+                            cx.notify();
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Fills in the working-tree half of a tab that is already on screen.
@@ -243,7 +394,7 @@ impl GitHunk {
             return;
         }
         tab.update(cx, |tab, cx| {
-            tab.apply_snapshot(snapshot);
+            tab.merge_working_tree_snapshot(snapshot);
             cx.notify();
         });
         self.file_tree_diff.file_tree_revision = None;
