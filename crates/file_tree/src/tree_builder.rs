@@ -71,11 +71,7 @@ pub fn selected_file_id_for_section(path: &Path, staged: bool) -> SharedString {
     selected_item_id_for_section(path, staged, false)
 }
 
-pub fn selected_item_id_for_section(
-    path: &Path,
-    staged: bool,
-    is_folder: bool,
-) -> SharedString {
+pub fn selected_item_id_for_section(path: &Path, staged: bool, is_folder: bool) -> SharedString {
     let section = if staged {
         ChangeSection::Staged
     } else {
@@ -155,10 +151,7 @@ pub fn change_expansion_ids(changes: &[FileChange]) -> HashSet<SharedString> {
     ids
 }
 
-pub fn all_file_items_expanded(
-    changes: &[FileChange],
-    expanded: &HashSet<SharedString>,
-) -> bool {
+pub fn all_file_items_expanded(changes: &[FileChange], expanded: &HashSet<SharedString>) -> bool {
     let mut buf = String::with_capacity(64);
     for section in ChangeSection::ALL {
         buf.clear();
@@ -192,11 +185,9 @@ pub fn build_commit_items(
     view: FileTreeView,
 ) -> Vec<TreeItem> {
     match view {
-        FileTreeView::Tree => build_tree_items_for_paths(
-            files.iter().map(|f| f.path.as_path()),
-            expanded,
-            "",
-        ),
+        FileTreeView::Tree => {
+            build_tree_items_for_paths(files.iter().map(|f| f.path.as_path()), expanded, "")
+        }
         FileTreeView::List => {
             let mut files = files.iter().collect::<Vec<_>>();
             files.sort_by(|left, right| compare_paths(&left.path, &right.path));
@@ -222,10 +213,7 @@ pub fn commit_expansion_ids(files: &[FileChange]) -> HashSet<SharedString> {
         .collect()
 }
 
-pub fn commit_items_all_expanded(
-    files: &[FileChange],
-    expanded: &HashSet<SharedString>,
-) -> bool {
+pub fn commit_items_all_expanded(files: &[FileChange], expanded: &HashSet<SharedString>) -> bool {
     let mut buf = String::with_capacity(64);
     for file in files {
         for parent in file.path.ancestors().skip(1) {
@@ -253,7 +241,8 @@ fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
     if n.len() > h.len() {
         return false;
     }
-    h.windows(n.len()).any(|window| window.eq_ignore_ascii_case(n))
+    h.windows(n.len())
+        .any(|window| window.eq_ignore_ascii_case(n))
 }
 
 pub fn build_repo_file_items(
@@ -377,9 +366,7 @@ fn build_tree_items_for_paths<'a>(
     let mut id_buf = String::with_capacity(80);
     sorted_children(root.children)
         .into_iter()
-        .map(|(name, node)| {
-            build_item(name, node, &mut rel_buf, &mut id_buf, expanded, namespace)
-        })
+        .map(|(name, node)| build_item(name, node, &mut rel_buf, &mut id_buf, expanded, namespace))
         .collect()
 }
 
@@ -420,12 +407,7 @@ fn build_item(
         let mut children = Vec::with_capacity(node.children.len());
         for (child_name, child) in sorted_children(node.children) {
             children.push(build_item(
-                child_name,
-                child,
-                rel_buf,
-                id_buf,
-                expanded,
-                namespace,
+                child_name, child, rel_buf, id_buf, expanded, namespace,
             ));
         }
         TreeItem::new(id.clone(), name)

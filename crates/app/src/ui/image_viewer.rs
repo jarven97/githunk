@@ -8,8 +8,8 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ObjectFit, PinchEvent, ScrollDelta, ScrollEvent, Window, div, img, px,
+    AnyElement, App, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, PinchEvent, ScrollDelta, ScrollEvent, Window, div, img, px,
 };
 
 pub(crate) const MIN_IMAGE_ZOOM: f32 = 0.1;
@@ -107,15 +107,19 @@ impl ImageViewState {
     }
 }
 
+pub(crate) type ImageViewActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type ImageViewZoomCallback = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+pub(crate) type ImageViewDragCallback = Rc<dyn Fn(f32, f32, &mut Window, &mut App)>;
+
 pub(crate) struct ImageViewCallbacks {
-    pub(crate) on_zoom_in: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub(crate) on_zoom_out: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub(crate) on_reset: Rc<dyn Fn(&mut Window, &mut App)>,
-    pub(crate) on_wheel_zoom: Rc<dyn Fn(f32, &mut Window, &mut App)>,
-    pub(crate) on_pinch_zoom: Rc<dyn Fn(f32, &mut Window, &mut App)>,
-    pub(crate) on_drag_start: Rc<dyn Fn(f32, f32, &mut Window, &mut App)>,
-    pub(crate) on_drag_move: Rc<dyn Fn(f32, f32, &mut Window, &mut App)>,
-    pub(crate) on_drag_end: Rc<dyn Fn(&mut Window, &mut App)>,
+    pub(crate) on_zoom_in: ImageViewActionCallback,
+    pub(crate) on_zoom_out: ImageViewActionCallback,
+    pub(crate) on_reset: ImageViewActionCallback,
+    pub(crate) on_wheel_zoom: ImageViewZoomCallback,
+    pub(crate) on_pinch_zoom: ImageViewZoomCallback,
+    pub(crate) on_drag_start: ImageViewDragCallback,
+    pub(crate) on_drag_move: ImageViewDragCallback,
+    pub(crate) on_drag_end: ImageViewActionCallback,
 }
 
 struct CachedGpuiImage {

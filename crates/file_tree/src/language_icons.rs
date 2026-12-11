@@ -88,7 +88,12 @@ pub fn file_icon_for_path(path: &Path) -> FileIconSpec {
 
     match lower_name.as_str() {
         "cargo.toml" => {
-            return FileIconSpec::new(AssetIconName::Package, "toml", Some("RS"), FileIconAccent::Rust);
+            return FileIconSpec::new(
+                AssetIconName::Package,
+                "toml",
+                Some("RS"),
+                FileIconAccent::Rust,
+            );
         }
         "cargo.lock" | "package-lock.json" | "pnpm-lock.yaml" | "yarn.lock" | "bun.lock"
         | "bun.lockb" | "poetry.lock" | "gemfile.lock" | "go.sum" => {
@@ -120,12 +125,7 @@ pub fn file_icon_for_path(path: &Path) -> FileIconSpec {
             );
         }
         ".gitignore" | ".gitattributes" | ".gitmodules" | ".gitkeep" => {
-            return FileIconSpec::new(
-                AssetIconName::GitBranch,
-                "git",
-                None,
-                FileIconAccent::Git,
-            );
+            return FileIconSpec::new(AssetIconName::GitBranch, "git", None, FileIconAccent::Git);
         }
         "readme" | "readme.md" | "changelog.md" | "contributing.md" => {
             return FileIconSpec::new(
@@ -286,12 +286,9 @@ pub fn file_icon_for_path(path: &Path) -> FileIconSpec {
             None,
             FileIconAccent::JsonConfig,
         ),
-        Some("xml" | "plist") => FileIconSpec::new(
-            AssetIconName::CodeXml,
-            "xml",
-            None,
-            FileIconAccent::WebHtml,
-        ),
+        Some("xml" | "plist") => {
+            FileIconSpec::new(AssetIconName::CodeXml, "xml", None, FileIconAccent::WebHtml)
+        }
         Some("md" | "markdown" | "mdx") => FileIconSpec::new(
             AssetIconName::BookOpen,
             "markdown",
@@ -348,18 +345,12 @@ pub fn file_icon_for_path(path: &Path) -> FileIconSpec {
             None,
             FileIconAccent::Archive,
         ),
-        Some("diff" | "patch") => FileIconSpec::new(
-            AssetIconName::FileDiff,
-            "diff",
-            None,
-            FileIconAccent::Git,
-        ),
-        Some("lock" | "sum") => FileIconSpec::new(
-            AssetIconName::FileLock,
-            "lock",
-            None,
-            FileIconAccent::Lock,
-        ),
+        Some("diff" | "patch") => {
+            FileIconSpec::new(AssetIconName::FileDiff, "diff", None, FileIconAccent::Git)
+        }
+        Some("lock" | "sum") => {
+            FileIconSpec::new(AssetIconName::FileLock, "lock", None, FileIconAccent::Lock)
+        }
         _ => FileIconSpec::new(
             AssetIconName::File,
             "plaintext",
@@ -397,17 +388,41 @@ mod tests {
 
     #[test]
     fn recognizes_languages_and_media_extensions_case_insensitively() {
-        assert_eq!(file_icon_for_path(Path::new("src/main.rs")).language_id, "rust");
+        assert_eq!(
+            file_icon_for_path(Path::new("src/main.rs")).language_id,
+            "rust"
+        );
         assert_eq!(
             file_icon_for_path(Path::new("web/App.TSX")).language_id,
             "typescriptreact"
         );
-        assert_eq!(file_icon_for_path(Path::new("scripts/build.py")).language_id, "python");
-        assert_eq!(file_icon_for_path(Path::new("cmd/server.go")).language_id, "go");
-        assert_eq!(file_icon_for_path(Path::new("docs/guide.MD")).language_id, "markdown");
-        assert_eq!(file_icon_for_path(Path::new("assets/logo.PNG")).language_id, "image");
-        assert_eq!(file_icon_for_path(Path::new("db/schema.sql")).language_id, "sql");
-        assert_eq!(file_icon_for_path(Path::new("scripts/run.sh")).language_id, "shellscript");
-        assert_eq!(file_icon_for_path(Path::new("unknown.xyz")).language_id, "plaintext");
+        assert_eq!(
+            file_icon_for_path(Path::new("scripts/build.py")).language_id,
+            "python"
+        );
+        assert_eq!(
+            file_icon_for_path(Path::new("cmd/server.go")).language_id,
+            "go"
+        );
+        assert_eq!(
+            file_icon_for_path(Path::new("docs/guide.MD")).language_id,
+            "markdown"
+        );
+        assert_eq!(
+            file_icon_for_path(Path::new("assets/logo.PNG")).language_id,
+            "image"
+        );
+        assert_eq!(
+            file_icon_for_path(Path::new("db/schema.sql")).language_id,
+            "sql"
+        );
+        assert_eq!(
+            file_icon_for_path(Path::new("scripts/run.sh")).language_id,
+            "shellscript"
+        );
+        assert_eq!(
+            file_icon_for_path(Path::new("unknown.xyz")).language_id,
+            "plaintext"
+        );
     }
 }

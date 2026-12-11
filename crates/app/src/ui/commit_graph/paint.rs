@@ -292,8 +292,12 @@ pub(super) fn paint_history(
 
     // Collect HEAD branch connector lines first so we can leave a clean gap in
     // the Ref|Graph vertical divider where the connector crosses it.
-    let mut head_connectors: Vec<(gpui_kit::Pixels, gpui_kit::Pixels, gpui_kit::Pixels, gpui_kit::Hsla)> =
-        Vec::new();
+    let mut head_connectors: Vec<(
+        gpui_kit::Pixels,
+        gpui_kit::Pixels,
+        gpui_kit::Pixels,
+        gpui_kit::Hsla,
+    )> = Vec::new();
     for (offset, row) in layout.rows[first_row..last_row].iter().enumerate() {
         let index = first_row + offset;
         let visuals = visuals(index);
@@ -331,8 +335,7 @@ pub(super) fn paint_history(
             let conn_right =
                 (head_placement.x - graph_metrics.halo_radius).min(graph_viewport.right());
             if conn_right > conn_left {
-                let (_, center_y, _) =
-                    graph_row_geometry(row_bounds, graph_metrics, scale_factor);
+                let (_, center_y, _) = graph_row_geometry(row_bounds, graph_metrics, scale_factor);
                 head_connectors.push((conn_left, conn_right, center_y, row_lane_color));
             }
         }
@@ -694,8 +697,13 @@ pub(super) fn paint_history(
 
             let mut interior_nodes: Vec<(usize, ClampedNodePlacement)> = Vec::new();
             let mut clamped_nodes: Vec<(usize, ClampedNodePlacement)> = Vec::new();
-            for index in first_row..last_row {
-                let row = &layout.rows[index];
+            for (index, row) in layout
+                .rows
+                .iter()
+                .enumerate()
+                .take(last_row)
+                .skip(first_row)
+            {
                 let raw_x = lane_x(row.lane);
                 let placement = clamped_graph_node_placement(
                     raw_x,

@@ -631,9 +631,10 @@ impl PreparedCommitText {
             CommitGraphTooltipColumn::Ref => {
                 self.refs.as_ref().and_then(PreparedRefSlot::tooltip_text)
             }
-            CommitGraphTooltipColumn::Subject => {
-                self.subject_tooltip.as_deref().or_else(|| self.subject.tooltip_text())
-            }
+            CommitGraphTooltipColumn::Subject => self
+                .subject_tooltip
+                .as_deref()
+                .or_else(|| self.subject.tooltip_text()),
             CommitGraphTooltipColumn::Date => self.date.tooltip_text(),
             CommitGraphTooltipColumn::Author => self.author.tooltip_text(),
             CommitGraphTooltipColumn::Commit => self.commit.tooltip_text(),
@@ -740,7 +741,8 @@ pub(super) fn fitted_commit_text(
         Some(line) => std::borrow::Cow::Owned(format!("{subject} — {line}")),
         None => std::borrow::Cow::Borrowed(subject),
     };
-    let subject_tooltip = (!body_trimmed.is_empty()).then(|| format!("{subject}\n\n{body_trimmed}"));
+    let subject_tooltip =
+        (!body_trimmed.is_empty()).then(|| format!("{subject}\n\n{body_trimmed}"));
 
     PreparedCommitText {
         refs: prepare_ref_slot(

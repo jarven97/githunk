@@ -957,7 +957,10 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn active_diff_state(&mut self, cx: &mut Context<Self>) -> Option<Entity<DiffState>> {
+    pub(crate) fn active_diff_state(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<DiffState>> {
         let tab = self.active_tab()?;
         match tab.read(cx).center_view() {
             CenterView::Diff => {
@@ -995,12 +998,15 @@ impl GitHunk {
                     && !(has_markdown && self.file_tree_diff.diff_markdown_preview)
                     && !has_image
             }
-            CenterView::FilePreview => tab.file_preview().is_some_and(|preview| match &preview.content {
-                githunk_git_core::RepoFilePreviewContent::Text { is_markdown, .. } => {
-                    !(*is_markdown && self.file_tree_diff.diff_markdown_preview)
-                }
-                _ => false,
-            }),
+            CenterView::FilePreview => {
+                tab.file_preview()
+                    .is_some_and(|preview| match &preview.content {
+                        githunk_git_core::RepoFilePreviewContent::Text { is_markdown, .. } => {
+                            !(*is_markdown && self.file_tree_diff.diff_markdown_preview)
+                        }
+                        _ => false,
+                    })
+            }
             CenterView::Graph => false,
         }
     }
@@ -1100,12 +1106,18 @@ impl GitHunk {
                 .diff_search
                 .resolve_target_side(preferred_side, mode);
             self.search_inputs.diff_search.active_side = target_side;
-            self.search_inputs.diff_search.side_state_mut(target_side).open = true;
+            self.search_inputs
+                .diff_search
+                .side_state_mut(target_side)
+                .open = true;
 
             let selected = state.read(cx).selected_text(cx);
             if let Some(term) = ui::normalize_selection_term(&selected) {
                 let term = term.to_owned();
-                self.search_inputs.diff_search.side_state_mut(target_side).query = term.clone();
+                self.search_inputs
+                    .diff_search
+                    .side_state_mut(target_side)
+                    .query = term.clone();
                 let input = match target_side {
                     gpui_kit::component::diff::DiffSide::Original => {
                         &self.search_inputs.diff_search_left_input
@@ -1127,7 +1139,10 @@ impl GitHunk {
                 .diff_search
                 .side_state(target_side)
                 .active_match_position()
-                && self.search_inputs.diff_search.should_scroll_to_line(pos.line())
+                && self
+                    .search_inputs
+                    .diff_search
+                    .should_scroll_to_line(pos.line())
             {
                 self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
@@ -1172,7 +1187,11 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn close_focused_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_focused_diff_search(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(side) = self.focused_diff_search_side(window, cx) {
             self.close_diff_search_side(side, window, cx);
         } else {
@@ -1270,7 +1289,11 @@ impl GitHunk {
         forward: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Some(pos) = self.search_inputs.diff_search.step_search_side(side, forward) {
+        if let Some(pos) = self
+            .search_inputs
+            .diff_search
+            .step_search_side(side, forward)
+        {
             self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
             if let Some(state) = self.active_diff_state(cx) {
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
@@ -1307,10 +1330,12 @@ impl GitHunk {
         self.search_inputs
             .diff_search
             .sync_for_files(fp, mode, patch.as_deref(), &files);
-        let (changed, scroll_pos) = self
-            .search_inputs
-            .diff_search
-            .select_next_occurrence(&selected, selected_side_hint, mode, &files);
+        let (changed, scroll_pos) = self.search_inputs.diff_search.select_next_occurrence(
+            &selected,
+            selected_side_hint,
+            mode,
+            &files,
+        );
         if changed {
             if let Some(pos) = scroll_pos {
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
@@ -1469,11 +1494,7 @@ impl GitHunk {
         self.sync_repo_file_tree(cx);
     }
 
-    pub(crate) fn set_repo_files_search_query(
-        &mut self,
-        query: String,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn set_repo_files_search_query(&mut self, query: String, cx: &mut Context<Self>) {
         if self.search_inputs.repo_files_search_query == query {
             return;
         }
@@ -1568,11 +1589,7 @@ impl GitHunk {
     }
 }
 
-fn scroll_diff_to_first_change(
-    state: &mut DiffState,
-    patch: &str,
-    cx: &mut Context<DiffState>,
-) {
+fn scroll_diff_to_first_change(state: &mut DiffState, patch: &str, cx: &mut Context<DiffState>) {
     if let Some(pos) = ui::first_diff_change_position(patch, state.files()) {
         let lead_line = pos.line().saturating_sub(3).max(1);
         let lead_pos = gpui_kit::component::diff::DiffLinePosition::new(

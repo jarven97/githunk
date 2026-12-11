@@ -3780,12 +3780,8 @@ fn double_clicking_column_header_scrolls_commit_graph_to_top(cx: &mut gpui_kit::
         "graph should start scrolled down"
     );
 
-    let header_center = cx.update(|window, _| {
-        window
-            .find("commit-graph-column-header")
-            .bounds()
-            .center()
-    });
+    let header_center =
+        cx.update(|window, _| window.find("commit-graph-column-header").bounds().center());
     let modifiers = gpui_kit::Modifiers::default();
     cx.update(|window, cx| {
         for click_count in 1..=2 {

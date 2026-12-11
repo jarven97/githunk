@@ -430,8 +430,12 @@ impl DiffSearchState {
                 }
                 self.selection_term = term.to_owned();
                 self.selection_side = target_side;
-                self.selection_matches =
-                    find_selection_matches(files, &self.side_lines, &self.selection_term, target_side);
+                self.selection_matches = find_selection_matches(
+                    files,
+                    &self.side_lines,
+                    &self.selection_term,
+                    target_side,
+                );
                 self.multi_selected.clear();
                 self.multi_cursor = None;
                 true
@@ -630,36 +634,37 @@ impl DiffSearchState {
         }
 
         // 2. Search match highlights — both Left and Right panes can be highlighted simultaneously!
-        let push_search_highlights = |side_state: &SingleSideSearchState,
-                                      spans: &mut Vec<DiffSpanHighlight>,
-                                      decorations: &mut Vec<DiffDecoration>| {
-            if !side_state.open || side_state.matches.is_empty() {
-                return;
-            }
-            let match_bg = colors.warning.opacity(0.32);
-            let active_bg = colors.warning.opacity(0.72);
-            for (ix, m) in side_state.matches.iter().enumerate() {
-                let is_active = side_state.active_index == Some(ix);
-                let bg = if is_active { active_bg } else { match_bg };
-                let mut hl =
-                    DiffSpanHighlight::new(m.position.clone(), m.span.clone()).with_background(bg);
-                if is_active {
-                    hl = hl.with_underline();
+        let push_search_highlights =
+            |side_state: &SingleSideSearchState,
+             spans: &mut Vec<DiffSpanHighlight>,
+             decorations: &mut Vec<DiffDecoration>| {
+                if !side_state.open || side_state.matches.is_empty() {
+                    return;
                 }
-                spans.push(hl);
-                if is_active {
-                    decorations.push(
-                        DiffDecoration::new(DiffLineRange::new(
-                            m.position.path().clone(),
-                            m.position.side(),
-                            m.position.line(),
-                            m.position.line(),
-                        ))
-                        .with_background(colors.warning.opacity(0.10)),
-                    );
+                let match_bg = colors.warning.opacity(0.32);
+                let active_bg = colors.warning.opacity(0.72);
+                for (ix, m) in side_state.matches.iter().enumerate() {
+                    let is_active = side_state.active_index == Some(ix);
+                    let bg = if is_active { active_bg } else { match_bg };
+                    let mut hl = DiffSpanHighlight::new(m.position.clone(), m.span.clone())
+                        .with_background(bg);
+                    if is_active {
+                        hl = hl.with_underline();
+                    }
+                    spans.push(hl);
+                    if is_active {
+                        decorations.push(
+                            DiffDecoration::new(DiffLineRange::new(
+                                m.position.path().clone(),
+                                m.position.side(),
+                                m.position.line(),
+                                m.position.line(),
+                            ))
+                            .with_background(colors.warning.opacity(0.10)),
+                        );
+                    }
                 }
-            }
-        };
+            };
 
         push_search_highlights(&self.left, &mut spans, &mut decorations);
         push_search_highlights(&self.right, &mut spans, &mut decorations);
@@ -840,8 +845,7 @@ fn find_line_matches(
                 let byte_end = char_offsets
                     .get(ix + 1)
                     .map_or(line.len(), |&(next, _)| next);
-                ch.to_lowercase()
-                    .map(move |lc| (byte_start, byte_end, lc))
+                ch.to_lowercase().map(move |lc| (byte_start, byte_end, lc))
             })
             .collect();
         let qlen = query_chars.len();
@@ -890,8 +894,7 @@ pub(crate) struct DiffSearchOverlayProps {
 }
 
 pub(crate) type DiffSearchClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
-pub(crate) type DiffSearchSideClickCallback =
-    Rc<dyn Fn(DiffSide, &mut Window, &mut gpui_kit::App)>;
+pub(crate) type DiffSearchSideClickCallback = Rc<dyn Fn(DiffSide, &mut Window, &mut gpui_kit::App)>;
 pub(crate) type DiffSearchSideStepCallback =
     Rc<dyn Fn(DiffSide, bool, &mut Window, &mut gpui_kit::App)>;
 
@@ -1112,9 +1115,10 @@ pub(crate) fn render_diff_search_overlays(
                 .when(props.split_mode && badge_side == DiffSide::Original, |el| {
                     el.right(relative(0.5)).mr_3()
                 })
-                .when(!props.split_mode || badge_side == DiffSide::Modified, |el| {
-                    el.right_4()
-                })
+                .when(
+                    !props.split_mode || badge_side == DiffSide::Modified,
+                    |el| el.right_4(),
+                )
                 .flex()
                 .items_center()
                 .gap_1()
@@ -1202,8 +1206,7 @@ mod tests {
     fn search_supports_case_whole_word_regex_and_split_side_isolation() {
         let (files, cache) = sample_files();
 
-        let (all_ci, err) =
-            find_matches(&files, &cache, "foo", DiffSearchOptions::default(), None);
+        let (all_ci, err) = find_matches(&files, &cache, "foo", DiffSearchOptions::default(), None);
         assert!(err.is_none());
         assert_eq!(all_ci.len(), 7);
 
@@ -1316,8 +1319,16 @@ mod tests {
 
         let (spans, _) = state.build_highlights(ThemeColor::default());
         assert_eq!(spans.len(), 2);
-        assert!(spans.iter().any(|s| s.position().side() == DiffSide::Original));
-        assert!(spans.iter().any(|s| s.position().side() == DiffSide::Modified));
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.position().side() == DiffSide::Original)
+        );
+        assert!(
+            spans
+                .iter()
+                .any(|s| s.position().side() == DiffSide::Modified)
+        );
     }
 
     #[test]
@@ -1332,7 +1343,10 @@ mod tests {
             &added_files,
         );
         assert_eq!(state.available_sides(), (false, true));
-        assert!(!state.left.open, "empty left side should auto-close on added file");
+        assert!(
+            !state.left.open,
+            "empty left side should auto-close on added file"
+        );
         assert_eq!(
             state.resolve_target_side(DiffSide::Original, DiffMode::Split),
             DiffSide::Modified
@@ -1347,7 +1361,10 @@ mod tests {
             &deleted_files,
         );
         assert_eq!(state.available_sides(), (true, false));
-        assert!(!state.right.open, "empty right side should auto-close on deleted file");
+        assert!(
+            !state.right.open,
+            "empty right side should auto-close on deleted file"
+        );
         assert_eq!(
             state.resolve_target_side(DiffSide::Modified, DiffMode::Split),
             DiffSide::Original
@@ -1400,8 +1417,13 @@ mod tests {
     #[test]
     fn unicode_case_insensitive_search_preserves_valid_byte_ranges() {
         let (files, cache) = sample_files();
-        let (matches, err) =
-            find_matches(&files, &cache, "中文测试", DiffSearchOptions::default(), None);
+        let (matches, err) = find_matches(
+            &files,
+            &cache,
+            "中文测试",
+            DiffSearchOptions::default(),
+            None,
+        );
         assert!(err.is_none());
         assert_eq!(matches.len(), 1);
         let line = files[0]

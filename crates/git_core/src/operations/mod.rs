@@ -672,7 +672,10 @@ pub fn discard_file_changes(
                 &[
                     OsStr::new("cat-file"),
                     OsStr::new("-e"),
-                    OsStr::new(&format!("HEAD:{}", path.to_string_lossy().replace('\\', "/"))),
+                    OsStr::new(&format!(
+                        "HEAD:{}",
+                        path.to_string_lossy().replace('\\', "/")
+                    )),
                 ],
                 None,
             )?
@@ -730,13 +733,11 @@ pub fn ignore_patterns_for_path(path: &Path) -> (String, Option<String>, Option<
         .and_then(|ext| ext.to_str())
         .filter(|ext| !ext.is_empty())
         .map(|ext| format!("*.{ext}"));
-    let dir = path
-        .parent()
-        .and_then(|parent| {
-            let s = parent.to_string_lossy().replace('\\', "/");
-            let trimmed = s.trim_matches('/');
-            (!trimmed.is_empty()).then(|| format!("{trimmed}/"))
-        });
+    let dir = path.parent().and_then(|parent| {
+        let s = parent.to_string_lossy().replace('\\', "/");
+        let trimmed = s.trim_matches('/');
+        (!trimmed.is_empty()).then(|| format!("{trimmed}/"))
+    });
     (exact, ext, dir)
 }
 
@@ -792,12 +793,11 @@ pub fn ignore_pattern(context: &RepoContext, pattern: &str) -> Result<(), CliErr
 }
 
 pub fn delete_worktree_file(context: &RepoContext, path: &Path) -> Result<(), CliError> {
-    let target = crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| {
-        CliError::Output {
+    let target =
+        crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
             program: format!("remove {}", path.display()),
             source: err,
-        }
-    })?;
+        })?;
     match std::fs::symlink_metadata(&target) {
         Ok(metadata) => {
             let res = if metadata.is_dir() {
@@ -824,7 +824,13 @@ pub fn list_repository_files(
 ) -> Result<Vec<PathBuf>, CliError> {
     let output = cli.output(
         &context.work_dir,
-        &["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        &[
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ],
         None,
     )?;
     let mut files = Vec::new();
