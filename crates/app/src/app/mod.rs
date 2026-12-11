@@ -728,6 +728,7 @@ fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme) {
     theme.mono_font_size = theme.font_size;
     theme.focus_ring = false;
     theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
+    theme.colors.scrollbar = theme.transparent;
 }
 
 pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
