@@ -1,14 +1,14 @@
+pub use crate::error::HistoryError;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use smallvec::SmallVec;
-use thiserror::Error;
 
 use crate::cli_runner::{CliError, GitCli};
 use crate::context::RepoContext;
-use crate::repository::RemoteInfo;
+use crate::remote::RemoteInfo;
 use crate::status::{ChangeKind, FileChange};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,14 +57,6 @@ impl CommitPair {
     pub fn reversed(self) -> Self {
         Self::new(self.target, self.base)
     }
-}
-
-#[derive(Debug, Error)]
-pub enum HistoryError {
-    #[error(transparent)]
-    Cli(#[from] CliError),
-    #[error("invalid commit record from git log")]
-    InvalidRecord,
 }
 
 /// Default number of commits loaded for the first paint. Keeping this small

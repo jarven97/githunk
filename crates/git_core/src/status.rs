@@ -1,18 +1,10 @@
+pub use crate::error::StatusError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use gix::bstr::BString;
 use gix::diff::index::Change;
 use gix::status::plumbing::index_as_worktree::{Change as WorktreeChange, EntryStatus};
-use thiserror::Error;
-
-#[derive(Debug, Error)]
-pub enum StatusError {
-    #[error(transparent)]
-    Git(#[from] gix::Error),
-    #[error("repository path is not valid on this platform: {0}")]
-    InvalidPath(String),
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeKind {
