@@ -280,6 +280,23 @@ impl GitCli {
         for name in REPOSITORY_ENVIRONMENT_VARIABLES {
             command.env_remove(name);
         }
+        if program == "git" {
+            // Never block background GUI commands waiting for interactive
+            // `/dev/tty` credential or SSH prompts; fail fast with a clear
+            // error in stderr instead.
+            command.env("GIT_TERMINAL_PROMPT", "0");
+            command.env("GCM_INTERACTIVE", "never");
+            let has_custom_ssh = self.environment.0.keys().any(|key| {
+                key.eq_ignore_ascii_case("GIT_SSH_COMMAND") || key.eq_ignore_ascii_case("GIT_SSH")
+            }) || std::env::var_os("GIT_SSH_COMMAND").is_some()
+                || std::env::var_os("GIT_SSH").is_some();
+            if !has_custom_ssh {
+                command.env(
+                    "GIT_SSH_COMMAND",
+                    "ssh -o BatchMode=yes -o ConnectTimeout=15",
+                );
+            }
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
