@@ -1,0 +1,552 @@
+mod diff_trees;
+mod git_ops;
+mod history;
+mod render;
+mod settings_panels;
+mod snapshot;
+mod tabs;
+mod types;
+
+use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc::Receiver};
+use std::time::{Duration, Instant};
+
+use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::InteractiveElementExt;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::breadcrumb::BreadcrumbItem;
+use gpui_kit::component::button::{
+    Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _, DropdownButton,
+};
+use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
+use gpui_kit::component::diff::{DiffFile, DiffMode, DiffState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::resizable::{resizable_panel, v_resizable};
+use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
+use gpui_kit::component::toolbar::Toolbar;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::tree::{TreeEvent, TreeState};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, IndexPath, Selectable, Sizable, TitleBar,
+};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use lru::LruCache;
+
+use git_core::{
+    CliError, CommitPatchKind, FileChange, FileDiff, GitCli, HISTORY_FIRST_PAGE_SIZE, RepoSnapshot,
+    ResetMode, Rewrite, VisibilityTarget, WatchEvent, add_remote, add_worktree, apply_patch,
+    capture_login_shell_environment, checkout_branch, checkout_commit, checkout_remote_branch,
+    cherry_pick_commit, commit, commit_branch_name, commit_url_from_remote, create_branch,
+    create_tag, delete_branch, delete_remote_branch, edit_remote, fetch_remote,
+    head_commit_message, load_commit_file_diff, load_commit_files, load_commit_pair_file_diff,
+    load_commit_pair_files, load_commit_patch, load_file_diff, load_history_page_at_head,
+    load_history_page_with_visibility, load_history_with_visibility, load_snapshot_fast,
+    load_snapshot_with_parents, load_staged_file_diff, load_working_tree_snapshot, pull, push,
+    remove_remote, rename_branch, reset_commit, revert_commit, rewrite, set_upstream,
+    spawn_watcher, stage_file, unstage_file,
+};
+
+use crate::custom_commands::{CommandPlaceholders, CustomCommand};
+use crate::recent_repositories::RecentRepositories;
+use crate::settings::{AppSettings, LanguagePreference, ThemePreference};
+use crate::state::repo_tab::{
+    ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup,
+};
+use review_model::layout_graph_with_head_and_colors;
+
+use crate::{
+    ClearCommitSearch, ClearSidebarSearch, CloseDiff, CommitActive, FocusCommitSearch,
+    NextCommitSearchMatch, OpenRepository, PreviousCommitSearchMatch, Refresh, app_log,
+    custom_commands, i18n, recent_repositories, settings, shell_environment, state, tray, ui,
+};
+
+#[cfg(test)]
+pub(crate) use diff_trees::combine_change_diffs;
+#[cfg(test)]
+pub(crate) use git_ops::{custom_command_result_is_stale, stage_all_changes, unstage_all_changes};
+pub(crate) use types::*;
+
+pub(crate) struct GitHunk {
+    pub(crate) tabs: Vec<AppTab>,
+    pub(crate) active_tab: Option<usize>,
+    pub(crate) next_tab_id: u64,
+    pub(crate) last_active_repository: Option<PathBuf>,
+    pub(crate) tool_return_tabs: HashMap<AppTabId, AppTabId>,
+    pub(crate) open_error: Option<String>,
+    pub(crate) cli: GitCli,
+    pub(crate) commit_input: Entity<TextareaState>,
+    pub(crate) commit_input_scope: Option<(u64, PathBuf)>,
+    pub(crate) commit_search_input: Entity<InputState>,
+    pub(crate) commit_search_open: bool,
+    pub(crate) commit_search_input_scope: Option<(u64, PathBuf)>,
+    pub(crate) commit_search_reveal_generation: u64,
+    /// A commit picked from the sidebar that the graph could not center yet
+    /// (its row was not in the loaded history): retried once the history
+    /// finishes loading.
+    pub(crate) pending_reveal: Option<(u64, [u8; 20])>,
+    pub(crate) sidebar_search_input: Entity<InputState>,
+    pub(crate) sidebar_search_input_scope: Option<(u64, PathBuf)>,
+    pub(crate) commit_author_filter_comboboxes:
+        HashMap<(u64, PathBuf), Entity<ui::AuthorFilterComboboxState>>,
+    pub(crate) commit_author_filter_subscriptions: HashMap<(u64, PathBuf), Subscription>,
+    pub(crate) commit_author_filter_authors: HashMap<(u64, PathBuf), Arc<Vec<CommitAuthor>>>,
+    pub(crate) branch_switcher_comboboxes:
+        HashMap<(u64, PathBuf), Entity<BranchSwitcherComboboxState>>,
+    pub(crate) branch_switcher_subscriptions: HashMap<(u64, PathBuf), Subscription>,
+    pub(crate) branch_switcher_branches: HashMap<(u64, PathBuf), Vec<String>>,
+    pub(crate) commit_graph_row_height: f32,
+    /// Width of one lane in the graph column, published by the graph's render
+    /// pass so a reveal can tell whether a commit's node is off to the side.
+    pub(crate) commit_graph_lane_step: f32,
+    pub(crate) tab_bar_scroll: ScrollHandle,
+    pub(crate) commit_graph_scroll: ScrollHandle,
+    pub(crate) commit_graph_offset_y: f32,
+    pub(crate) commit_graph_horizontal_scroll: ScrollHandle,
+    pub(crate) commit_graph_view: Entity<ui::CommitGraphBodyView>,
+    pub(crate) commit_graph_column_widths: [f32; 6],
+    pub(crate) commit_graph_resize_origin: Option<(f32, CommitGraphColumn, [f32; 6])>,
+    pub(crate) _commit_subscription: Subscription,
+    pub(crate) _commit_search_subscription: Subscription,
+    pub(crate) _sidebar_search_subscription: Subscription,
+    pub(crate) file_tree: Entity<TreeState>,
+    pub(crate) commit_file_tree: Entity<TreeState>,
+    pub(crate) comparison_file_tree: Entity<TreeState>,
+    pub(crate) diff_states: LruCache<(u64, PathBuf, ActiveDiff), Entity<DiffState>>,
+    pub(crate) diff_mode: DiffMode,
+    pub(crate) empty_diff_state: Entity<DiffState>,
+    pub(crate) comparison_diff_states:
+        LruCache<(u64, PathBuf, PathBuf, Comparison), Entity<DiffState>>,
+    pub(crate) comparison_diffs: LruCache<(u64, PathBuf, PathBuf, Comparison), Arc<FileDiff>>,
+    pub(crate) comparison_file_requests: HashSet<(u64, PathBuf, Comparison)>,
+    pub(crate) file_tree_view: ui::FileTreeView,
+    pub(crate) commit_file_tree_view: ui::FileTreeView,
+    pub(crate) file_tree_revision: Option<FileTreeRevision>,
+    pub(crate) commit_file_tree_revision: Option<CommitFileTreeRevision>,
+    pub(crate) tree_expansion_generation: u64,
+    pub(crate) expanded_tree_items: HashSet<SharedString>,
+    pub(crate) _tree_subscription: Subscription,
+    pub(crate) _tree_observer: Subscription,
+    pub(crate) _commit_tree_subscription: Subscription,
+    pub(crate) _commit_tree_observer: Subscription,
+    pub(crate) _comparison_tree_subscription: Subscription,
+    pub(crate) _comparison_tree_observer: Subscription,
+    pub(crate) sidebar_view: Entity<ui::sidebar::SidebarView>,
+    pub(crate) workspace_dock: ui::WorkspaceDock,
+    pub(crate) sidebar_expanded_width: Pixels,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) _appearance_subscription: Subscription,
+    pub(crate) branch_grouping_rule_inputs: Vec<BranchGroupingRuleInput>,
+    pub(crate) branch_grouping_rule_subscriptions: Vec<(String, Subscription)>,
+    pub(crate) settings: AppSettings,
+    pub(crate) settings_path: Option<PathBuf>,
+    pub(crate) custom_command_inputs: Vec<CustomCommandInput>,
+    pub(crate) custom_command_subscriptions: Vec<(String, Subscription)>,
+    pub(crate) _watcher: Option<Box<dyn git_core::RepositoryWatcher>>,
+    pub(crate) watch_receiver: Option<Receiver<WatchEvent>>,
+    pub(crate) watched_worktree: Option<PathBuf>,
+    pub(crate) watch_generation: u64,
+    pub(crate) watch_suppress_until: Option<Instant>,
+    pub(crate) recent_repositories: RecentRepositories,
+    pub(crate) recent_repositories_path: Option<PathBuf>,
+    pub(crate) shell_environment_path: Option<PathBuf>,
+    /// Tabs brought back from the previous session whose repository has not
+    /// been read yet. Their snapshot is loaded the first time they are shown.
+    pub(crate) restored_tabs: HashSet<u64>,
+    pub(crate) pending_repositories: HashSet<PathBuf>,
+    /// Refs-only snapshots whose working tree has not been read yet, keyed by
+    /// tab. They wait here until the tab's first history page is on screen, so
+    /// the graph paints before the status walk starts competing for the disk.
+    pub(crate) deferred_working_tree: HashMap<u64, RepoSnapshot>,
+    pub(crate) log_panel_open: bool,
+    pub(crate) bottom_panel_tab: BottomPanelTab,
+    pub(crate) log_panel_errors_only: bool,
+    pub(crate) log_panel_scroll: ScrollHandle,
+    pub(crate) log_panel_last_revision: u64,
+    pub(crate) app_log_errors_only: bool,
+    pub(crate) app_log_scroll: ScrollHandle,
+    pub(crate) app_log_last_revision: u64,
+    pub(crate) terminal_sessions: HashMap<(u64, PathBuf), Entity<ui::TerminalView>>,
+    pub(crate) fallback_terminal_session: Option<Entity<ui::TerminalView>>,
+    pub(crate) inspector_collapsed: bool,
+}
+
+pub(crate) fn bounded_cache<K: std::hash::Hash + Eq, V>(capacity: usize) -> LruCache<K, V> {
+    LruCache::new(NonZeroUsize::new(capacity).expect("nonzero cache capacity"))
+}
+
+pub(crate) fn retain_cached<K: std::hash::Hash + Eq + Clone, V>(
+    cache: &mut LruCache<K, V>,
+    mut keep: impl FnMut(&K) -> bool,
+) {
+    let stale = cache
+        .iter()
+        .filter(|(key, _)| !keep(key))
+        .map(|(key, _)| (*key).clone())
+        .collect::<Vec<_>>();
+    for key in stale {
+        cache.pop(&key);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CurrentThemePreference(ThemePreference);
+
+impl Global for CurrentThemePreference {}
+
+pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
+    cx.set_global(CurrentThemePreference(preference));
+    cx.set_window_appearance(match preference {
+        ThemePreference::System => None,
+        ThemePreference::Light => Some(WindowAppearance::Light),
+        ThemePreference::Dark => Some(WindowAppearance::Dark),
+    });
+    match preference {
+        ThemePreference::System => gpui_kit::component::Theme::sync_system_appearance(window, cx),
+        ThemePreference::Light => {
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Light, window, cx)
+        }
+        ThemePreference::Dark => {
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, window, cx)
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn layout_history_graph(
+    history: &git_core::CommitHistory,
+    complete: bool,
+    reserve_wip_lane: bool,
+) -> review_model::GraphLayout {
+    layout_history_graph_with_colors(history, complete, reserve_wip_lane, None)
+}
+
+pub(crate) fn layout_history_graph_with_colors(
+    history: &git_core::CommitHistory,
+    complete: bool,
+    reserve_wip_lane: bool,
+    pinned_colors: Option<&std::collections::HashMap<[u8; 20], usize>>,
+) -> review_model::GraphLayout {
+    let commits = history.commits.iter().map(|commit| {
+        (
+            &commit.oid,
+            commit.parents.as_slice(),
+            commit.refs.as_slice(),
+        )
+    });
+    layout_graph_with_head_and_colors(
+        commits,
+        history.head,
+        !complete,
+        reserve_wip_lane,
+        pinned_colors,
+    )
+}
+
+impl GitHunk {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.bind_keys([
+            KeyBinding::new("cmd-o", OpenRepository, Some("GitHunk")),
+            KeyBinding::new("cmd-r", Refresh, Some("GitHunk")),
+            KeyBinding::new("cmd-enter", CommitActive, Some("GitHunk")),
+            KeyBinding::new("enter", NextCommitSearchMatch, Some("CommitSearch")),
+            KeyBinding::new(
+                "shift-enter",
+                PreviousCommitSearchMatch,
+                Some("CommitSearch"),
+            ),
+            KeyBinding::new("escape", ClearCommitSearch, Some("CommitSearch")),
+            KeyBinding::new("escape", ClearSidebarSearch, Some("SidebarSearch")),
+            KeyBinding::new("escape", CloseDiff, Some("GitHunk")),
+        ]);
+        #[cfg(target_os = "macos")]
+        cx.bind_keys([KeyBinding::new("cmd-f", FocusCommitSearch, Some("GitHunk"))]);
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys([KeyBinding::new(
+            "ctrl-f",
+            FocusCommitSearch,
+            Some("GitHunk"),
+        )]);
+
+        let settings = if cfg!(test) {
+            AppSettings::default()
+        } else {
+            AppSettings::load(&settings::default_path())
+        };
+        let mut branch_grouping_rule_inputs = Vec::new();
+        let mut branch_grouping_rule_subscriptions = Vec::new();
+        for rule in settings.branch_grouping_separator.rules() {
+            let (input, subscription) = Self::new_branch_grouping_rule_input(
+                rule.id.clone(),
+                rule.pattern.clone(),
+                window,
+                cx,
+            );
+            branch_grouping_rule_inputs.push(input);
+            branch_grouping_rule_subscriptions.push(subscription);
+        }
+        let commit_input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(t!("commit.message_label").to_string())
+                .soft_wrap(true)
+        });
+        let subscription = cx.subscribe(&commit_input, |app, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let message = input.read(cx).value().to_string();
+                if let Some(tab) = app.active_tab() {
+                    let (id, active_worktree) = {
+                        let tab = tab.read(cx);
+                        (tab.id, tab.active_worktree.clone())
+                    };
+                    if app.commit_input_scope == Some((id, active_worktree.clone()))
+                        && let Some(tab) = app.repository_tabs().find(|tab| tab.read(cx).id == id)
+                    {
+                        tab.update(cx, |tab, cx| {
+                            if tab.active_worktree == active_worktree {
+                                tab.set_commit_message(message);
+                                cx.notify();
+                            }
+                        });
+                    }
+                }
+            }
+        });
+        let commit_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("graph.search_commits").to_string())
+        });
+        let commit_search_subscription =
+            cx.subscribe(&commit_search_input, |app, input, event, cx| {
+                if let InputEvent::Change = event {
+                    let query = input.read(cx).value().to_string();
+                    app.set_commit_search_query(query, cx);
+                }
+            });
+        let sidebar_search_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("sidebar.search_placeholder").to_string())
+        });
+        let sidebar_search_subscription =
+            cx.subscribe(&sidebar_search_input, |app, input, event, cx| {
+                if let InputEvent::Change = event {
+                    let query = input.read(cx).value().to_string();
+                    app.set_sidebar_search_query(query, cx);
+                }
+            });
+        let file_tree = cx.new(|cx| TreeState::new(cx));
+        let tree_subscription = cx.subscribe(&file_tree, |app, _, event, cx| {
+            match event {
+                TreeEvent::Expanded(id) => {
+                    app.expanded_tree_items.insert(id.clone());
+                    app.tree_expansion_generation += 1;
+                }
+                TreeEvent::Collapsed(id) => {
+                    app.expanded_tree_items.remove(id);
+                    app.tree_expansion_generation += 1;
+                }
+            }
+            cx.notify();
+        });
+        let tree_observer = cx.observe(&file_tree, |app, tree, cx| {
+            let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
+                return;
+            };
+            let Some((path, staged)) = ui::file_selection_from_item_id(&id) else {
+                return;
+            };
+            let already_selected = app.active_tab().is_some_and(|tab| {
+                let tab = tab.read(cx);
+                tab.selected_path() == Some(path.as_path())
+                    && tab.selected_change_is_staged() == staged
+            });
+            if !already_selected {
+                app.select_path(path, staged, cx);
+            }
+        });
+        let commit_file_tree = cx.new(|cx| TreeState::new(cx));
+        let commit_tree_subscription = cx.subscribe(&commit_file_tree, |app, _, event, cx| {
+            match event {
+                TreeEvent::Expanded(id) => {
+                    app.expanded_tree_items.insert(id.clone());
+                    app.tree_expansion_generation += 1;
+                }
+                TreeEvent::Collapsed(id) => {
+                    app.expanded_tree_items.remove(id);
+                    app.tree_expansion_generation += 1;
+                }
+            }
+            cx.notify();
+        });
+        let commit_tree_observer = cx.observe(&commit_file_tree, |app, tree, cx| {
+            let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
+                return;
+            };
+            let Some(path) = ui::file_path_from_tree_id(&id) else {
+                return;
+            };
+            let already_selected = app.active_tab().is_some_and(|tab| {
+                let tab = tab.read(cx);
+                tab.selected_commit_path() == Some(path.as_path())
+            });
+            if !already_selected {
+                app.select_commit_path(path, cx);
+            }
+        });
+        let comparison_file_tree = cx.new(|cx| TreeState::new(cx));
+        let comparison_tree_subscription =
+            cx.subscribe(&comparison_file_tree, |app, _, event, cx| {
+                match event {
+                    TreeEvent::Expanded(id) => {
+                        app.expanded_tree_items.insert(id.clone());
+                        app.tree_expansion_generation += 1;
+                    }
+                    TreeEvent::Collapsed(id) => {
+                        app.expanded_tree_items.remove(id);
+                        app.tree_expansion_generation += 1;
+                    }
+                }
+                cx.notify();
+            });
+        let comparison_tree_observer = cx.observe(&comparison_file_tree, |app, tree, cx| {
+            let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
+                return;
+            };
+            let Some(path) = ui::file_path_from_tree_id(&id) else {
+                return;
+            };
+            let already_selected = app.active_tab().is_some_and(|tab| {
+                let tab = tab.read(cx);
+                tab.comparison_target().is_some()
+                    && tab.comparison_selected_path() == Some(path.as_path())
+            });
+            if !already_selected {
+                app.select_comparison_path(path, cx);
+            }
+        });
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+        let appearance_subscription = window.observe_window_appearance(|window, cx| {
+            if cx
+                .try_global::<CurrentThemePreference>()
+                .is_some_and(|preference| preference.0 == ThemePreference::System)
+            {
+                gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
+            }
+        });
+        let sidebar_view = cx.new(|_| ui::sidebar::SidebarView::new());
+        let sidebar_expanded_width = rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size());
+        let workspace_dock =
+            ui::WorkspaceDock::new(sidebar_view.clone(), sidebar_expanded_width, window, cx);
+        let mut custom_command_inputs = Vec::new();
+        let mut custom_command_subscriptions = Vec::new();
+        for command in &settings.custom_commands {
+            let (input, subscriptions) = Self::new_custom_command_input(command, window, cx);
+            custom_command_inputs.push(input);
+            custom_command_subscriptions.extend(subscriptions);
+        }
+        let commit_graph_scroll = ScrollHandle::new();
+        let commit_graph_horizontal_scroll = ScrollHandle::new();
+        let commit_graph_view = cx.new(|_| {
+            ui::CommitGraphBodyView::new(
+                commit_graph_scroll.clone(),
+                commit_graph_horizontal_scroll.clone(),
+            )
+        });
+        Self {
+            tabs: Vec::new(),
+            active_tab: None,
+            next_tab_id: 1,
+            last_active_repository: None,
+            tool_return_tabs: HashMap::new(),
+            open_error: None,
+            cli: GitCli::default(),
+            commit_input,
+            commit_input_scope: None,
+            commit_search_input,
+            commit_search_open: false,
+            commit_search_input_scope: None,
+            commit_search_reveal_generation: 0,
+            pending_reveal: None,
+            sidebar_search_input,
+            sidebar_search_input_scope: None,
+            commit_author_filter_comboboxes: HashMap::new(),
+            commit_author_filter_subscriptions: HashMap::new(),
+            commit_author_filter_authors: HashMap::new(),
+            branch_switcher_comboboxes: HashMap::new(),
+            branch_switcher_subscriptions: HashMap::new(),
+            branch_switcher_branches: HashMap::new(),
+            commit_graph_row_height: 36.0,
+            commit_graph_lane_step: 0.0,
+            tab_bar_scroll: ScrollHandle::new(),
+            commit_graph_scroll,
+            commit_graph_offset_y: 0.0,
+            commit_graph_horizontal_scroll,
+            commit_graph_view,
+            commit_graph_column_widths: ui::DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS,
+            commit_graph_resize_origin: None,
+            _commit_subscription: subscription,
+            _commit_search_subscription: commit_search_subscription,
+            _sidebar_search_subscription: sidebar_search_subscription,
+            file_tree,
+            commit_file_tree,
+            comparison_file_tree,
+            diff_states: bounded_cache(DIFF_STATE_CACHE_CAPACITY),
+            diff_mode: settings.diff_mode,
+            empty_diff_state: cx
+                .new(|cx| DiffState::new(Vec::new(), cx).with_mode(settings.diff_mode)),
+            comparison_diff_states: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
+            comparison_diffs: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
+            comparison_file_requests: HashSet::new(),
+            file_tree_view: ui::FileTreeView::default(),
+            commit_file_tree_view: ui::FileTreeView::default(),
+            file_tree_revision: None,
+            commit_file_tree_revision: None,
+            tree_expansion_generation: 0,
+            expanded_tree_items: ui::change_expansion_ids(&[]),
+            _tree_subscription: tree_subscription,
+            _tree_observer: tree_observer,
+            _commit_tree_subscription: commit_tree_subscription,
+            _commit_tree_observer: commit_tree_observer,
+            _comparison_tree_subscription: comparison_tree_subscription,
+            _comparison_tree_observer: comparison_tree_observer,
+            sidebar_view,
+            workspace_dock,
+            sidebar_expanded_width,
+            focus_handle,
+            _appearance_subscription: appearance_subscription,
+            branch_grouping_rule_inputs,
+            branch_grouping_rule_subscriptions,
+            settings,
+            settings_path: (!cfg!(test)).then(settings::default_path),
+            custom_command_inputs,
+            custom_command_subscriptions,
+            _watcher: None,
+            watch_receiver: None,
+            watched_worktree: None,
+            watch_generation: 0,
+            watch_suppress_until: None,
+            recent_repositories: if cfg!(test) {
+                RecentRepositories::default()
+            } else {
+                RecentRepositories::load(&recent_repositories::default_path())
+            },
+            recent_repositories_path: (!cfg!(test)).then(recent_repositories::default_path),
+            shell_environment_path: (!cfg!(test)).then(shell_environment::default_path),
+            restored_tabs: HashSet::new(),
+            pending_repositories: HashSet::new(),
+            deferred_working_tree: HashMap::new(),
+            log_panel_open: false,
+            bottom_panel_tab: BottomPanelTab::RepoLog,
+            log_panel_errors_only: false,
+            log_panel_scroll: ScrollHandle::new(),
+            log_panel_last_revision: 0,
+            app_log_errors_only: false,
+            app_log_scroll: ScrollHandle::new(),
+            app_log_last_revision: 0,
+            terminal_sessions: HashMap::new(),
+            fallback_terminal_session: None,
+            inspector_collapsed: false,
+        }
+    }
+}

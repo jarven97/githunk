@@ -1,0 +1,365 @@
+use super::*;
+
+impl GitHunk {
+    pub(crate) fn set_branch_grouping_rule_pattern(
+        &mut self,
+        id: String,
+        pattern: String,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .settings
+            .branch_grouping_separator
+            .set_pattern(&id, pattern)
+        {
+            return;
+        }
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn add_branch_grouping_rule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.settings.branch_grouping_separator.add_rule();
+        let (input, subscription) =
+            Self::new_branch_grouping_rule_input(id.clone(), String::new(), window, cx);
+        self.branch_grouping_rule_inputs.push(input);
+        self.branch_grouping_rule_subscriptions.push(subscription);
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn remove_branch_grouping_rule(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.settings.branch_grouping_separator.remove_rule(id) {
+            return;
+        }
+        self.branch_grouping_rule_inputs
+            .retain(|rule| rule.id() != id);
+        self.branch_grouping_rule_subscriptions
+            .retain(|(rule_id, _)| rule_id != id);
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn set_theme(&mut self, theme: ThemePreference, cx: &mut Context<Self>) {
+        self.settings.theme = theme;
+        apply_theme(theme, None, cx);
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn set_language(
+        &mut self,
+        language: LanguagePreference,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.language = language;
+        i18n::apply(language);
+        tray::refresh(cx);
+        self.commit_input.update(cx, |input, cx| {
+            input.set_placeholder(t!("commit.message_label").to_string(), window, cx);
+        });
+        self.commit_search_input.update(cx, |input, cx| {
+            input.set_placeholder(t!("graph.search_commits").to_string(), window, cx);
+        });
+        self.sidebar_search_input.update(cx, |input, cx| {
+            input.set_placeholder(t!("sidebar.search_placeholder").to_string(), window, cx);
+        });
+        for rule in &self.branch_grouping_rule_inputs {
+            rule.pattern().update(cx, |input, cx| {
+                input.set_placeholder(
+                    t!("settings.branch_grouping.placeholder").to_string(),
+                    window,
+                    cx,
+                );
+            });
+        }
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn save_settings(&self) {
+        if let Some(path) = &self.settings_path
+            && let Err(error) = settings::save(path, &self.settings)
+        {
+            log::warn!("Could not save {}: {error}", path.display());
+        }
+    }
+
+    pub(crate) fn new_branch_grouping_rule_input(
+        id: String,
+        pattern: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (BranchGroupingRuleInput, (String, Subscription)) {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("settings.branch_grouping.placeholder").to_string())
+                .default_value(pattern)
+        });
+        let subscription_id = id.clone();
+        let callback_id = id.clone();
+        let subscription = cx.subscribe(&input, move |app, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                app.set_branch_grouping_rule_pattern(
+                    callback_id.clone(),
+                    input.read(cx).value().to_string(),
+                    cx,
+                );
+            }
+        });
+        (
+            BranchGroupingRuleInput { id, pattern: input },
+            (subscription_id, subscription),
+        )
+    }
+
+    pub(crate) fn new_custom_command_input(
+        command: &CustomCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (CustomCommandInput, Vec<(String, Subscription)>) {
+        let name = cx.new(|cx| {
+            let mut input = InputState::new(window, cx)
+                .placeholder(t!("custom_command.name_placeholder").to_string());
+            input.set_value(command.name.clone(), window, cx);
+            input
+        });
+        let program = cx.new(|cx| {
+            let mut input = InputState::new(window, cx)
+                .placeholder(t!("custom_command.program_placeholder").to_string());
+            input.set_value(command.program.clone(), window, cx);
+            input
+        });
+        let args = cx.new(|cx| {
+            let mut input = InputState::new(window, cx)
+                .placeholder(t!("custom_command.args_placeholder").to_string());
+            input.set_value(command.args.clone(), window, cx);
+            input
+        });
+        let subscribe = |input: &Entity<InputState>, cx: &mut Context<Self>| {
+            cx.subscribe(input, |app, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    app.sync_custom_commands(cx);
+                }
+            })
+        };
+        let subscriptions = [&name, &program, &args]
+            .into_iter()
+            .map(|input| (command.id.clone(), subscribe(input, cx)))
+            .collect();
+        (
+            CustomCommandInput {
+                id: command.id.clone(),
+                name,
+                program,
+                args,
+            },
+            subscriptions,
+        )
+    }
+
+    pub(crate) fn sync_custom_commands(&mut self, cx: &mut Context<Self>) {
+        let commands = self
+            .custom_command_inputs
+            .iter()
+            .map(|row| CustomCommand {
+                id: row.id.clone(),
+                name: row.name.read(cx).value().to_string(),
+                program: row.program.read(cx).value().to_string(),
+                args: row.args.read(cx).value().to_string(),
+            })
+            .collect();
+        self.settings.custom_commands = commands;
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn add_custom_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (input, subscriptions) =
+            Self::new_custom_command_input(&CustomCommand::empty(), window, cx);
+        self.custom_command_inputs.push(input);
+        self.custom_command_subscriptions.extend(subscriptions);
+        self.sync_custom_commands(cx);
+    }
+
+    pub(crate) fn remove_custom_command(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.custom_command_inputs.retain(|row| row.id != id);
+        self.custom_command_subscriptions
+            .retain(|(row_id, _)| row_id != id);
+        self.sync_custom_commands(cx);
+    }
+
+    pub(crate) fn custom_menu_commands(&self) -> Vec<CustomCommand> {
+        self.settings
+            .custom_commands
+            .iter()
+            .filter(|command| !command.name.trim().is_empty() && !command.program.trim().is_empty())
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn set_sidebar_collapsed(
+        &mut self,
+        collapsed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = self
+            .active_tab()
+            .filter(|tab| tab.read(cx).is_sidebar_collapsed() != collapsed)
+        {
+            tab.update(cx, |tab, cx| {
+                tab.set_sidebar_collapsed(collapsed);
+                cx.notify();
+            });
+        }
+        self.workspace_dock
+            .set_sidebar_width(collapsed, self.sidebar_expanded_width, window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn commit_sidebar_live_width(
+        &mut self,
+        width: Option<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(width) = width else {
+            return;
+        };
+        let rem_size = window.rem_size();
+        let collapsed = width < rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
+        if !collapsed {
+            self.sidebar_expanded_width = width.clamp(
+                rems(SIDEBAR_MIN_EXPANDED_WIDTH).to_pixels(rem_size),
+                rems(SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
+            );
+        }
+        self.set_sidebar_collapsed(collapsed, window, cx);
+    }
+
+    pub(crate) fn set_log_panel_open(
+        &mut self,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if open && self.active_tab().is_none() && self.bottom_panel_tab == BottomPanelTab::RepoLog {
+            self.bottom_panel_tab = BottomPanelTab::AppLog;
+        }
+        if self.log_panel_open != open {
+            self.log_panel_open = open;
+        }
+        self.workspace_dock.set_bottom_open(open, window, cx);
+        if open && self.bottom_panel_tab == BottomPanelTab::Terminal {
+            let terminal = self.active_terminal_view(cx);
+            window.focus(&terminal.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn set_bottom_panel_tab(
+        &mut self,
+        tab: BottomPanelTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.bottom_panel_tab != tab {
+            self.bottom_panel_tab = tab;
+            app_log::info("ui", "switch-bottom-panel-tab", format!("{tab:?}"));
+        }
+        if tab == BottomPanelTab::Terminal {
+            let terminal = self.active_terminal_view(cx);
+            window.focus(&terminal.read(cx).focus_handle(cx), cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn active_terminal_view(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Entity<ui::TerminalView> {
+        if let Some(tab) = self.active_tab() {
+            let (tab_id, worktree) = {
+                let tab = tab.read(cx);
+                (tab.id, tab.active_worktree.clone())
+            };
+            return self
+                .terminal_sessions
+                .entry((tab_id, worktree.clone()))
+                .or_insert_with(|| cx.new(|cx| ui::TerminalView::new(worktree, cx)))
+                .clone();
+        }
+        if let Some(existing) = &self.fallback_terminal_session {
+            return existing.clone();
+        }
+        let default_dir = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir())
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(std::env::temp_dir);
+        let entity = cx.new(|cx| ui::TerminalView::new(default_dir, cx));
+        self.fallback_terminal_session = Some(entity.clone());
+        entity
+    }
+
+    pub(crate) fn set_inspector_collapsed(
+        &mut self,
+        collapsed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.inspector_collapsed != collapsed {
+            self.inspector_collapsed = collapsed;
+        }
+        self.workspace_dock
+            .set_inspector_collapsed(collapsed, window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn dismiss_active_status(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let changed = tab.update(cx, |tab, cx| {
+            let had_error = tab.error.take().is_some();
+            let had_notice = tab.notice.take().is_some();
+            let had_status = had_error || had_notice;
+            if had_status {
+                cx.notify();
+            }
+            had_status
+        });
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_log_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_log_panel_open(!self.log_panel_open, window, cx);
+    }
+
+    pub(crate) fn active_tab_log_directories(&self, cx: &Context<Self>) -> Vec<PathBuf> {
+        let Some(tab) = self.active_tab() else {
+            return Vec::new();
+        };
+        let tab = tab.read(cx);
+        let mut directories = Vec::new();
+        let mut push_unique = |path: PathBuf| {
+            if !directories.contains(&path) {
+                directories.push(path);
+            }
+        };
+        push_unique(tab.active_worktree.clone());
+        push_unique(tab.path.clone());
+        if let Some(snapshot) = &tab.snapshot {
+            push_unique(snapshot.context.work_dir.clone());
+            for worktree in &snapshot.worktrees {
+                push_unique(worktree.path.clone());
+            }
+        }
+        directories
+    }
+}

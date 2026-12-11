@@ -1,0 +1,907 @@
+use super::*;
+
+impl GitHunk {
+    pub(crate) fn load_active_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        match tab.read(cx).active_diff_target() {
+            Some(ActiveDiff::Worktree { .. }) => self.load_diff(tab, cx),
+            Some(ActiveDiff::Commit { .. }) => self.load_commit_diff(tab, cx),
+            Some(ActiveDiff::Comparison { comparison, .. }) => {
+                self.load_comparison_files(tab.clone(), comparison, cx);
+                self.load_comparison_diff(tab, cx);
+            }
+            None => {}
+        }
+    }
+
+    pub(crate) fn load_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        let Some((id, context, target, changes, staged, generation, worktree, diff_generation)) =
+            tab.update(cx, |tab, _| {
+                let target = match tab.active_diff_target()? {
+                    ActiveDiff::Worktree { path } => ActiveDiff::Worktree { path },
+                    _ => return None,
+                };
+                let changes = tab.selected_changes();
+                if changes.is_empty() {
+                    return None;
+                }
+                let staged = tab.selected_change_is_staged();
+                let context = tab.snapshot.as_ref()?.context.clone();
+                let diff_generation = tab.begin_diff_load(target.clone())?;
+                Some((
+                    tab.id,
+                    context,
+                    target,
+                    changes,
+                    staged,
+                    tab.generation,
+                    tab.active_worktree.clone(),
+                    diff_generation,
+                ))
+            })
+        else {
+            return;
+        };
+        let started = Instant::now();
+        let diff_kind = match &target {
+            ActiveDiff::Worktree { path } => format!("worktree:{}", path.display()),
+            ActiveDiff::Commit { oid, path } => {
+                format!("commit:{} path={}", git_core::oid_hex(oid), path.display())
+            }
+            ActiveDiff::Comparison { .. } => "comparison".to_string(),
+        };
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn({
+                    let target = target.clone();
+                    async move { load_worktree_changes_diff(&context, &target, &changes, staged) }
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                app.finish_diff_load_timed(
+                    current,
+                    target,
+                    generation,
+                    worktree,
+                    diff_generation,
+                    result,
+                    Some((diff_kind, started)),
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_diff_load_timed(
+        &mut self,
+        current: Entity<RepoTab>,
+        target: ActiveDiff,
+        generation: u64,
+        worktree: PathBuf,
+        diff_generation: u64,
+        result: Result<(FileDiff, Vec<DiffFile>), String>,
+        timing: Option<(String, Instant)>,
+        cx: &mut Context<Self>,
+    ) {
+        let accepted = current.read(cx).generation == generation
+            && current.read(cx).active_worktree == worktree
+            && current
+                .read(cx)
+                .accepts_diff_result(target.clone(), diff_generation);
+        current.update(cx, |tab, _| tab.finish_diff_load(&target, diff_generation));
+        if !accepted {
+            return;
+        }
+        match result {
+            Ok((diff, files)) => {
+                if let Some((diff_kind, started)) = timing {
+                    app_log::timed(
+                        "diff",
+                        "load-diff",
+                        format!("{diff_kind} (files={})", files.len()),
+                        started,
+                    );
+                }
+                let mode = self.diff_mode;
+                let state = self.diff_state_for_target(&current, &target, cx);
+                state.update(cx, |state, cx| {
+                    state.set_files(files, cx);
+                    if state.mode() != mode {
+                        state.set_mode(mode, cx);
+                    }
+                });
+                current.update(cx, |tab, cx| {
+                    tab.apply_diff(target, diff);
+                    cx.notify();
+                });
+            }
+            Err(error) => {
+                if let Some((diff_kind, started)) = timing {
+                    app_log::timed_level(
+                        app_log::AppLogLevel::Error,
+                        "diff",
+                        "load-diff",
+                        format!("{diff_kind}: {error}"),
+                        started,
+                    );
+                }
+                current.update(cx, |tab, cx| {
+                    tab.clear_diff();
+                    tab.error = Some(error);
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    pub(crate) fn select_comparison_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        tab.update(cx, |tab, cx| {
+            tab.select_comparison_path(path);
+            tab.error = None;
+            cx.notify();
+        });
+        self.sync_commit_file_tree(cx);
+        self.load_comparison_diff(tab, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn load_comparison_files(
+        &mut self,
+        tab: Entity<RepoTab>,
+        target: Comparison,
+        cx: &mut Context<Self>,
+    ) {
+        let current = tab.read(cx);
+        let request_key = current
+            .snapshot
+            .as_ref()
+            .map(|snapshot| (current.id, snapshot.context.work_dir.clone(), target));
+        if request_key
+            .as_ref()
+            .is_some_and(|key| self.comparison_file_requests.contains(key))
+        {
+            return;
+        }
+        let Some((id, context, generation, worktree)) = tab.update(cx, |tab, _| {
+            let context = tab.snapshot.as_ref()?.context.clone();
+            if !tab.begin_comparison_files_load(target) {
+                return None;
+            }
+            Some((tab.id, context, tab.generation, tab.active_worktree.clone()))
+        }) else {
+            return;
+        };
+        let request_key = (id, worktree.clone(), target);
+        self.comparison_file_requests.insert(request_key.clone());
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match target {
+                        Comparison::Commits(pair) => load_commit_pair_files(&context, &cli, pair),
+                        Comparison::Worktree { oid } => {
+                            git_core::commit_worktree_files(&context, &cli, oid)
+                        }
+                    }
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                app.comparison_file_requests.remove(&request_key);
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                if matches!(target, Comparison::Worktree { .. }) && result.is_ok() {
+                    retain_cached(&mut app.comparison_diff_states, |key| {
+                        key.0 != id || key.1 != worktree || key.3 != target
+                    });
+                    retain_cached(&mut app.comparison_diffs, |key| {
+                        key.0 != id || key.1 != worktree || key.3 != target
+                    });
+                }
+                app.finish_comparison_files_load(current, worktree, target, generation, result, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn finish_comparison_files_load(
+        &mut self,
+        current: Entity<RepoTab>,
+        worktree: PathBuf,
+        target: Comparison,
+        generation: u64,
+        result: Result<Vec<git_core::FileChange>, git_core::HistoryError>,
+        cx: &mut Context<Self>,
+    ) {
+        let accepted = current.update(cx, |tab, cx| {
+            tab.finish_comparison_files_load(&worktree, target);
+            let accepted = tab.generation == generation && tab.active_worktree == worktree;
+            if accepted {
+                match result {
+                    Ok(files) => tab.apply_comparison_files(target, files),
+                    Err(error) => tab.error = Some(error.to_string()),
+                }
+                cx.notify();
+            }
+            accepted
+        });
+        self.sync_commit_file_tree(cx);
+        if current.read(cx).comparison_target() == Some(target) {
+            if !accepted {
+                self.load_comparison_files(current.clone(), target, cx);
+            }
+            self.load_comparison_diff(current, cx);
+        }
+    }
+
+    pub(crate) fn load_comparison_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        let Some((id, context, target, path, changes, generation, worktree)) =
+            tab.update(cx, |tab, _| {
+                tab.select_comparison_preview_path();
+                let context = tab.snapshot.as_ref()?.context.clone();
+                let target = tab.comparison_target()?;
+                let path = tab.comparison_selected_path()?.to_path_buf();
+                let changes = tab.comparison_changes(target, &path);
+                if changes.is_empty() {
+                    return None;
+                }
+                Some((
+                    tab.id,
+                    context,
+                    target,
+                    path,
+                    changes,
+                    tab.generation,
+                    tab.active_worktree.clone(),
+                ))
+            })
+        else {
+            return;
+        };
+        self.sync_commit_file_tree(cx);
+        let diff_key = (id, worktree.clone(), path.clone(), target);
+        if let (Some(state), Some(diff)) = (
+            self.comparison_diff_states.get_mut(&diff_key),
+            self.comparison_diffs.get_mut(&diff_key),
+        ) && !state.read(cx).files().is_empty()
+        {
+            let state = state.clone();
+            tab.update(cx, |tab, cx| {
+                tab.apply_comparison_diff(target, diff.clone());
+                cx.notify();
+            });
+            let mode = self.diff_mode;
+            if state.read(cx).mode() != mode {
+                state.update(cx, |state, cx| state.set_mode(mode, cx));
+                cx.notify();
+            }
+            return;
+        }
+        let Some(diff_generation) =
+            tab.update(cx, |tab, _| tab.begin_comparison_diff_load(target, &path))
+        else {
+            return;
+        };
+        let started = Instant::now();
+        let diff_kind = format!("comparison path={}", path.display());
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn({
+                    let changes = changes.clone();
+                    let path = path.clone();
+                    async move { load_comparison_changes_diff(&context, target, &path, &changes) }
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                let accepted = current.read(cx).generation == generation
+                    && current.read(cx).active_worktree == worktree
+                    && current.read(cx).accepts_comparison_diff_result(
+                        target,
+                        &path,
+                        diff_generation,
+                    );
+                current.update(cx, |tab, _| {
+                    tab.finish_comparison_diff_load(target, &path, diff_generation);
+                });
+                if !accepted {
+                    return;
+                }
+                current.update(cx, |tab, cx| {
+                    match result {
+                        Ok((diff, files)) => {
+                            app_log::timed(
+                                "diff",
+                                "load-comparison-diff",
+                                format!("{diff_kind} (files={})", files.len()),
+                                started,
+                            );
+                            let diff = Arc::new(diff);
+                            let mode = app.diff_mode;
+                            let state = if let Some(state) =
+                                app.comparison_diff_states.get_mut(&diff_key)
+                            {
+                                state.clone()
+                            } else {
+                                let state =
+                                    cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
+                                app.comparison_diff_states
+                                    .put(diff_key.clone(), state.clone());
+                                state
+                            };
+                            state.update(cx, |state, cx| {
+                                state.set_files(files, cx);
+                                if state.mode() != mode {
+                                    state.set_mode(mode, cx);
+                                }
+                            });
+                            app.comparison_diffs.put(diff_key, diff.clone());
+                            tab.apply_comparison_diff(target, diff);
+                        }
+                        Err(error) => {
+                            tab.error = Some(error);
+                            tab.clear_comparison_diff();
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn select_commit_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        tab.update(cx, |tab, cx| {
+            tab.select_commit_path(path);
+            tab.error = None;
+            cx.notify();
+        });
+        self.load_commit_diff(tab, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn load_commit_diff(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
+        let Some((id, context, target, changes, oid, generation, worktree, diff_generation)) = tab
+            .update(cx, |tab, _| {
+                let commit_oid = tab.diff_commit()?;
+                let target = match tab.active_diff_target()? {
+                    ActiveDiff::Commit { oid, path } => ActiveDiff::Commit { oid, path },
+                    _ => return None,
+                };
+                let ActiveDiff::Commit { oid: _, path } = &target else {
+                    return None;
+                };
+                let context = tab.snapshot.as_ref()?.context.clone();
+                let changes = tab.commit_changes(commit_oid, path);
+                if changes.is_empty() {
+                    return None;
+                }
+                let diff_generation = tab.begin_diff_load(target.clone())?;
+                Some((
+                    tab.id,
+                    context,
+                    target,
+                    changes,
+                    commit_oid,
+                    tab.generation,
+                    tab.active_worktree.clone(),
+                    diff_generation,
+                ))
+            })
+        else {
+            return;
+        };
+        let started = Instant::now();
+        let diff_kind = format!(
+            "commit:{} path={}",
+            git_core::oid_hex(&oid),
+            target.path().display()
+        );
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn({
+                    let changes = changes.clone();
+                    let target = target.clone();
+                    async move { load_commit_changes_diff(&context, &oid, &target, &changes) }
+                })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                app.finish_diff_load_timed(
+                    current,
+                    target,
+                    generation,
+                    worktree,
+                    diff_generation,
+                    result,
+                    Some((diff_kind, started)),
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn load_commit_files(
+        &mut self,
+        tab: Entity<RepoTab>,
+        oid: [u8; 20],
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, generation, worktree)) = tab.update(cx, |tab, _| {
+            let context = tab.snapshot.as_ref()?.context.clone();
+            if !tab.begin_commit_files_load(oid) {
+                return None;
+            }
+            Some((tab.id, context, tab.generation, tab.active_worktree.clone()))
+        }) else {
+            return;
+        };
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { load_commit_files(&context, &cli, oid) })
+                .await;
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.generation == generation && tab.active_worktree == worktree {
+                        match result {
+                            Ok(files) => tab.apply_commit_files(oid, files),
+                            Err(error) => {
+                                tab.finish_commit_files_load(oid);
+                                tab.error = Some(error.to_string());
+                            }
+                        }
+                        cx.notify();
+                    }
+                });
+                app.sync_commit_file_tree(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn sync_file_tree(&mut self, cx: &mut Context<Self>) {
+        let Some((id, generation, worktree, changes, selected)) = self.active_tab().map(|tab| {
+            let tab = tab.read(cx);
+            let selected = tab.selected_path().map(|path| {
+                let is_folder = !tab.changes().iter().any(|change| change.path == path);
+                if is_folder {
+                    ui::selected_item_id_for_section(path, tab.selected_change_is_staged(), true)
+                } else {
+                    ui::selected_file_id_for_section(path, tab.selected_change_is_staged())
+                }
+            });
+            (
+                tab.id,
+                tab.generation,
+                tab.active_worktree.clone(),
+                tab.changes(),
+                selected,
+            )
+        }) else {
+            self.file_tree_revision = None;
+            self.file_tree.update(cx, |tree, cx| {
+                tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
+            });
+            return;
+        };
+        let revision = (
+            id,
+            generation,
+            worktree,
+            self.tree_expansion_generation,
+            self.file_tree_view,
+        );
+        let changed = self.file_tree_revision.as_ref() != Some(&revision);
+        let items = changed.then(|| {
+            ui::build_change_items(changes, &self.expanded_tree_items, self.file_tree_view)
+        });
+        self.file_tree.update(cx, |tree, cx| {
+            if let Some(items) = items {
+                tree.set_items(items, cx);
+            }
+            if let Some(id) = selected {
+                tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+                let index = tree.index_of(&id);
+                tree.set_selected_index(index, cx);
+            } else {
+                tree.set_selected_index(None, cx);
+            }
+        });
+        self.file_tree_revision = Some(revision);
+    }
+
+    pub(crate) fn set_file_tree_view(&mut self, view: ui::FileTreeView, cx: &mut Context<Self>) {
+        if self.file_tree_view == view {
+            return;
+        }
+
+        self.file_tree_view = view;
+        self.sync_file_tree(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_all_file_items_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        let ids = self
+            .active_tab()
+            .map(|tab| ui::change_expansion_ids(tab.read(cx).changes()))
+            .unwrap_or_default();
+        for id in ids {
+            if expanded {
+                self.expanded_tree_items.insert(id);
+            } else {
+                self.expanded_tree_items.remove(&id);
+            }
+        }
+        self.tree_expansion_generation += 1;
+        self.sync_file_tree(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_commit_file_tree_view(
+        &mut self,
+        view: ui::FileTreeView,
+        cx: &mut Context<Self>,
+    ) {
+        if self.commit_file_tree_view == view {
+            return;
+        }
+
+        self.commit_file_tree_view = view;
+        self.sync_commit_file_tree(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_all_commit_file_items_expanded(
+        &mut self,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let ids = self
+            .active_tab()
+            .map(|tab| {
+                let tab = tab.read(cx);
+                let files = match tab.comparison_target() {
+                    Some(target) => tab.comparison_files(target).unwrap_or_default(),
+                    None => tab
+                        .selected_commit()
+                        .and_then(|oid| tab.commit_files(oid))
+                        .unwrap_or_default(),
+                };
+                ui::commit_expansion_ids(files)
+            })
+            .unwrap_or_default();
+        for id in ids {
+            if expanded {
+                self.expanded_tree_items.insert(id);
+            } else {
+                self.expanded_tree_items.remove(&id);
+            }
+        }
+        self.tree_expansion_generation += 1;
+        self.sync_commit_file_tree(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn sync_commit_file_tree(&mut self, cx: &mut Context<Self>) {
+        let Some((id, generation, oid, target, files_len, selected)) =
+            self.active_tab().map(|tab| {
+                let tab = tab.read(cx);
+                let target = tab.comparison_target();
+                let oid = target.is_none().then(|| tab.selected_commit()).flatten();
+                let files = match target {
+                    Some(target) => tab.comparison_files(target).unwrap_or_default(),
+                    None => oid
+                        .and_then(|oid| tab.commit_files(oid))
+                        .unwrap_or_default(),
+                };
+                let files_len = files.len();
+                let selected = if target.is_some() {
+                    tab.comparison_selected_path()
+                } else {
+                    tab.selected_commit_path()
+                }
+                .map(|path| {
+                    let is_folder = !files.iter().any(|file| file.path == path);
+                    ui::selected_tree_item_id(path, is_folder)
+                });
+                (tab.id, tab.generation, oid, target, files_len, selected)
+            })
+        else {
+            self.commit_file_tree_revision = None;
+            self.commit_file_tree.update(cx, |tree, cx| {
+                tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
+            });
+            self.comparison_file_tree.update(cx, |tree, cx| {
+                tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
+            });
+            return;
+        };
+        let revision = (
+            id,
+            generation,
+            oid,
+            target,
+            files_len,
+            self.tree_expansion_generation,
+            self.commit_file_tree_view,
+        );
+        let changed = self.commit_file_tree_revision.as_ref() != Some(&revision);
+        let items = changed.then(|| {
+            self.active_tab().map_or_else(Vec::new, |tab| {
+                let tab = tab.read(cx);
+                let files = match target {
+                    Some(target) => tab.comparison_files(target).unwrap_or_default(),
+                    None => oid
+                        .and_then(|oid| tab.commit_files(oid))
+                        .unwrap_or_default(),
+                };
+                ui::build_commit_items(files, &self.expanded_tree_items, self.commit_file_tree_view)
+            })
+        });
+        if target.is_some() {
+            self.comparison_file_tree.update(cx, |tree, cx| {
+                if let Some(items) = items {
+                    tree.set_items(items, cx);
+                }
+                if let Some(id) = selected {
+                    tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+                    let index = tree.index_of(&id);
+                    tree.set_selected_index(index, cx);
+                } else {
+                    tree.set_selected_index(None, cx);
+                }
+            });
+        } else {
+            self.commit_file_tree.update(cx, |tree, cx| {
+                if let Some(items) = items {
+                    tree.set_items(items, cx);
+                }
+                if let Some(id) = selected {
+                    tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+                    let index = tree.index_of(&id);
+                    tree.set_selected_index(index, cx);
+                } else {
+                    tree.set_selected_index(None, cx);
+                }
+            });
+        }
+        self.commit_file_tree_revision = Some(revision);
+    }
+
+    pub(crate) fn select_path(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab() {
+            tab.update(cx, |tab, cx| {
+                if staged {
+                    tab.select_staged(path);
+                } else {
+                    tab.select(path);
+                }
+                tab.error = None;
+                cx.notify();
+            });
+            self.sync_file_tree(cx);
+            self.load_diff(tab, cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_viewed(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active_tab() {
+            tab.update(cx, |tab, cx| {
+                tab.toggle_viewed();
+                cx.notify();
+            });
+        }
+    }
+
+    pub(crate) fn diff_state(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) -> Entity<DiffState> {
+        match tab.read(cx).active_diff_target() {
+            Some(target) => self.diff_state_for_target(tab, &target, cx),
+            None => self.empty_diff_state.clone(),
+        }
+    }
+
+    pub(crate) fn diff_state_for_target(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        target: &ActiveDiff,
+        cx: &mut Context<Self>,
+    ) -> Entity<DiffState> {
+        let (id, worktree) = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone())
+        };
+        let key = (id, worktree, target.clone());
+        if let Some(state) = self.diff_states.get_mut(&key) {
+            return state.clone();
+        }
+        let mode = self.diff_mode;
+        let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
+        self.diff_states.put(key, state.clone());
+        state
+    }
+
+    pub(crate) fn comparison_diff_state(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        target: Comparison,
+        path: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> Entity<DiffState> {
+        let (id, worktree) = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone())
+        };
+        let key = (id, worktree, path.to_path_buf(), target);
+        if let Some(state) = self.comparison_diff_states.get_mut(&key) {
+            return state.clone();
+        }
+        let mode = self.diff_mode;
+        let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
+        self.comparison_diff_states.put(key, state.clone());
+        state
+    }
+
+    pub(crate) fn set_diff_mode(
+        &mut self,
+        state: &Entity<DiffState>,
+        mode: DiffMode,
+        cx: &mut Context<Self>,
+    ) {
+        if self.diff_mode == mode {
+            return;
+        }
+        self.diff_mode = mode;
+        state.update(cx, |state, cx| state.set_mode(mode, cx));
+        // Files that were read before the toggle keep their own state, so the
+        // cached ones are switched too; otherwise going back to an earlier file
+        // would show the layout the reader just turned off.
+        let cached = self
+            .diff_states
+            .iter()
+            .map(|(_, state)| state.clone())
+            .chain(
+                self.comparison_diff_states
+                    .iter()
+                    .map(|(_, state)| state.clone()),
+            )
+            .collect::<Vec<_>>();
+        for state in cached {
+            state.update(cx, |state, cx| state.set_mode(mode, cx));
+        }
+        self.settings.diff_mode = mode;
+        self.save_settings();
+        cx.notify();
+    }
+}
+
+pub(crate) fn load_worktree_changes_diff(
+    context: &git_core::RepoContext,
+    target: &ActiveDiff,
+    changes: &[FileChange],
+    staged: bool,
+) -> Result<(FileDiff, Vec<DiffFile>), String> {
+    let mut diffs = Vec::with_capacity(changes.len());
+    for change in changes {
+        let diff = if staged {
+            load_staged_file_diff(context, change)
+        } else {
+            load_file_diff(context, change)
+        }
+        .map_err(|error| error.to_string())?;
+        diffs.push(diff);
+    }
+    combine_change_diffs(target, diffs)
+}
+
+pub(crate) fn load_commit_changes_diff(
+    context: &git_core::RepoContext,
+    oid: &[u8; 20],
+    target: &ActiveDiff,
+    changes: &[FileChange],
+) -> Result<(FileDiff, Vec<DiffFile>), String> {
+    let mut diffs = Vec::with_capacity(changes.len());
+    for change in changes {
+        diffs.push(load_commit_file_diff(context, oid, change).map_err(|error| error.to_string())?);
+    }
+    combine_change_diffs(target, diffs)
+}
+
+pub(crate) fn load_comparison_changes_diff(
+    context: &git_core::RepoContext,
+    target: Comparison,
+    path: &Path,
+    changes: &[FileChange],
+) -> Result<(FileDiff, Vec<DiffFile>), String> {
+    let mut diffs = Vec::with_capacity(changes.len());
+    for change in changes {
+        let diff = match target {
+            Comparison::Commits(pair) => load_commit_pair_file_diff(context, pair, change),
+            Comparison::Worktree { oid } => {
+                git_core::load_commit_worktree_file_diff(context, &oid, change)
+            }
+        }
+        .map_err(|error| error.to_string())?;
+        diffs.push(diff);
+    }
+    combine_change_diffs(
+        &ActiveDiff::Comparison {
+            comparison: target,
+            path: path.to_path_buf(),
+        },
+        diffs,
+    )
+}
+
+pub(crate) fn combine_change_diffs(
+    target: &ActiveDiff,
+    diffs: Vec<FileDiff>,
+) -> Result<(FileDiff, Vec<DiffFile>), String> {
+    let mut patch = String::new();
+    let mut rows = Vec::new();
+    let mut added = 0;
+    let mut removed = 0;
+    let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hasher::write(
+        &mut fingerprint,
+        target.path().as_os_str().as_encoded_bytes(),
+    );
+    for diff in diffs {
+        std::hash::Hasher::write(&mut fingerprint, diff.path.as_os_str().as_encoded_bytes());
+        std::hash::Hasher::write(&mut fingerprint, &[0]);
+        std::hash::Hasher::write(&mut fingerprint, diff.patch.as_bytes());
+        if !patch.is_empty() && !patch.ends_with('\n') {
+            patch.push('\n');
+        }
+        patch.push_str(&diff.patch);
+        rows.extend(diff.rows.iter().cloned());
+        added += diff.added;
+        removed += diff.removed;
+    }
+    let files = DiffFile::parse(&patch)
+        .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?;
+    Ok((
+        FileDiff {
+            path: target.path().to_path_buf(),
+            rows: Arc::new(rows),
+            patch,
+            added,
+            removed,
+            fingerprint: std::hash::Hasher::finish(&fingerprint),
+        },
+        files,
+    ))
+}
