@@ -17,14 +17,20 @@ use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, HighlightStyle, Image, ImageFormat, ObjectFit, SharedString,
-    StyledText, Window, div, img, px,
+    StyledText, UniformListScrollHandle, Window, div, img, px, uniform_list,
 };
+
+/// Upper bounds for synchronous tree-sitter highlighting on the UI thread so
+/// opening large Markdown or source files stays responsive.
+const MAX_TREE_SITTER_BYTES: usize = 64 * 1024;
+const MAX_MARKDOWN_TREE_SITTER_BYTES: usize = 24 * 1024;
 
 pub(crate) struct FilePreviewProps<'a> {
     pub(crate) path: Option<&'a Path>,
     pub(crate) preview: Option<&'a RepoFilePreview>,
     pub(crate) error: Option<&'a str>,
     pub(crate) markdown_rendered: bool,
+    pub(crate) scroll_handle: &'a UniformListScrollHandle,
 }
 
 pub(crate) type PreviewClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -100,7 +106,14 @@ pub(crate) fn render_file_preview(
                         )
                         .into_any_element()
                 } else {
-                    render_text_preview(text, props.path, &cx.theme().highlight_theme, cx.theme().mono_font_size, colors)
+                    render_text_preview(
+                        text,
+                        props.path,
+                        &cx.theme().highlight_theme,
+                        cx.theme().mono_font_size,
+                        props.scroll_handle,
+                        colors,
+                    )
                 }
             }
             RepoFilePreviewContent::Image(side) => render_image_preview(side, colors),
@@ -160,7 +173,9 @@ pub(crate) fn render_file_preview(
         .debug_selector(|| "file-preview-view".into())
         .flex_1()
         .min_w_0()
+        .min_h_0()
         .h_full()
+        .overflow_hidden()
         .bg(colors.background)
         .text_color(colors.foreground)
         .flex()
@@ -357,7 +372,13 @@ fn highlight_lines_for_source(
         }];
     }
 
+    let highlight_limit = if language == Some("markdown") {
+        MAX_MARKDOWN_TREE_SITTER_BYTES
+    } else {
+        MAX_TREE_SITTER_BYTES
+    };
     let doc_styles: Vec<(Range<usize>, HighlightStyle)> = language
+        .filter(|_| source.len() <= highlight_limit)
         .map(|lang| {
             let rope = Rope::from(source);
             let mut highlighter = SyntaxHighlighter::new(lang);
@@ -463,62 +484,79 @@ fn render_text_preview(
     path: Option<&Path>,
     highlight_theme: &Arc<HighlightTheme>,
     mono_font_size: gpui_kit::Pixels,
+    scroll_handle: &UniformListScrollHandle,
     colors: ThemeColor,
 ) -> AnyElement {
     let lines = cached_highlighted_lines(text, path, highlight_theme);
-    let max_digits = lines.len().max(1).to_string().len();
+    let line_count = lines.len();
+    let max_digits = line_count.max(1).to_string().len();
     let gutter_width = px((max_digits as f32 * f32::from(mono_font_size) * 0.65 + 24.0).max(48.0));
+    let row_height = px((f32::from(mono_font_size) * 1.55).ceil().max(18.0));
+    let list_lines = Arc::clone(&lines);
 
     div()
         .debug_selector(|| "file-preview-text".into())
         .flex_1()
         .min_h_0()
         .min_w_0()
-        .flex()
-        .flex_col()
-        .overflow_scrollbar()
+        .relative()
+        .overflow_hidden()
         .bg(colors.background)
-        .py_2()
         .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
         .text_size(mono_font_size)
-        .children(lines.iter().enumerate().map(|(index, line)| {
-            let number = (index + 1).to_string();
-            let content = if line.highlights.is_empty() {
-                div()
-                    .flex_shrink_0()
-                    .pr_4()
-                    .text_color(colors.foreground)
-                    .whitespace_nowrap()
-                    .child(line.text.clone())
-                    .into_any_element()
-            } else {
-                div()
-                    .flex_shrink_0()
-                    .pr_4()
-                    .text_color(colors.foreground)
-                    .whitespace_nowrap()
-                    .child(
-                        StyledText::new(line.text.clone())
-                            .with_highlights(line.highlights.clone()),
-                    )
-                    .into_any_element()
-            };
-            div()
-                .flex()
-                .flex_row()
-                .min_w_full()
-                .hover(|row| row.bg(colors.accent.opacity(0.25)))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .w(gutter_width)
-                        .pr_3()
-                        .text_right()
-                        .text_color(colors.muted_foreground.opacity(0.75))
-                        .child(number),
-                )
-                .child(content)
-        }))
+        .child(
+            uniform_list("file-preview-text-list", line_count, move |range, _, _| {
+                range
+                    .map(|index| {
+                        let line = &list_lines[index];
+                        let number = (index + 1).to_string();
+                        let content = if line.highlights.is_empty() {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .pr_4()
+                                .text_color(colors.foreground)
+                                .whitespace_nowrap()
+                                .child(line.text.clone())
+                                .into_any_element()
+                        } else {
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .pr_4()
+                                .text_color(colors.foreground)
+                                .whitespace_nowrap()
+                                .child(
+                                    StyledText::new(line.text.clone())
+                                        .with_highlights(line.highlights.clone()),
+                                )
+                                .into_any_element()
+                        };
+                        div()
+                            .h(row_height)
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .hover(|row| row.bg(colors.accent.opacity(0.25)))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(gutter_width)
+                                    .pr_3()
+                                    .text_right()
+                                    .text_color(colors.muted_foreground.opacity(0.75))
+                                    .child(number),
+                            )
+                            .child(content)
+                    })
+                    .collect()
+            })
+            .size_full()
+            .py_2()
+            .track_scroll(scroll_handle),
+        )
+        .vertical_scrollbar(scroll_handle)
         .into_any_element()
 }
 
@@ -707,5 +745,18 @@ mod tests {
             !ts_lines[0].highlights.is_empty(),
             "typescript source must produce tree-sitter syntax highlights"
         );
+    }
+
+    #[test]
+    fn large_markdown_skips_synchronous_tree_sitter_and_preserves_all_lines() {
+        let theme = HighlightTheme::default_dark();
+        let mut large_md = String::with_capacity(MAX_MARKDOWN_TREE_SITTER_BYTES + 2048);
+        for i in 0..800 {
+            large_md.push_str(&format!("## Heading {i}\nSome paragraph text for line {i}.\n\n"));
+        }
+        assert!(large_md.len() > MAX_MARKDOWN_TREE_SITTER_BYTES);
+        let lines = highlight_lines_for_source(&large_md, Some("markdown"), &theme);
+        assert_eq!(lines.len(), 2400);
+        assert!(lines.iter().all(|line| line.highlights.is_empty()));
     }
 }

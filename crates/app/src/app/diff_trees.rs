@@ -1346,6 +1346,9 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        self.file_tree_diff
+            .file_preview_scroll
+            .scroll_to_item(0, ScrollStrategy::Top);
         let Some((id, context, worktree, generation, preview_generation)) =
             tab.update(cx, |tab, cx| {
                 let context = tab.snapshot.as_ref()?.context.clone();
