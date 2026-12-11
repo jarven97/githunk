@@ -345,12 +345,22 @@ where
     rules.rules().serialize(serializer)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SidebarPanel {
+    #[default]
+    GitRefs,
+    FileTree,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DockSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) left_width: Option<f32>,
     #[serde(default)]
     pub(crate) left_collapsed: bool,
+    #[serde(default)]
+    pub(crate) sidebar_panel: SidebarPanel,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) right_width: Option<f32>,
     #[serde(default)]

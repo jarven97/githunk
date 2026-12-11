@@ -235,6 +235,17 @@ pub fn load_commit_worktree_file_diff(
     diff_sources(path, &before, &after)
 }
 
+pub fn load_repo_file_preview(
+    context: &RepoContext,
+    path: &Path,
+) -> Result<FileDiff, DiffError> {
+    let after = read_worktree(&context.work_dir, path)?;
+    if let Some(size) = after.large_size() {
+        return Ok(skipped_diff(path, size, &BlobSource::Missing, &after));
+    }
+    diff_sources(path, &BlobSource::Missing, &after)
+}
+
 fn read_tree_blob(
     repo: &Repository,
     tree: gix::ObjectId,

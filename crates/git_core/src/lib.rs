@@ -16,7 +16,7 @@ pub mod watcher;
 pub use diff_tree::{
     DiffError, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide, SubmoduleDiff, diff_contents,
     load_commit_file_diff, load_commit_pair_file_diff, load_commit_worktree_file_diff,
-    load_file_diff, load_staged_file_diff,
+    load_file_diff, load_repo_file_preview, load_staged_file_diff,
 };
 pub use notify::Watcher as RepositoryWatcher;
 pub use oplog::{OpLogEntry, OpLogKind};
@@ -47,6 +47,6 @@ pub use operations::{
     checkout_remote_branch, cherry_pick_commit, commit, create_branch, create_tag, delete_branch,
     delete_remote_branch, delete_worktree_file, discard_all_changes, discard_file_changes,
     edit_remote, fetch_remote, head_commit_message, ignore_pattern, ignore_patterns_for_path,
-    pull, push, remove_remote, rename_branch, reset_commit, revert_commit, set_upstream,
-    stage_file, stash_file, unstage_file,
+    list_repository_files, pull, push, remove_remote, rename_branch, reset_commit, revert_commit,
+    set_upstream, stage_file, stash_file, unstage_file,
 };

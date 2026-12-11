@@ -64,13 +64,20 @@ pub(crate) struct WorkspaceDockCallbacks {
     pub(crate) on_layout_changed: DockLayoutChangedCallback,
 }
 
+pub(crate) type DockSidebarPanelCallback =
+    Rc<dyn Fn(crate::settings::SidebarPanel, &mut Window, &mut App)>;
+
 pub(crate) struct WorkspaceDockRenderProps {
     pub(crate) sidebar_collapsed: bool,
     pub(crate) sidebar_expanded_width: Pixels,
+    pub(crate) sidebar_panel: crate::settings::SidebarPanel,
+    pub(crate) git_refs_tooltip: String,
+    pub(crate) file_tree_tooltip: String,
     pub(crate) log_panel_open: bool,
     pub(crate) inspector_collapsed: bool,
     pub(crate) on_notify: DockNotifyCallback,
     pub(crate) on_commit_sidebar_width: DockSidebarWidthCallback,
+    pub(crate) on_select_sidebar_panel: DockSidebarPanelCallback,
 }
 
 use panels::*;
@@ -302,20 +309,38 @@ impl WorkspaceDock {
         };
         let drag_prepaint = self.drag.clone();
         let drag_handle = self.drag.clone();
+        let activity_bar = render_activity_bar(
+            props.sidebar_panel,
+            sidebar_rail,
+            props.git_refs_tooltip,
+            props.file_tree_tooltip,
+            props.on_select_sidebar_panel,
+            cx,
+        );
         let sidebar_slot = if sidebar_rail {
             div()
                 .id("workspace-sidebar-rail-slot")
                 .relative()
                 .flex_none()
                 .h_full()
-                .w(sidebar_width)
+                .w_0()
+                .on_prepaint(move |bounds, _, _| {
+                    drag_prepaint.borrow_mut().origin_x = bounds.left();
+                })
                 .debug_selector(|| "workspace-sidebar".into())
-                .child(render_collapsed_sidebar(window, cx))
                 .child(sidebar_resize_handle(
                     "workspace-sidebar-rail-handle",
                     drag_handle,
                 ))
         } else {
+            let panel_content: AnyElement = match props.sidebar_panel {
+                crate::settings::SidebarPanel::GitRefs => {
+                    self.sidebar_view.clone().into_any_element()
+                }
+                crate::settings::SidebarPanel::FileTree => {
+                    render_collapsed_sidebar(window, cx)
+                }
+            };
             div()
                 .id("workspace-sidebar-slot")
                 .relative()
@@ -323,7 +348,10 @@ impl WorkspaceDock {
                 .h_full()
                 .w(sidebar_width)
                 .overflow_hidden()
-                .child(self.sidebar_view.clone())
+                .on_prepaint(move |bounds, _, _| {
+                    drag_prepaint.borrow_mut().origin_x = bounds.left();
+                })
+                .child(panel_content)
                 .child(sidebar_resize_handle("resize-handle-left", drag_handle))
         };
 
@@ -335,9 +363,7 @@ impl WorkspaceDock {
             .min_w_0()
             .bg(cx.theme().colors.sidebar)
             .overflow_hidden()
-            .on_prepaint(move |bounds, _, _| {
-                drag_prepaint.borrow_mut().origin_x = bounds.left();
-            })
+            .child(activity_bar)
             .child(sidebar_slot)
             .child(
                 div()
@@ -354,4 +380,88 @@ impl WorkspaceDock {
             })
             .into_any_element()
     }
+}
+
+fn render_activity_bar(
+    active_panel: crate::settings::SidebarPanel,
+    collapsed: bool,
+    git_refs_tooltip: String,
+    file_tree_tooltip: String,
+    on_select: DockSidebarPanelCallback,
+    cx: &App,
+) -> AnyElement {
+    use gpui_kit::assets::IconName as AssetIconName;
+    use gpui_kit::component::button::{Button, ButtonVariants as _};
+    use gpui_kit::component::{Icon, Sizable};
+    use gpui_kit::prelude::FluentBuilder as _;
+
+    let colors = cx.theme().colors;
+    let item = |id: &'static str,
+                panel: crate::settings::SidebarPanel,
+                icon: AssetIconName,
+                tooltip: String| {
+        let is_active = !collapsed && active_panel == panel;
+        let on_select = on_select.clone();
+        div()
+            .relative()
+            .w_full()
+            .h_10()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(is_active, |slot| {
+                slot.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_1p5()
+                        .bottom_1p5()
+                        .w(px(2.0))
+                        .bg(colors.primary),
+                )
+            })
+            .child(
+                Button::new(id)
+                    .debug_selector(move || id.into())
+                    .icon(Icon::new(icon).size_4())
+                    .ghost()
+                    .small()
+                    .tooltip(tooltip.clone())
+                    .accessibility_label(tooltip)
+                    .text_color(if is_active {
+                        colors.foreground
+                    } else {
+                        colors.muted_foreground
+                    })
+                    .on_click(move |_, window, cx| on_select(panel, window, cx)),
+            )
+    };
+
+    div()
+        .id("workspace-activity-bar")
+        .debug_selector(|| "workspace-activity-bar".into())
+        .flex_none()
+        .w(rems(2.5))
+        .h_full()
+        .bg(colors.sidebar)
+        .border_r_1()
+        .border_color(colors.sidebar_border)
+        .flex()
+        .flex_col()
+        .items_center()
+        .py_1()
+        .gap_1()
+        .child(item(
+            "activity-bar-git-refs",
+            crate::settings::SidebarPanel::GitRefs,
+            AssetIconName::GitBranch,
+            git_refs_tooltip,
+        ))
+        .child(item(
+            "activity-bar-file-tree",
+            crate::settings::SidebarPanel::FileTree,
+            AssetIconName::FolderTree,
+            file_tree_tooltip,
+        ))
+        .into_any_element()
 }

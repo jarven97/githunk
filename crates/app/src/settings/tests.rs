@@ -399,6 +399,7 @@ fn dock_settings_round_trip_and_sanitize_invalid_values() {
         dock: DockSettings {
             left_width: Some(312.5),
             left_collapsed: true,
+            sidebar_panel: SidebarPanel::FileTree,
             right_width: Some(340.0),
             right_collapsed: true,
             bottom_height: Some(680.0),
