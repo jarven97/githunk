@@ -114,6 +114,11 @@ impl GitHunk {
                 }
                 let mode = self.file_tree_diff.diff_mode;
                 let full_context = self.file_tree_diff.diff_full_context;
+                let overview_patch = if !diff.full_patch.is_empty() {
+                    diff.full_patch.as_str()
+                } else {
+                    diff.patch.as_str()
+                };
                 let state = self.diff_state_for_target(&current, &target, cx);
                 state.update(cx, |state, cx| {
                     state.set_files(files, cx);
@@ -123,6 +128,7 @@ impl GitHunk {
                     if full_context {
                         state.set_context_lines(None, cx);
                         state.expand_unchanged(cx);
+                        scroll_diff_to_first_change(state, overview_patch, cx);
                     } else {
                         state.set_context_lines(Some(3), cx);
                         state.collapse_unchanged(cx);
@@ -295,15 +301,32 @@ impl GitHunk {
         ) && !state.read(cx).files().is_empty()
         {
             let state = state.clone();
+            let diff = diff.clone();
+            let overview_patch = if !diff.full_patch.is_empty() {
+                diff.full_patch.clone()
+            } else {
+                diff.patch.clone()
+            };
             tab.update(cx, |tab, cx| {
-                tab.apply_comparison_diff(target, diff.clone());
+                tab.apply_comparison_diff(target, diff);
                 cx.notify();
             });
             let mode = self.file_tree_diff.diff_mode;
-            if state.read(cx).mode() != mode {
-                state.update(cx, |state, cx| state.set_mode(mode, cx));
-                cx.notify();
-            }
+            let full_context = self.file_tree_diff.diff_full_context;
+            state.update(cx, |state, cx| {
+                if state.mode() != mode {
+                    state.set_mode(mode, cx);
+                }
+                if full_context {
+                    state.set_context_lines(None, cx);
+                    state.expand_unchanged(cx);
+                    scroll_diff_to_first_change(state, &overview_patch, cx);
+                } else {
+                    state.set_context_lines(Some(3), cx);
+                    state.collapse_unchanged(cx);
+                }
+            });
+            cx.notify();
             return;
         }
         let Some(diff_generation) =
@@ -365,6 +388,11 @@ impl GitHunk {
                                 state
                             };
                             let full_context = app.file_tree_diff.diff_full_context;
+                            let overview_patch = if !diff.full_patch.is_empty() {
+                                diff.full_patch.as_str()
+                            } else {
+                                diff.patch.as_str()
+                            };
                             state.update(cx, |state, cx| {
                                 state.set_files(files, cx);
                                 if state.mode() != mode {
@@ -373,6 +401,7 @@ impl GitHunk {
                                 if full_context {
                                     state.set_context_lines(None, cx);
                                     state.expand_unchanged(cx);
+                                    scroll_diff_to_first_change(state, overview_patch, cx);
                                 } else {
                                     state.set_context_lines(Some(3), cx);
                                     state.collapse_unchanged(cx);
@@ -1536,6 +1565,28 @@ impl GitHunk {
             });
         })
         .detach();
+    }
+}
+
+fn scroll_diff_to_first_change(
+    state: &mut DiffState,
+    patch: &str,
+    cx: &mut Context<DiffState>,
+) {
+    if let Some(pos) = ui::first_diff_change_position(patch, state.files()) {
+        let lead_line = pos.line().saturating_sub(3).max(1);
+        let lead_pos = gpui_kit::component::diff::DiffLinePosition::new(
+            pos.path().clone(),
+            pos.side(),
+            lead_line,
+        );
+        if state.has_line(&lead_pos) {
+            state.scroll_to_line(lead_pos, cx);
+        } else {
+            state.scroll_to_line(pos, cx);
+        }
+    } else {
+        state.next_change(cx);
     }
 }
 
