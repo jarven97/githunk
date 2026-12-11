@@ -453,7 +453,9 @@ impl ActivityView {
                     headers_done: 0,
                     stats_done: 0,
                 };
-                view.recompute_aggregation(cx);
+                if ready.is_empty() || view.aggregation.is_some() {
+                    view.recompute_aggregation(cx);
+                }
                 cx.notify();
                 Some(ready)
             }) {
@@ -1492,12 +1494,10 @@ impl ActivityView {
     }
 
     fn is_initial_loading(&self) -> bool {
-        matches!(self.scan_progress.phase, ScanPhase::ScanningHeaders)
-            && self.scan_progress.headers_done == 0
-            && self
-                .aggregation
-                .as_ref()
-                .is_none_or(|agg| agg.total_commits == 0)
+        matches!(
+            self.scan_progress.phase,
+            ScanPhase::ScanningHeaders | ScanPhase::ScanningLineStats
+        ) && self.aggregation.is_none()
     }
 
     fn render_loading_skeleton(&self, cx: &Context<Self>) -> AnyElement {
@@ -2587,6 +2587,7 @@ impl Render for ActivityView {
         let sidebar = render_sidebar(
             SidebarProps {
                 dimension: self.dimension,
+                loading: self.is_initial_loading(),
                 repos: &self.repos,
                 open_common_dirs: &self.open_common_dirs,
                 repo_commit_counts: &self.repo_commit_counts,

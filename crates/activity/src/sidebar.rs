@@ -8,6 +8,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
@@ -18,6 +19,7 @@ use crate::types::ActivityLabels;
 
 pub struct SidebarProps<'a> {
     pub dimension: ActivityDimension,
+    pub loading: bool,
     pub repos: &'a [ActivityRepoEntry],
     pub open_common_dirs: &'a HashSet<PathBuf>,
     pub repo_commit_counts: &'a HashMap<PathBuf, u64>,
@@ -89,12 +91,32 @@ pub fn render_sidebar(
         _ => props.labels.search_repos.clone(),
     };
 
-    let filter_section: AnyElement = match props.dimension {
-        ActivityDimension::AllRepositories | ActivityDimension::MonthlyReport => {
-            render_repo_multi_list(&props, &callbacks, &query, cx)
+    let filter_section: AnyElement = if props.loading && props.repos.is_empty() {
+        v_flex()
+            .id("activity-sidebar-skeleton")
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .pt_1()
+            .children((0..6).map(|_| {
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .px_1p5()
+                    .py_1()
+                    .child(Skeleton::new().w(rems(9.5)).h_3p5().rounded_sm().secondary())
+                    .child(Skeleton::new().w(rems(2.0)).h_3().rounded_sm().secondary())
+            }))
+            .into_any_element()
+    } else {
+        match props.dimension {
+            ActivityDimension::AllRepositories | ActivityDimension::MonthlyReport => {
+                render_repo_multi_list(&props, &callbacks, &query, cx)
+            }
+            ActivityDimension::Repository => render_repo_single_list(&props, &callbacks, &query, cx),
+            ActivityDimension::Author => render_author_multi_list(&props, &callbacks, &query, cx),
         }
-        ActivityDimension::Repository => render_repo_single_list(&props, &callbacks, &query, cx),
-        ActivityDimension::Author => render_author_multi_list(&props, &callbacks, &query, cx),
     };
 
     v_flex()
