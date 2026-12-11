@@ -19,8 +19,8 @@ use gpui_kit::{App, Entity, Focusable, Window, div, px, rems};
 use crate::custom_commands::CustomCommand;
 use crate::{CommitHistoryAction, state::RepoTab};
 
-use dialogs::*;
 pub(crate) use dialogs::open_worktree_dialog_for_tab;
+use dialogs::*;
 use facts::*;
 pub(crate) use facts::{CommitMenuHost, CommitMenuScope};
 use visibility::*;
@@ -257,14 +257,15 @@ pub(super) fn build(
                 CommitHistoryAction::Push,
                 !tip_of_current,
             ));
-        let upstream = facts
-            .current_branch
-            .clone()
-            .zip(facts.remote.clone())
-            .map(|(branch, remote)| CommitHistoryAction::SetUpstream {
-                tracking: format!("{remote}/{branch}"),
-                branch,
-            });
+        let upstream =
+            facts
+                .current_branch
+                .clone()
+                .zip(facts.remote.clone())
+                .map(|(branch, remote)| CommitHistoryAction::SetUpstream {
+                    tracking: format!("{remote}/{branch}"),
+                    branch,
+                });
         menu = menu
             .item(match upstream {
                 Some(action) => menu_branch_action(
@@ -675,18 +676,22 @@ mod tests {
         assert!(!plain.show_delete_both_branches);
 
         // Current HEAD tip commit
-        let mut head_facts = CommitMenuFacts::default();
-        head_facts.current_branch = Some("main".to_owned());
+        let head_facts = CommitMenuFacts {
+            current_branch: Some("main".to_owned()),
+            ..Default::default()
+        };
         let head = CommitRowMenuCapabilities::from_context(&head_facts, 1);
         assert!(head.show_remote_sync);
         assert!(head.show_drop_and_move);
         assert!(head.show_delete_local_branch);
 
         // Local branch tip with matching remote tracking branch
-        let mut branch_facts = CommitMenuFacts::default();
-        branch_facts.branches = vec!["feat/x".to_owned()];
-        branch_facts.remote_branches = vec!["origin/feat/x".to_owned()];
-        branch_facts.remote = Some("origin".to_owned());
+        let branch_facts = CommitMenuFacts {
+            branches: vec!["feat/x".to_owned()],
+            remote_branches: vec!["origin/feat/x".to_owned()],
+            remote: Some("origin".to_owned()),
+            ..Default::default()
+        };
         let branch = CommitRowMenuCapabilities::from_context(&branch_facts, 1);
         assert!(!branch.show_remote_sync);
         assert!(branch.show_checkout_submenu);

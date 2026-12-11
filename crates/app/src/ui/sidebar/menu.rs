@@ -300,6 +300,48 @@ pub(crate) fn build_stash_context_menu(
     ))
 }
 
+fn append_branch_review_menu(
+    mut menu: PopupMenu,
+    target: &SidebarMenuTarget,
+    branch: String,
+    cx: &mut gpui_kit::Context<PopupMenu>,
+) -> PopupMenu {
+    let busy_or_stale = !target.is_active(cx) || target.tab.read(cx).busy.is_some();
+    let on_incremental = target.host.on_start_branch_review.clone();
+    let incremental_branch = branch.clone();
+    let on_base = target.host.on_start_branch_review.clone();
+    let base_branch = branch.clone();
+    let on_clear = target.host.on_clear_branch_bookmark.clone();
+    let clear_branch = branch;
+    menu = menu
+        .separator()
+        .item(
+            PopupMenuItem::new(crate::t!("review.menu.incremental").to_string())
+                .icon(Icon::new(AssetIconName::MessageSquare))
+                .disabled(busy_or_stale)
+                .on_click(move |_, _, cx| {
+                    on_incremental(incremental_branch.clone(), false, cx);
+                }),
+        )
+        .item(
+            PopupMenuItem::new(crate::t!("review.menu.compare_base").to_string())
+                .icon(Icon::new(AssetIconName::GitBranch))
+                .disabled(busy_or_stale)
+                .on_click(move |_, _, cx| {
+                    on_base(base_branch.clone(), true, cx);
+                }),
+        )
+        .item(
+            PopupMenuItem::new(crate::t!("review.menu.clear_bookmark").to_string())
+                .icon(Icon::new(AssetIconName::X))
+                .disabled(busy_or_stale)
+                .on_click(move |_, _, cx| {
+                    on_clear(clear_branch.clone(), cx);
+                }),
+        );
+    menu
+}
+
 pub(super) fn build_sidebar_context_menu(
     menu: PopupMenu,
     target: &SidebarMenuTarget,
@@ -309,7 +351,8 @@ pub(super) fn build_sidebar_context_menu(
     if let SidebarTarget::Branch(name) = &target.target
         && let Some(tip) = branch_tip_oid(target.tab.read(cx), name)
     {
-        return build_branch_commit_menu(menu, target, tip, name.clone(), window, cx);
+        let menu = build_branch_commit_menu(menu, target, tip, name.clone(), window, cx);
+        return append_branch_review_menu(menu, target, name.clone(), cx);
     }
     if let SidebarTarget::Stash(reference) = &target.target {
         return build_stash_context_menu(
