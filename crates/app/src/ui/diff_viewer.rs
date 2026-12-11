@@ -1058,48 +1058,6 @@ fn render_markdown_preview(
         .flex()
         .flex_col()
         .bg(colors.background)
-        .child(
-            div()
-                .flex_shrink_0()
-                .flex()
-                .flex_row()
-                .border_b_1()
-                .border_color(colors.border)
-                .bg(colors.sidebar)
-                .child(
-                    div()
-                        .debug_selector(|| "diff-markdown-before".into())
-                        .flex_1()
-                        .min_w_0()
-                        .px_4()
-                        .py_1()
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(colors.danger)
-                                .child(crate::t!("diff.image_before").to_string()),
-                        ),
-                )
-                .child(div().w_px().flex_shrink_0().bg(colors.border))
-                .child(
-                    div()
-                        .debug_selector(|| "diff-markdown-after".into())
-                        .flex_1()
-                        .min_w_0()
-                        .px_4()
-                        .py_1()
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                .text_color(colors.success)
-                                .child(crate::t!("diff.image_after").to_string()),
-                        ),
-                ),
-        )
         .child(if rows.is_empty() {
             div()
                 .flex_1()
@@ -1164,9 +1122,27 @@ fn render_markdown_preview(
                         .flex_row()
                         .border_b_1()
                         .border_color(colors.border.opacity(0.35))
-                        .child(left)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .when(ix == 0, |d| {
+                                    d.debug_selector(|| "diff-markdown-before".into())
+                                })
+                                .child(left),
+                        )
                         .child(div().w_px().flex_shrink_0().bg(colors.border))
-                        .child(right)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .when(ix == 0, |d| {
+                                    d.debug_selector(|| "diff-markdown-after".into())
+                                })
+                                .child(right),
+                        )
                 }))
                 .into_any_element()
         })
