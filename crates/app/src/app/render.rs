@@ -1357,6 +1357,20 @@ impl GitHunk {
     fn render_review_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let state = self.review_panel_state(cx)?;
         let app_weak = cx.weak_entity();
+        let on_set_finish_tab: ui::ReviewBoolCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |open, cx| {
+                app.update(cx, |app, cx| app.set_finish_popover_open(open, cx))
+                    .ok();
+            }
+        });
+        let on_set_filter: ui::ReviewFilterCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |filter, cx| {
+                app.update(cx, |app, cx| app.set_comment_filter(filter, cx))
+                    .ok();
+            }
+        });
         let on_set_verdict: ui::ReviewVerdictCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |verdict, cx| {
@@ -1391,6 +1405,34 @@ impl GitHunk {
                 app.update(cx, |app, cx| app.cancel_review_comment(cx)).ok();
             }
         });
+        let on_jump_comment: ui::ReviewStringCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |path, cx| {
+                app.update(cx, |app, cx| app.jump_to_review_comment(path, cx))
+                    .ok();
+            }
+        });
+        let on_edit_comment: ui::ReviewStringWindowCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |id, window, cx| {
+                app.update(cx, |app, cx| app.begin_edit_review_comment(id, window, cx))
+                    .ok();
+            }
+        });
+        let on_toggle_resolved: ui::ReviewStringCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |id, cx| {
+                app.update(cx, |app, cx| app.toggle_review_comment_resolved(id, cx))
+                    .ok();
+            }
+        });
+        let on_delete_comment: ui::ReviewStringCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |id, cx| {
+                app.update(cx, |app, cx| app.delete_review_comment(id, cx))
+                    .ok();
+            }
+        });
         let on_toggle_bookmark: ui::ReviewActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |cx| {
@@ -1398,10 +1440,24 @@ impl GitHunk {
                     .ok();
             }
         });
+        let on_toggle_update_existing: ui::ReviewActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |cx| {
+                app.update(cx, |app, cx| app.toggle_update_existing_record(cx))
+                    .ok();
+            }
+        });
         let on_copy: ui::ReviewActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |cx| {
                 app.update(cx, |app, cx| app.copy_review_markdown(cx)).ok();
+            }
+        });
+        let on_export_markdown: ui::ReviewActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |cx| {
+                app.update(cx, |app, cx| app.export_review_markdown_file(cx))
+                    .ok();
             }
         });
         let on_save: ui::ReviewWindowActionCallback = std::rc::Rc::new({
@@ -1436,18 +1492,32 @@ impl GitHunk {
             bookmark_label: state.bookmark_label,
             context_label: state.context_label,
             has_content: state.has_content,
+            is_editing_record: state.is_editing_record,
+            update_existing_record: state.update_existing_record,
+            is_editing_comment: state.is_editing_comment,
+            finish_tab_active: state.finish_popover_open,
+            comment_filter: state.comment_filter,
+            comments: state.comments,
         };
         Some(ui::render_review_bar(
             props,
             ui::ReviewBarCallbacks {
                 on_toggle_collapsed,
+                on_set_finish_tab,
+                on_set_filter,
                 on_set_verdict,
                 on_set_severity,
                 on_set_category,
                 on_save_comment,
                 on_cancel_comment,
+                on_jump_comment,
+                on_edit_comment,
+                on_toggle_resolved,
+                on_delete_comment,
                 on_toggle_bookmark,
+                on_toggle_update_existing,
                 on_copy,
+                on_export_markdown,
                 on_save,
             },
             cx,
