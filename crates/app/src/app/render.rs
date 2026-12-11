@@ -1306,6 +1306,11 @@ impl GitHunk {
             .iter()
             .filter_map(|comment| {
                 let line = comment.start_line? as usize;
+                let end_line = comment
+                    .end_line
+                    .map(|end| end as usize)
+                    .unwrap_or(line)
+                    .max(line);
                 let side = match comment.side.as_deref() {
                     Some("original") => DiffSide::Original,
                     _ => DiffSide::Modified,
@@ -1315,6 +1320,7 @@ impl GitHunk {
                     path: comment.path.clone(),
                     side,
                     line,
+                    end_line,
                     severity: comment.severity,
                     category: comment.category,
                     body: comment.body.clone(),
@@ -1347,10 +1353,19 @@ impl GitHunk {
                     .ok();
             }
         });
+        let on_toggle_visible: ui::ToggleAnnotationsVisibleCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |_window, cx| {
+                app.update(cx, |app, cx| app.toggle_annotations_visible(cx))
+                    .ok();
+            }
+        });
         Some(ui::ReviewDiffLayer {
             annotations,
+            annotations_visible: self.review.annotations_visible,
             on_add,
             on_delete,
+            on_toggle_visible,
         })
     }
 
@@ -1473,6 +1488,13 @@ impl GitHunk {
                     .ok();
             }
         });
+        let on_toggle_annotations_visible: ui::ReviewActionCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |cx| {
+                app.update(cx, |app, cx| app.toggle_annotations_visible(cx))
+                    .ok();
+            }
+        });
         let props = ui::ReviewBarProps {
             collapsed: self.settings_form.settings.dock.commit_box_collapsed,
             verdict: state.verdict,
@@ -1497,6 +1519,7 @@ impl GitHunk {
             is_editing_comment: state.is_editing_comment,
             finish_tab_active: state.finish_popover_open,
             comment_filter: state.comment_filter,
+            annotations_visible: state.annotations_visible,
             comments: state.comments,
         };
         Some(ui::render_review_bar(
@@ -1519,6 +1542,7 @@ impl GitHunk {
                 on_copy,
                 on_export_markdown,
                 on_save,
+                on_toggle_annotations_visible,
             },
             cx,
         ))

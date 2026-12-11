@@ -10,8 +10,8 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffConflictResolution, DiffDecoration, DiffFile, DiffFileStatus,
-    DiffGutterMarker, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight,
-    DiffState, DiffTextPosition,
+    DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
+    DiffTextPosition,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
@@ -149,13 +149,14 @@ pub(crate) struct BlameViewLayer {
     pub(crate) on_blame_reset: BlameCloseDetailCallback,
 }
 
-/// A saved review comment projected onto a diff line.
+/// A saved review comment projected onto a diff line or range.
 #[derive(Clone)]
 pub(crate) struct ReviewAnnotationData {
     pub(crate) id: String,
     pub(crate) path: String,
     pub(crate) side: DiffSide,
     pub(crate) line: usize,
+    pub(crate) end_line: usize,
     pub(crate) severity: ReviewSeverity,
     pub(crate) category: ReviewCategory,
     pub(crate) body: String,
@@ -163,18 +164,19 @@ pub(crate) struct ReviewAnnotationData {
 
 pub(crate) type AddAnnotationCallback = Rc<dyn Fn(&DiffLineRange, &mut Window, &mut App)>;
 pub(crate) type DeleteAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub(crate) type ToggleAnnotationsVisibleCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub(crate) struct ReviewDiffLayer {
     pub(crate) annotations: Vec<ReviewAnnotationData>,
+    pub(crate) annotations_visible: bool,
     pub(crate) on_add: AddAnnotationCallback,
     pub(crate) on_delete: DeleteAnnotationCallback,
+    pub(crate) on_toggle_visible: ToggleAnnotationsVisibleCallback,
 }
 
 type ReviewAnnotationParts = (
     Vec<DiffAnnotation>,
-    Vec<DiffGutterMarker>,
     HashMap<ElementId, ReviewAnnotationData>,
-    HashMap<ElementId, ReviewSeverity>,
 );
 
 pub(crate) type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
@@ -242,7 +244,7 @@ pub(crate) fn render_diff(
         char_inline,
         search_open,
         span_highlights,
-        decorations,
+        mut decorations,
         search_overlays,
         image_view,
         review,
@@ -651,30 +653,30 @@ pub(crate) fn render_diff(
             .size_full()
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
-            .span_highlights(span_highlights)
-            .decorations(decorations);
+            .span_highlights(span_highlights);
         let spacer = bottom_spacer_annotation(&files_snapshot);
         let spacer_id = ElementId::Name(DIFF_BOTTOM_SPACER_ID.into());
 
         let mut annotations = Vec::new();
         let mut annotation_meta: HashMap<ElementId, ReviewAnnotationData> = HashMap::new();
         let mut review_delete: Option<DeleteAnnotationCallback> = None;
-        let mut review_markers: Vec<DiffGutterMarker> = Vec::new();
-        let mut review_marker_meta: HashMap<ElementId, ReviewSeverity> = HashMap::new();
+        let mut review_toggle_visible: Option<ToggleAnnotationsVisibleCallback> = None;
 
         if let Some(layer) = review {
-            let (rev_anns, rev_markers, rev_ann_meta, rev_m_meta) =
-                build_review_annotations(layer.annotations);
-            annotations.extend(rev_anns);
-            annotation_meta = rev_ann_meta;
+            decorations.extend(build_review_decorations(&layer.annotations, colors));
+            if layer.annotations_visible {
+                let (rev_anns, rev_ann_meta) = build_review_annotations(layer.annotations);
+                annotations.extend(rev_anns);
+                annotation_meta = rev_ann_meta;
+            }
             review_delete = Some(layer.on_delete.clone());
-            review_markers = rev_markers;
-            review_marker_meta = rev_m_meta;
+            review_toggle_visible = Some(layer.on_toggle_visible.clone());
             let on_add = layer.on_add.clone();
             diff_element = diff_element.on_add_annotation(move |range, window, cx| {
                 on_add(range, window, cx);
             });
         }
+        diff_element = diff_element.decorations(decorations);
         if let Some(spacer) = spacer {
             annotations.push(spacer);
         }
@@ -685,24 +687,21 @@ pub(crate) fn render_diff(
                     if annotation.id() == &spacer_id {
                         return render_bottom_spacer();
                     }
-                    if let Some(on_delete) = review_delete.as_ref() {
+                    if let (Some(on_delete), Some(on_toggle_visible)) =
+                        (review_delete.as_ref(), review_toggle_visible.as_ref())
+                    {
                         let data = annotation_meta.get(annotation.id());
-                        return render_review_annotation(annotation, data, on_delete, cx);
+                        return render_review_annotation(
+                            annotation,
+                            data,
+                            on_delete,
+                            on_toggle_visible,
+                            cx,
+                        );
                     }
                     div().into_any_element()
                 },
             );
-        }
-        if !review_markers.is_empty() {
-            diff_element = diff_element
-                .gutter_markers(review_markers)
-                .render_gutter_marker(move |marker, _, cx| {
-                    let severity = review_marker_meta
-                        .get(marker.id())
-                        .copied()
-                        .unwrap_or(ReviewSeverity::Suggestion);
-                    render_review_gutter_marker(marker, severity, cx)
-                });
         }
         div()
             .relative()
@@ -2523,24 +2522,32 @@ fn format_blame_date(unix_secs: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}")
 }
 
+fn build_review_decorations(
+    data: &[ReviewAnnotationData],
+    colors: ThemeColor,
+) -> Vec<DiffDecoration> {
+    data.iter()
+        .map(|item| {
+            let start = item.line.min(item.end_line).max(1);
+            let end = item.line.max(item.end_line).max(start);
+            let accent = review_severity_color(item.severity, colors);
+            DiffDecoration::new(DiffLineRange::new(item.path.clone(), item.side, start, end))
+                .with_background(accent.opacity(0.14))
+        })
+        .collect()
+}
+
 fn build_review_annotations(data: Vec<ReviewAnnotationData>) -> ReviewAnnotationParts {
     let mut annotations = Vec::with_capacity(data.len());
-    let mut markers = Vec::with_capacity(data.len());
     let mut annotation_meta = HashMap::new();
-    let mut marker_meta = HashMap::new();
     for item in data {
         let ann_id = ElementId::Name(format!("review-comment:{}", item.id).into());
-        let position = DiffLinePosition::new(item.path.clone(), item.side, item.line);
+        let anchor_line = item.end_line.max(item.line);
+        let position = DiffLinePosition::new(item.path.clone(), item.side, anchor_line);
         annotations.push(DiffAnnotation::line(ann_id.clone(), position));
-        annotation_meta.insert(ann_id, item.clone());
-
-        let marker_id = ElementId::Name(format!("review-marker:{}", item.id).into());
-        let marker_position = DiffLinePosition::new(item.path.clone(), item.side, item.line);
-        let label = item.body.lines().next().unwrap_or("").to_string();
-        markers.push(DiffGutterMarker::new(marker_id.clone(), marker_position).with_label(label));
-        marker_meta.insert(marker_id, item.severity);
+        annotation_meta.insert(ann_id, item);
     }
-    (annotations, markers, annotation_meta, marker_meta)
+    (annotations, annotation_meta)
 }
 
 fn review_severity_color(severity: ReviewSeverity, colors: ThemeColor) -> gpui_kit::Hsla {
@@ -2556,6 +2563,7 @@ fn render_review_annotation(
     annotation: &DiffAnnotation,
     data: Option<&ReviewAnnotationData>,
     on_delete: &DeleteAnnotationCallback,
+    on_toggle_visible: &ToggleAnnotationsVisibleCallback,
     cx: &App,
 ) -> AnyElement {
     let _ = annotation;
@@ -2565,8 +2573,15 @@ fn render_review_annotation(
     };
     let accent = review_severity_color(data.severity, colors);
     let on_delete = on_delete.clone();
+    let on_toggle_visible = on_toggle_visible.clone();
     let id = data.id.clone();
+    let hide_id = id.clone();
     let delete_id = id.clone();
+    let range_label = if data.end_line > data.line {
+        format!("L{}–L{}", data.line, data.end_line)
+    } else {
+        format!("L{}", data.line)
+    };
     div()
         .mx_2()
         .my_1()
@@ -2594,10 +2609,25 @@ fn render_review_annotation(
                         .text_color(colors.muted_foreground)
                         .child(crate::app::review::category_label(data.category)),
                 )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_family(crate::ui::MONO_FONT_FAMILY)
+                        .text_color(colors.muted_foreground)
+                        .child(range_label),
+                )
                 .child(div().flex_1())
                 .child(
+                    Button::new(format!("review-hide:{hide_id}"))
+                        .icon(Icon::new(AssetIconName::EyeOff))
+                        .ghost()
+                        .compact()
+                        .tooltip(crate::t!("review.hide_annotations").to_string())
+                        .on_click(move |_, window, cx| on_toggle_visible(window, cx)),
+                )
+                .child(
                     Button::new(format!("review-delete:{delete_id}"))
-                        .icon(Icon::new(AssetIconName::X))
+                        .icon(Icon::new(AssetIconName::Trash))
                         .ghost()
                         .compact()
                         .tooltip(crate::t!("review.comment_delete").to_string())
@@ -2611,19 +2641,6 @@ fn render_review_annotation(
                 .whitespace_normal()
                 .child(data.body.clone()),
         )
-        .into_any_element()
-}
-
-fn render_review_gutter_marker(
-    _marker: &DiffGutterMarker,
-    severity: ReviewSeverity,
-    cx: &App,
-) -> AnyElement {
-    let accent = review_severity_color(severity, cx.theme().colors);
-    div()
-        .size(px(8.0))
-        .rounded_full()
-        .bg(accent)
         .into_any_element()
 }
 
