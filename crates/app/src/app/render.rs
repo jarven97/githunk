@@ -828,6 +828,7 @@ impl GitHunk {
                         image_view,
                         review: self.review_diff_layer(cx),
                         blame: Some(self.blame_view_layer(cx)),
+                        file_history: Some(self.file_history_view_layer(cx)),
                     },
                     ui::DiffViewerCallbacks {
                         on_set_mode: std::rc::Rc::new({
@@ -1015,6 +1016,7 @@ impl GitHunk {
                         search_overlays,
                         image_view: &image_view,
                         blame: Some(self.blame_view_layer(cx)),
+                        file_history: Some(self.file_history_view_layer(cx)),
                     },
                     ui::FilePreviewCallbacks {
                         on_toggle_markdown_rendered: std::rc::Rc::new({
@@ -3269,6 +3271,11 @@ impl Render for GitHunk {
                     }
                     if app.search_inputs.diff_search.has_multi_selection() {
                         app.clear_diff_multi_selection(cx);
+                        return;
+                    }
+                    if app.file_tree_diff.diff_blame_enabled {
+                        app.reset_blame_view();
+                        cx.notify();
                         return;
                     }
                 }

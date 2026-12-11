@@ -154,6 +154,9 @@ impl GitHunk {
     }
 
     pub(crate) fn select_comparison_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.reset_blame_view();
+        self.file_tree_diff.file_history_range = None;
+        self.file_tree_diff.file_history_expanded_oid = None;
         let Some(tab) = self.active_tab() else {
             return;
         };
@@ -431,6 +434,9 @@ impl GitHunk {
     }
 
     pub(crate) fn select_commit_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.reset_blame_view();
+        self.file_tree_diff.file_history_range = None;
+        self.file_tree_diff.file_history_expanded_oid = None;
         let Some(tab) = self.active_tab() else {
             return;
         };
@@ -829,6 +835,9 @@ impl GitHunk {
     }
 
     pub(crate) fn select_path(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {
+        self.reset_blame_view();
+        self.file_tree_diff.file_history_range = None;
+        self.file_tree_diff.file_history_expanded_oid = None;
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 if staged {
@@ -1175,14 +1184,19 @@ impl GitHunk {
         .detach();
     }
 
+    pub(crate) fn reset_blame_view(&mut self) {
+        self.file_tree_diff.diff_blame_enabled = false;
+        self.file_tree_diff.blame_expanded_line = None;
+        self.file_tree_diff.blame_rev_override = None;
+        self.file_tree_diff.blame_rev_stack.clear();
+    }
+
     pub(crate) fn toggle_diff_blame(&mut self, cx: &mut Context<Self>) {
-        self.file_tree_diff.diff_blame_enabled = !self.file_tree_diff.diff_blame_enabled;
         if self.file_tree_diff.diff_blame_enabled {
-            self.ensure_active_blame_loaded(cx);
+            self.reset_blame_view();
         } else {
-            self.file_tree_diff.blame_expanded_line = None;
-            self.file_tree_diff.blame_rev_override = None;
-            self.file_tree_diff.blame_rev_stack.clear();
+            self.file_tree_diff.diff_blame_enabled = true;
+            self.ensure_active_blame_loaded(cx);
         }
         cx.notify();
     }
@@ -1413,6 +1427,193 @@ impl GitHunk {
             on_blame_reset: std::rc::Rc::new(move |_, cx| {
                 app_weak
                     .update(cx, |app, cx| app.blame_reset_revision(cx))
+                    .ok();
+            }),
+        }
+    }
+
+    pub(crate) fn toggle_file_history(&mut self, cx: &mut Context<Self>) {
+        self.file_tree_diff.file_history_open = !self.file_tree_diff.file_history_open;
+        if self.file_tree_diff.file_history_open {
+            self.file_tree_diff.file_history_range = None;
+            self.file_tree_diff.file_history_expanded_oid = None;
+            self.ensure_active_file_history_loaded(cx);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_selection_history(
+        &mut self,
+        start_line: usize,
+        end_line: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let lo = start_line.min(end_line).max(1);
+        let hi = start_line.max(end_line).max(1);
+        self.file_tree_diff.file_history_open = true;
+        self.file_tree_diff.file_history_range = Some((lo, hi));
+        self.file_tree_diff.file_history_expanded_oid = None;
+        self.ensure_active_file_history_loaded(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn clear_file_history_range(&mut self, cx: &mut Context<Self>) {
+        if self.file_tree_diff.file_history_range.take().is_some() {
+            self.file_tree_diff.file_history_expanded_oid = None;
+            self.ensure_active_file_history_loaded(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn close_file_history(&mut self, cx: &mut Context<Self>) {
+        if self.file_tree_diff.file_history_open {
+            self.file_tree_diff.file_history_open = false;
+            self.file_tree_diff.file_history_range = None;
+            self.file_tree_diff.file_history_expanded_oid = None;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_file_history_patch(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        if self.file_tree_diff.file_history_expanded_oid == Some(oid) {
+            self.file_tree_diff.file_history_expanded_oid = None;
+        } else {
+            self.file_tree_diff.file_history_expanded_oid = Some(oid);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn active_file_history_key(&self, cx: &App) -> Option<FileHistoryCacheKey> {
+        let tab = self.active_tab()?;
+        let tab_ref = tab.read(cx);
+        let tab_id = tab_ref.id;
+        let worktree = tab_ref.active_worktree.clone();
+        let path = match tab_ref.center_view() {
+            CenterView::FilePreview => tab_ref.file_preview_path()?.to_path_buf(),
+            CenterView::Diff => tab_ref.active_diff_target()?.path().to_path_buf(),
+            CenterView::Graph => return None,
+        };
+        Some((tab_id, worktree, path, self.file_tree_diff.file_history_range))
+    }
+
+    pub(crate) fn ensure_active_file_history_loaded(&mut self, cx: &mut Context<Self>) {
+        if !self.file_tree_diff.file_history_open {
+            return;
+        }
+        let Some(key) = self.active_file_history_key(cx) else {
+            return;
+        };
+        if self.file_tree_diff.file_history_cache.contains(&key) {
+            return;
+        }
+        let Some(context) = self
+            .active_tab()
+            .and_then(|tab| tab.read(cx).snapshot.as_ref().map(|s| s.context.clone()))
+        else {
+            return;
+        };
+        self.file_tree_diff
+            .file_history_cache
+            .put(key.clone(), FileHistoryCacheEntry::Loading);
+        let cli = self.cli.clone();
+        let path = key.2.clone();
+        let range = key.3;
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || match range {
+                    Some((lo, hi)) => {
+                        githunk_git_core::load_line_history(&context, &cli, &path, lo, hi, 100)
+                    }
+                    None => githunk_git_core::load_file_history(&context, &cli, &path, 200),
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let entry = match result {
+                    Ok(entries) => FileHistoryCacheEntry::Loaded(Arc::new(entries)),
+                    Err(err) => FileHistoryCacheEntry::Failed(err.to_string()),
+                };
+                app.file_tree_diff.file_history_cache.put(key, entry);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn file_history_view_layer(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> ui::FileHistoryViewLayer {
+        let open = self.file_tree_diff.file_history_open;
+        if open {
+            self.ensure_active_file_history_loaded(cx);
+        }
+        let mut loading = false;
+        let mut error = None;
+        let mut entries = None;
+        let mut current_path = None;
+        if let Some(key) = self.active_file_history_key(cx) {
+            current_path = Some(key.2.clone());
+            if open {
+                match self.file_tree_diff.file_history_cache.peek(&key) {
+                    Some(FileHistoryCacheEntry::Loading) => loading = true,
+                    Some(FileHistoryCacheEntry::Loaded(list)) => entries = Some(Arc::clone(list)),
+                    Some(FileHistoryCacheEntry::Failed(err)) => error = Some(err.clone()),
+                    None => {}
+                }
+            }
+        }
+        let app_weak = cx.weak_entity();
+        ui::FileHistoryViewLayer {
+            open,
+            loading,
+            error,
+            current_path,
+            line_range: self.file_tree_diff.file_history_range,
+            entries,
+            expanded_oid: self.file_tree_diff.file_history_expanded_oid,
+            on_toggle: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, _, cx| {
+                    app.update(cx, |app, cx| app.toggle_file_history(cx)).ok();
+                }
+            }),
+            on_open_selection: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |lo, hi, _, cx| {
+                    app.update(cx, |app, cx| app.open_selection_history(lo, hi, cx))
+                        .ok();
+                }
+            }),
+            on_clear_range: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| app.clear_file_history_range(cx))
+                        .ok();
+                }
+            }),
+            on_close: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| app.close_file_history(cx)).ok();
+                }
+            }),
+            on_open_commit: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |oid, _, cx| {
+                    app.update(cx, |app, cx| app.open_blame_commit(oid, cx))
+                        .ok();
+                }
+            }),
+            on_toggle_patch: std::rc::Rc::new(move |oid, _, cx| {
+                app_weak
+                    .update(cx, |app, cx| app.toggle_file_history_patch(oid, cx))
                     .ok();
             }),
         }
@@ -2001,6 +2202,9 @@ impl GitHunk {
     }
 
     pub(crate) fn open_repo_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.reset_blame_view();
+        self.file_tree_diff.file_history_range = None;
+        self.file_tree_diff.file_history_expanded_oid = None;
         let Some(tab) = self.active_tab() else {
             return;
         };

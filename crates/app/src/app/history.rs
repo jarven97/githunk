@@ -118,6 +118,7 @@ impl GitHunk {
     }
 
     pub(crate) fn show_graph(&mut self, cx: &mut Context<Self>) {
+        self.reset_blame_view();
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 tab.show_graph();
