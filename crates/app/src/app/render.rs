@@ -2758,8 +2758,8 @@ impl Render for GitHunk {
         if let Some(pending) = self.pending_push_rejected.take() {
             self.open_push_rejected_dialog(pending, window, cx);
         }
-        if let Some(pending) = self.pending_pull_no_tracking.take() {
-            self.open_pull_no_tracking_dialog(pending, window, cx);
+        if let Some(pending) = self.pending_remote_branch_prompt.take() {
+            self.open_remote_branch_tracking_dialog(pending, window, cx);
         }
         if !cx.has_active_drag() {
             self.tab_state.tab_drag_indicator = None;

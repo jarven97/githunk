@@ -612,6 +612,47 @@ pub fn pull_from_remote_branch_and_track(
     Ok(())
 }
 
+/// Returns `true` when `error` is a `git push` failure caused by the current
+/// branch having no upstream branch configured.
+pub fn is_push_no_upstream_branch(error: &CliError) -> bool {
+    let CliError::Failed { stderr, .. } = error else {
+        return false;
+    };
+    stderr.to_ascii_lowercase().contains("has no upstream branch")
+}
+
+/// Pushes `local_branch` to `remote_branch` on `remote` and sets it as the
+/// upstream tracking branch (`git push --set-upstream --progress -- <remote> <local>:<remote>`).
+pub fn push_to_remote_branch_and_track(
+    cli: &GitCli,
+    context: &RepoContext,
+    remote: &str,
+    local_branch: &str,
+    remote_branch: &str,
+) -> Result<(), CliError> {
+    validate_remote_name(cli, context, remote)?;
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", local_branch],
+    )?;
+    cli.run(
+        &context.work_dir,
+        &["check-ref-format", "--branch", remote_branch],
+    )?;
+    let refspec = format!("{local_branch}:{remote_branch}");
+    cli.run(
+        &context.work_dir,
+        &[
+            "push",
+            "--set-upstream",
+            "--progress",
+            "--",
+            remote,
+            &refspec,
+        ],
+    )
+}
+
 /// Merges `branch` (local or remote ref) into the currently checked out branch.
 pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result<(), CliError> {
     if branch.trim().is_empty() || branch.starts_with('-') {

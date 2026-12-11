@@ -319,6 +319,15 @@ pull_no_tracking.tracking_hint: "将从 “%{remote}/%{branch}” 拉取更新�
 pull_no_tracking.branch_required: 请输入远程分支名称。
 pull_no_tracking.submit: 拉取并关联上游
 pull_no_tracking.submit_detached: 拉取
+push_no_upstream.title: 选择远程与分支并推送
+push_no_upstream.description: "当前本地分支“%{local}”尚未关联远程分支。请选择要推送并设为上游的远程仓库和目标分支名。"
+push_no_upstream.remote_label: 远程仓库
+push_no_upstream.branch_label: 远程分支
+push_no_upstream.branch_placeholder: 例如：main 或 dev
+push_no_upstream.existing_branches: 选择已有远程分支
+push_no_upstream.tracking_hint: "将把本地分支 “%{local}” 推送到 “%{remote}/%{branch}” 并设为上游分支。"
+push_no_upstream.branch_required: 请输入远程分支名称。
+push_no_upstream.submit: 推送并关联上游
 submodule_dialog.add_title: 添加子模块
 submodule_dialog.url_label: 仓库地址（URL）
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"

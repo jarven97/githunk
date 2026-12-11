@@ -846,9 +846,15 @@ pub(crate) struct PendingPushRejected {
     pub(crate) branch_target: Option<(String, String, String)>,
 }
 
-pub(crate) struct PendingPullNoTracking {
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum RemoteBranchPromptKind {
+    Pull { mode: githunk_git_core::PullMode },
+    Push,
+}
+
+pub(crate) struct PendingRemoteBranchPrompt {
     pub(crate) tab: Entity<RepoTab>,
-    pub(crate) mode: githunk_git_core::PullMode,
+    pub(crate) kind: RemoteBranchPromptKind,
 }
 
 pub(crate) struct GitHunk {
@@ -873,7 +879,7 @@ pub(crate) struct GitHunk {
     pub(crate) review: review::ReviewWorkspace,
     pub(crate) command_palette_open: bool,
     pub(crate) pending_push_rejected: Option<PendingPushRejected>,
-    pub(crate) pending_pull_no_tracking: Option<PendingPullNoTracking>,
+    pub(crate) pending_remote_branch_prompt: Option<PendingRemoteBranchPrompt>,
     pub(crate) git_slots: GitTaskSlots,
 }
 
@@ -1214,7 +1220,7 @@ impl GitHunk {
             reviews_dir,
             command_palette_open: false,
             pending_push_rejected: None,
-            pending_pull_no_tracking: None,
+            pending_remote_branch_prompt: None,
             git_slots: GitTaskSlots::default(),
         }
     }
