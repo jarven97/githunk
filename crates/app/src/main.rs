@@ -6553,9 +6553,11 @@ fn main() {
                 events::AppAction::OpenRepository => cx.dispatch_action(&OpenRepository),
                 events::AppAction::Refresh => cx.dispatch_action(&Refresh),
             });
+            events::set_tray_menu_handler(cx, tray::dispatch_menu);
             events::listen(receiver, cx);
             tray::init(cx);
             updater::init(cx, updater::default_check_path());
+            updater::set_open_window_handler(cx, update_view::open_first);
             let initial_size = default_window_size(
                 cx.primary_display()
                     .map(|display| display.visible_bounds().size),
