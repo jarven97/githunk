@@ -1103,17 +1103,6 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn open_full_blame_view(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.file_tree_diff.diff_blame_enabled = true;
-        self.file_tree_diff.blame_expanded_line = None;
-        self.file_tree_diff.blame_hovered_oid = None;
-        self.file_tree_diff.blame_rev_override = None;
-        self.file_tree_diff.blame_rev_stack.clear();
-        self.open_repo_file(path, cx);
-        self.ensure_active_blame_loaded(cx);
-        cx.notify();
-    }
-
     pub(crate) fn annotate_previous_blame(
         &mut self,
         prev_path: PathBuf,
@@ -1123,17 +1112,8 @@ impl GitHunk {
         let current_entry = if let Some((path, rev)) = self.file_tree_diff.blame_rev_override.take()
         {
             Some((path, Some(rev)))
-        } else if let Some(tab) = self.active_tab() {
-            let tab_ref = tab.read(cx);
-            match tab_ref.center_view() {
-                CenterView::FilePreview => tab_ref
-                    .file_preview_path()
-                    .map(|p| (p.to_path_buf(), None)),
-                CenterView::Diff => tab_ref
-                    .active_diff_target()
-                    .map(|t| (t.path().to_path_buf(), None)),
-                CenterView::Graph => None,
-            }
+        } else if let Some(key) = self.active_blame_key(cx) {
+            Some((key.2, key.3))
         } else {
             None
         };
@@ -1143,13 +1123,7 @@ impl GitHunk {
         self.file_tree_diff.diff_blame_enabled = true;
         self.file_tree_diff.blame_expanded_line = None;
         self.file_tree_diff.blame_hovered_oid = None;
-        self.file_tree_diff.blame_rev_override = Some((prev_path.clone(), prev_rev));
-        if self
-            .active_tab()
-            .is_some_and(|tab| tab.read(cx).center_view() != CenterView::FilePreview)
-        {
-            self.open_repo_file(prev_path, cx);
-        }
+        self.file_tree_diff.blame_rev_override = Some((prev_path, prev_rev));
         self.ensure_active_blame_loaded(cx);
         cx.notify();
     }
@@ -1175,78 +1149,38 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn active_blame_keys(
-        &self,
-        cx: &App,
-    ) -> Option<(Option<BlameCacheKey>, Option<BlameCacheKey>)> {
+    pub(crate) fn active_blame_key(&self, cx: &App) -> Option<BlameCacheKey> {
         let tab = self.active_tab()?;
         let tab_ref = tab.read(cx);
         let tab_id = tab_ref.id;
         let worktree = tab_ref.active_worktree.clone();
+        if let Some((override_path, override_rev)) = self.file_tree_diff.blame_rev_override.as_ref()
+        {
+            return Some((
+                tab_id,
+                worktree,
+                override_path.clone(),
+                Some(override_rev.clone()),
+            ));
+        }
         match tab_ref.center_view() {
             CenterView::FilePreview => {
-                if let Some((override_path, override_rev)) =
-                    self.file_tree_diff.blame_rev_override.as_ref()
-                {
-                    return Some((
-                        None,
-                        Some((
-                            tab_id,
-                            worktree,
-                            override_path.clone(),
-                            Some(override_rev.clone()),
-                        )),
-                    ));
-                }
                 let path = tab_ref.file_preview_path()?.to_path_buf();
-                Some((None, Some((tab_id, worktree, path, None))))
+                Some((tab_id, worktree, path, None))
             }
             CenterView::Diff => match tab_ref.active_diff_target()? {
-                ActiveDiff::Worktree { path } => Some((
-                    Some((
-                        tab_id,
-                        worktree.clone(),
-                        path.clone(),
-                        Some("HEAD".to_owned()),
-                    )),
-                    Some((tab_id, worktree, path, None)),
-                )),
+                ActiveDiff::Worktree { path } => Some((tab_id, worktree, path, None)),
                 ActiveDiff::Commit { oid, path } => {
-                    let hex = githunk_git_core::oid_hex(&oid);
-                    Some((
-                        Some((
-                            tab_id,
-                            worktree.clone(),
-                            path.clone(),
-                            Some(format!("{hex}^")),
-                        )),
-                        Some((tab_id, worktree, path, Some(hex))),
-                    ))
+                    Some((tab_id, worktree, path, Some(githunk_git_core::oid_hex(&oid))))
                 }
                 ActiveDiff::Comparison { comparison, path } => match comparison {
                     Comparison::Commits(pair) => Some((
-                        Some((
-                            tab_id,
-                            worktree.clone(),
-                            path.clone(),
-                            Some(githunk_git_core::oid_hex(&pair.base)),
-                        )),
-                        Some((
-                            tab_id,
-                            worktree,
-                            path,
-                            Some(githunk_git_core::oid_hex(&pair.target)),
-                        )),
+                        tab_id,
+                        worktree,
+                        path,
+                        Some(githunk_git_core::oid_hex(&pair.target)),
                     )),
-                    Comparison::Worktree { oid } => Some((
-                        Some((
-                            tab_id,
-                            worktree.clone(),
-                            path.clone(),
-                            Some(githunk_git_core::oid_hex(&oid)),
-                        )),
-                        Some((tab_id, worktree, path, None)),
-                    )),
+                    Comparison::Worktree { .. } => Some((tab_id, worktree, path, None)),
                 },
             },
             CenterView::Graph => None,
@@ -1257,50 +1191,45 @@ impl GitHunk {
         if !self.file_tree_diff.diff_blame_enabled {
             return;
         }
-        let Some((orig_key, mod_key)) = self.active_blame_keys(cx) else {
+        let Some(key) = self.active_blame_key(cx) else {
             return;
         };
+        if self.file_tree_diff.blame_cache.contains(&key) {
+            return;
+        }
         let Some(context) = self
             .active_tab()
             .and_then(|tab| tab.read(cx).snapshot.as_ref().map(|s| s.context.clone()))
         else {
             return;
         };
-        for key in [orig_key, mod_key].into_iter().flatten() {
-            if self.file_tree_diff.blame_cache.contains(&key) {
-                continue;
-            }
-            self.file_tree_diff
-                .blame_cache
-                .put(key.clone(), BlameCacheEntry::Loading);
-            let context = context.clone();
-            let cli = self.cli.clone();
-            let path = key.2.clone();
-            let rev = key.3.clone();
-            let app = cx.entity();
-            cx.spawn(async move |_, cx| {
-                let Some(result) = run_git_task(
-                    cx,
-                    githunk_executor::GitExecutorPool::DiffAndMetadata,
-                    move || {
-                        githunk_git_core::load_file_blame(&context, &cli, rev.as_deref(), &path)
-                    },
-                )
-                .await
-                else {
-                    return;
+        self.file_tree_diff
+            .blame_cache
+            .put(key.clone(), BlameCacheEntry::Loading);
+        let cli = self.cli.clone();
+        let path = key.2.clone();
+        let rev = key.3.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || githunk_git_core::load_file_blame(&context, &cli, rev.as_deref(), &path),
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let entry = match result {
+                    Ok(blame) => BlameCacheEntry::Loaded(Arc::new(blame)),
+                    Err(err) => BlameCacheEntry::Failed(err.to_string()),
                 };
-                app.update(cx, |app, cx| {
-                    let entry = match result {
-                        Ok(blame) => BlameCacheEntry::Loaded(Arc::new(blame)),
-                        Err(err) => BlameCacheEntry::Failed(err.to_string()),
-                    };
-                    app.file_tree_diff.blame_cache.put(key, entry);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+                app.file_tree_diff.blame_cache.put(key, entry);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn open_blame_commit(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
@@ -1318,26 +1247,13 @@ impl GitHunk {
         }
         let mut loading = false;
         let mut error = None;
-        let mut original = None;
-        let mut modified = None;
-        if enabled && let Some((orig_key, mod_key)) = self.active_blame_keys(cx) {
-            if let Some(key) = orig_key.as_ref() {
-                match self.file_tree_diff.blame_cache.peek(key) {
-                    Some(BlameCacheEntry::Loading) => loading = true,
-                    Some(BlameCacheEntry::Loaded(blame)) => original = Some(Arc::clone(blame)),
-                    Some(BlameCacheEntry::Failed(err)) => error = Some(err.clone()),
-                    None => {}
-                }
-            }
-            if let Some(key) = mod_key.as_ref() {
-                match self.file_tree_diff.blame_cache.peek(key) {
-                    Some(BlameCacheEntry::Loading) => loading = true,
-                    Some(BlameCacheEntry::Loaded(blame)) => modified = Some(Arc::clone(blame)),
-                    Some(BlameCacheEntry::Failed(err)) if original.is_none() => {
-                        error = Some(err.clone());
-                    }
-                    Some(BlameCacheEntry::Failed(_)) | None => {}
-                }
+        let mut file_blame = None;
+        if enabled && let Some(key) = self.active_blame_key(cx) {
+            match self.file_tree_diff.blame_cache.peek(&key) {
+                Some(BlameCacheEntry::Loading) => loading = true,
+                Some(BlameCacheEntry::Loaded(blame)) => file_blame = Some(Arc::clone(blame)),
+                Some(BlameCacheEntry::Failed(err)) => error = Some(err.clone()),
+                None => {}
             }
         }
         let app_weak = cx.weak_entity();
@@ -1345,8 +1261,7 @@ impl GitHunk {
             enabled,
             loading,
             error,
-            original,
-            modified,
+            file_blame,
             expanded_line: self.file_tree_diff.blame_expanded_line.clone(),
             hovered_oid: self.file_tree_diff.blame_hovered_oid,
             rev_override: self.file_tree_diff.blame_rev_override.clone(),
@@ -1400,15 +1315,9 @@ impl GitHunk {
                     app.update(cx, |app, cx| app.blame_go_back(cx)).ok();
                 }
             }),
-            on_blame_reset: std::rc::Rc::new({
-                let app = app_weak.clone();
-                move |_, cx| {
-                    app.update(cx, |app, cx| app.blame_reset_revision(cx)).ok();
-                }
-            }),
-            on_open_full_blame: std::rc::Rc::new(move |path, _, cx| {
+            on_blame_reset: std::rc::Rc::new(move |_, cx| {
                 app_weak
-                    .update(cx, |app, cx| app.open_full_blame_view(path, cx))
+                    .update(cx, |app, cx| app.blame_reset_revision(cx))
                     .ok();
             }),
         }
@@ -1542,8 +1451,13 @@ impl GitHunk {
             return;
         }
         let patch = self.active_diff_patch(cx);
+        let blame_enabled = self.file_tree_diff.diff_blame_enabled;
         let target_side = if let Some(state) = self.active_diff_state(cx) {
-            let mode = state.read(cx).mode();
+            let mode = if blame_enabled {
+                DiffMode::Unified
+            } else {
+                state.read(cx).mode()
+            };
             let files = state.read(cx).files().to_vec();
             let fp = ui::files_fingerprint(&files);
             self.search_inputs
@@ -1605,7 +1519,14 @@ impl GitHunk {
                     .should_scroll_to_line(pos.line())
             {
                 self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
-                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                if blame_enabled {
+                    self.file_tree_diff.blame_scroll.scroll_to_item(
+                        pos.line().saturating_sub(1),
+                        ScrollStrategy::Center,
+                    );
+                } else {
+                    state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                }
             }
             target_side
         } else {
@@ -1720,8 +1641,13 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) {
         let patch = self.active_diff_patch(cx);
+        let blame_enabled = self.file_tree_diff.diff_blame_enabled;
         if let Some(state) = self.active_diff_state(cx) {
-            let mode = state.read(cx).mode();
+            let mode = if blame_enabled {
+                DiffMode::Unified
+            } else {
+                state.read(cx).mode()
+            };
             let files = state.read(cx).files().to_vec();
             let fp = ui::files_fingerprint(&files);
             self.search_inputs
@@ -1737,7 +1663,14 @@ impl GitHunk {
                 .active_match_position()
             {
                 self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
-                state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                if blame_enabled {
+                    self.file_tree_diff.blame_scroll.scroll_to_item(
+                        pos.line().saturating_sub(1),
+                        ScrollStrategy::Center,
+                    );
+                } else {
+                    state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
+                }
             }
         }
         cx.notify();
@@ -1755,7 +1688,11 @@ impl GitHunk {
             .step_search_side(side, forward)
         {
             self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
-            if let Some(state) = self.active_diff_state(cx) {
+            if self.file_tree_diff.diff_blame_enabled {
+                self.file_tree_diff
+                    .blame_scroll
+                    .scroll_to_item(pos.line().saturating_sub(1), ScrollStrategy::Center);
+            } else if let Some(state) = self.active_diff_state(cx) {
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
             }
             cx.notify();

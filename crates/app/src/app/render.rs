@@ -320,7 +320,11 @@ impl GitHunk {
         bool,
     ) {
         let diff_files = diff_state.read(cx).files().to_vec();
-        let diff_mode = diff_state.read(cx).mode();
+        let diff_mode = if self.file_tree_diff.diff_blame_enabled {
+            DiffMode::Unified
+        } else {
+            diff_state.read(cx).mode()
+        };
         let selected_text = diff_state.read(cx).selected_text(cx);
         let selected_side_hint = diff_state.read(cx).selected_lines().map(|r| r.side());
         let fp = ui::files_fingerprint(&diff_files);
