@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "repositories.json";
-const MAX_RECENT_REPOSITORIES: usize = 20;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct RecentRepositories {
@@ -98,10 +97,6 @@ impl RecentRepositories {
         let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         self.repositories.retain(|stored| stored != &path);
         self.repositories.push(path);
-        if self.repositories.len() > MAX_RECENT_REPOSITORIES {
-            let excess = self.repositories.len() - MAX_RECENT_REPOSITORIES;
-            self.repositories.drain(..excess);
-        }
     }
 
     pub(crate) fn set_active(&mut self, path: &Path) {
