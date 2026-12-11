@@ -184,35 +184,69 @@ fn load_worktree_file_diff(
     change: &FileChange,
     staged: bool,
 ) -> Result<FileDiff, DiffError> {
-    if change.unstaged == Some(ChangeKind::Conflict) || change.staged == Some(ChangeKind::Conflict)
-    {
-        return Err(DiffError::Conflict);
+    let mut diffs = load_worktree_file_diffs(context, std::slice::from_ref(change), staged)?;
+    Ok(diffs.pop().expect("single change yields single diff"))
+}
+
+/// Loads diffs for a batch of working-tree changes while opening the cached
+/// repository, `.git/index`, and `HEAD` tree at most **once** across the entire
+/// batch (avoiding repeated 20MB+ index parses when selecting a folder in huge
+/// repositories).
+pub fn load_worktree_file_diffs(
+    context: &RepoContext,
+    changes: &[FileChange],
+    staged: bool,
+) -> Result<Vec<FileDiff>, DiffError> {
+    for change in changes {
+        if change.unstaged == Some(ChangeKind::Conflict)
+            || change.staged == Some(ChangeKind::Conflict)
+        {
+            return Err(DiffError::Conflict);
+        }
+    }
+    if changes.is_empty() {
+        return Ok(Vec::new());
     }
     let repo = crate::open_repo_cached(&context.work_dir)?;
-    let path = &change.path;
-    let before_path = change.old_path.as_deref().unwrap_or(path);
-    let (before, after) = if staged {
-        (
-            read_head_blob(&repo, before_path)?,
-            read_index_blob(&repo, path)?,
-        )
-    } else if change.is_untracked() {
-        (BlobSource::Missing, read_worktree(&context.work_dir, path)?)
-    } else if change.unstaged.is_some() {
-        (
-            read_index_blob(&repo, path)?,
-            read_worktree(&context.work_dir, path)?,
-        )
-    } else {
-        (
-            read_head_blob(&repo, before_path)?,
-            read_index_blob(&repo, path)?,
-        )
+    let mut cached_index = None;
+    let mut cached_head_tree: Option<Option<gix::ObjectId>> = None;
+    let mut read_index_entry = |path: &Path| -> Result<BlobSource, DiffError> {
+        let index = match cached_index.as_ref() {
+            Some(index) => index,
+            None => cached_index.insert(repo.index_or_empty()?),
+        };
+        let bytes = path.as_os_str().as_encoded_bytes();
+        let Some(entry) = index.entry_by_path(gix::bstr::BStr::new(bytes)) else {
+            return Ok(BlobSource::Missing);
+        };
+        read_blob(&repo, entry.id, entry.mode.bits())
     };
-    if let Some(size) = before.large_size().or_else(|| after.large_size()) {
-        return Ok(skipped_diff(path, size, &before, &after));
+    let mut diffs = Vec::with_capacity(changes.len());
+    for change in changes {
+        let path = &change.path;
+        let before_path = change.old_path.as_deref().unwrap_or(path);
+        let (before, after) = if staged {
+            let before = read_cached_head_blob(&repo, &mut cached_head_tree, before_path)?;
+            let after = read_index_entry(path)?;
+            (before, after)
+        } else if change.is_untracked() {
+            (BlobSource::Missing, read_worktree(&context.work_dir, path)?)
+        } else if change.unstaged.is_some() {
+            let before = read_index_entry(path)?;
+            let after = read_worktree(&context.work_dir, path)?;
+            (before, after)
+        } else {
+            let before = read_cached_head_blob(&repo, &mut cached_head_tree, before_path)?;
+            let after = read_index_entry(path)?;
+            (before, after)
+        };
+        if let Some(size) = before.large_size().or_else(|| after.large_size()) {
+            diffs.push(skipped_diff(path, size, &before, &after));
+        } else {
+            diffs.push(diff_sources(path, &before, &after)?);
+        }
     }
-    diff_sources(path, &before, &after)
+    Ok(diffs)
 }
 
 pub fn load_commit_file_diff(
@@ -220,39 +254,66 @@ pub fn load_commit_file_diff(
     oid: &[u8; 20],
     change: &FileChange,
 ) -> Result<FileDiff, DiffError> {
+    let mut diffs = load_commit_file_diffs(context, oid, std::slice::from_ref(change))?;
+    Ok(diffs.pop().expect("single change yields single diff"))
+}
+
+/// Loads diffs for a batch of files in a single commit while resolving the
+/// commit, its tree, and its parent tree once per batch.
+pub fn load_commit_file_diffs(
+    context: &RepoContext,
+    oid: &[u8; 20],
+    changes: &[FileChange],
+) -> Result<Vec<FileDiff>, DiffError> {
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
     let repo = crate::open_repo_cached(&context.work_dir)?;
     let commit = repo.find_object(*oid)?.try_into_commit()?;
-    let path = &change.path;
-    let mut after = read_tree_blob(&repo, commit.tree()?.id, path)?;
-    let mut before = commit
+    let commit_tree_id = commit.tree()?.id;
+    let parent_tree_id = commit
         .parent_ids()
         .next()
-        .map(|parent| {
-            read_tree_blob(
-                &repo,
-                parent.object()?.into_commit().tree()?.id,
-                change.old_path.as_deref().unwrap_or(path),
-            )
-        })
-        .transpose()?
-        .unwrap_or(BlobSource::Missing);
-    // Support viewing untracked files saved inside a 3-parent Git stash (`stash -u`).
-    if after.is_missing() && before.is_missing() {
-        let parents: Vec<_> = commit.parent_ids().collect();
-        if parents.len() == 3
-            && let Ok(p3_obj) = parents[2].object()
-            && let Ok(p3_commit) = p3_obj.try_into_commit()
-            && p3_commit.parent_ids().count() == 0
-            && let Ok(p3_tree) = p3_commit.tree()
-        {
-            after = read_tree_blob(&repo, p3_tree.id, path)?;
-            before = BlobSource::Missing;
+        .map(|parent| Ok::<_, DiffError>(parent.object()?.into_commit().tree()?.id))
+        .transpose()?;
+    let mut p3_tree_id_cache: Option<Option<gix::ObjectId>> = None;
+    let mut diffs = Vec::with_capacity(changes.len());
+    for change in changes {
+        let path = &change.path;
+        let mut after = read_tree_blob(&repo, commit_tree_id, path)?;
+        let mut before = match parent_tree_id {
+            Some(tree_id) => {
+                read_tree_blob(&repo, tree_id, change.old_path.as_deref().unwrap_or(path))?
+            }
+            None => BlobSource::Missing,
+        };
+        // Support viewing untracked files saved inside a 3-parent Git stash (`stash -u`).
+        if after.is_missing() && before.is_missing() {
+            let p3_tree_id = *p3_tree_id_cache.get_or_insert_with(|| {
+                let parents: Vec<_> = commit.parent_ids().collect();
+                if parents.len() == 3
+                    && let Ok(p3_obj) = parents[2].object()
+                    && let Ok(p3_commit) = p3_obj.try_into_commit()
+                    && p3_commit.parent_ids().count() == 0
+                    && let Ok(p3_tree) = p3_commit.tree()
+                {
+                    Some(p3_tree.id)
+                } else {
+                    None
+                }
+            });
+            if let Some(p3_tree_id) = p3_tree_id {
+                after = read_tree_blob(&repo, p3_tree_id, path)?;
+                before = BlobSource::Missing;
+            }
+        }
+        if let Some(size) = before.large_size().or_else(|| after.large_size()) {
+            diffs.push(skipped_diff(path, size, &before, &after));
+        } else {
+            diffs.push(diff_sources(path, &before, &after)?);
         }
     }
-    if let Some(size) = before.large_size().or_else(|| after.large_size()) {
-        return Ok(skipped_diff(path, size, &before, &after));
-    }
-    diff_sources(path, &before, &after)
+    Ok(diffs)
 }
 
 pub fn load_commit_pair_file_diff(
@@ -260,20 +321,39 @@ pub fn load_commit_pair_file_diff(
     pair: crate::commit_store::CommitPair,
     change: &FileChange,
 ) -> Result<FileDiff, DiffError> {
-    let repo = crate::open_repo_cached(&context.work_dir)?;
-    let base = repo.find_object(pair.base)?.try_into_commit()?;
-    let target = repo.find_object(pair.target)?.try_into_commit()?;
-    let path = &change.path;
-    let before = read_tree_blob(
-        &repo,
-        base.tree()?.id,
-        change.old_path.as_deref().unwrap_or(path),
-    )?;
-    let after = read_tree_blob(&repo, target.tree()?.id, path)?;
-    if let Some(size) = before.large_size().or_else(|| after.large_size()) {
-        return Ok(skipped_diff(path, size, &before, &after));
+    let mut diffs = load_commit_pair_file_diffs(context, pair, std::slice::from_ref(change))?;
+    Ok(diffs.pop().expect("single change yields single diff"))
+}
+
+/// Loads diffs for a batch of files between two commits while resolving both
+/// commit trees once per batch.
+pub fn load_commit_pair_file_diffs(
+    context: &RepoContext,
+    pair: crate::commit_store::CommitPair,
+    changes: &[FileChange],
+) -> Result<Vec<FileDiff>, DiffError> {
+    if changes.is_empty() {
+        return Ok(Vec::new());
     }
-    diff_sources(path, &before, &after)
+    let repo = crate::open_repo_cached(&context.work_dir)?;
+    let base_tree_id = repo.find_object(pair.base)?.try_into_commit()?.tree()?.id;
+    let target_tree_id = repo.find_object(pair.target)?.try_into_commit()?.tree()?.id;
+    let mut diffs = Vec::with_capacity(changes.len());
+    for change in changes {
+        let path = &change.path;
+        let before = read_tree_blob(
+            &repo,
+            base_tree_id,
+            change.old_path.as_deref().unwrap_or(path),
+        )?;
+        let after = read_tree_blob(&repo, target_tree_id, path)?;
+        if let Some(size) = before.large_size().or_else(|| after.large_size()) {
+            diffs.push(skipped_diff(path, size, &before, &after));
+        } else {
+            diffs.push(diff_sources(path, &before, &after)?);
+        }
+    }
+    Ok(diffs)
 }
 
 pub fn load_commit_worktree_file_diff(
@@ -281,23 +361,45 @@ pub fn load_commit_worktree_file_diff(
     oid: &[u8; 20],
     change: &FileChange,
 ) -> Result<FileDiff, DiffError> {
-    if change.unstaged == Some(ChangeKind::Conflict) || change.staged == Some(ChangeKind::Conflict)
-    {
-        return Err(DiffError::Conflict);
+    let mut diffs = load_commit_worktree_file_diffs(context, oid, std::slice::from_ref(change))?;
+    Ok(diffs.pop().expect("single change yields single diff"))
+}
+
+/// Loads diffs for a batch of files between a commit and the working tree while
+/// resolving the commit tree once per batch.
+pub fn load_commit_worktree_file_diffs(
+    context: &RepoContext,
+    oid: &[u8; 20],
+    changes: &[FileChange],
+) -> Result<Vec<FileDiff>, DiffError> {
+    for change in changes {
+        if change.unstaged == Some(ChangeKind::Conflict)
+            || change.staged == Some(ChangeKind::Conflict)
+        {
+            return Err(DiffError::Conflict);
+        }
+    }
+    if changes.is_empty() {
+        return Ok(Vec::new());
     }
     let repo = crate::open_repo_cached(&context.work_dir)?;
-    let commit = repo.find_object(*oid)?.try_into_commit()?;
-    let path = &change.path;
-    let before = read_tree_blob(
-        &repo,
-        commit.tree()?.id,
-        change.old_path.as_deref().unwrap_or(path),
-    )?;
-    let after = read_worktree(&context.work_dir, path)?;
-    if let Some(size) = before.large_size().or_else(|| after.large_size()) {
-        return Ok(skipped_diff(path, size, &before, &after));
+    let commit_tree_id = repo.find_object(*oid)?.try_into_commit()?.tree()?.id;
+    let mut diffs = Vec::with_capacity(changes.len());
+    for change in changes {
+        let path = &change.path;
+        let before = read_tree_blob(
+            &repo,
+            commit_tree_id,
+            change.old_path.as_deref().unwrap_or(path),
+        )?;
+        let after = read_worktree(&context.work_dir, path)?;
+        if let Some(size) = before.large_size().or_else(|| after.large_size()) {
+            diffs.push(skipped_diff(path, size, &before, &after));
+        } else {
+            diffs.push(diff_sources(path, &before, &after)?);
+        }
     }
-    diff_sources(path, &before, &after)
+    Ok(diffs)
 }
 
 pub fn load_repo_file_preview(context: &RepoContext, path: &Path) -> Result<FileDiff, DiffError> {
@@ -816,25 +918,28 @@ fn read_blob(repo: &Repository, id: gix::ObjectId, mode: u32) -> Result<BlobSour
     })
 }
 
-fn read_index_blob(repo: &Repository, path: &Path) -> Result<BlobSource, DiffError> {
-    let index = repo.index_or_empty()?;
-    let bytes = path.as_os_str().as_encoded_bytes();
-    let Some(entry) = index.entry_by_path(gix::bstr::BStr::new(bytes)) else {
+fn read_cached_head_blob(
+    repo: &Repository,
+    cached_head_tree: &mut Option<Option<gix::ObjectId>>,
+    path: &Path,
+) -> Result<BlobSource, DiffError> {
+    let head_tree_id = match *cached_head_tree {
+        Some(tree_id) => tree_id,
+        None => {
+            let mut head = repo.head()?;
+            let resolved = if head.id().is_none() {
+                None
+            } else {
+                Some(head.peel_to_commit()?.tree()?.id)
+            };
+            *cached_head_tree = Some(resolved);
+            resolved
+        }
+    };
+    let Some(tree_id) = head_tree_id else {
         return Ok(BlobSource::Missing);
     };
-    read_blob(repo, entry.id, entry.mode.bits())
-}
-
-fn read_head_blob(repo: &Repository, path: &Path) -> Result<BlobSource, DiffError> {
-    let mut head = repo.head()?;
-    if head.id().is_none() {
-        return Ok(BlobSource::Missing);
-    }
-    let tree = head.peel_to_commit()?.tree()?;
-    let Some(entry) = tree.lookup_entry_by_path(path)? else {
-        return Ok(BlobSource::Missing);
-    };
-    read_blob(repo, entry.id().detach(), u32::from(entry.mode().value()))
+    read_tree_blob(repo, tree_id, path)
 }
 
 #[cfg(test)]
