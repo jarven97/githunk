@@ -9,13 +9,26 @@ use githunk_review_ledger::{
     BranchReviewBookmark, LocalReviewStore, ReviewAuthorRef, ReviewCategory, ReviewComment,
     ReviewDraft, ReviewRecord, ReviewSeverity, ReviewSource, ReviewTarget, ReviewVerdict,
     draft_key_for_commit, draft_key_for_range, format_review_markdown, new_ledger_id,
+    suggested_review_markdown_filename,
 };
+use githunk_review_model::{DiffRow, LineKind};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, Subscription, Window};
 
 use super::GitHunk;
 use crate::state::{Comparison, RepoTab};
+
+/// Filter applied to the sidebar review comment navigator.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ReviewCommentFilter {
+    #[default]
+    All,
+    Unresolved,
+    Blockers,
+    Majors,
+}
 
 /// The review target implied by the active tab selection.
 #[derive(Clone, Debug)]
@@ -51,7 +64,8 @@ pub(crate) struct BranchReviewContext {
     pub(crate) target_oid: [u8; 20],
 }
 
-/// Snapshot the inspector review bar renders from.
+/// Snapshot the inspector review bar and top banner render from.
+#[allow(dead_code)]
 pub(crate) struct ReviewPanelState {
     pub(crate) verdict: ReviewVerdict,
     pub(crate) summary_input: Entity<TextareaState>,
@@ -70,6 +84,12 @@ pub(crate) struct ReviewPanelState {
     pub(crate) bookmark_label: Option<String>,
     pub(crate) context_label: Option<String>,
     pub(crate) has_content: bool,
+    pub(crate) is_editing_record: bool,
+    pub(crate) update_existing_record: bool,
+    pub(crate) is_editing_comment: bool,
+    pub(crate) finish_popover_open: bool,
+    pub(crate) comment_filter: ReviewCommentFilter,
+    pub(crate) comments: Vec<ReviewComment>,
 }
 
 pub(crate) struct ReviewWorkspace {
@@ -82,6 +102,12 @@ pub(crate) struct ReviewWorkspace {
     pub(crate) pending: Option<CommentSelection>,
     pub(crate) pending_severity: ReviewSeverity,
     pub(crate) pending_category: ReviewCategory,
+    pub(crate) editing_comment_id: Option<String>,
+    pub(crate) editing_record_id: Option<String>,
+    pub(crate) editing_record_created_at: Option<i64>,
+    pub(crate) update_existing_record: bool,
+    pub(crate) finish_popover_open: bool,
+    pub(crate) comment_filter: ReviewCommentFilter,
     pub(crate) bookmark_advance: bool,
     pub(crate) branch_context: Option<BranchReviewContext>,
 }
@@ -98,6 +124,12 @@ impl ReviewWorkspace {
             pending: None,
             pending_severity: ReviewSeverity::Suggestion,
             pending_category: ReviewCategory::General,
+            editing_comment_id: None,
+            editing_record_id: None,
+            editing_record_created_at: None,
+            update_existing_record: true,
+            finish_popover_open: false,
+            comment_filter: ReviewCommentFilter::All,
             bookmark_advance: true,
             branch_context: None,
         }
@@ -230,19 +262,41 @@ impl GitHunk {
             format!("{} · {range}", pending.path)
         });
         let (can_advance_bookmark, bookmark_label) = self.review_bookmark_info(&context);
-        let context_label = context.branch_ref.as_ref().map(|branch_ref| {
-            let branch = branch_ref
-                .strip_prefix("refs/heads/")
-                .unwrap_or(branch_ref.as_str());
-            match context.base_branch.as_deref() {
-                Some(base) => format!("{branch} → {base}"),
-                None => branch.to_string(),
-            }
-        });
+        let context_label = context
+            .branch_ref
+            .as_ref()
+            .map(|branch_ref| {
+                let branch = branch_ref
+                    .strip_prefix("refs/heads/")
+                    .unwrap_or(branch_ref.as_str());
+                match context.base_branch.as_deref() {
+                    Some(base) => format!("{branch} → {base}"),
+                    None => branch.to_string(),
+                }
+            })
+            .or_else(|| match &context.target {
+                ReviewTarget::Commit { oid } => Some(oid.chars().take(7).collect()),
+                ReviewTarget::CommitRange {
+                    base_oid,
+                    target_oid,
+                    branch_name,
+                } => {
+                    let b: String = base_oid.chars().take(7).collect();
+                    let t: String = target_oid.chars().take(7).collect();
+                    Some(match branch_name {
+                        Some(branch) => format!("{branch} ({b}..{t})"),
+                        None => format!("{b}..{t}"),
+                    })
+                }
+                ReviewTarget::PullRequest { number, title, .. } => Some(format!("#{number} {title}")),
+            });
+        let comments = draft
+            .map(|draft| draft.comments.clone())
+            .unwrap_or_default();
         Some(ReviewPanelState {
             verdict: draft
                 .and_then(|draft| draft.verdict)
-                .unwrap_or(ReviewVerdict::Commented),
+                .unwrap_or_else(|| smart_default_verdict(&comments)),
             summary_input,
             comment_input,
             pending_label,
@@ -261,6 +315,12 @@ impl GitHunk {
             has_content: draft.is_some_and(|draft| {
                 !draft.comments.is_empty() || !draft.summary.trim().is_empty()
             }),
+            is_editing_record: self.review.editing_record_id.is_some(),
+            update_existing_record: self.review.update_existing_record,
+            is_editing_comment: self.review.editing_comment_id.is_some(),
+            finish_popover_open: self.review.finish_popover_open,
+            comment_filter: self.review.comment_filter,
+            comments,
         })
     }
 
@@ -425,6 +485,28 @@ impl GitHunk {
         cx.notify();
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn toggle_update_existing_record(&mut self, cx: &mut Context<Self>) {
+        self.review.update_existing_record = !self.review.update_existing_record;
+        cx.notify();
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_finish_popover_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.review.finish_popover_open = open;
+        cx.notify();
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn set_comment_filter(
+        &mut self,
+        filter: ReviewCommentFilter,
+        cx: &mut Context<Self>,
+    ) {
+        self.review.comment_filter = filter;
+        cx.notify();
+    }
+
     pub(crate) fn begin_review_comment(
         &mut self,
         selection: CommentSelection,
@@ -436,6 +518,7 @@ impl GitHunk {
         }
         self.ensure_review_inputs(window, cx);
         self.review.pending = Some(selection);
+        self.review.editing_comment_id = None;
         self.review.pending_severity = ReviewSeverity::Suggestion;
         self.review.pending_category = ReviewCategory::General;
         if let Some(input) = self.review.comment_input.clone() {
@@ -445,8 +528,45 @@ impl GitHunk {
         cx.notify();
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn begin_edit_review_comment(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let Some(existing) = self
+            .review
+            .drafts
+            .get(&context.key)
+            .and_then(|draft| draft.comments.iter().find(|comment| comment.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        self.ensure_review_inputs(window, cx);
+        self.review.pending = Some(CommentSelection {
+            path: existing.path,
+            side: existing.side,
+            start_line: existing.start_line,
+            end_line: existing.end_line,
+        });
+        self.review.editing_comment_id = Some(existing.id);
+        self.review.pending_severity = existing.severity;
+        self.review.pending_category = existing.category;
+        if let Some(input) = self.review.comment_input.clone() {
+            input.update(cx, |input, cx| input.set_value(existing.body, window, cx));
+            input.read(cx).focus_handle(cx).focus(window, cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn cancel_review_comment(&mut self, cx: &mut Context<Self>) {
         self.review.pending = None;
+        self.review.editing_comment_id = None;
         cx.notify();
     }
 
@@ -469,26 +589,55 @@ impl GitHunk {
         let Some(context) = self.review_context(cx) else {
             return;
         };
-        let comment = ReviewComment {
-            id: new_ledger_id(),
-            path: pending.path,
-            side: pending.side,
-            start_line: pending.start_line,
-            end_line: pending.end_line,
-            severity: self.review.pending_severity,
-            category: self.review.pending_category,
-            body,
-            code_excerpt: None,
-            target_author: None,
-            resolved: false,
-            created_at: now_ts(),
-        };
-        let draft = self.review_ensure_draft(&context);
-        draft.comments.push(comment);
-        draft.updated_at = now_ts();
+        let severity = self.review.pending_severity;
+        let category = self.review.pending_category;
+        if let Some(edit_id) = self.review.editing_comment_id.take() {
+            let draft = self.review_ensure_draft(&context);
+            if let Some(comment) = draft.comments.iter_mut().find(|item| item.id == edit_id) {
+                comment.body = body;
+                comment.severity = severity;
+                comment.category = category;
+            }
+            draft.updated_at = now_ts();
+        } else {
+            let code_excerpt = self.capture_code_excerpt(&pending, cx);
+            let target_author = self.resolve_comment_target_author(&context, cx);
+            let comment = ReviewComment {
+                id: new_ledger_id(),
+                path: pending.path,
+                side: pending.side,
+                start_line: pending.start_line,
+                end_line: pending.end_line,
+                severity,
+                category,
+                body,
+                code_excerpt,
+                target_author,
+                resolved: false,
+                created_at: now_ts(),
+            };
+            let draft = self.review_ensure_draft(&context);
+            draft.comments.push(comment);
+            draft.updated_at = now_ts();
+        }
         self.review.pending = None;
         if let Some(input) = self.review.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        self.persist_active_draft(cx);
+        cx.notify();
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn toggle_review_comment_resolved(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        if let Some(draft) = self.review.drafts.get_mut(&context.key)
+            && let Some(comment) = draft.comments.iter_mut().find(|item| item.id == id)
+        {
+            comment.resolved = !comment.resolved;
+            draft.updated_at = now_ts();
         }
         self.persist_active_draft(cx);
         cx.notify();
@@ -498,12 +647,51 @@ impl GitHunk {
         let Some(context) = self.review_context(cx) else {
             return;
         };
+        if self.review.editing_comment_id.as_deref() == Some(id.as_str()) {
+            self.review.editing_comment_id = None;
+            self.review.pending = None;
+        }
         if let Some(draft) = self.review.drafts.get_mut(&context.key) {
             draft.comments.retain(|comment| comment.id != id);
             draft.updated_at = now_ts();
         }
         self.persist_active_draft(cx);
         cx.notify();
+    }
+
+    fn capture_code_excerpt(&self, selection: &CommentSelection, cx: &App) -> Option<String> {
+        let tab = self.active_tab()?;
+        let tab_ref = tab.read(cx);
+        let diff = tab_ref
+            .comparison_diff()
+            .filter(|diff| diff.path == Path::new(&selection.path))
+            .or_else(|| {
+                tab_ref
+                    .diff()
+                    .filter(|diff| diff.path == Path::new(&selection.path))
+            })?;
+        extract_code_excerpt_from_rows(
+            &diff.rows,
+            selection.side.as_deref(),
+            selection.start_line,
+            selection.end_line,
+        )
+    }
+
+    fn resolve_comment_target_author(
+        &self,
+        context: &ReviewContext,
+        cx: &App,
+    ) -> Option<ReviewAuthorRef> {
+        let tab = self.active_tab()?;
+        let tab_ref = tab.read(cx);
+        let oid = context
+            .commit_oid
+            .or_else(|| context.pair.map(|pair| pair.target))?;
+        tab_ref.commit_by_oid(oid).map(|commit| ReviewAuthorRef {
+            name: commit.author_name.to_string(),
+            email: commit.author_email.to_string(),
+        })
     }
 
     fn persist_active_draft(&mut self, cx: &mut Context<Self>) {
@@ -539,6 +727,165 @@ impl GitHunk {
         let record = self.build_record(&context, &draft, cx);
         let markdown = format_review_markdown(&record);
         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(markdown));
+        crate::app_log::info("review", "copy-markdown", record.repo_name);
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn export_review_markdown_file(&mut self, cx: &mut Context<Self>) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let draft = self
+            .review
+            .drafts
+            .get(&context.key)
+            .cloned()
+            .unwrap_or_else(|| new_draft(&context));
+        let record = self.build_record(&context, &draft, cx);
+        let markdown = format_review_markdown(&record);
+        let filename = suggested_review_markdown_filename(&record);
+        let initial_dir = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_dir())
+            .unwrap_or_else(std::env::temp_dir);
+        let receiver = cx.prompt_for_new_path(&initial_dir, Some(&filename));
+        let bytes = markdown.into_bytes();
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(dest))) = receiver.await else {
+                return;
+            };
+            let write_path = dest.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { std::fs::write(&write_path, bytes) })
+                .await;
+            match result {
+                Ok(()) => {
+                    crate::app_log::info(
+                        "review",
+                        "export-markdown",
+                        dest.display().to_string(),
+                    );
+                }
+                Err(error) => {
+                    crate::app_log::warn(
+                        "review",
+                        "export-markdown-failed",
+                        format!("{}: {error}", dest.display()),
+                    );
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn restore_review_record(
+        &mut self,
+        record: &ReviewRecord,
+        first_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let common_dir = match tab.read(cx).snapshot.as_ref() {
+            Some(snapshot) => snapshot.context.common_dir.clone(),
+            None => record.repo_common_dir.clone(),
+        };
+
+        tab.update(cx, |tab, cx| {
+            tab.clear_commit_selection();
+            if !record.viewed_files.is_empty() {
+                tab.set_viewed_paths(record.viewed_files.iter().map(PathBuf::from));
+            }
+            cx.notify();
+        });
+
+        let mut is_range = false;
+        match &record.target {
+            ReviewTarget::Commit { oid } => {
+                self.review.branch_context = None;
+                if let Some(parsed) = parse_oid_hex(oid) {
+                    self.select_commit_for_comparison(parsed, cx);
+                }
+            }
+            ReviewTarget::CommitRange {
+                base_oid,
+                target_oid,
+                branch_name,
+            } => {
+                if let (Some(base), Some(target)) =
+                    (parse_oid_hex(base_oid), parse_oid_hex(target_oid))
+                {
+                    is_range = true;
+                    self.review.branch_context = branch_name.as_ref().map(|branch| {
+                        BranchReviewContext {
+                            common_dir: common_dir.clone(),
+                            branch_ref: format!("refs/heads/{branch}"),
+                            branch_name: branch.clone(),
+                            base_branch: None,
+                            base_oid: base,
+                            target_oid: target,
+                        }
+                    });
+                    self.select_commit_for_comparison(base, cx);
+                    self.select_commit_for_comparison(target, cx);
+                }
+            }
+            ReviewTarget::PullRequest { head_oid, .. } => {
+                self.review.branch_context = None;
+                if let Some(parsed) = parse_oid_hex(head_oid) {
+                    self.select_commit_for_comparison(parsed, cx);
+                }
+            }
+        }
+
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let viewed_files: HashMap<String, String> = record
+            .viewed_files
+            .iter()
+            .map(|path| (path.clone(), String::new()))
+            .collect();
+        let restored_draft = ReviewDraft {
+            key: context.key.clone(),
+            repo_common_dir: context.common_dir.clone(),
+            repo_name: context.repo_name.clone(),
+            target: context.target.clone(),
+            viewed_files,
+            comments: record.comments.clone(),
+            summary: record.summary.clone(),
+            selected_reviewees: record.reviewees.clone(),
+            verdict: Some(record.verdict),
+            updated_at: record.updated_at,
+        };
+        self.review.drafts.insert(context.key.clone(), restored_draft);
+        self.review.editing_record_id = Some(record.id.clone());
+        self.review.editing_record_created_at = Some(record.created_at);
+        self.review.update_existing_record = true;
+        self.review.active_summary_key = None;
+        self.review.pending = None;
+        self.review.editing_comment_id = None;
+        self.settings_form.settings.dock.commit_box_collapsed = false;
+
+        let target_file = first_path
+            .or_else(|| record.comments.first().map(|comment| PathBuf::from(&comment.path)));
+        if let Some(path) = target_file {
+            if is_range {
+                self.select_comparison_path(path, cx);
+            } else {
+                self.select_commit_path(path, cx);
+            }
+        }
+
+        crate::app_log::info(
+            "review",
+            "restore-record",
+            format!("{} ({} comments)", record.id, record.comments.len()),
+        );
+        cx.notify();
     }
 
     pub(crate) fn save_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -560,6 +907,7 @@ impl GitHunk {
             );
             return;
         }
+        let _ = self.review.store.remove_draft(&context.key);
         if self.review.bookmark_advance
             && let Some(branch) = self.review.branch_context.clone()
             && branch.common_dir == context.common_dir
@@ -579,7 +927,20 @@ impl GitHunk {
                 crate::app_log::warn("review", "save-bookmark", error.to_string());
             }
         }
+        crate::app_log::info(
+            "review",
+            "save-record",
+            format!(
+                "{} ({}, {} comments)",
+                record.id,
+                record.repo_name,
+                record.comments.len()
+            ),
+        );
         self.review.drafts.remove(&context.key);
+        self.review.editing_record_id = None;
+        self.review.editing_record_created_at = None;
+        self.review.finish_popover_open = false;
         if self.review.active_summary_key.as_deref() == Some(context.key.as_str())
             && let Some(input) = self.review.summary_input.clone()
         {
@@ -597,24 +958,47 @@ impl GitHunk {
         let (reviewees, covered_commits, insertions, deletions, total_files) =
             self.review_coverage(context, cx);
         let (reviewed_files, _) = self.review_progress(context, cx);
+        let mut viewed_files: Vec<String> = self
+            .active_tab()
+            .map(|tab| {
+                tab.read(cx)
+                    .viewed_paths()
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        viewed_files.sort();
+        let (id, created_at) = if self.review.update_existing_record
+            && let Some(existing_id) = self.review.editing_record_id.clone()
+        {
+            (
+                existing_id,
+                self.review.editing_record_created_at.unwrap_or(timestamp),
+            )
+        } else {
+            (new_ledger_id(), timestamp)
+        };
         ReviewRecord {
-            id: new_ledger_id(),
+            id,
             source: ReviewSource::Local,
             repo_common_dir: context.common_dir.clone(),
             repo_name: context.repo_name.clone(),
             target: context.target.clone(),
             reviewer: self.configured_reviewer(&context.work_dir),
             reviewees,
-            verdict: draft.verdict.unwrap_or(ReviewVerdict::Commented),
+            verdict: draft
+                .verdict
+                .unwrap_or_else(|| smart_default_verdict(&draft.comments)),
             summary: draft.summary.clone(),
             comments: draft.comments.clone(),
-            viewed_files: Vec::new(),
+            viewed_files,
             reviewed_files,
             total_files: total_files.max(draft.viewed_files.len() as u32),
             covered_commits,
             covered_insertions: insertions,
             covered_deletions: deletions,
-            created_at: timestamp,
+            created_at,
             updated_at: timestamp,
         }
     }
@@ -803,6 +1187,8 @@ impl GitHunk {
             tab.clear_commit_selection();
             cx.notify();
         });
+        self.review.editing_record_id = None;
+        self.review.editing_record_created_at = None;
         self.review.branch_context = Some(BranchReviewContext {
             common_dir: context.common_dir.clone(),
             branch_ref,
@@ -859,6 +1245,102 @@ impl GitHunk {
 pub(crate) enum BranchReviewMode {
     Incremental,
     Base,
+}
+
+pub(crate) fn smart_default_verdict(comments: &[ReviewComment]) -> ReviewVerdict {
+    if comments
+        .iter()
+        .any(|comment| !comment.resolved && comment.severity == ReviewSeverity::Blocker)
+    {
+        ReviewVerdict::ChangesRequested
+    } else if comments.is_empty() {
+        ReviewVerdict::Approved
+    } else {
+        ReviewVerdict::Commented
+    }
+}
+
+pub(crate) fn extract_code_excerpt_from_rows(
+    rows: &[DiffRow],
+    side: Option<&str>,
+    start_line: Option<u32>,
+    end_line: Option<u32>,
+) -> Option<String> {
+    const CONTEXT_PADDING: usize = 2;
+    const MAX_EXCERPT_LINES: usize = 24;
+
+    let start = start_line?;
+    let end = end_line.unwrap_or(start).max(start);
+
+    let code_lines: Vec<(Option<u32>, Option<u32>, LineKind, &str)> = rows
+        .iter()
+        .filter_map(|row| match row {
+            DiffRow::CodeLine {
+                old_line,
+                new_line,
+                kind,
+                content,
+                ..
+            } => Some((*old_line, *new_line, *kind, content.as_ref())),
+            _ => None,
+        })
+        .collect();
+    if code_lines.is_empty() {
+        return None;
+    }
+
+    let mut first_match = None;
+    let mut last_match = None;
+    for (idx, (old_line, new_line, _, _)) in code_lines.iter().enumerate() {
+        let matched = match side {
+            Some("original") => old_line.is_some_and(|line| line >= start && line <= end),
+            Some("modified") => new_line.is_some_and(|line| line >= start && line <= end),
+            _ => {
+                new_line.is_some_and(|line| line >= start && line <= end)
+                    || old_line.is_some_and(|line| line >= start && line <= end)
+            }
+        };
+        if matched {
+            first_match.get_or_insert(idx);
+            last_match = Some(idx);
+        }
+    }
+
+    let first = first_match?;
+    let last = last_match?;
+    let window_start = first.saturating_sub(CONTEXT_PADDING);
+    let mut window_end = (last + CONTEXT_PADDING + 1).min(code_lines.len());
+    if window_end.saturating_sub(window_start) > MAX_EXCERPT_LINES {
+        window_end = (window_start + MAX_EXCERPT_LINES).min(code_lines.len());
+    }
+
+    let slice = &code_lines[window_start..window_end];
+    let has_diff_markers = slice
+        .iter()
+        .any(|(_, _, kind, _)| matches!(kind, LineKind::Added | LineKind::Removed));
+
+    let lines: Vec<String> = slice
+        .iter()
+        .map(|(_, _, kind, content)| {
+            let trimmed = content.trim_end_matches(['\r', '\n']);
+            if has_diff_markers {
+                let prefix = match kind {
+                    LineKind::Added => '+',
+                    LineKind::Removed => '-',
+                    LineKind::Context => ' ',
+                };
+                format!("{prefix}{trimmed}")
+            } else {
+                trimmed.to_owned()
+            }
+        })
+        .collect();
+
+    if lines.is_empty() {
+        None
+    } else {
+        Some(lines.join("\n"))
+    }
 }
 
 fn resolve_default_base(
@@ -928,7 +1410,7 @@ fn new_draft(context: &ReviewContext) -> ReviewDraft {
         comments: Vec::new(),
         summary: String::new(),
         selected_reviewees: Vec::new(),
-        verdict: Some(ReviewVerdict::Commented),
+        verdict: None,
         updated_at: now_ts(),
     }
 }
@@ -942,7 +1424,27 @@ fn now_ts() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::branch_ref_for;
+    use std::sync::Arc;
+
+    use githunk_review_ledger::{ReviewCategory, ReviewComment, ReviewSeverity, ReviewVerdict};
+    use githunk_review_model::{DiffRow, LineKind};
+
+    use super::{branch_ref_for, extract_code_excerpt_from_rows, smart_default_verdict};
+
+    fn code_line(
+        old_line: Option<u32>,
+        new_line: Option<u32>,
+        kind: LineKind,
+        text: &str,
+    ) -> DiffRow {
+        DiffRow::CodeLine {
+            old_line,
+            new_line,
+            kind,
+            content: Arc::from(text),
+            word_highlights: Default::default(),
+        }
+    }
 
     #[test]
     fn resolves_local_before_remote_branch_refs() {
@@ -961,5 +1463,50 @@ mod tests {
             Some("refs/remotes/origin/main")
         );
         assert_eq!(branch_ref_for(&branches, &remotes, "missing"), None);
+    }
+
+    #[test]
+    fn extracts_diff_excerpt_with_context_and_prefixes() {
+        let rows = vec![
+            code_line(Some(10), Some(10), LineKind::Context, "fn pay() {"),
+            code_line(Some(11), None, LineKind::Removed, "    charge();"),
+            code_line(
+                None,
+                Some(11),
+                LineKind::Added,
+                "    charge_idempotent(key);",
+            ),
+            code_line(Some(12), Some(12), LineKind::Context, "}"),
+        ];
+        let excerpt =
+            extract_code_excerpt_from_rows(&rows, Some("modified"), Some(11), Some(11)).unwrap();
+        assert!(excerpt.contains(" fn pay() {"));
+        assert!(excerpt.contains("-    charge();"));
+        assert!(excerpt.contains("+    charge_idempotent(key);"));
+    }
+
+    #[test]
+    fn smart_default_verdict_reflects_unresolved_blockers() {
+        assert_eq!(smart_default_verdict(&[]), ReviewVerdict::Approved);
+        let mut blocker = ReviewComment {
+            id: "1".into(),
+            path: "a.rs".into(),
+            side: None,
+            start_line: Some(1),
+            end_line: Some(1),
+            severity: ReviewSeverity::Blocker,
+            category: ReviewCategory::Bug,
+            body: "fix".into(),
+            code_excerpt: None,
+            target_author: None,
+            resolved: false,
+            created_at: 1,
+        };
+        assert_eq!(
+            smart_default_verdict(&[blocker.clone()]),
+            ReviewVerdict::ChangesRequested
+        );
+        blocker.resolved = true;
+        assert_eq!(smart_default_verdict(&[blocker]), ReviewVerdict::Commented);
     }
 }
