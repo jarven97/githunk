@@ -6,6 +6,7 @@ welcome.drop_hint: Or drag a repository folder into this window
 welcome.recent: Recent repositories
 welcome.empty_recent: Your recently opened repositories will appear here.
 welcome.open_error: Cannot open %{error}
+common.choose_directory: Choose folder…
 settings.title: Settings
 settings.general: General
 settings.appearance: Appearance
@@ -109,6 +110,8 @@ sidebar.search_placeholder: Search branches, tags…
 sidebar.search_no_results: No matching items
 sidebar.more_actions: More actions
 sidebar.add_remote: "Add remote…"
+sidebar.add_worktree: "Add worktree…"
+sidebar.add_submodule: "Add submodule…"
 sidebar_menu.context_action: "%{name}, context menu"
 sidebar_menu.deleting_tag: Deleting tag…
 sidebar_menu.tag_deleted: "Deleted tag %{name}"
@@ -118,6 +121,8 @@ sidebar_menu.popping_stash: Popping stash…
 sidebar_menu.dropping_stash: Dropping stash…
 sidebar_menu.stash_dropped: Stash dropped
 sidebar_menu.removing_worktree: Removing worktree…
+sidebar_menu.adding_submodule: Adding submodule…
+sidebar_menu.submodule_added: Submodule added
 sidebar_menu.worktree_removed: Worktree removed
 sidebar_menu.updating_submodule: Updating submodule…
 sidebar_menu.submodule_updated: Submodule updated
@@ -175,6 +180,13 @@ remote_dialog.name_invalid: "Remote name cannot contain spaces or start with '-'
 remote_dialog.name_exists: "Remote %{name} already exists."
 remote_dialog.fetch_url_required: Enter a fetch URL.
 remote_dialog.url_invalid: "URL cannot start with '-'."
+submodule_dialog.add_title: Add submodule
+submodule_dialog.url_label: Repository URL
+submodule_dialog.url_placeholder: "https://github.com/org/repo.git"
+submodule_dialog.path_label: Path (optional)
+submodule_dialog.path_placeholder: "libs/repo"
+submodule_dialog.add_submit: Add
+submodule_dialog.url_required: Enter a repository URL.
 graph.no_commits: No commits yet
 graph.loading_history: Loading history…
 graph.history_not_loaded: Commit history is not loaded
@@ -197,11 +209,12 @@ graph.clear_author_filter: Clear author filter
 graph.solo_banner: "Soloing: %{name}"
 graph.hidden_banner: "Hidden: %{name}"
 graph.visibility_more: "%{names} +%{count}"
-graph.column_ref: Ref
+graph.column_refs: Refs
+graph.column_graph: Graph
 graph.column_description: Description
 graph.column_date: Date
 graph.column_author: Author
-graph.column_commit: Commit
+graph.column_commit: Hash
 graph.month.jan: Jan
 graph.month.feb: Feb
 graph.month.mar: Mar

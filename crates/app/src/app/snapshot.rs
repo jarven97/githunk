@@ -406,14 +406,29 @@ impl GitHunk {
         }
         self.watcher.watch_generation += 1;
         let generation = self.watcher.watch_generation;
-        self.watcher._watcher = None;
+        let old_watcher = self.watcher._watcher.take();
         self.watcher.watch_receiver = None;
         self.watcher.watched_worktree = Some(path.clone());
-        let (watcher, receiver) = spawn_watcher(vec![path]);
-        self.watcher._watcher = Some(watcher);
-        self.watcher.watch_receiver = Some(receiver);
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
+            let (watcher, receiver) = cx
+                .background_executor()
+                .spawn(async move {
+                    drop(old_watcher);
+                    spawn_watcher(vec![path])
+                })
+                .await;
+            let attached = app.update(cx, |app_cx, _| {
+                if app_cx.watcher.watch_generation != generation {
+                    return false;
+                }
+                app_cx.watcher._watcher = Some(watcher);
+                app_cx.watcher.watch_receiver = Some(receiver);
+                true
+            });
+            if !attached {
+                return;
+            }
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(250))

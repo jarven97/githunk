@@ -82,6 +82,7 @@ pub(crate) struct CommitGraphCallbacks {
     pub(crate) on_drag_resize: GraphDragResizeFn,
     pub(crate) on_end_resize: GraphActionFn,
     pub(crate) on_reset_column_width: GraphColumnFn,
+    pub(crate) on_scroll_to_top: GraphActionFn,
     pub(crate) on_step_search: GraphBoolActionFn,
     pub(crate) on_clear_search: GraphWindowActionFn,
     pub(crate) on_clear_visibility: GraphActionFn,
@@ -107,7 +108,7 @@ const BASE_LANE_STEP: f32 = 22.0;
 /// column edge and nodes keep the same inset on the right.
 const LANE_INSET_LEFT: f32 = 12.0;
 const LANE_INSET_RIGHT: f32 = 9.0;
-pub(crate) const DEFAULT_COLUMN_WIDTHS: [f32; 6] = [176.0, 260.0, 0.0, 80.0, 100.0, 52.0];
+pub(crate) const DEFAULT_COLUMN_WIDTHS: [f32; 6] = [160.0, 200.0, 0.0, 112.0, 120.0, 76.0];
 const COMMIT_GRAPH_TOOLTIP_PRIORITY: usize = gpui_kit::base::POPUP_PRIORITY + 100;
 const COMMIT_TEXT_CACHE_CAPACITY: usize = 256;
 
@@ -220,14 +221,14 @@ pub(crate) fn render(
             empty_state(&crate::t!("graph.no_commits"), colors)
         } else {
             let commits = history;
-            let mut column_widths = props.column_widths;
+            let raw_column_widths = props.column_widths;
             let viewport_width = f32::from(props.scroll_handle.bounds().size.width);
             let available_width = if viewport_width > 0.0 {
                 available_table_width(viewport_width)
             } else {
                 available_table_width(f32::from(window.bounds().size.width))
             };
-            column_widths = resolved_column_widths(column_widths, available_width);
+            let column_widths = resolved_column_widths(raw_column_widths, available_width);
             let graph_viewport_width = px(column_widths[CommitGraphColumn::Graph.index()]);
             let ref_width = px(column_widths[CommitGraphColumn::Ref.index()]);
             let subject_width = px(column_widths[CommitGraphColumn::Description.index()]);
@@ -282,6 +283,7 @@ pub(crate) fn render(
                     ref_metadata,
                     working_tree_change_count,
                     working_tree_selected,
+                    raw_column_widths,
                     column_widths,
                 },
                 window,
@@ -322,10 +324,12 @@ pub(crate) fn render(
             let mut header_resize_handles = Vec::new();
             let mut body_resize_handles = Vec::new();
             for index in 0..columns.len() {
+                let show_idle_line = index + 1 < columns.len();
                 header_resize_handles.push(column_resize_handle(
                     resize_positions[index],
                     header_ids[index],
                     columns[index],
+                    show_idle_line,
                     callbacks.on_start_resize.clone(),
                     callbacks.on_end_resize.clone(),
                     callbacks.on_reset_column_width.clone(),
@@ -334,6 +338,7 @@ pub(crate) fn render(
                     resize_positions[index],
                     body_ids[index],
                     columns[index],
+                    show_idle_line,
                     callbacks.on_start_resize.clone(),
                     callbacks.on_end_resize.clone(),
                     callbacks.on_reset_column_width.clone(),
@@ -341,6 +346,7 @@ pub(crate) fn render(
             }
             let on_drag_resize = callbacks.on_drag_resize;
             let on_end_resize = callbacks.on_end_resize;
+            let on_scroll_to_top = callbacks.on_scroll_to_top;
 
             div()
                 .flex_1()
@@ -356,8 +362,15 @@ pub(crate) fn render(
                         .id("commit-graph-column-header")
                         .debug_selector(|| "commit-graph-column-header".into())
                         .test_support()
+                        .on_click(move |event, _, cx| {
+                            if event.click_count() == 2 {
+                                on_scroll_to_top(cx);
+                            }
+                        })
                         .child(column_header(
                             column_widths,
+                            raw_column_widths[CommitGraphColumn::Description.index()] <= 0.0
+                                && column_widths.iter().sum::<f32>() <= available_width + 0.5,
                             colors,
                             author_filter,
                             window.rem_size(),
@@ -741,13 +754,15 @@ fn column_resize_handle(
     left: gpui_kit::Pixels,
     id: &'static str,
     column: CommitGraphColumn,
+    show_idle_line: bool,
     on_start_resize: GraphStartResizeFn,
     on_end_resize: GraphActionFn,
     on_reset_column_width: GraphColumnFn,
 ) -> AnyElement {
-    let appearance: ResizeHandleRenderer = Rc::new(|handle, _, cx| {
+    let appearance: ResizeHandleRenderer = Rc::new(move |handle, _, cx| {
         let colors = cx.theme().colors;
         let color = match handle.state() {
+            ResizeHandleState::Idle if !show_idle_line => return None,
             ResizeHandleState::Idle => colors.border,
             ResizeHandleState::Hovered => colors.ring,
             ResizeHandleState::Pressed | ResizeHandleState::Dragging => colors.primary,
@@ -794,13 +809,14 @@ fn column_resize_handle(
 
 fn column_header(
     widths: [f32; 6],
+    flex_description: bool,
     colors: ThemeColor,
     author_filter: AnyElement,
     rem_size: gpui_kit::Pixels,
 ) -> AnyElement {
     let labels = [
-        crate::t!("graph.column_ref").to_string(),
-        String::new(),
+        crate::t!("graph.column_refs").to_string(),
+        crate::t!("graph.column_graph").to_string(),
         crate::t!("graph.column_description").to_string(),
         crate::t!("graph.column_date").to_string(),
         crate::t!("graph.column_author").to_string(),
@@ -816,24 +832,28 @@ fn column_header(
     ];
     let mut author_filter = Some(author_filter);
     div()
+        .when(flex_description, |this| this.w_full())
         .h_8()
         .flex_shrink_0()
         .flex()
         .items_center()
         .gap(px(COLUMN_GAP))
-        .bg(colors.sidebar)
+        .bg(colors.background)
         .border_b_1()
         .border_color(colors.border)
         .children(columns.into_iter().enumerate().map(|(index, column)| {
             div()
-                .w(px(widths[column.index()]))
+                .map(|this| {
+                    if flex_description && column == CommitGraphColumn::Description {
+                        this.flex_1()
+                            .min_w(px(CommitGraphColumn::Description.min_width()))
+                    } else {
+                        this.w(px(widths[column.index()])).flex_shrink_0()
+                    }
+                })
                 .h_full()
-                .flex_shrink_0()
                 .flex()
                 .items_center()
-                .when(index + 1 < columns.len(), |this| {
-                    this.border_r_1().border_color(colors.border)
-                })
                 .child({
                     let label = div()
                         .text_xs()
@@ -853,9 +873,17 @@ fn column_header(
                             ))
                             .truncate()
                             .into_any_element(),
-                        CommitGraphColumn::Author => {
-                            author_filter.take().unwrap_or(label.into_any_element())
-                        }
+                        CommitGraphColumn::Author => author_filter
+                            .take()
+                            .map(|control| {
+                                div()
+                                    .ml(px(-8.0))
+                                    .w(px(widths[column.index()] + 8.0))
+                                    .flex_shrink_0()
+                                    .child(control)
+                                    .into_any_element()
+                            })
+                            .unwrap_or(label.into_any_element()),
                         _ => label.into_any_element(),
                     }
                 })

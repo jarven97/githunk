@@ -100,7 +100,6 @@ impl TabGroupRenderer for WorkspaceTabGroupRenderer {
 
 pub(super) struct WorkspaceDockRenderer {
     pub(super) skin: Rc<DockSkin>,
-    pub(super) drag: Rc<RefCell<SidebarDragState>>,
 }
 
 impl DockAreaRenderer for WorkspaceDockRenderer {
@@ -142,18 +141,6 @@ impl DockAreaRenderer for WorkspaceDockRenderer {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        if dock.placement() == DockPlacement::Left {
-            return div()
-                .flex()
-                .size_full()
-                .relative()
-                .child(content)
-                .child(sidebar_resize_handle(
-                    "resize-handle-left",
-                    self.drag.clone(),
-                ))
-                .into_any_element();
-        }
         self.skin.render_dock(dock, content, window, cx)
     }
 

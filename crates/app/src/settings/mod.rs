@@ -25,15 +25,107 @@ pub(crate) enum ThemePreference {
     Light,
     #[serde(rename = "dark")]
     Dark,
+    #[serde(rename = "ayu-light")]
+    AyuLight,
+    #[serde(rename = "ayu-dark")]
+    AyuDark,
+    #[serde(rename = "catppuccin-latte")]
+    CatppuccinLatte,
+    #[serde(rename = "catppuccin-frappe")]
+    CatppuccinFrappe,
+    #[serde(rename = "catppuccin-macchiato")]
+    CatppuccinMacchiato,
+    #[serde(rename = "catppuccin-mocha")]
+    CatppuccinMocha,
+    #[serde(rename = "dracula")]
+    Dracula,
+    #[serde(rename = "everforest-light")]
+    EverforestLight,
+    #[serde(rename = "everforest-dark")]
+    EverforestDark,
+    #[serde(rename = "gruvbox-light")]
+    GruvboxLight,
+    #[serde(rename = "gruvbox-dark")]
+    GruvboxDark,
+    #[serde(rename = "harbor-light")]
+    HarborLight,
+    #[serde(rename = "harbor-dark")]
+    HarborDark,
+    #[serde(rename = "heisenberg")]
+    Heisenberg,
+    #[serde(rename = "macos-classic-light")]
+    MacOSClassicLight,
+    #[serde(rename = "macos-classic-dark")]
+    MacOSClassicDark,
+    #[serde(rename = "matrix")]
+    Matrix,
+    #[serde(rename = "mellifluous-light")]
+    MellifluousLight,
+    #[serde(rename = "mellifluous-dark")]
+    MellifluousDark,
+    #[serde(rename = "nord-light")]
+    NordLight,
+    #[serde(rename = "nord-dark")]
+    NordDark,
+    #[serde(rename = "one-light")]
+    OneLight,
+    #[serde(rename = "one-dark")]
+    OneDark,
+    #[serde(rename = "rose-pine-dawn")]
+    RosePineDawn,
+    #[serde(rename = "rose-pine")]
+    RosePine,
+    #[serde(rename = "solarized-light")]
+    SolarizedLight,
+    #[serde(rename = "solarized-dark")]
+    SolarizedDark,
+    #[serde(rename = "tokyo-night-light")]
+    TokyoNightLight,
+    #[serde(rename = "tokyo-night")]
+    TokyoNight,
+    #[serde(rename = "tokyo-night-storm")]
+    TokyoNightStorm,
+    #[serde(rename = "twilight")]
+    Twilight,
 }
 
 impl ThemePreference {
-    #[cfg(test)]
     pub(crate) fn as_str(&self) -> &'static str {
         match self {
             Self::System => "system",
             Self::Light => "light",
             Self::Dark => "dark",
+            Self::AyuLight => "ayu-light",
+            Self::AyuDark => "ayu-dark",
+            Self::CatppuccinLatte => "catppuccin-latte",
+            Self::CatppuccinFrappe => "catppuccin-frappe",
+            Self::CatppuccinMacchiato => "catppuccin-macchiato",
+            Self::CatppuccinMocha => "catppuccin-mocha",
+            Self::Dracula => "dracula",
+            Self::EverforestLight => "everforest-light",
+            Self::EverforestDark => "everforest-dark",
+            Self::GruvboxLight => "gruvbox-light",
+            Self::GruvboxDark => "gruvbox-dark",
+            Self::HarborLight => "harbor-light",
+            Self::HarborDark => "harbor-dark",
+            Self::Heisenberg => "heisenberg",
+            Self::MacOSClassicLight => "macos-classic-light",
+            Self::MacOSClassicDark => "macos-classic-dark",
+            Self::Matrix => "matrix",
+            Self::MellifluousLight => "mellifluous-light",
+            Self::MellifluousDark => "mellifluous-dark",
+            Self::NordLight => "nord-light",
+            Self::NordDark => "nord-dark",
+            Self::OneLight => "one-light",
+            Self::OneDark => "one-dark",
+            Self::RosePineDawn => "rose-pine-dawn",
+            Self::RosePine => "rose-pine",
+            Self::SolarizedLight => "solarized-light",
+            Self::SolarizedDark => "solarized-dark",
+            Self::TokyoNightLight => "tokyo-night-light",
+            Self::TokyoNight => "tokyo-night",
+            Self::TokyoNightStorm => "tokyo-night-storm",
+            Self::Twilight => "twilight",
         }
     }
 
@@ -41,6 +133,37 @@ impl ThemePreference {
         match value {
             "light" => Self::Light,
             "dark" => Self::Dark,
+            "ayu-light" => Self::AyuLight,
+            "ayu-dark" => Self::AyuDark,
+            "catppuccin-latte" => Self::CatppuccinLatte,
+            "catppuccin-frappe" => Self::CatppuccinFrappe,
+            "catppuccin-macchiato" => Self::CatppuccinMacchiato,
+            "catppuccin-mocha" => Self::CatppuccinMocha,
+            "dracula" => Self::Dracula,
+            "everforest-light" => Self::EverforestLight,
+            "everforest-dark" => Self::EverforestDark,
+            "gruvbox-light" => Self::GruvboxLight,
+            "gruvbox-dark" => Self::GruvboxDark,
+            "harbor-light" => Self::HarborLight,
+            "harbor-dark" => Self::HarborDark,
+            "heisenberg" => Self::Heisenberg,
+            "macos-classic-light" => Self::MacOSClassicLight,
+            "macos-classic-dark" => Self::MacOSClassicDark,
+            "matrix" => Self::Matrix,
+            "mellifluous-light" => Self::MellifluousLight,
+            "mellifluous-dark" => Self::MellifluousDark,
+            "nord-light" => Self::NordLight,
+            "nord-dark" => Self::NordDark,
+            "one-light" => Self::OneLight,
+            "one-dark" => Self::OneDark,
+            "rose-pine-dawn" => Self::RosePineDawn,
+            "rose-pine" => Self::RosePine,
+            "solarized-light" => Self::SolarizedLight,
+            "solarized-dark" => Self::SolarizedDark,
+            "tokyo-night-light" => Self::TokyoNightLight,
+            "tokyo-night" => Self::TokyoNight,
+            "tokyo-night-storm" => Self::TokyoNightStorm,
+            "twilight" => Self::Twilight,
             _ => Self::System,
         }
     }
@@ -274,6 +397,8 @@ pub(crate) struct AppSettings {
     pub(crate) diff_mode: DiffMode,
     #[serde(default)]
     pub(crate) dock: DockSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) commit_graph_column_widths: Option<[f32; 6]>,
 }
 
 #[derive(Deserialize)]
@@ -292,6 +417,8 @@ struct AppSettingsWire {
     diff_mode: Option<String>,
     #[serde(default)]
     dock: DockSettings,
+    #[serde(default)]
+    commit_graph_column_widths: Option<[f32; 6]>,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -314,6 +441,7 @@ impl<'de> Deserialize<'de> for AppSettings {
             custom_commands: wire.custom_commands,
             diff_mode: diff_mode_from_wire(wire.diff_mode.as_deref()),
             dock: wire.dock.sanitized(),
+            commit_graph_column_widths: sanitize_column_widths(wire.commit_graph_column_widths),
         })
     }
 }
@@ -328,6 +456,7 @@ impl Default for AppSettings {
             custom_commands: Vec::new(),
             diff_mode: DiffMode::Unified,
             dock: DockSettings::default(),
+            commit_graph_column_widths: None,
         }
     }
 }
@@ -451,6 +580,23 @@ fn diff_mode_from_wire(value: Option<&str>) -> DiffMode {
 
 fn sanitize_positive_f32(value: Option<f32>) -> Option<f32> {
     value.filter(|v| v.is_finite() && *v > 0.0)
+}
+
+fn sanitize_column_widths(widths: Option<[f32; 6]>) -> Option<[f32; 6]> {
+    let mut widths = widths?;
+    let valid = widths.iter().enumerate().all(|(index, width)| {
+        width.is_finite()
+            && if index == crate::CommitGraphColumn::Description.index() {
+                *width >= 0.0
+            } else {
+                *width > 0.0
+            }
+    });
+    if !valid {
+        return None;
+    }
+    widths[crate::CommitGraphColumn::Description.index()] = 0.0;
+    Some(widths)
 }
 
 fn serialize_bottom_panel_tab<S>(tab: &BottomPanelTab, serializer: S) -> Result<S::Ok, S::Error>

@@ -42,6 +42,9 @@ impl GitHunk {
                 tab.select_commit_single(oid);
                 cx.notify();
             });
+            if let Some((index, _, _)) = self.commit_row_position(oid, cx) {
+                self.reveal_commit_lane(index, cx);
+            }
             self.load_commit_files(tab, oid, cx);
             self.sync_commit_file_tree(cx);
         }
@@ -239,9 +242,15 @@ impl GitHunk {
         });
         self.sync_commit_file_tree(cx);
         if let Some(pair) = pair {
+            if let Some((index, _, _)) = self.commit_row_position(oid, cx) {
+                self.reveal_commit_lane(index, cx);
+            }
             self.load_comparison_files(tab.clone(), pair.into(), cx);
             self.load_comparison_diff(tab, cx);
         } else if let Some(oid) = tab.read(cx).selected_commit() {
+            if let Some((index, _, _)) = self.commit_row_position(oid, cx) {
+                self.reveal_commit_lane(index, cx);
+            }
             self.load_commit_files(tab, oid, cx);
         }
         cx.notify();

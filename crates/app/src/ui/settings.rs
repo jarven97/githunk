@@ -280,7 +280,59 @@ pub(crate) fn render(
                                         ThemePreference::Dark,
                                         current_theme == ThemePreference::Dark,
                                     ),
-                                ])),
+                                ]))
+                                .child(
+                                    div()
+                                        .id("settings-theme-presets")
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap_2()
+                                        .children(crate::themes::BUILTIN_THEMES.iter().map(
+                                            |spec| {
+                                                let selected = current_theme == spec.preference;
+                                                let on_set_theme = callbacks.on_set_theme.clone();
+                                                let preference = spec.preference;
+                                                let bg = gpui_kit::component::Colorize::parse_hex(
+                                                    spec.background,
+                                                )
+                                                .unwrap_or(colors.background);
+                                                let accent =
+                                                    gpui_kit::component::Colorize::parse_hex(
+                                                        spec.primary,
+                                                    )
+                                                    .unwrap_or(colors.primary);
+                                                let id = format!(
+                                                    "settings-theme-{}",
+                                                    preference.as_str()
+                                                );
+                                                Button::new(id)
+                                                    .small()
+                                                    .when(selected, |button| button.primary())
+                                                    .when(!selected, |button| button.outline())
+                                                    .selected(selected)
+                                                    .toggled(selected)
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .child(
+                                                                div()
+                                                                    .w_3()
+                                                                    .h_3()
+                                                                    .rounded_full()
+                                                                    .bg(bg)
+                                                                    .border_1()
+                                                                    .border_color(accent),
+                                                            )
+                                                            .child(spec.name),
+                                                    )
+                                                    .on_click(move |_, _, cx| {
+                                                        on_set_theme(preference, cx)
+                                                    })
+                                            },
+                                        )),
+                                ),
                         )
                         .child(
                             v_flex()

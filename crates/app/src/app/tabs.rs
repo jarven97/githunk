@@ -223,7 +223,19 @@ impl GitHunk {
     pub(crate) fn sync_recent_repositories(&mut self, cx: &Context<Self>) {
         let paths = self
             .repository_tabs()
-            .map(|tab| tab.read(cx).navigation_root())
+            .map(|tab| {
+                let tab = tab.read(cx);
+                tab.snapshot
+                    .as_ref()
+                    .and_then(|snapshot| {
+                        snapshot
+                            .worktrees
+                            .iter()
+                            .find(|wt| wt.is_main)
+                            .map(|wt| wt.path.clone())
+                    })
+                    .unwrap_or_else(|| tab.navigation_root())
+            })
             .collect::<Vec<_>>();
         for path in &paths {
             self.tab_state.recent_repositories.record(path);

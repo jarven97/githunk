@@ -172,6 +172,7 @@ pub(crate) enum SidebarGitAction {
     },
     RemoveWorktree(PathBuf),
     UpdateSubmodule(PathBuf),
+    AddSubmodule { url: String, path: Option<String> },
 }
 
 /// Resolves double-clicking or checking out a remote branch like `origin/feat`
@@ -263,6 +264,13 @@ impl SidebarGitAction {
                 "--".into(),
                 path.display().to_string(),
             ],
+            Self::AddSubmodule { url, path } => {
+                let mut args = vec!["submodule".into(), "add".into(), "--".into(), url.clone()];
+                if let Some(path) = path.as_ref().filter(|path| !path.is_empty()) {
+                    args.push(path.clone());
+                }
+                args
+            }
         }
     }
 
@@ -286,6 +294,7 @@ impl SidebarGitAction {
             } => crate::t!("sidebar_menu.dropping_stash").to_string(),
             Self::RemoveWorktree(_) => crate::t!("sidebar_menu.removing_worktree").to_string(),
             Self::UpdateSubmodule(_) => crate::t!("sidebar_menu.updating_submodule").to_string(),
+            Self::AddSubmodule { .. } => crate::t!("sidebar_menu.adding_submodule").to_string(),
         }
     }
 
@@ -309,6 +318,7 @@ impl SidebarGitAction {
             } => crate::t!("sidebar_menu.stash_dropped").to_string(),
             Self::RemoveWorktree(_) => crate::t!("sidebar_menu.worktree_removed").to_string(),
             Self::UpdateSubmodule(_) => crate::t!("sidebar_menu.submodule_updated").to_string(),
+            Self::AddSubmodule { .. } => crate::t!("sidebar_menu.submodule_added").to_string(),
         }
     }
 

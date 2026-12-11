@@ -474,6 +474,35 @@ pub(super) fn open_message_dialog(
     );
 }
 
+pub(crate) fn open_worktree_dialog_for_tab(
+    tab: &Entity<RepoTab>,
+    host: &CommitMenuHost,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
+    let (tab_id, worktree, head_oid, start) = {
+        let tab = tab.read(cx);
+        let head_oid = tab
+            .history()
+            .and_then(|history| history.head.or_else(|| history.commits.first().map(|c| c.oid)))
+            .unwrap_or([0u8; 20]);
+        let start = tab
+            .snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.branch.clone())
+            .filter(|branch| !branch.is_empty() && branch != "HEAD")
+            .unwrap_or_else(|| "HEAD".to_owned());
+        (tab.id, tab.active_worktree.clone(), head_oid, start)
+    };
+    let target = CommitMenuTarget {
+        tab: tab.clone(),
+        scope: CommitMenuScope { tab_id, worktree },
+        oid: head_oid,
+        host: host.clone(),
+    };
+    open_worktree_dialog(&target, start, window, cx);
+}
+
 pub(super) fn open_worktree_dialog(
     target: &CommitMenuTarget,
     start: String,
@@ -531,13 +560,14 @@ pub(super) fn open_worktree_dialog(
     };
     let colors = cx.theme().colors;
     let description = crate::t!("commit_menu.from_commit", oid = short).to_string();
-    window.open_dialog(cx, move |dialog, window, _cx| {
+    window.open_dialog(cx, move |dialog, _window, _cx| {
         let submit = submit.clone();
         dialog
             .title(crate::t!("commit_menu.worktree_title").to_string())
             .child(
                 div()
-                    .w(rems(28.).to_pixels(window.rem_size()))
+                    .w_full()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -551,12 +581,62 @@ pub(super) fn open_worktree_dialog(
                             .child(crate::t!("commit_menu.worktree_path_label")),
                     )
                     .child(
-                        Input::new(&path_input)
-                            .id("worktree-path-input")
-                            .aria_label(crate::t!("commit_menu.worktree_path_label").to_string())
-                            .prefix(Icon::new(IconName::Folder))
-                            .cleanable(true)
-                            .w_full(),
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Input::new(&path_input)
+                                    .id("worktree-path-input")
+                                    .aria_label(
+                                        crate::t!("commit_menu.worktree_path_label").to_string(),
+                                    )
+                                    .prefix(Icon::new(IconName::Folder))
+                                    .cleanable(true)
+                                    .flex_1()
+                                    .min_w_0(),
+                            )
+                            .child({
+                                let browse_input = path_input.clone();
+                                let browse_label =
+                                    crate::t!("common.choose_directory").to_string();
+                                Button::new("worktree-path-browse")
+                                    .icon(Icon::new(IconName::FolderOpen))
+                                    .outline()
+                                    .flex_none()
+                                    .tooltip(browse_label.clone())
+                                    .accessibility_label(browse_label.clone())
+                                    .on_click(move |_, window, cx| {
+                                        let browse_input = browse_input.clone();
+                                        let paths = cx.prompt_for_paths(
+                                            gpui_kit::PathPromptOptions {
+                                                files: false,
+                                                directories: true,
+                                                multiple: false,
+                                                prompt: Some(browse_label.clone().into()),
+                                            },
+                                        );
+                                        let window_handle = window.window_handle();
+                                        cx.spawn(async move |cx| {
+                                            if let Ok(Ok(Some(mut paths))) = paths.await
+                                                && let Some(chosen) = paths.pop()
+                                            {
+                                                let value = chosen.to_string_lossy().into_owned();
+                                                let _ = window_handle.update(
+                                                    cx,
+                                                    |_, window, cx| {
+                                                        browse_input.update(cx, |input, cx| {
+                                                            input.set_value(value, window, cx);
+                                                        });
+                                                    },
+                                                );
+                                            }
+                                        })
+                                        .detach();
+                                    })
+                            }),
                     )
                     .child(
                         div()

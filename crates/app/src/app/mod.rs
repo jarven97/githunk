@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::InteractiveElementExt;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::breadcrumb::BreadcrumbItem;
 use gpui_kit::component::button::{
     Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _, DropdownButton,
 };
@@ -133,7 +132,7 @@ pub(crate) struct CommitGraphUiState {
 }
 
 impl CommitGraphUiState {
-    fn new(cx: &mut Context<GitHunk>) -> Self {
+    fn new(cx: &mut Context<GitHunk>, column_widths: Option<[f32; 6]>) -> Self {
         let commit_graph_scroll = ScrollHandle::new();
         let commit_graph_horizontal_scroll = ScrollHandle::new();
         let commit_graph_view = cx.new(|_| {
@@ -149,7 +148,8 @@ impl CommitGraphUiState {
             commit_graph_offset_y: 0.0,
             commit_graph_horizontal_scroll,
             commit_graph_view,
-            commit_graph_column_widths: ui::DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS,
+            commit_graph_column_widths: column_widths
+                .unwrap_or(ui::DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS),
             commit_graph_resize_origin: None,
             pending_reveal: None,
         }
@@ -393,7 +393,7 @@ impl SearchInputState {
 
 #[derive(Default)]
 pub(crate) struct WatcherState {
-    pub(crate) _watcher: Option<Box<dyn githunk_git_core::RepositoryWatcher>>,
+    pub(crate) _watcher: Option<Box<dyn githunk_git_core::RepositoryWatcher + Send>>,
     pub(crate) watch_receiver: Option<Receiver<WatchEvent>>,
     pub(crate) watched_worktree: Option<PathBuf>,
     pub(crate) watch_generation: u64,
@@ -518,10 +518,41 @@ impl Global for CurrentThemePreference {}
 
 pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
     cx.set_global(CurrentThemePreference(preference));
+    if let Some(spec) = crate::themes::builtin_theme_spec(preference) {
+        let appearance = if spec.is_dark {
+            WindowAppearance::Dark
+        } else {
+            WindowAppearance::Light
+        };
+        cx.set_window_appearance(Some(appearance));
+        let config = spec.to_theme_config();
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.apply_config(&config);
+            theme.focus_ring = false;
+        });
+        let _ = window;
+        return;
+    }
+
+    // Reset back to gpui-kit's built-in default light/dark themes when
+    // switching from a named preset back to System / Light / Dark.
+    let default_light = gpui_kit::component::ThemeRegistry::global(cx)
+        .default_light_theme()
+        .clone();
+    let default_dark = gpui_kit::component::ThemeRegistry::global(cx)
+        .default_dark_theme()
+        .clone();
+    gpui_kit::component::Theme::update(cx, |theme| {
+        theme.light_theme = default_light;
+        theme.dark_theme = default_dark;
+        theme.focus_ring = false;
+    });
+
     cx.set_window_appearance(match preference {
         ThemePreference::System => None,
         ThemePreference::Light => Some(WindowAppearance::Light),
         ThemePreference::Dark => Some(WindowAppearance::Dark),
+        _ => unreachable!(),
     });
     match preference {
         ThemePreference::System => gpui_kit::component::Theme::sync_system_appearance(window, cx),
@@ -531,7 +562,11 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         ThemePreference::Dark => {
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, window, cx)
         }
+        _ => unreachable!(),
     }
+    gpui_kit::component::Theme::update(cx, |theme| {
+        theme.focus_ring = false;
+    });
 }
 
 #[cfg(test)]
@@ -593,7 +628,7 @@ impl GitHunk {
         let settings_form = SettingsFormState::new(window, cx);
         let file_tree_diff = FileTreeDiffState::new(settings_form.settings.diff_mode, cx);
         let search_inputs = SearchInputState::new(window, cx);
-        let graph_ui = CommitGraphUiState::new(cx);
+        let graph_ui = CommitGraphUiState::new(cx, settings_form.settings.commit_graph_column_widths);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let _appearance_subscription = window.observe_window_appearance(|window, cx| {

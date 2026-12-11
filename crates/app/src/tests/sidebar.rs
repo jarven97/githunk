@@ -429,15 +429,15 @@ fn run_sidebar_drag_expands_from_the_rail(cx: &mut gpui_kit::TestAppContext) {
         window.draw(cx).clear(cx);
     });
 
-    // The rail plus the drag lands below the minimum expanded width, so
-    // expanding snaps to that minimum and remembers it.
-    let expanded_width = f32::from(rems(crate::SIDEBAR_MIN_EXPANDED_WIDTH).to_pixels(rem_size));
+    // Dragging out from the rail expands smoothly to the dragged width without
+    // jumping to a larger minimum width, and remembers it on collapse/expand.
+    let expanded_width = rail_width + dragged_width;
     assert!((width(cx, "workspace-sidebar") - expanded_width).abs() < 1.0);
     assert!(cx.debug_bounds("workspace-sidebar-collapsed").is_none());
     assert!(element_exists(cx, "status-bar-sidebar-toggle".into()));
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(f32::from(app.sidebar_expanded_width), expanded_width);
+        assert!((f32::from(app.sidebar_expanded_width) - expanded_width).abs() < 1.0);
         let tab = app.active_tab().expect("sidebar tab").read(cx);
         assert!(!tab.is_sidebar_collapsed());
     });
