@@ -1254,14 +1254,12 @@ impl GitHunk {
             .max_w(rems(16.).to_pixels(window.rem_size()))
             .child(
                 Combobox::new(&state)
-                    .xsmall()
                     .appearance(false)
                     .menu_width(px(320.))
                     .menu_max_h(px(360.))
                     .search_placeholder(t!("navigation.search_branch").to_string())
                     .render_trigger(move |_, _, _| {
                         Button::new(trigger_id.clone())
-                            .xsmall()
                             .ghost()
                             .h_6()
                             .px_1p5()
@@ -1351,7 +1349,6 @@ impl GitHunk {
             let target = chain[0].clone();
             Button::new(("repo-crumb", tab_id))
                 .label(repo_name)
-                .xsmall()
                 .ghost()
                 .h_6()
                 .px_1p5()
@@ -1617,7 +1614,6 @@ impl Render for GitHunk {
                                 Button::new((element_kind, key))
                                     .label(name.clone())
                                     .small()
-                                    .text_xs()
                                     .custom(tab_button_variant)
                                     .flex_1()
                                     .min_w_0()
@@ -1718,7 +1714,6 @@ impl Render for GitHunk {
         };
         let has_active_tab = self.active_tab().is_some();
         let toolbar = Toolbar::new("app-toolbar")
-            .xsmall()
             .size_full()
             .min_h_0()
             .h_full()
@@ -1745,7 +1740,6 @@ impl Render for GitHunk {
                         pill_group()
                             .child(
                                 Button::new("pull")
-                                    .xsmall()
                                     .ghost()
                                     .h_6()
                                     .px_2()
@@ -1769,7 +1763,6 @@ impl Render for GitHunk {
                             .child(pill_divider())
                             .child(
                                 Button::new("push")
-                                    .xsmall()
                                     .ghost()
                                     .h_6()
                                     .px_2()
@@ -1796,10 +1789,8 @@ impl Render for GitHunk {
                             .child(
                                 DropdownButton::new("toolbar-branch")
                                     .ghost()
-                                    .xsmall()
                                     .button(
                                         Button::new("branch")
-                                            .xsmall()
                                             .ghost()
                                             .h_6()
                                             .px_2()
@@ -1849,7 +1840,6 @@ impl Render for GitHunk {
                             .child(pill_divider())
                             .child(
                                 Button::new("stash")
-                                    .xsmall()
                                     .ghost()
                                     .h_6()
                                     .px_2()
@@ -1864,7 +1854,6 @@ impl Render for GitHunk {
                             )
                             .child(
                                 Button::new("pop")
-                                    .xsmall()
                                     .ghost()
                                     .h_6()
                                     .px_2()
@@ -1889,7 +1878,6 @@ impl Render for GitHunk {
                     .child(
                         pill_group().child(
                             Button::new("header-refresh")
-                                .xsmall()
                                 .ghost()
                                 .h_6()
                                 .w_6()
@@ -1909,7 +1897,6 @@ impl Render for GitHunk {
                     .child(
                         pill_group().child(
                             Button::new("open")
-                                .xsmall()
                                 .ghost()
                                 .h_6()
                                 .px_2()

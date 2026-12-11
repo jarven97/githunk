@@ -451,7 +451,6 @@ pub(crate) fn render(
                         .aria_label(crate::t!("graph.search_commits").to_string())
                         .prefix(Icon::new(AssetIconName::Search))
                         .cleanable(true)
-                        .xsmall()
                         .w(rems(12.).to_pixels(window.rem_size())),
                 ),
         )
@@ -481,7 +480,6 @@ pub(crate) fn render(
                 .child(
                     Button::new("commit-search-previous")
                         .icon(Icon::new(AssetIconName::ChevronUp))
-                        .xsmall()
                         .ghost()
                         .w_6()
                         .h_6()
@@ -498,7 +496,6 @@ pub(crate) fn render(
             div().debug_selector(|| "commit-search-next".into()).child(
                 Button::new("commit-search-next")
                     .icon(Icon::new(AssetIconName::ChevronDown))
-                    .xsmall()
                     .ghost()
                     .w_6()
                     .h_6()
@@ -518,7 +515,6 @@ pub(crate) fn render(
         let exit = Button::new("graph-solo-exit")
             .icon(Icon::new(AssetIconName::Close))
             .ghost()
-            .xsmall()
             .w_6()
             .h_6()
             .p_0()

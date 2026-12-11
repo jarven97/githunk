@@ -65,7 +65,6 @@ pub(super) fn render_comparison(
                     .child(
                         Button::new("swap-comparison")
                             .icon(Icon::new(AssetIconName::ArrowLeftRight))
-                            .xsmall()
                             .ghost()
                             .accessibility_label(
                                 crate::t!("commit_detail.swap_comparison").to_string(),
