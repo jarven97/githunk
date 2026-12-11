@@ -595,6 +595,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         let config = spec.to_theme_config();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.apply_config(&config);
+            theme.mono_font_size = theme.font_size;
             theme.focus_ring = false;
         });
         let _ = window;
@@ -612,6 +613,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
     gpui_kit::component::Theme::update(cx, |theme| {
         theme.light_theme = default_light;
         theme.dark_theme = default_dark;
+        theme.mono_font_size = theme.font_size;
         theme.focus_ring = false;
     });
 
@@ -632,6 +634,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         _ => unreachable!(),
     }
     gpui_kit::component::Theme::update(cx, |theme| {
+        theme.mono_font_size = theme.font_size;
         theme.focus_ring = false;
     });
 }
@@ -704,6 +707,10 @@ impl GitHunk {
                 .is_some_and(|preference| preference.0 == ThemePreference::System)
             {
                 gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
+                gpui_kit::component::Theme::update(cx, |theme| {
+                    theme.mono_font_size = theme.font_size;
+                    theme.focus_ring = false;
+                });
             }
         });
         let sidebar_view = cx.new(|_| ui::sidebar::SidebarView::new());

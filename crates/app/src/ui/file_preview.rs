@@ -467,7 +467,7 @@ fn render_text_preview(
 ) -> AnyElement {
     let lines = cached_highlighted_lines(text, path, highlight_theme);
     let max_digits = lines.len().max(1).to_string().len();
-    let gutter_width = px((max_digits as f32 * 8.0 + 20.0).max(44.0));
+    let gutter_width = px((max_digits as f32 * f32::from(mono_font_size) * 0.65 + 24.0).max(48.0));
 
     div()
         .debug_selector(|| "file-preview-text".into())
