@@ -20,6 +20,68 @@ pub mod rewrite;
 pub mod status;
 pub mod watcher;
 
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+use parking_lot::Mutex;
+
+const REPO_CACHE_CAPACITY: usize = 16;
+
+struct CachedRepoEntry {
+    dir: PathBuf,
+    config_path: PathBuf,
+    config_stamp: Option<(std::time::SystemTime, u64)>,
+    repo: Arc<gix::ThreadSafeRepository>,
+}
+
+fn file_stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Opens a `gix::Repository` via a shared process-wide `ThreadSafeRepository`
+/// MRU cache so repeated diff, status, blame, and metadata reads reuse open
+/// packfile handles and parsed configuration instead of re-opening `.git` from
+/// scratch on every call. Automatically invalidates whenever `.git/config`
+/// changes on disk.
+pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error> {
+    static CACHE: OnceLock<Mutex<Vec<CachedRepoEntry>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(REPO_CACHE_CAPACITY)));
+    let key = dir.to_path_buf();
+    {
+        let mut entries = cache.lock();
+        if let Some(pos) = entries.iter().position(|e| e.dir == key) {
+            let fresh = file_stamp(&entries[pos].config_path) == entries[pos].config_stamp;
+            if fresh {
+                let entry = entries.remove(pos);
+                let repo = Arc::clone(&entry.repo);
+                entries.push(entry);
+                return Ok(repo.to_thread_local());
+            }
+            entries.remove(pos);
+        }
+    }
+    let opened = Arc::new(gix::ThreadSafeRepository::open(dir)?);
+    let local = opened.to_thread_local();
+    let config_path = local.common_dir().join("config");
+    let config_stamp = file_stamp(&config_path);
+    {
+        let mut entries = cache.lock();
+        if let Some(pos) = entries.iter().position(|e| e.dir == key) {
+            entries.remove(pos);
+        } else if entries.len() >= REPO_CACHE_CAPACITY {
+            entries.remove(0);
+        }
+        entries.push(CachedRepoEntry {
+            dir: key,
+            config_path,
+            config_stamp,
+            repo: opened,
+        });
+    }
+    Ok(local)
+}
+
 pub use bisect::{
     BisectMark, BisectStatus, bisect_mark, bisect_reset, bisect_start, bisect_status,
 };

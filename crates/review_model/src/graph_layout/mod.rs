@@ -5,7 +5,6 @@ use smallvec::SmallVec;
 
 const GRAPH_COLOR_COUNT: usize = 8;
 const THROUGH_CHECKPOINT_STRIDE: usize = 64;
-const HEAD_RESERVE_SCAN_LIMIT: usize = 200;
 /// The decoration `git log --all` reports for the stash reference.
 const STASH_REF: &str = "refs/stash";
 
@@ -324,8 +323,8 @@ pub fn layout_graph_with_head_and_colors<'a>(
     )
 }
 
-/// Returns true when `head` sits below row 0 (within the scan window) and at
-/// least one stash directly based on `head` appears above it.
+/// Returns true when `head` sits below row 0 and at least one stash directly
+/// based on `head` appears above it.
 pub fn head_has_stash_above<'a>(
     commits: impl IntoIterator<Item = GraphCommit<'a>>,
     head: Option<[u8; 20]>,
@@ -334,11 +333,7 @@ pub fn head_has_stash_above<'a>(
         return false;
     };
     let mut saw_head_stash = false;
-    for (idx, (oid, parents, refs)) in commits
-        .into_iter()
-        .take(HEAD_RESERVE_SCAN_LIMIT)
-        .enumerate()
-    {
+    for (idx, (oid, parents, refs)) in commits.into_iter().enumerate() {
         if *oid == head_oid {
             return idx > 0 && saw_head_stash;
         }
@@ -383,12 +378,8 @@ fn find_head_reservation(
     reserved_head: Option<[u8; 20]>,
     reserve_wip_lane: bool,
 ) -> HeadReservation {
-    let head_row_index = reserved_head.and_then(|head_oid| {
-        commits
-            .iter()
-            .take(HEAD_RESERVE_SCAN_LIMIT)
-            .position(|(oid, _, _)| **oid == head_oid)
-    });
+    let head_row_index = reserved_head
+        .and_then(|head_oid| commits.iter().position(|(oid, _, _)| **oid == head_oid));
     let reserve_lane_zero = head_row_index.is_some_and(|idx| idx > 0);
     let first_head_stash_index = (!reserve_wip_lane)
         .then(|| {

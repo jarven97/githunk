@@ -91,9 +91,8 @@ impl HistoryVisibility {
             return true;
         }
         self.hidden.retain(|existing| existing != &target);
+        self.solo.clear();
         self.solo.push(target);
-        self.solo.sort();
-        self.solo.dedup();
         true
     }
 
@@ -102,14 +101,13 @@ impl HistoryVisibility {
         targets: impl IntoIterator<Item = VisibilityTarget>,
     ) -> bool {
         let before = self.clone();
-        for target in targets {
-            self.hidden.retain(|existing| existing != &target);
-            if !self.solo.contains(&target) {
-                self.solo.push(target);
-            }
+        let mut next_solo: Vec<VisibilityTarget> = targets.into_iter().collect();
+        for target in &next_solo {
+            self.hidden.retain(|existing| existing != target);
         }
-        self.solo.sort();
-        self.solo.dedup();
+        next_solo.sort();
+        next_solo.dedup();
+        self.solo = next_solo;
         *self != before
     }
 

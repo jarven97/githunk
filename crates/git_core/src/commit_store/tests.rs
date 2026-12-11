@@ -555,12 +555,25 @@ fn loads_history_with_multi_target_solo_and_hide() {
     cli.run(&temp.0, &["checkout", "-q", "main"]).unwrap();
     cli.run(&temp.0, &["branch", "-D", "tmp-remote"]).unwrap();
 
-    // 1. Multi-target solo: local branch + remote branch omits main-only commit.
-    let mut vis = HistoryVisibility::default();
-    vis.toggle_solo(VisibilityTarget::LocalBranch("feature/local".into()));
-    vis.toggle_solo(VisibilityTarget::RemoteBranch(
+    // 1. Toggling solo on a second branch replaces the active solo target.
+    let mut replace_vis = HistoryVisibility::default();
+    replace_vis.toggle_solo(VisibilityTarget::LocalBranch("feature/local".into()));
+    replace_vis.toggle_solo(VisibilityTarget::RemoteBranch(
         "origin/feature/remote".into(),
     ));
+    assert_eq!(
+        replace_vis.solo,
+        vec![VisibilityTarget::RemoteBranch(
+            "origin/feature/remote".into()
+        )]
+    );
+
+    // 2. Multi-target solo via add_solo_targets: local + remote omits main-only commit.
+    let mut vis = HistoryVisibility::default();
+    vis.add_solo_targets([
+        VisibilityTarget::LocalBranch("feature/local".into()),
+        VisibilityTarget::RemoteBranch("origin/feature/remote".into()),
+    ]);
     let soloed = load_history_with_visibility(&context, &cli, &vis).unwrap();
     let soloed_oids: Vec<[u8; 20]> = soloed.commits.iter().map(|c| c.oid).collect();
     assert!(soloed_oids.contains(&local_oid));

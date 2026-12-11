@@ -1,4 +1,4 @@
-mod refs;
+pub(crate) mod refs;
 mod worktrees;
 
 pub use crate::error::SnapshotError;
@@ -258,7 +258,7 @@ pub fn load_working_tree_snapshot(
     cli: &GitCli,
 ) -> Result<RepoSnapshot, SnapshotError> {
     let work_dir = snapshot.context.work_dir.clone();
-    let repo = gix::open(&work_dir)?;
+    let repo = crate::open_repo_cached(&work_dir)?;
     let branch_tips = &snapshot.branch_tips;
     let branch_upstreams = &snapshot.branch_upstreams;
     // Every read is independent, so they all run at once: the status walk is
@@ -328,7 +328,7 @@ pub fn refresh_snapshot_scoped(
     let work_dir = previous.context.work_dir.clone();
     // Ultra-fast path: ordinary working-tree file edit with no metadata change.
     if scope.is_worktree_files_only() && !scan_other_worktrees {
-        let repo = gix::open(&work_dir)?;
+        let repo = crate::open_repo_cached(&work_dir)?;
         let changes = crate::status::list_changes(&repo)?;
         let mut snapshot = previous.clone();
         let current_changes = changes.len();
@@ -376,7 +376,7 @@ pub fn refresh_snapshot_scoped(
         .collect();
     let branch_tips = &snapshot.branch_tips;
     let branch_upstreams = &snapshot.branch_upstreams;
-    let repo = gix::open(&work_dir)?;
+    let repo = crate::open_repo_cached(&work_dir)?;
 
     let (changes, stash_list, submodule_list, worktree_list) = std::thread::scope(|scope| {
         let status_handle = refresh_changes.then(|| {
@@ -457,7 +457,7 @@ pub fn refresh_snapshot_scoped(
 
 fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
     let work_dir = context.work_dir.clone();
-    let repo = gix::open(&work_dir)?;
+    let repo = crate::open_repo_cached(&work_dir)?;
     let branch = branch_name(&repo)?;
     let head = repo
         .head_id()

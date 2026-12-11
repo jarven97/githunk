@@ -188,7 +188,7 @@ fn load_worktree_file_diff(
     {
         return Err(DiffError::Conflict);
     }
-    let repo = gix::open(&context.work_dir)?;
+    let repo = crate::open_repo_cached(&context.work_dir)?;
     let path = &change.path;
     let before_path = change.old_path.as_deref().unwrap_or(path);
     let (before, after) = if staged {
@@ -220,7 +220,7 @@ pub fn load_commit_file_diff(
     oid: &[u8; 20],
     change: &FileChange,
 ) -> Result<FileDiff, DiffError> {
-    let repo = gix::open(&context.work_dir)?;
+    let repo = crate::open_repo_cached(&context.work_dir)?;
     let commit = repo.find_object(*oid)?.try_into_commit()?;
     let path = &change.path;
     let mut after = read_tree_blob(&repo, commit.tree()?.id, path)?;
@@ -260,7 +260,7 @@ pub fn load_commit_pair_file_diff(
     pair: crate::commit_store::CommitPair,
     change: &FileChange,
 ) -> Result<FileDiff, DiffError> {
-    let repo = gix::open(&context.work_dir)?;
+    let repo = crate::open_repo_cached(&context.work_dir)?;
     let base = repo.find_object(pair.base)?.try_into_commit()?;
     let target = repo.find_object(pair.target)?.try_into_commit()?;
     let path = &change.path;
@@ -285,7 +285,7 @@ pub fn load_commit_worktree_file_diff(
     {
         return Err(DiffError::Conflict);
     }
-    let repo = gix::open(&context.work_dir)?;
+    let repo = crate::open_repo_cached(&context.work_dir)?;
     let commit = repo.find_object(*oid)?.try_into_commit()?;
     let path = &change.path;
     let before = read_tree_blob(
@@ -378,7 +378,7 @@ pub fn load_conflict_stages(
         }
         _ => Arc::new(String::new()),
     };
-    let repo = gix::open(&context.work_dir)?;
+    let repo = crate::open_repo_cached(&context.work_dir)?;
     let index = repo.index_or_empty()?;
     let normalized = path.to_string_lossy().replace('\\', "/");
     let lookup_stage = |stage: gix::index::entry::Stage| -> Option<Arc<String>> {
@@ -716,16 +716,13 @@ fn read_worktree(root: &Path, path: &Path) -> Result<BlobSource, DiffError> {
         Err(error) => return Err(error.into()),
     };
     if metadata.file_type().is_dir() && file_path.join(".git").exists() {
-        let id = gix::open(&file_path)
-            .ok()
+        let sub_repo = crate::open_repo_cached(&file_path).ok();
+        let id = sub_repo
+            .as_ref()
             .and_then(|sub| sub.head_id().ok().map(|head| head.detach()));
-        let dirty = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&file_path)
-            .args(["status", "--porcelain"])
-            .output()
-            .ok()
-            .is_some_and(|output| output.status.success() && !output.stdout.is_empty());
+        let dirty = sub_repo
+            .as_ref()
+            .is_some_and(crate::status::is_dirty_tracked);
         return Ok(BlobSource::Gitlink { id, dirty });
     }
     if metadata.file_type().is_symlink() {
