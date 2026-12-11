@@ -752,7 +752,7 @@ fn working_tree_context_menu(
     .separator()
     .item(
         PopupMenuItem::new(crate::t!("files.discard_all").to_string())
-            .icon(AssetIconName::RotateCcw)
+            .icon(AssetIconName::Trash)
             .disabled(busy || (!has_unstaged && !has_staged))
             .on_click(move |_, _, cx| on_discard_all(cx)),
     )

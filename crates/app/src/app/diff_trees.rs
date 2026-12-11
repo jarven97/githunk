@@ -112,34 +112,13 @@ impl GitHunk {
                         started,
                     );
                 }
-                let mode = self.file_tree_diff.diff_mode;
-                let full_context = self.file_tree_diff.diff_full_context;
-                let inline_unit = Some(if self.file_tree_diff.diff_char_inline {
-                    gpui_kit::component::diff::DiffInlineUnit::Character
-                } else {
-                    gpui_kit::component::diff::DiffInlineUnit::Word
-                });
                 let overview_patch = if !diff.full_patch.is_empty() {
                     diff.full_patch.as_str()
                 } else {
                     diff.patch.as_str()
                 };
                 let state = self.diff_state_for_target(&current, &target, cx);
-                state.update(cx, |state, cx| {
-                    state.set_files(files, cx);
-                    if state.mode() != mode {
-                        state.set_mode(mode, cx);
-                    }
-                    state.set_inline_unit(inline_unit, cx);
-                    if full_context {
-                        state.set_context_lines(None, cx);
-                        state.expand_unchanged(cx);
-                        scroll_diff_to_first_change(state, overview_patch, cx);
-                    } else {
-                        state.set_context_lines(Some(3), cx);
-                        state.collapse_unchanged(cx);
-                    }
-                });
+                self.apply_diff_state_preferences(&state, Some(files), overview_patch, cx);
                 current.update(cx, |tab, cx| {
                     tab.apply_diff(target, diff);
                     cx.notify();
@@ -317,27 +296,7 @@ impl GitHunk {
                 tab.apply_comparison_diff(target, diff);
                 cx.notify();
             });
-            let mode = self.file_tree_diff.diff_mode;
-            let full_context = self.file_tree_diff.diff_full_context;
-            let inline_unit = Some(if self.file_tree_diff.diff_char_inline {
-                gpui_kit::component::diff::DiffInlineUnit::Character
-            } else {
-                gpui_kit::component::diff::DiffInlineUnit::Word
-            });
-            state.update(cx, |state, cx| {
-                if state.mode() != mode {
-                    state.set_mode(mode, cx);
-                }
-                state.set_inline_unit(inline_unit, cx);
-                if full_context {
-                    state.set_context_lines(None, cx);
-                    state.expand_unchanged(cx);
-                    scroll_diff_to_first_change(state, &overview_patch, cx);
-                } else {
-                    state.set_context_lines(Some(3), cx);
-                    state.collapse_unchanged(cx);
-                }
-            });
+            self.apply_diff_state_preferences(&state, None, &overview_patch, cx);
             cx.notify();
             return;
         }
@@ -399,32 +358,17 @@ impl GitHunk {
                                     .put(diff_key.clone(), state.clone());
                                 state
                             };
-                            let full_context = app.file_tree_diff.diff_full_context;
-                            let inline_unit = Some(if app.file_tree_diff.diff_char_inline {
-                                gpui_kit::component::diff::DiffInlineUnit::Character
-                            } else {
-                                gpui_kit::component::diff::DiffInlineUnit::Word
-                            });
                             let overview_patch = if !diff.full_patch.is_empty() {
                                 diff.full_patch.as_str()
                             } else {
                                 diff.patch.as_str()
                             };
-                            state.update(cx, |state, cx| {
-                                state.set_files(files, cx);
-                                if state.mode() != mode {
-                                    state.set_mode(mode, cx);
-                                }
-                                state.set_inline_unit(inline_unit, cx);
-                                if full_context {
-                                    state.set_context_lines(None, cx);
-                                    state.expand_unchanged(cx);
-                                    scroll_diff_to_first_change(state, overview_patch, cx);
-                                } else {
-                                    state.set_context_lines(Some(3), cx);
-                                    state.collapse_unchanged(cx);
-                                }
-                            });
+                            app.apply_diff_state_preferences(
+                                &state,
+                                Some(files),
+                                overview_patch,
+                                cx,
+                            );
                             app.file_tree_diff
                                 .comparison_diffs
                                 .put(diff_key, diff.clone());
@@ -898,6 +842,48 @@ impl GitHunk {
         state
     }
 
+    fn apply_diff_state_preferences(
+        &self,
+        state: &Entity<DiffState>,
+        files: Option<Vec<DiffFile>>,
+        overview_patch: &str,
+        cx: &mut App,
+    ) {
+        let mode = self.file_tree_diff.diff_mode;
+        let full_context = self.file_tree_diff.diff_full_context;
+        let inline_unit = Some(if self.file_tree_diff.diff_char_inline {
+            gpui_kit::component::diff::DiffInlineUnit::Character
+        } else {
+            gpui_kit::component::diff::DiffInlineUnit::Word
+        });
+        state.update(cx, |state, cx| {
+            if let Some(files) = files {
+                state.set_files(files, cx);
+            }
+            if state.mode() != mode {
+                state.set_mode(mode, cx);
+            }
+            state.set_inline_unit(inline_unit, cx);
+            if full_context {
+                state.set_context_lines(None, cx);
+                state.expand_unchanged(cx);
+                scroll_diff_to_first_change(state, overview_patch, cx);
+            } else {
+                state.set_context_lines(Some(3), cx);
+                state.collapse_unchanged(cx);
+            }
+        });
+    }
+
+    fn for_each_cached_diff_state(&self, mut f: impl FnMut(&Entity<DiffState>)) {
+        for (_, state) in self.file_tree_diff.diff_states.iter() {
+            f(state);
+        }
+        for (_, state) in self.file_tree_diff.comparison_diff_states.iter() {
+            f(state);
+        }
+    }
+
     pub(crate) fn set_diff_mode(
         &mut self,
         state: &Entity<DiffState>,
@@ -912,21 +898,9 @@ impl GitHunk {
         // Files that were read before the toggle keep their own state, so the
         // cached ones are switched too; otherwise going back to an earlier file
         // would show the layout the reader just turned off.
-        let cached = self
-            .file_tree_diff
-            .diff_states
-            .iter()
-            .map(|(_, state)| state.clone())
-            .chain(
-                self.file_tree_diff
-                    .comparison_diff_states
-                    .iter()
-                    .map(|(_, state)| state.clone()),
-            )
-            .collect::<Vec<_>>();
-        for state in cached {
-            state.update(cx, |state, cx| state.set_mode(mode, cx));
-        }
+        self.for_each_cached_diff_state(|s| {
+            s.update(cx, |s, cx| s.set_mode(mode, cx));
+        });
         self.settings_form.settings.diff_mode = mode;
         self.save_settings();
         cx.notify();
@@ -959,21 +933,7 @@ impl GitHunk {
             });
         };
         apply(state, cx);
-        let cached = self
-            .file_tree_diff
-            .diff_states
-            .iter()
-            .map(|(_, s)| s.clone())
-            .chain(
-                self.file_tree_diff
-                    .comparison_diff_states
-                    .iter()
-                    .map(|(_, s)| s.clone()),
-            )
-            .collect::<Vec<_>>();
-        for s in cached {
-            apply(&s, cx);
-        }
+        self.for_each_cached_diff_state(|s| apply(s, cx));
         self.settings_form.settings.diff_full_context = next;
         self.save_settings();
         cx.notify();
@@ -992,21 +952,9 @@ impl GitHunk {
             gpui_kit::component::diff::DiffInlineUnit::Word
         });
         state.update(cx, |state, cx| state.set_inline_unit(unit, cx));
-        let cached = self
-            .file_tree_diff
-            .diff_states
-            .iter()
-            .map(|(_, s)| s.clone())
-            .chain(
-                self.file_tree_diff
-                    .comparison_diff_states
-                    .iter()
-                    .map(|(_, s)| s.clone()),
-            )
-            .collect::<Vec<_>>();
-        for s in cached {
+        self.for_each_cached_diff_state(|s| {
             s.update(cx, |s, cx| s.set_inline_unit(unit, cx));
-        }
+        });
         self.settings_form.settings.diff_char_inline = next;
         self.save_settings();
         cx.notify();
@@ -1668,10 +1616,7 @@ pub(crate) fn load_worktree_changes_diff(
     changes: &[FileChange],
     staged: bool,
 ) -> Result<(FileDiff, Vec<DiffFile>), String> {
-    if changes.len() == 1
-        && (changes[0].unstaged == Some(githunk_git_core::ChangeKind::Conflict)
-            || changes[0].staged == Some(githunk_git_core::ChangeKind::Conflict))
-    {
+    if changes.len() == 1 && changes[0].is_conflict() {
         let change = &changes[0];
         let preview = githunk_git_core::load_repo_file_content(context, &change.path)
             .map_err(|error| error.to_string())?;

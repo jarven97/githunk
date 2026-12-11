@@ -39,6 +39,35 @@ pub(super) fn history_row_background(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn paint_phase_aligned_dashed_vertical(
+    window: &mut gpui_kit::Window,
+    bounds: Bounds<gpui_kit::Pixels>,
+    x: gpui_kit::Pixels,
+    base_top: gpui_kit::Pixels,
+    target_bottom: gpui_kit::Pixels,
+    color: gpui_kit::Hsla,
+    graph_metrics: GraphMetrics,
+) {
+    let period = f32::from(graph_metrics.dash) * 2.0;
+    let skip_periods = ((f32::from(bounds.top() - graph_metrics.dash - base_top)) / period)
+        .floor()
+        .max(0.0);
+    let span_top = base_top + px(skip_periods * period);
+    let span_bottom = target_bottom.min(bounds.bottom() + graph_metrics.line_width);
+    if span_bottom > span_top {
+        paint_dashed_vertical_line(
+            window,
+            x,
+            span_top,
+            span_bottom,
+            color,
+            graph_metrics.line_width,
+            graph_metrics.dash,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_wip_connector_line(
     window: &mut gpui_kit::Window,
     bounds: Bounds<gpui_kit::Pixels>,
@@ -60,24 +89,15 @@ pub(super) fn paint_wip_connector_line(
         offset_y,
     );
     let (_, head_center_y, _) = graph_row_geometry(head_bounds, graph_metrics, scale_factor);
-    let base_top = wip_center_y + graph_metrics.node_radius;
-    let period = f32::from(graph_metrics.dash) * 2.0;
-    let skip_periods = ((f32::from(bounds.top() - graph_metrics.dash - base_top)) / period)
-        .floor()
-        .max(0.0);
-    let span_top = base_top + px(skip_periods * period);
-    let span_bottom = head_center_y.min(bounds.bottom() + graph_metrics.line_width);
-    if span_bottom > span_top {
-        paint_dashed_vertical_line(
-            window,
-            x,
-            span_top,
-            span_bottom,
-            color,
-            graph_metrics.line_width,
-            graph_metrics.dash,
-        );
-    }
+    paint_phase_aligned_dashed_vertical(
+        window,
+        bounds,
+        x,
+        wip_center_y + graph_metrics.node_radius,
+        head_center_y,
+        color,
+        graph_metrics,
+    );
 }
 
 /// Draws the GitKraken-style dashed merge connector from the incoming
@@ -111,24 +131,15 @@ pub(super) fn paint_wip_merge_parent_connector(
     let (_, merge_center_y, _) = graph_row_geometry(merge_bounds, graph_metrics, scale_factor);
 
     if (f32::from(merge_x) - f32::from(wip_x)).abs() <= 0.5 {
-        let base_top = wip_center_y + graph_metrics.node_radius;
-        let period = f32::from(graph_metrics.dash) * 2.0;
-        let skip_periods = ((f32::from(bounds.top() - graph_metrics.dash - base_top)) / period)
-            .floor()
-            .max(0.0);
-        let span_top = base_top + px(skip_periods * period);
-        let span_bottom = merge_center_y.min(bounds.bottom() + graph_metrics.line_width);
-        if span_bottom > span_top {
-            paint_dashed_vertical_line(
-                window,
-                merge_x,
-                span_top,
-                span_bottom,
-                color,
-                graph_metrics.line_width,
-                graph_metrics.dash,
-            );
-        }
+        paint_phase_aligned_dashed_vertical(
+            window,
+            bounds,
+            merge_x,
+            wip_center_y + graph_metrics.node_radius,
+            merge_center_y,
+            color,
+            graph_metrics,
+        );
         return;
     }
 
@@ -158,23 +169,15 @@ pub(super) fn paint_wip_merge_parent_connector(
     }
 
     // Dashed vertical segment from below the WIP row down to the MERGE_HEAD commit.
-    let base_top = wip_bottom_y;
-    let period = f32::from(graph_metrics.dash) * 2.0;
-    let skip_periods = ((f32::from(bounds.top() - graph_metrics.dash - base_top)) / period)
-        .floor()
-        .max(0.0);
-    let span_top = base_top + px(skip_periods * period);
-    let span_bottom = (merge_center_y - graph_metrics.node_radius)
-        .min(bounds.bottom() + graph_metrics.line_width);
-    if span_bottom > span_top && merge_x >= vis_left - px(1.0) && merge_x <= vis_right + px(1.0) {
-        paint_dashed_vertical_line(
+    if merge_x >= vis_left - px(1.0) && merge_x <= vis_right + px(1.0) {
+        paint_phase_aligned_dashed_vertical(
             window,
+            bounds,
             merge_x,
-            span_top,
-            span_bottom,
+            wip_bottom_y,
+            merge_center_y - graph_metrics.node_radius,
             color,
-            graph_metrics.line_width,
-            graph_metrics.dash,
+            graph_metrics,
         );
     }
 }

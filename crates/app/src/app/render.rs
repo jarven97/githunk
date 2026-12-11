@@ -795,10 +795,7 @@ impl GitHunk {
                         is_worktree,
                         has_change: change.is_some(),
                         change_is_staged: change.as_ref().is_some_and(|c| c.is_staged()),
-                        change_is_conflict: change.as_ref().is_some_and(|c| {
-                            c.unstaged == Some(githunk_git_core::ChangeKind::Conflict)
-                                || c.staged == Some(githunk_git_core::ChangeKind::Conflict)
-                        }),
+                        change_is_conflict: change.as_ref().is_some_and(|c| c.is_conflict()),
                         added,
                         removed,
                         diff_state,
@@ -1429,14 +1426,7 @@ impl GitHunk {
         let tab = self.active_tab()?;
         let tab_ref = tab.read(cx);
         let merge_in_progress = tab_ref.merge_head().is_some();
-        let conflict_count = tab_ref
-            .changes()
-            .iter()
-            .filter(|c| {
-                c.unstaged == Some(githunk_git_core::ChangeKind::Conflict)
-                    || c.staged == Some(githunk_git_core::ChangeKind::Conflict)
-            })
-            .count();
+        let conflict_count = tab_ref.changes().iter().filter(|c| c.is_conflict()).count();
         if !merge_in_progress && conflict_count == 0 {
             return None;
         }
