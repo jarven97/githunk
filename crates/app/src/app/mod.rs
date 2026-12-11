@@ -339,7 +339,8 @@ pub(crate) struct SearchInputState {
     pub(crate) sidebar_search_input_scope: Option<(u64, PathBuf)>,
     pub(crate) repo_files_search_input: Entity<InputState>,
     pub(crate) repo_files_search_query: String,
-    pub(crate) diff_search_input: Entity<InputState>,
+    pub(crate) diff_search_left_input: Entity<InputState>,
+    pub(crate) diff_search_right_input: Entity<InputState>,
     pub(crate) diff_search: ui::DiffSearchState,
     pub(crate) commit_author_filter_comboboxes:
         HashMap<(u64, PathBuf), Entity<ui::AuthorFilterComboboxState>>,
@@ -354,7 +355,8 @@ pub(crate) struct SearchInputState {
     pub(crate) _commit_search_subscription: Subscription,
     pub(crate) _sidebar_search_subscription: Subscription,
     pub(crate) _repo_files_search_subscription: Subscription,
-    pub(crate) _diff_search_subscription: Subscription,
+    pub(crate) _diff_search_left_subscription: Subscription,
+    pub(crate) _diff_search_right_subscription: Subscription,
 }
 
 impl SearchInputState {
@@ -434,14 +436,24 @@ impl SearchInputState {
                     app.set_repo_files_search_query(query, cx);
                 }
             });
-        let diff_search_input = cx.new(|cx| {
+        let diff_search_left_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("diff.search_placeholder").to_string())
         });
-        let _diff_search_subscription =
-            cx.subscribe(&diff_search_input, |app, input, event, cx| {
+        let _diff_search_left_subscription =
+            cx.subscribe(&diff_search_left_input, |app, input, event, cx| {
                 if let InputEvent::Change = event {
                     let query = input.read(cx).value().to_string();
-                    app.set_diff_search_query(query, cx);
+                    app.set_diff_search_query(gpui_kit::component::diff::DiffSide::Original, query, cx);
+                }
+            });
+        let diff_search_right_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("diff.search_placeholder").to_string())
+        });
+        let _diff_search_right_subscription =
+            cx.subscribe(&diff_search_right_input, |app, input, event, cx| {
+                if let InputEvent::Change = event {
+                    let query = input.read(cx).value().to_string();
+                    app.set_diff_search_query(gpui_kit::component::diff::DiffSide::Modified, query, cx);
                 }
             });
         Self {
@@ -456,7 +468,8 @@ impl SearchInputState {
             sidebar_search_input_scope: None,
             repo_files_search_input,
             repo_files_search_query: String::new(),
-            diff_search_input,
+            diff_search_left_input,
+            diff_search_right_input,
             diff_search: ui::DiffSearchState::default(),
             commit_author_filter_comboboxes: HashMap::new(),
             commit_author_filter_subscriptions: HashMap::new(),
@@ -469,7 +482,8 @@ impl SearchInputState {
             _commit_search_subscription,
             _sidebar_search_subscription,
             _repo_files_search_subscription,
-            _diff_search_subscription,
+            _diff_search_left_subscription,
+            _diff_search_right_subscription,
         }
     }
 }

@@ -44,7 +44,7 @@ pub(crate) struct DiffViewerProps {
     pub(crate) search_open: bool,
     pub(crate) span_highlights: Vec<DiffSpanHighlight>,
     pub(crate) decorations: Vec<DiffDecoration>,
-    pub(crate) search_overlay: Option<AnyElement>,
+    pub(crate) search_overlays: Vec<AnyElement>,
 }
 
 pub(crate) type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
@@ -99,7 +99,7 @@ pub(crate) fn render_diff(
         search_open,
         span_highlights,
         decorations,
-        search_overlay,
+        search_overlays,
     } = props;
     let mode = diff_state.read(cx).mode();
     let colors = cx.theme().colors;
@@ -160,7 +160,7 @@ pub(crate) fn render_diff(
                         on_line_click(pos, window, cx);
                     }),
             )
-            .children(search_overlay)
+            .children(search_overlays)
             .into_any_element()
     } else if selected_path.is_some()
         && let Some(error) = error

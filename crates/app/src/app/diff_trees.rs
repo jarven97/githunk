@@ -996,129 +996,206 @@ impl GitHunk {
             .active_diff_state(cx)
             .map(|s| s.read(cx).mode())
             .unwrap_or(self.file_tree_diff.diff_mode);
-        let prev_side = self.search_inputs.diff_search.effective_search_side();
         self.search_inputs
             .diff_search
             .record_clicked_position(pos.clone(), mode);
-        if mode == DiffMode::Split
-            && self.search_inputs.diff_search.open
-            && prev_side != self.search_inputs.diff_search.effective_search_side()
-        {
-            self.recompute_and_scroll_diff_search(cx);
-        }
     }
 
-    pub(crate) fn set_diff_search_side(
-        &mut self,
-        side: gpui_kit::component::diff::DiffSide,
-        cx: &mut Context<Self>,
-    ) {
-        if self.search_inputs.diff_search.search_side == Some(side) {
-            return;
+    pub(crate) fn focused_diff_search_side(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<gpui_kit::component::diff::DiffSide> {
+        if self
+            .search_inputs
+            .diff_search_left_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+        {
+            Some(gpui_kit::component::diff::DiffSide::Original)
+        } else if self
+            .search_inputs
+            .diff_search_right_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window)
+        {
+            Some(gpui_kit::component::diff::DiffSide::Modified)
+        } else {
+            None
         }
-        self.search_inputs.diff_search.search_side = Some(side);
-        self.search_inputs.diff_search.active_index = None;
-        self.recompute_and_scroll_diff_search(cx);
     }
 
     pub(crate) fn open_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_showing_text_diff(cx) {
             return;
         }
-        self.search_inputs.diff_search.open = true;
         let patch = self.active_diff_patch(cx);
-        if let Some(state) = self.active_diff_state(cx) {
+        let target_side = if let Some(state) = self.active_diff_state(cx) {
             let mode = state.read(cx).mode();
-            let selected = state.read(cx).selected_text(cx);
-            let selected_side = state
-                .read(cx)
-                .selected_lines()
-                .map(|r| r.side())
+            let files = state.read(cx).files().to_vec();
+            let fp = ui::files_fingerprint(&files);
+            self.search_inputs
+                .diff_search
+                .sync_for_files(fp, mode, patch.as_deref(), &files);
+
+            let preferred_side = self
+                .focused_diff_search_side(window, cx)
+                .or_else(|| state.read(cx).selected_lines().map(|r| r.side()))
                 .or_else(|| {
                     self.search_inputs
                         .diff_search
                         .last_pointer_pos
                         .as_ref()
                         .map(|(p, _)| p.side())
-                });
-            if mode == DiffMode::Split
-                && let Some(side) = selected_side
-            {
-                self.search_inputs.diff_search.search_side = Some(side);
-            }
+                })
+                .unwrap_or(self.search_inputs.diff_search.active_side);
+            let target_side = self
+                .search_inputs
+                .diff_search
+                .resolve_target_side(preferred_side, mode);
+            self.search_inputs.diff_search.active_side = target_side;
+            self.search_inputs.diff_search.side_state_mut(target_side).open = true;
+
+            let selected = state.read(cx).selected_text(cx);
             if let Some(term) = ui::normalize_selection_term(&selected) {
                 let term = term.to_owned();
-                self.search_inputs.diff_search.query = term.clone();
-                self.search_inputs.diff_search_input.update(cx, |input, cx| {
+                self.search_inputs.diff_search.side_state_mut(target_side).query = term.clone();
+                let input = match target_side {
+                    gpui_kit::component::diff::DiffSide::Original => {
+                        &self.search_inputs.diff_search_left_input
+                    }
+                    gpui_kit::component::diff::DiffSide::Modified => {
+                        &self.search_inputs.diff_search_right_input
+                    }
+                };
+                input.update(cx, |input, cx| {
                     input.set_value(term, window, cx);
                 });
             }
-            let files = state.read(cx).files().to_vec();
-            let fp = ui::files_fingerprint(&files);
+
             self.search_inputs
                 .diff_search
-                .sync_for_files(fp, mode, patch.as_deref(), &files);
-            self.search_inputs.diff_search.recompute_search(mode, &files);
-            if let Some(pos) = self.search_inputs.diff_search.active_match_position()
+                .recompute_search_side(target_side, mode, &files);
+            if let Some(pos) = self
+                .search_inputs
+                .diff_search
+                .side_state(target_side)
+                .active_match_position()
                 && self.search_inputs.diff_search.should_scroll_to_line(pos.line())
             {
                 self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
             }
-        }
-        self.search_inputs
-            .diff_search_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
+            target_side
+        } else {
+            gpui_kit::component::diff::DiffSide::Modified
+        };
+
+        let target_input = match target_side {
+            gpui_kit::component::diff::DiffSide::Original => {
+                &self.search_inputs.diff_search_left_input
+            }
+            gpui_kit::component::diff::DiffSide::Modified => {
+                &self.search_inputs.diff_search_right_input
+            }
+        };
+        target_input.read(cx).focus_handle(cx).focus(window, cx);
         cx.notify();
     }
 
     pub(crate) fn toggle_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search_inputs.diff_search.open {
-            self.close_diff_search(window, cx);
+        if self.search_inputs.diff_search.is_any_open() {
+            self.close_all_diff_searches(window, cx);
         } else {
             self.open_diff_search(window, cx);
         }
     }
 
-    pub(crate) fn close_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.search_inputs.diff_search.open {
+    pub(crate) fn close_diff_search_side(
+        &mut self,
+        side: gpui_kit::component::diff::DiffSide,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let side_state = self.search_inputs.diff_search.side_state_mut(side);
+        if !side_state.open {
             return;
         }
-        self.search_inputs.diff_search.open = false;
+        side_state.open = false;
         self.focus_handle.focus(window, cx);
         cx.notify();
     }
 
-    pub(crate) fn set_diff_search_query(&mut self, query: String, cx: &mut Context<Self>) {
-        if self.search_inputs.diff_search.query == query {
+    pub(crate) fn close_focused_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(side) = self.focused_diff_search_side(window, cx) {
+            self.close_diff_search_side(side, window, cx);
+        } else {
+            self.close_all_diff_searches(window, cx);
+        }
+    }
+
+    pub(crate) fn close_all_diff_searches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.search_inputs.diff_search.is_any_open() {
             return;
         }
-        self.search_inputs.diff_search.query = query;
-        self.search_inputs.diff_search.active_index = None;
-        self.recompute_and_scroll_diff_search(cx);
+        self.search_inputs.diff_search.left.open = false;
+        self.search_inputs.diff_search.right.open = false;
+        self.focus_handle.focus(window, cx);
+        cx.notify();
     }
 
-    pub(crate) fn toggle_diff_search_case(&mut self, cx: &mut Context<Self>) {
-        self.search_inputs.diff_search.options.case_sensitive =
-            !self.search_inputs.diff_search.options.case_sensitive;
-        self.recompute_and_scroll_diff_search(cx);
+    pub(crate) fn set_diff_search_query(
+        &mut self,
+        side: gpui_kit::component::diff::DiffSide,
+        query: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_inputs.diff_search.side_state(side).query == query {
+            return;
+        }
+        let state = self.search_inputs.diff_search.side_state_mut(side);
+        state.query = query;
+        state.active_index = None;
+        self.recompute_and_scroll_diff_search(side, cx);
     }
 
-    pub(crate) fn toggle_diff_search_word(&mut self, cx: &mut Context<Self>) {
-        self.search_inputs.diff_search.options.whole_word =
-            !self.search_inputs.diff_search.options.whole_word;
-        self.recompute_and_scroll_diff_search(cx);
+    pub(crate) fn toggle_diff_search_case(
+        &mut self,
+        side: gpui_kit::component::diff::DiffSide,
+        cx: &mut Context<Self>,
+    ) {
+        let opts = &mut self.search_inputs.diff_search.side_state_mut(side).options;
+        opts.case_sensitive = !opts.case_sensitive;
+        self.recompute_and_scroll_diff_search(side, cx);
     }
 
-    pub(crate) fn toggle_diff_search_regex(&mut self, cx: &mut Context<Self>) {
-        self.search_inputs.diff_search.options.regex =
-            !self.search_inputs.diff_search.options.regex;
-        self.recompute_and_scroll_diff_search(cx);
+    pub(crate) fn toggle_diff_search_word(
+        &mut self,
+        side: gpui_kit::component::diff::DiffSide,
+        cx: &mut Context<Self>,
+    ) {
+        let opts = &mut self.search_inputs.diff_search.side_state_mut(side).options;
+        opts.whole_word = !opts.whole_word;
+        self.recompute_and_scroll_diff_search(side, cx);
     }
 
-    fn recompute_and_scroll_diff_search(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_diff_search_regex(
+        &mut self,
+        side: gpui_kit::component::diff::DiffSide,
+        cx: &mut Context<Self>,
+    ) {
+        let opts = &mut self.search_inputs.diff_search.side_state_mut(side).options;
+        opts.regex = !opts.regex;
+        self.recompute_and_scroll_diff_search(side, cx);
+    }
+
+    fn recompute_and_scroll_diff_search(
+        &mut self,
+        side: gpui_kit::component::diff::DiffSide,
+        cx: &mut Context<Self>,
+    ) {
         let patch = self.active_diff_patch(cx);
         if let Some(state) = self.active_diff_state(cx) {
             let mode = state.read(cx).mode();
@@ -1127,8 +1204,15 @@ impl GitHunk {
             self.search_inputs
                 .diff_search
                 .sync_for_files(fp, mode, patch.as_deref(), &files);
-            self.search_inputs.diff_search.recompute_search(mode, &files);
-            if let Some(pos) = self.search_inputs.diff_search.active_match_position() {
+            self.search_inputs
+                .diff_search
+                .recompute_search_side(side, mode, &files);
+            if let Some(pos) = self
+                .search_inputs
+                .diff_search
+                .side_state(side)
+                .active_match_position()
+            {
                 self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
             }
@@ -1136,14 +1220,31 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn step_diff_search(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(pos) = self.search_inputs.diff_search.step_search(forward) {
+    pub(crate) fn step_diff_search_side(
+        &mut self,
+        side: gpui_kit::component::diff::DiffSide,
+        forward: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(pos) = self.search_inputs.diff_search.step_search_side(side, forward) {
             self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
             if let Some(state) = self.active_diff_state(cx) {
                 state.update(cx, |state, cx| state.scroll_to_line(pos, cx));
             }
             cx.notify();
         }
+    }
+
+    pub(crate) fn step_focused_diff_search(
+        &mut self,
+        forward: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let side = self
+            .focused_diff_search_side(window, cx)
+            .unwrap_or(self.search_inputs.diff_search.active_side);
+        self.step_diff_search_side(side, forward, cx);
     }
 
     pub(crate) fn diff_select_next_occurrence(&mut self, cx: &mut Context<Self>) {

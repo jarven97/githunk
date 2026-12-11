@@ -28,8 +28,8 @@ pub(crate) use commit_graph::{
 };
 pub(crate) use commit_menu::CommitMenuHost;
 pub(crate) use diff_search::{
-    DiffSearchBarCallbacks, DiffSearchBarProps, DiffSearchState, files_fingerprint,
-    normalize_selection_term, render_diff_search_overlay,
+    DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
+    files_fingerprint, normalize_selection_term, render_diff_search_overlays,
 };
 pub(crate) use diff_viewer::{DiffViewerCallbacks, DiffViewerProps, render_diff};
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};

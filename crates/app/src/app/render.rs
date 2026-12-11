@@ -513,7 +513,7 @@ impl GitHunk {
                         d.patch.as_str()
                     }
                 });
-                let (span_highlights, decorations, search_overlay, search_open) = {
+                let (span_highlights, decorations, search_overlays, search_open) = {
                     let diff_files = diff_state.read(cx).files().to_vec();
                     let diff_mode = diff_state.read(cx).mode();
                     let selected_text = diff_state.read(cx).selected_text(cx);
@@ -532,17 +532,40 @@ impl GitHunk {
                         &diff_files,
                     );
                     let (spans, decos) = self.search_inputs.diff_search.build_highlights(colors);
+                    let (has_left, has_right) = self.search_inputs.diff_search.available_sides();
                     let app_weak = cx.weak_entity();
-                    let overlay = ui::render_diff_search_overlay(
-                        ui::DiffSearchBarProps {
-                            open: self.search_inputs.diff_search.open,
+                    let overlays = ui::render_diff_search_overlays(
+                        ui::DiffSearchOverlayProps {
                             split_mode: diff_mode == DiffMode::Split,
-                            search_side: self.search_inputs.diff_search.effective_search_side(),
-                            input: self.search_inputs.diff_search_input.clone(),
-                            options: self.search_inputs.diff_search.options,
-                            match_count: self.search_inputs.diff_search.matches.len(),
-                            active_index: self.search_inputs.diff_search.active_index,
-                            regex_error: self.search_inputs.diff_search.regex_error.clone(),
+                            has_left,
+                            has_right,
+                            left: ui::DiffSearchPaneProps {
+                                open: self.search_inputs.diff_search.left.open,
+                                input: self.search_inputs.diff_search_left_input.clone(),
+                                options: self.search_inputs.diff_search.left.options,
+                                match_count: self.search_inputs.diff_search.left.matches.len(),
+                                active_index: self.search_inputs.diff_search.left.active_index,
+                                regex_error: self
+                                    .search_inputs
+                                    .diff_search
+                                    .left
+                                    .regex_error
+                                    .clone(),
+                            },
+                            right: ui::DiffSearchPaneProps {
+                                open: self.search_inputs.diff_search.right.open,
+                                input: self.search_inputs.diff_search_right_input.clone(),
+                                options: self.search_inputs.diff_search.right.options,
+                                match_count: self.search_inputs.diff_search.right.matches.len(),
+                                active_index: self.search_inputs.diff_search.right.active_index,
+                                regex_error: self
+                                    .search_inputs
+                                    .diff_search
+                                    .right
+                                    .regex_error
+                                    .clone(),
+                            },
+                            selection_side: self.search_inputs.diff_search.selection_side,
                             selection_match_count: self
                                 .search_inputs
                                 .diff_search
@@ -555,46 +578,49 @@ impl GitHunk {
                                 .len(),
                         },
                         ui::DiffSearchBarCallbacks {
-                            on_set_side: std::rc::Rc::new({
-                                let app = app_weak.clone();
-                                move |side, _, cx| {
-                                    app.update(cx, |app, cx| app.set_diff_search_side(side, cx))
-                                        .ok();
-                                }
-                            }),
                             on_toggle_case_sensitive: std::rc::Rc::new({
                                 let app = app_weak.clone();
-                                move |_, _, cx| {
-                                    app.update(cx, |app, cx| app.toggle_diff_search_case(cx))
-                                        .ok();
+                                move |side, _, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.toggle_diff_search_case(side, cx)
+                                    })
+                                    .ok();
                                 }
                             }),
                             on_toggle_whole_word: std::rc::Rc::new({
                                 let app = app_weak.clone();
-                                move |_, _, cx| {
-                                    app.update(cx, |app, cx| app.toggle_diff_search_word(cx))
-                                        .ok();
+                                move |side, _, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.toggle_diff_search_word(side, cx)
+                                    })
+                                    .ok();
                                 }
                             }),
                             on_toggle_regex: std::rc::Rc::new({
                                 let app = app_weak.clone();
-                                move |_, _, cx| {
-                                    app.update(cx, |app, cx| app.toggle_diff_search_regex(cx))
-                                        .ok();
+                                move |side, _, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.toggle_diff_search_regex(side, cx)
+                                    })
+                                    .ok();
                                 }
                             }),
                             on_step: std::rc::Rc::new({
                                 let app = app_weak.clone();
-                                move |forward, _, cx| {
-                                    app.update(cx, |app, cx| app.step_diff_search(forward, cx))
-                                        .ok();
+                                move |side, forward, _, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.step_diff_search_side(side, forward, cx)
+                                    })
+                                    .ok();
                                 }
                             }),
                             on_close: std::rc::Rc::new({
                                 let app = app_weak.clone();
-                                move |_, window, cx| {
-                                    app.update(cx, |app, cx| app.close_diff_search(window, cx))
-                                        .ok();
+                                move |side, window, cx| {
+                                    app.update(cx, |app, cx| {
+                                        app.close_diff_search_side(side, window, cx)
+                                    })
+                                    .ok();
                                 }
                             }),
                             on_select_next_occurrence: std::rc::Rc::new({
@@ -612,7 +638,12 @@ impl GitHunk {
                         },
                         colors,
                     );
-                    (spans, decos, overlay, self.search_inputs.diff_search.open)
+                    (
+                        spans,
+                        decos,
+                        overlays,
+                        self.search_inputs.diff_search.is_any_open(),
+                    )
                 };
                 let app_weak = cx.weak_entity();
                 ui::render_diff(
@@ -644,7 +675,7 @@ impl GitHunk {
                         search_open,
                         span_highlights,
                         decorations,
-                        search_overlay,
+                        search_overlays,
                     },
                     ui::DiffViewerCallbacks {
                         on_set_mode: std::rc::Rc::new({
@@ -2069,8 +2100,8 @@ impl Render for GitHunk {
                     return;
                 }
                 if app.is_showing_text_diff(cx) {
-                    if app.search_inputs.diff_search.open {
-                        app.close_diff_search(window, cx);
+                    if app.search_inputs.diff_search.is_any_open() {
+                        app.close_all_diff_searches(window, cx);
                         return;
                     }
                     if app.search_inputs.diff_search.has_multi_selection() {
@@ -2100,14 +2131,14 @@ impl Render for GitHunk {
                     app.focus_commit_search(window, cx);
                 }
             }))
-            .on_action(cx.listener(|app, _: &NextDiffSearchMatch, _, cx| {
-                app.step_diff_search(true, cx);
+            .on_action(cx.listener(|app, _: &NextDiffSearchMatch, window, cx| {
+                app.step_focused_diff_search(true, window, cx);
             }))
-            .on_action(cx.listener(|app, _: &PreviousDiffSearchMatch, _, cx| {
-                app.step_diff_search(false, cx);
+            .on_action(cx.listener(|app, _: &PreviousDiffSearchMatch, window, cx| {
+                app.step_focused_diff_search(false, window, cx);
             }))
             .on_action(cx.listener(|app, _: &CloseDiffSearch, window, cx| {
-                app.close_diff_search(window, cx);
+                app.close_focused_diff_search(window, cx);
             }))
             .on_action(cx.listener(|app, _: &DiffSelectNextMatch, _, cx| {
                 app.diff_select_next_occurrence(cx);
