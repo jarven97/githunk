@@ -1334,6 +1334,7 @@ impl GitHunk {
                 terminal,
                 repo_log_directories,
                 repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
+                repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
                 repo_log_scroll,
                 repo_log_last_revision: &mut self.bottom_panel.log_panel_last_revision,
                 app_log_errors_only: self.bottom_panel.app_log_errors_only,
@@ -1365,10 +1366,28 @@ impl GitHunk {
                         .ok();
                     }
                 }),
+                on_toggle_repo_log_entry: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |entry_id, cx| {
+                        app.update(cx, |app, cx| {
+                            if app.bottom_panel.log_panel_expanded_entry == Some(entry_id) {
+                                app.bottom_panel.log_panel_expanded_entry = None;
+                            } else {
+                                app.bottom_panel.log_panel_expanded_entry = Some(entry_id);
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                }),
                 on_clear_repo_log: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |_, cx| {
-                        app.update(cx, |_, cx| cx.notify()).ok();
+                        app.update(cx, |app, cx| {
+                            app.bottom_panel.log_panel_expanded_entry = None;
+                            cx.notify();
+                        })
+                        .ok();
                     }
                 }),
                 on_set_app_log_errors_only: std::rc::Rc::new({

@@ -67,6 +67,9 @@ impl GitCli {
         input: Option<&[u8]>,
     ) -> Result<Output, CliError> {
         let started = std::time::Instant::now();
+        let rendered_args = display_args(args);
+        let capture_stdout = should_capture_stdout(args);
+        let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
         let mut command = self.command(dir, args);
         command.stdin(if input.is_some() {
             Stdio::piped()
@@ -95,23 +98,27 @@ impl GitCli {
             })
         });
         match &output {
-            Ok(output) => crate::oplog::command(
+            Ok(output) => crate::oplog::finish_command(
+                log_id,
                 dir,
                 "git",
-                display_args(args).as_str(),
+                &rendered_args,
                 started,
                 Some(output.status),
+                &output.stdout,
                 &output.stderr,
-                output.stdout.len(),
+                capture_stdout,
             ),
-            Err(_) => crate::oplog::command(
+            Err(error) => crate::oplog::finish_command(
+                log_id,
                 dir,
                 "git",
-                display_args(args).as_str(),
+                &rendered_args,
                 started,
                 None,
                 &[],
-                0,
+                error.to_string().as_bytes(),
+                false,
             ),
         }
         output
@@ -130,24 +137,46 @@ impl GitCli {
         environment: &[(&str, &str)],
     ) -> Result<(), CliError> {
         let started = std::time::Instant::now();
+        let rendered_args = display_args(args);
+        let capture_stdout = should_capture_stdout(args);
+        let log_id = crate::oplog::begin_command(dir, "git", &rendered_args);
         let mut command = self.command(dir, args);
         command
             .envs(environment.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let output = command.output().map_err(|source| CliError::Spawn {
-            program: "git".into(),
-            source,
-        })?;
-        crate::oplog::command(
+        let output = match command.output() {
+            Ok(output) => output,
+            Err(source) => {
+                let err = CliError::Spawn {
+                    program: "git".into(),
+                    source,
+                };
+                crate::oplog::finish_command(
+                    log_id,
+                    dir,
+                    "git",
+                    &rendered_args,
+                    started,
+                    None,
+                    &[],
+                    err.to_string().as_bytes(),
+                    false,
+                );
+                return Err(err);
+            }
+        };
+        crate::oplog::finish_command(
+            log_id,
             dir,
             "git",
-            display_args(args).as_str(),
+            &rendered_args,
             started,
             Some(output.status),
+            &output.stdout,
             &output.stderr,
-            output.stdout.len(),
+            capture_stdout,
         );
         if !output.status.success() {
             return Err(CliError::Failed {
@@ -231,24 +260,45 @@ impl GitCli {
         args: &[impl AsRef<OsStr>],
     ) -> Result<(), CliError> {
         let started = std::time::Instant::now();
-        let output = self
+        let rendered_args = display_args(args);
+        let log_id = crate::oplog::begin_command(dir, program, &rendered_args);
+        let output = match self
             .command_with_program(dir, program, args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .output()
-            .map_err(|source| CliError::Spawn {
-                program: program.to_string(),
-                source,
-            })?;
-        crate::oplog::command(
+        {
+            Ok(output) => output,
+            Err(source) => {
+                let err = CliError::Spawn {
+                    program: program.to_string(),
+                    source,
+                };
+                crate::oplog::finish_command(
+                    log_id,
+                    dir,
+                    program,
+                    &rendered_args,
+                    started,
+                    None,
+                    &[],
+                    err.to_string().as_bytes(),
+                    false,
+                );
+                return Err(err);
+            }
+        };
+        crate::oplog::finish_command(
+            log_id,
             dir,
             program,
-            display_args(args).as_str(),
+            &rendered_args,
             started,
             Some(output.status),
+            &output.stdout,
             &output.stderr,
-            output.stdout.len(),
+            true,
         );
         if !output.status.success() {
             return Err(CliError::Failed {
@@ -311,6 +361,40 @@ fn display_args(args: &[impl AsRef<OsStr>]) -> String {
         .map(|arg| arg.as_ref().to_string_lossy())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn should_capture_stdout(args: &[impl AsRef<OsStr>]) -> bool {
+    let Some(subcommand) = args
+        .iter()
+        .map(|arg| arg.as_ref().to_string_lossy())
+        .find(|arg| !arg.starts_with('-'))
+    else {
+        return false;
+    };
+    matches!(
+        subcommand.as_ref(),
+        "pull"
+            | "push"
+            | "fetch"
+            | "commit"
+            | "merge"
+            | "rebase"
+            | "cherry-pick"
+            | "revert"
+            | "checkout"
+            | "switch"
+            | "reset"
+            | "stash"
+            | "branch"
+            | "tag"
+            | "remote"
+            | "worktree"
+            | "apply"
+            | "add"
+            | "rm"
+            | "submodule"
+            | "clean"
+    )
 }
 
 pub fn capture_login_shell_environment(shell: &Path) -> Result<ShellEnvironment, CliError> {

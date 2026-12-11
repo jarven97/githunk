@@ -9,12 +9,13 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ClipboardItem, Entity, Focusable as _, ScrollHandle, Window, div};
 
 use githunk_git_core::oplog::{
-    OpLogEntry, OpLogKind, clear_for_directories, entries_for_directories, format_entry, revision,
+    OpLogEntry, OpLogKind, clear_for_directories, entries_for_directories, format_entry,
+    format_entry_detail, log_directory, revision,
 };
 
 use crate::BottomPanelTab;
@@ -25,6 +26,7 @@ use crate::ui::TerminalView;
 pub(crate) type SelectBottomTabCallback = Rc<dyn Fn(BottomPanelTab, &mut Window, &mut App)>;
 pub(crate) type LogWindowCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type ToggleLogFilterCallback = Rc<dyn Fn(bool, &mut App)>;
+pub(crate) type ToggleExpandEntryCallback = Rc<dyn Fn(u64, &mut App)>;
 pub(crate) type ClearRepoLogCallback = Rc<dyn Fn(Vec<PathBuf>, &mut App)>;
 pub(crate) type ClearAppLogCallback = Rc<dyn Fn(&mut App)>;
 
@@ -34,6 +36,7 @@ pub(crate) struct LogPanelProps<'a> {
     pub(crate) terminal: Option<Entity<TerminalView>>,
     pub(crate) repo_log_directories: Vec<PathBuf>,
     pub(crate) repo_log_errors_only: bool,
+    pub(crate) repo_log_expanded_entry: Option<u64>,
     pub(crate) repo_log_scroll: ScrollHandle,
     pub(crate) repo_log_last_revision: &'a mut u64,
     pub(crate) app_log_errors_only: bool,
@@ -45,6 +48,7 @@ pub(crate) struct LogPanelCallbacks {
     pub(crate) on_select_tab: SelectBottomTabCallback,
     pub(crate) on_close: LogWindowCallback,
     pub(crate) on_set_repo_log_errors_only: ToggleLogFilterCallback,
+    pub(crate) on_toggle_repo_log_entry: ToggleExpandEntryCallback,
     pub(crate) on_clear_repo_log: ClearRepoLogCallback,
     pub(crate) on_set_app_log_errors_only: ToggleLogFilterCallback,
     pub(crate) on_clear_app_log: ClearAppLogCallback,
@@ -192,10 +196,12 @@ pub(crate) fn render(
                 repo_tab.as_ref(),
                 props.repo_log_directories,
                 props.repo_log_errors_only,
+                props.repo_log_expanded_entry,
                 &props.repo_log_scroll,
                 props.repo_log_last_revision,
                 colors,
                 callbacks.on_set_repo_log_errors_only,
+                callbacks.on_toggle_repo_log_entry,
                 callbacks.on_clear_repo_log,
                 cx,
             ),

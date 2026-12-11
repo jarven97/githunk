@@ -16,6 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 const OUTPUT_LIMIT: usize = 1200;
+const MEMORY_OUTPUT_LIMIT: usize = 4000;
 const KEEP_FILES: usize = 30;
 const MEMORY_LIMIT: usize = 2000;
 
@@ -30,8 +31,10 @@ pub enum OpLogKind {
         arguments: String,
         duration_ms: u128,
         exit_code: Option<i32>,
+        running: bool,
         succeeded: bool,
         stdout_len: usize,
+        stdout: String,
         stderr: String,
     },
 }
@@ -63,9 +66,10 @@ fn normalize_dir(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn push_memory_entry(timestamp: String, directory: Option<&Path>, kind: OpLogKind) {
+fn push_memory_entry(timestamp: String, directory: Option<&Path>, kind: OpLogKind) -> u64 {
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let entry = OpLogEntry {
-        id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        id,
         timestamp,
         directory: directory.map(normalize_dir),
         kind,
@@ -76,6 +80,7 @@ fn push_memory_entry(timestamp: String, directory: Option<&Path>, kind: OpLogKin
     }
     guard.push_back(entry);
     REVISION.fetch_add(1, Ordering::Release);
+    id
 }
 
 /// Monotonic revision counter bumped whenever entries are added or cleared.
@@ -154,11 +159,15 @@ pub fn format_entry(entry: &OpLogEntry) -> String {
             arguments,
             duration_ms,
             exit_code,
+            running,
             succeeded,
             stdout_len,
+            stdout,
             stderr,
         } => {
-            let outcome = if *succeeded {
+            let outcome = if *running {
+                "running".to_string()
+            } else if *succeeded {
                 "ok".to_string()
             } else if let Some(code) = exit_code {
                 format!("exit {code}")
@@ -172,10 +181,60 @@ pub fn format_entry(entry: &OpLogEntry) -> String {
             if *stdout_len > 0 {
                 line.push_str(&format!(" stdout={stdout_len}B"));
             }
+            if !stdout.is_empty() {
+                line.push_str(&format!(" out={}", clip(stdout)));
+            }
             if !stderr.is_empty() {
-                line.push_str(&format!(" stderr={stderr}"));
+                line.push_str(&format!(" stderr={}", clip(stderr)));
             }
             line
+        }
+    }
+}
+
+/// Formats a single [`OpLogEntry`] with multi-line command, stdout, and stderr
+/// details for clipboard copy.
+pub fn format_entry_detail(entry: &OpLogEntry) -> String {
+    match &entry.kind {
+        OpLogKind::Action { name, detail } => {
+            format!("{} [action] {name} {detail}", entry.timestamp)
+        }
+        OpLogKind::Command {
+            program,
+            arguments,
+            duration_ms,
+            exit_code,
+            running,
+            succeeded,
+            stdout_len,
+            stdout,
+            stderr,
+        } => {
+            let outcome = if *running {
+                "running".to_string()
+            } else if *succeeded {
+                "ok".to_string()
+            } else if let Some(code) = exit_code {
+                format!("exit {code}")
+            } else {
+                "spawn-failed".to_string()
+            };
+            let mut text = format!(
+                "{} [git] {outcome} ({duration_ms}ms)\n$ {program} {arguments}",
+                entry.timestamp
+            );
+            if let Some(dir) = &entry.directory {
+                text.push_str(&format!("\ncwd: {}", dir.display()));
+            }
+            if !stdout.is_empty() {
+                text.push_str(&format!("\n--- stdout ({stdout_len}B) ---\n{stdout}"));
+            } else if *stdout_len > 0 {
+                text.push_str(&format!("\nstdout: {stdout_len}B"));
+            }
+            if !stderr.is_empty() {
+                text.push_str(&format!("\n--- stderr ---\n{stderr}"));
+            }
+            text
         }
     }
 }
@@ -239,6 +298,101 @@ pub fn append_line(line: &str) {
     write_with_timestamp(&timestamp, format_args!("{}", clip(line)));
 }
 
+/// Records a command immediately when spawned so long-running operations
+/// (like `git pull`/`push`/`fetch`) show as running in the Repo Log.
+pub fn begin_command(directory: &Path, program: &str, arguments: &str) -> u64 {
+    let timestamp = now();
+    push_memory_entry(
+        timestamp,
+        Some(directory),
+        OpLogKind::Command {
+            program: program.to_owned(),
+            arguments: arguments.to_owned(),
+            duration_ms: 0,
+            exit_code: None,
+            running: true,
+            succeeded: false,
+            stdout_len: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        },
+    )
+}
+
+/// Finalizes a command entry created by [`begin_command`], updating it in place
+/// in memory with its exit status, duration, stderr, and (when requested or on
+/// failure) stdout, and appending the completed record to the daily disk log.
+#[allow(clippy::too_many_arguments)]
+pub fn finish_command(
+    id: u64,
+    directory: &Path,
+    program: &str,
+    arguments: &str,
+    started: Instant,
+    status: Option<ExitStatus>,
+    stdout: &[u8],
+    stderr: &[u8],
+    capture_stdout: bool,
+) {
+    let timestamp = now();
+    let elapsed = started.elapsed().as_millis();
+    let succeeded = status.is_some_and(|status| status.success());
+    let exit_code = status.and_then(|status| status.code());
+    let stdout_len = stdout.len();
+    let stored_stdout = if (capture_stdout || !succeeded) && !stdout.is_empty() {
+        clip_multiline(&String::from_utf8_lossy(stdout), MEMORY_OUTPUT_LIMIT)
+    } else {
+        String::new()
+    };
+    let stored_stderr = clip_multiline(&String::from_utf8_lossy(stderr), MEMORY_OUTPUT_LIMIT);
+    let disk_stderr = clip(&String::from_utf8_lossy(stderr));
+    let disk_stdout = if !succeeded && !stdout.is_empty() {
+        clip(&String::from_utf8_lossy(stdout))
+    } else {
+        String::new()
+    };
+    let next_kind = OpLogKind::Command {
+        program: program.to_owned(),
+        arguments: arguments.to_owned(),
+        duration_ms: elapsed,
+        exit_code,
+        running: false,
+        succeeded,
+        stdout_len,
+        stdout: stored_stdout,
+        stderr: stored_stderr,
+    };
+    {
+        let mut guard = lock(memory_buffer());
+        if let Some(existing) = guard.iter_mut().find(|entry| entry.id == id) {
+            existing.kind = next_kind;
+            REVISION.fetch_add(1, Ordering::Release);
+        } else {
+            if guard.len() >= MEMORY_LIMIT {
+                guard.pop_front();
+            }
+            guard.push_back(OpLogEntry {
+                id,
+                timestamp: timestamp.clone(),
+                directory: Some(normalize_dir(directory)),
+                kind: next_kind,
+            });
+            REVISION.fetch_add(1, Ordering::Release);
+        }
+    }
+    write_command_to_disk(
+        &timestamp,
+        directory,
+        program,
+        arguments,
+        elapsed,
+        status,
+        stdout_len,
+        &disk_stdout,
+        &disk_stderr,
+    );
+}
+
 pub fn command(
     directory: &Path,
     program: &str,
@@ -252,7 +406,8 @@ pub fn command(
     let elapsed = started.elapsed().as_millis();
     let succeeded = status.is_some_and(|status| status.success());
     let exit_code = status.and_then(|status| status.code());
-    let clipped_stderr = clip(&String::from_utf8_lossy(stderr));
+    let stored_stderr = clip_multiline(&String::from_utf8_lossy(stderr), MEMORY_OUTPUT_LIMIT);
+    let disk_stderr = clip(&String::from_utf8_lossy(stderr));
     push_memory_entry(
         timestamp.clone(),
         Some(directory),
@@ -261,11 +416,38 @@ pub fn command(
             arguments: arguments.to_owned(),
             duration_ms: elapsed,
             exit_code,
+            running: false,
             succeeded,
             stdout_len,
-            stderr: clipped_stderr.clone(),
+            stdout: String::new(),
+            stderr: stored_stderr,
         },
     );
+    write_command_to_disk(
+        &timestamp,
+        directory,
+        program,
+        arguments,
+        elapsed,
+        status,
+        stdout_len,
+        "",
+        &disk_stderr,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_command_to_disk(
+    timestamp: &str,
+    directory: &Path,
+    program: &str,
+    arguments: &str,
+    elapsed: u128,
+    status: Option<ExitStatus>,
+    stdout_len: usize,
+    disk_stdout: &str,
+    disk_stderr: &str,
+) {
     if !is_enabled() {
         return;
     }
@@ -281,10 +463,13 @@ pub fn command(
     if stdout_len > 0 {
         line.push_str(&format!(" stdout={stdout_len}B"));
     }
-    if !clipped_stderr.is_empty() {
-        line.push_str(&format!(" stderr={clipped_stderr}"));
+    if !disk_stdout.is_empty() {
+        line.push_str(&format!(" out={disk_stdout}"));
     }
-    write_with_timestamp(&timestamp, format_args!("{}", line.trim_end()));
+    if !disk_stderr.is_empty() {
+        line.push_str(&format!(" stderr={disk_stderr}"));
+    }
+    write_with_timestamp(timestamp, format_args!("{}", line.trim_end()));
 }
 
 fn is_enabled() -> bool {
@@ -375,6 +560,17 @@ fn clip(text: &str) -> String {
         return escaped.to_string();
     }
     let clipped = escaped.chars().take(OUTPUT_LIMIT).collect::<String>();
+    format!("{clipped}…")
+}
+
+/// Preserves line breaks for the expandable detail drawer in Repo Log.
+fn clip_multiline(text: &str, limit: usize) -> String {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let trimmed = normalized.trim();
+    if trimmed.chars().count() <= limit {
+        return trimmed.to_string();
+    }
+    let clipped = trimmed.chars().take(limit).collect::<String>();
     format!("{clipped}…")
 }
 
