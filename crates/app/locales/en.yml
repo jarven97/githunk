@@ -962,3 +962,24 @@ rebase.continuing: Continuing rebase…
 rebase.continued: Rebase continued
 rebase.skipping: Skipping rebase commit…
 rebase.skipped: Rebase commit skipped
+reflog.button: Reflog
+reflog.tooltip: Open Git Reflog Browser for Commit Recovery
+reflog.title: Git Reflog (HEAD Recovery)
+reflog.description: "Recent HEAD movements (%{count} entries). Recover dropped commits via Checkout, Create Branch, or Reset."
+reflog.empty: No reflog entries found for this repository.
+reflog.loading: Loading reflog…
+reflog.checkout: Checkout
+reflog.create_branch: Branch
+reflog.reset_mixed: Reset
+reflog.recovering: Recovering from reflog…
+reflog.recovered: Recovered commit from reflog
+bisect.menu_start_good: "Start Bisect (Mark as Good)"
+bisect.banner_title: "Bisect active @ %{oid}"
+bisect.good: Good
+bisect.bad: Bad
+bisect.skip: Skip
+bisect.reset: Reset Bisect
+bisect.starting: Starting bisect…
+bisect.marking: Marking bisect step…
+bisect.resetting: Resetting bisect…
+bisect.reset_done: Bisect session ended

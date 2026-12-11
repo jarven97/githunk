@@ -9,6 +9,7 @@ mod file_preview;
 mod image_viewer;
 mod log_panel;
 mod rebase_dialog;
+mod reflog_dialog;
 mod remote_dialog;
 mod repo_dialogs;
 mod settings;
@@ -47,9 +48,8 @@ pub(crate) use diff_search::{
 };
 pub(crate) use diff_viewer::{
     AddAnnotationCallback, BlameViewLayer, DeleteAnnotationCallback, DiffViewerCallbacks,
-    FileHistoryViewLayer,
-    DiffViewerProps, ReviewAnnotationData, ReviewDiffLayer, first_diff_change_position,
-    render_diff,
+    DiffViewerProps, FileHistoryViewLayer, ReviewAnnotationData, ReviewDiffLayer,
+    clear_blame_render_cache, clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{
@@ -66,6 +66,7 @@ pub(crate) use log_panel::{
     AppLogFilter, LogPanelCallbacks, LogPanelProps, TerminalTabItem, render as render_log_panel,
 };
 pub(crate) use rebase_dialog::open_interactive_rebase_dialog;
+pub(crate) use reflog_dialog::{ReflogRecoveryAction, open_reflog_dialog};
 pub(crate) use repo_dialogs::{open_clone_repository_dialog, open_init_repository_dialog};
 pub(crate) use settings::{
     AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks,

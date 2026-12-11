@@ -1189,6 +1189,7 @@ impl GitHunk {
         self.file_tree_diff.blame_expanded_line = None;
         self.file_tree_diff.blame_rev_override = None;
         self.file_tree_diff.blame_rev_stack.clear();
+        ui::clear_blame_render_cache();
     }
 
     pub(crate) fn toggle_diff_blame(&mut self, cx: &mut Context<Self>) {
@@ -2559,6 +2560,462 @@ impl GitHunk {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn open_reflog_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("reflog.loading").to_string());
+            tab.error = None;
+            cx.notify();
+        });
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        let window_handle = window.window_handle();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || githunk_git_core::load_reflog(&context, &cli, 100),
+            )
+            .await
+            else {
+                return;
+            };
+            let _ = window_handle.update(cx, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    let Some(current) = app.repository_tab(id, cx) else {
+                        return;
+                    };
+                    if current.read(cx).active_worktree != worktree {
+                        return;
+                    }
+                    current.update(cx, |tab, cx| {
+                        tab.busy = None;
+                        cx.notify();
+                    });
+                    match result {
+                        Ok(entries) => {
+                            let app_weak = cx.weak_entity();
+                            ui::open_reflog_dialog(
+                                entries,
+                                std::rc::Rc::new(move |oid, action, cx| {
+                                    app_weak
+                                        .update(cx, |app, cx| {
+                                            app.recover_reflog_entry(oid, action, cx)
+                                        })
+                                        .ok();
+                                }),
+                                window,
+                                cx,
+                            );
+                        }
+                        Err(err) => {
+                            current.update(cx, |tab, cx| {
+                                tab.error = Some(err.to_string());
+                                cx.notify();
+                            });
+                        }
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn recover_reflog_entry(
+        &mut self,
+        oid: [u8; 20],
+        action: ui::ReflogRecoveryAction,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("reflog.recovering").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let oid_hex = githunk_git_core::oid_hex(&oid);
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        match action {
+                            ui::ReflogRecoveryAction::Checkout => {
+                                checkout_commit(&cli, &context, &oid_hex)
+                            }
+                            ui::ReflogRecoveryAction::CreateBranch(name) => {
+                                create_branch(&cli, &context, &name, &oid_hex)
+                            }
+                            ui::ReflogRecoveryAction::ResetMixed => {
+                                reset_commit(&cli, &context, &oid_hex, ResetMode::Mixed)
+                            }
+                        }
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(()) => tab.notice = Some(t!("reflog.recovered").to_string()),
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn start_bisect_good(
+        &mut self,
+        tab: Entity<RepoTab>,
+        good_oid: [u8; 20],
+        cx: &mut Context<Self>,
+    ) {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("bisect.starting").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let good_hex = githunk_git_core::oid_hex(&good_oid);
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::bisect_start(&cli, &context, "HEAD", &good_hex)
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(msg) => {
+                            let summary = msg.lines().next().unwrap_or("").to_owned();
+                            tab.notice = Some(summary.clone());
+                            app.graph_ui.bisect_last_message = Some(summary);
+                        }
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn bisect_mark_active(
+        &mut self,
+        mark: githunk_git_core::BisectMark,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("bisect.marking").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::bisect_mark(&cli, &context, mark)
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(msg) => {
+                            let summary = msg.lines().next().unwrap_or("").to_owned();
+                            tab.notice = Some(summary.clone());
+                            app.graph_ui.bisect_last_message = Some(summary);
+                        }
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn bisect_reset_active(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let Some((id, context, worktree)) = tab.update(cx, |tab, _| {
+            if tab.busy.is_some() {
+                return None;
+            }
+            Some((
+                tab.id,
+                tab.snapshot.as_ref()?.context.clone(),
+                tab.active_worktree.clone(),
+            ))
+        }) else {
+            return;
+        };
+        let operation_generation = tab.update(cx, |tab, cx| {
+            tab.busy = Some(t!("bisect.resetting").to_string());
+            tab.error = None;
+            tab.generation += 1;
+            cx.notify();
+            tab.begin_operation()
+        });
+        let cli = self.cli.clone();
+        let app = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::bisect_reset(&cli, &context)
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(id, cx) else {
+                    return;
+                };
+                current.update(cx, |tab, cx| {
+                    if tab.active_worktree != worktree
+                        || !tab.accepts_operation(operation_generation)
+                    {
+                        return;
+                    }
+                    let _ = tab.finish_operation(operation_generation);
+                    match result {
+                        Ok(()) => {
+                            app.graph_ui.bisect_last_message = None;
+                            tab.notice = Some(t!("bisect.reset_done").to_string());
+                        }
+                        Err(err) => tab.error = Some(err.to_string()),
+                    }
+                    cx.notify();
+                });
+                app.suppress_watcher_after_internal_op();
+                app.refresh_tab(current, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn render_bisect_banner(
+        &self,
+        tab: &Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tab_ref = tab.read(cx);
+        let context = &tab_ref.snapshot.as_ref()?.context;
+        if !context.git_dir.join("BISECT_START").exists() {
+            return None;
+        }
+        let head_short = tab_ref
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.head)
+            .map(|oid| githunk_git_core::oid_hex(&oid)[..7].to_owned())
+            .unwrap_or_else(|| "HEAD".to_owned());
+        let busy = tab_ref.busy.is_some();
+        let colors = cx.theme().colors;
+        let detail = self.graph_ui.bisect_last_message.clone();
+        Some(
+            div()
+                .debug_selector(|| "graph-bisect-banner".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_2()
+                .py_1p5()
+                .px_3()
+                .bg(colors.warning.opacity(0.12))
+                .border_b_1()
+                .border_color(colors.border)
+                .text_xs()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(colors.warning)
+                        .child(t!("bisect.banner_title", oid = head_short).to_string()),
+                )
+                .when_some(detail, |row, msg| {
+                    row.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.muted_foreground)
+                            .child(msg),
+                    )
+                })
+                .when(self.graph_ui.bisect_last_message.is_none(), |row| {
+                    row.child(div().flex_1())
+                })
+                .child(
+                    Button::new("bisect-mark-good")
+                        .label(t!("bisect.good").to_string())
+                        .secondary()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.bisect_mark_active(githunk_git_core::BisectMark::Good, cx);
+                        })),
+                )
+                .child(
+                    Button::new("bisect-mark-bad")
+                        .label(t!("bisect.bad").to_string())
+                        .danger()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.bisect_mark_active(githunk_git_core::BisectMark::Bad, cx);
+                        })),
+                )
+                .child(
+                    Button::new("bisect-mark-skip")
+                        .label(t!("bisect.skip").to_string())
+                        .ghost()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.bisect_mark_active(githunk_git_core::BisectMark::Skip, cx);
+                        })),
+                )
+                .child(
+                    Button::new("bisect-reset")
+                        .label(t!("bisect.reset").to_string())
+                        .ghost()
+                        .compact()
+                        .disabled(busy)
+                        .on_click(cx.listener(|app, _, _, cx| {
+                            app.bisect_reset_active(cx);
+                        })),
+                )
+                .into_any_element(),
+        )
     }
 }
 

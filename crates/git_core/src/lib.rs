@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod bisect;
 pub mod blame;
 pub mod cli_runner;
 pub mod commit_actions;
@@ -12,12 +13,14 @@ pub mod hunk_patch;
 pub mod operations;
 pub mod path_safety;
 pub use githunk_logger::oplog;
+pub mod reflog;
 pub mod remote;
 pub mod repository;
 pub mod rewrite;
 pub mod status;
 pub mod watcher;
 
+pub use bisect::{BisectMark, BisectStatus, bisect_mark, bisect_reset, bisect_start, bisect_status};
 pub use blame::{BlameLine, FileBlame, load_file_blame, parse_line_porcelain};
 pub use file_history::{FileHistoryEntry, load_file_history, load_line_history};
 pub use hunk_patch::{
@@ -25,6 +28,7 @@ pub use hunk_patch::{
     build_hunk_patch, build_line_selection_patch, parse_single_file_patch,
 };
 pub use path_safety::{resolve_worktree_open_target, resolve_worktree_path};
+pub use reflog::{ReflogEntry, load_reflog};
 
 pub use diff_tree::{
     DiffError, DiffImageFormat, FileDiff, ImageDiff, ImageDiffSide, RepoFilePreview,

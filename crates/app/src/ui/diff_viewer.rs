@@ -1784,6 +1784,25 @@ thread_local! {
     static BLAME_RENDER_CACHE: RefCell<Option<CachedBlameRender>> = const { RefCell::new(None) };
 }
 
+pub(crate) fn clear_blame_render_cache() {
+    BLAME_RENDER_CACHE.with(|cache| {
+        *cache.borrow_mut() = None;
+    });
+}
+
+pub(crate) fn clear_diff_viewer_caches() {
+    clear_blame_render_cache();
+    DIFF_OVERVIEW_CACHE.with(|cache| {
+        *cache.borrow_mut() = None;
+    });
+    MARKDOWN_SHARED_CACHE.with(|cache| {
+        cache.borrow_mut().clear();
+    });
+    MARKDOWN_DIFF_CACHE.with(|cache| {
+        *cache.borrow_mut() = None;
+    });
+}
+
 fn detect_blame_language(path: &Path) -> Option<String> {
     let ext = path
         .extension()

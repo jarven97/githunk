@@ -704,7 +704,22 @@ pub(super) fn build(
                 &target,
                 CommitHistoryAction::MoveDown,
                 disabled,
-            ));
+            ))
+            .item({
+                let bisect_target = target.clone();
+                PopupMenuItem::new(crate::t!("bisect.menu_start_good").to_string())
+                    .icon(Icon::new(IconName::Search))
+                    .disabled(disabled || facts.mid_rebase)
+                    .on_click(move |_, _, cx| {
+                        if can_use_action(&bisect_target, cx) {
+                            (bisect_target.host.start_bisect_good)(
+                                bisect_target.tab.clone(),
+                                bisect_target.oid,
+                                cx,
+                            );
+                        }
+                    })
+            });
     }
     menu = menu.separator();
 

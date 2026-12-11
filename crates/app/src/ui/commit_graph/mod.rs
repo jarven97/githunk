@@ -83,6 +83,7 @@ pub(crate) struct CommitGraphProps<'a> {
     pub(crate) commit_search_input: &'a Entity<InputState>,
     pub(crate) commit_search_open: bool,
     pub(crate) author_filter: AnyElement,
+    pub(crate) bisect_banner: Option<AnyElement>,
 }
 
 pub(crate) struct CommitGraphCallbacks {
@@ -651,6 +652,7 @@ pub(crate) fn render(
         .flex_col()
         .relative()
         .debug_selector(|| "commit-history-view".into())
+        .children(props.bisect_banner)
         .children(solo_banner)
         .child(content)
         .when(props.commit_search_open, |this| this.child(search_overlay))
