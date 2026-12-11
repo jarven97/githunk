@@ -49,7 +49,16 @@ impl RepoTab {
         }
         self.operation_generation += 1;
         self.busy = None;
+        self.active_toolbar_op = None;
         true
+    }
+
+    pub(crate) fn is_pulling(&self) -> bool {
+        self.active_toolbar_op == Some(ActiveToolbarOperation::Pull)
+    }
+
+    pub(crate) fn is_pushing(&self) -> bool {
+        self.active_toolbar_op == Some(ActiveToolbarOperation::Push)
     }
 
     pub(crate) fn accepts_diff_result(&self, target: ActiveDiff, generation: u64) -> bool {

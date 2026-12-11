@@ -18,8 +18,8 @@ use lru::LruCache;
 
 use types::commit_author_identity;
 pub(crate) use types::{
-    ActiveDiff, CenterView, CheckoutTarget, CommitAuthor, Comparison, RepoUndoAction,
-    RepoUndoEntry, SidebarFolderId, SidebarGroup, compute_commit_authors,
+    ActiveDiff, ActiveToolbarOperation, CenterView, CheckoutTarget, CommitAuthor, Comparison,
+    RepoUndoAction, RepoUndoEntry, SidebarFolderId, SidebarGroup, compute_commit_authors,
 };
 
 #[derive(Clone, Debug)]
@@ -40,6 +40,7 @@ pub(crate) struct RepoTab {
     /// the graph can be used before status has finished walking the checkout.
     working_tree_loading: bool,
     pub(crate) busy: Option<String>,
+    pub(crate) active_toolbar_op: Option<ActiveToolbarOperation>,
     pub(crate) error: Option<String>,
     pub(crate) notice: Option<String>,
     pub(crate) generation: u64,
@@ -455,6 +456,7 @@ impl RepoTab {
             refreshing: false,
             working_tree_loading: false,
             busy: None,
+            active_toolbar_op: None,
             error: None,
             notice: None,
             generation: 0,
@@ -508,6 +510,7 @@ impl RepoTab {
         self.loading = false;
         self.refreshing = false;
         self.working_tree_loading = false;
+        self.active_toolbar_op = None;
         self.error = None;
         self.notice = None;
         self.generation += 1;
@@ -679,6 +682,7 @@ impl RepoTab {
         self.loading = self.snapshot.is_none();
         self.refreshing = false;
         self.busy = None;
+        self.active_toolbar_op = None;
         self.error = None;
         self.notice = None;
         self.generation += 1;

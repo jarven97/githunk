@@ -2664,10 +2664,19 @@ impl Render for GitHunk {
             cx,
         );
         let colors = cx.theme().colors;
-        let busy = self
+        let (busy, busy_message, refreshing, pulling, pushing) = self
             .active_tab()
-            .is_some_and(|tab| tab.read(cx).busy.is_some());
-        let refreshing = self.active_tab().is_some_and(|tab| tab.read(cx).refreshing);
+            .map(|tab| {
+                let tab = tab.read(cx);
+                (
+                    tab.busy.is_some(),
+                    tab.busy.clone(),
+                    tab.refreshing,
+                    tab.is_pulling(),
+                    tab.is_pushing(),
+                )
+            })
+            .unwrap_or((false, None, false, false, false));
         let active = self.active_app_tab().map(|tab| tab.id);
         let repository_names = self
             .tab_state
@@ -3286,6 +3295,13 @@ impl Render for GitHunk {
                     .child(pill_divider())
                     .child({
                         let default_pull = self.settings_form.settings.pull_action;
+                        let pull_tooltip = if pulling {
+                            busy_message
+                                .clone()
+                                .unwrap_or_else(|| default_pull.busy_message())
+                        } else {
+                            default_pull.menu_label()
+                        };
                         DropdownButton::new("toolbar-pull")
                             .ghost()
                             .button(
@@ -3293,9 +3309,18 @@ impl Render for GitHunk {
                                     .ghost()
                                     .px_2()
                                     .rounded_sm()
-                                    .icon(Icon::new(AssetIconName::ArrowDownToLine).size_3p5())
+                                    .when(!pulling, |button| {
+                                        button.icon(
+                                            Icon::new(AssetIconName::ArrowDownToLine).size_3p5(),
+                                        )
+                                    })
+                                    .when(pulling, |button| {
+                                        button.loading(true).loading_icon(
+                                            Icon::new(AssetIconName::RefreshCw).size_3p5(),
+                                        )
+                                    })
                                     .label(default_pull.toolbar_label())
-                                    .tooltip(default_pull.menu_label())
+                                    .tooltip(pull_tooltip)
                                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                                         app.run_pull_action(default_pull, cx);
                                     })),
@@ -3329,19 +3354,33 @@ impl Render for GitHunk {
                             .disabled(busy || !has_active_tab)
                     })
                     .child(pill_divider())
-                    .child(
+                    .child({
+                        let push_tooltip = if pushing {
+                            busy_message
+                                .clone()
+                                .unwrap_or_else(|| t!("commit.pushing").to_string())
+                        } else {
+                            t!("toolbar.push_tooltip").to_string()
+                        };
                         Button::new("push")
                             .ghost()
                             .px_2()
                             .rounded_sm()
-                            .icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
+                            .when(!pushing, |button| {
+                                button.icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
+                            })
+                            .when(pushing, |button| {
+                                button.loading(true).loading_icon(
+                                    Icon::new(AssetIconName::RefreshCw).size_3p5(),
+                                )
+                            })
                             .label(t!("toolbar.push").to_string())
-                            .tooltip(t!("toolbar.push_tooltip").to_string())
+                            .tooltip(push_tooltip)
                             .disabled(busy || !has_active_tab)
                             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                 app.run_push_action(cx);
-                            })),
-                    )
+                            }))
+                    })
                     .child(pill_divider())
                     .child(
                         DropdownButton::new("toolbar-branch")

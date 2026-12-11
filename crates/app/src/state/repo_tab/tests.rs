@@ -1407,3 +1407,30 @@ fn commit_by_oid_and_index_lookup_matches_history_and_resets_on_reload() {
         Some("third")
     );
 }
+
+#[test]
+fn active_toolbar_operation_tracks_pull_and_push_and_clears_on_lifecycle_transitions() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
+    assert!(!tab.is_pulling());
+    assert!(!tab.is_pushing());
+
+    let op = tab.begin_operation();
+    tab.busy = Some("Pulling…".into());
+    tab.active_toolbar_op = Some(ActiveToolbarOperation::Pull);
+    assert!(tab.is_pulling());
+    assert!(!tab.is_pushing());
+    assert!(tab.finish_operation(op));
+    assert!(!tab.is_pulling());
+    assert!(!tab.is_pushing());
+
+    let _op = tab.begin_operation();
+    tab.busy = Some("Pushing…".into());
+    tab.active_toolbar_op = Some(ActiveToolbarOperation::Push);
+    assert!(tab.is_pushing());
+    assert!(tab.begin_worktree_switch(PathBuf::from("/repo-linked")));
+    assert!(!tab.is_pushing());
+
+    tab.active_toolbar_op = Some(ActiveToolbarOperation::Pull);
+    tab.park();
+    assert!(!tab.is_pulling());
+}

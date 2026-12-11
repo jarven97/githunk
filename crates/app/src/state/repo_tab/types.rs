@@ -39,6 +39,12 @@ pub(crate) enum CenterView {
     FilePreview,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActiveToolbarOperation {
+    Pull,
+    Push,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Comparison {
     Commits(CommitPair),
