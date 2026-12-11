@@ -41,7 +41,8 @@ pub use commit_store::{
     CommitHistory, CommitInfo, CommitPair, HISTORY_FIRST_PAGE_SIZE, HistoryError,
     HistoryVisibility, VisibilityTarget, head_oid, load_commit_files, load_commit_pair_files,
     load_history, load_history_for, load_history_page, load_history_page_at_head,
-    load_history_page_for, load_history_page_with_visibility, load_history_with_visibility,
+    load_history_at_head_with_visibility, load_history_page_for,
+    load_history_page_with_visibility, load_history_with_visibility,
     matching_commit_indexes, oid_hex,
 };
 pub use context::{ContextError, RepoContext};

@@ -60,6 +60,44 @@ pub(super) fn solo_submenu(
 
     let solo_target = target.clone();
     let visibility = facts.visibility.clone();
+
+    // When Solo mode is already active, render a direct top-level menu item
+    // with an active indicator icon so one click exits Solo without a submenu.
+    if !visibility.solo.is_empty() {
+        return menu.item(
+            PopupMenuItem::new(crate::t!("commit_menu.solo").to_string())
+                .icon(Icon::new(IconName::Check))
+                .checked(true)
+                .disabled(disabled)
+                .on_click(move |_, _, cx| {
+                    (solo_target.host.clear_history_visibility)(&solo_target.tab, cx);
+                }),
+        );
+    }
+
+    // When only a single branch can be soloed, render a direct top-level item
+    // instead of wrapping a one-item submenu.
+    let total_targets = priority_local.len() + priority_remote.len();
+    if total_targets == 0 {
+        return menu;
+    }
+    if total_targets == 1 {
+        let single_target = if let Some(branch) = priority_local.into_iter().next() {
+            VisibilityTarget::LocalBranch(branch)
+        } else {
+            let branch = priority_remote.into_iter().next().expect("single remote");
+            VisibilityTarget::RemoteBranch(branch)
+        };
+        return solo_visibility_item(
+            menu,
+            single_target,
+            &solo_target,
+            &visibility,
+            IconName::Eye,
+            disabled,
+        );
+    }
+
     menu.submenu_with_icon(
         Some(Icon::new(IconName::Eye)),
         crate::t!("commit_menu.solo").to_string(),
@@ -120,17 +158,18 @@ pub(super) fn solo_submenu(
                 has_items = true;
             }
 
-            if has_items {
+            if has_items && !visibility.is_empty() {
                 submenu = submenu.separator();
+                let target = solo_target.clone();
+                submenu = submenu.item(
+                    PopupMenuItem::new(crate::t!("commit_menu.solo_exit").to_string())
+                        .disabled(disabled)
+                        .on_click(move |_, _, cx| {
+                            (target.host.clear_history_visibility)(&target.tab, cx);
+                        }),
+                );
             }
-            let target = solo_target.clone();
-            submenu.item(
-                PopupMenuItem::new(crate::t!("commit_menu.solo_exit").to_string())
-                    .disabled(disabled || visibility.is_empty())
-                    .on_click(move |_, _, cx| {
-                        (target.host.clear_history_visibility)(&target.tab, cx);
-                    }),
-            )
+            submenu
         },
     )
 }

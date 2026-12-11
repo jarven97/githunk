@@ -533,15 +533,18 @@ pub(crate) fn render(
             .test_support()
             .child(
                 Icon::new(icon)
+                    .flex_shrink_0()
                     .text_color(colors.accent_foreground),
             )
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_color(colors.accent_foreground)
                     .child(text),
             )
-            .child(div().flex_1())
-            .child(exit)
+            .child(exit.flex_shrink_0())
             .into_any_element()
     });
 

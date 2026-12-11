@@ -100,6 +100,11 @@ impl RepoTab {
                 || review.loaded_history_visibility.as_ref() != Some(&review.history_visibility))
     }
 
+    pub(crate) fn is_visibility_change_pending(&self) -> bool {
+        let review = self.review();
+        review.loaded_history_visibility.as_ref() != Some(&review.history_visibility)
+    }
+
     pub(crate) fn history_loading(&self) -> bool {
         self.review().history_loading
     }
