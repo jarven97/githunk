@@ -64,28 +64,39 @@ struct TrayService {
 
 impl Global for TrayService {}
 
-/// Create the resident icon on the GPUI main thread. `events::install()` must
-/// already have registered the native menu callback before this is called.
+/// Create the resident icon on the GPUI main thread after decoding its PNG
+/// bytes on a background thread. `events::install()` must already have
+/// registered the native menu callback before this is called.
 pub(crate) fn init(cx: &mut App) {
-    cx.defer(|cx| {
-        let recent_entries = dock::recent_menu_entries(
-            &RecentRepositories::load(&recent_repositories::default_path()).paths(),
-        );
-        let recent_paths = recent_entries
-            .iter()
-            .map(|entry| entry.path.clone())
-            .collect();
-        match attach(&recent_entries) {
-            Ok(icon) => {
-                cx.set_global(TrayService {
-                    _icon: Some(icon),
-                    recent_paths,
-                });
-                log::info!("Tray icon ready");
+    let recent_paths = RecentRepositories::load(&recent_repositories::default_path()).paths();
+    init_with_recent(recent_paths, cx);
+}
+
+/// Same as [`init`], reusing an already-loaded list of recent repository paths
+/// to avoid reading `recent_repositories.json` again during startup.
+pub(crate) fn init_with_recent(recent_paths: Vec<PathBuf>, cx: &mut App) {
+    let bg = cx.background_executor().clone();
+    cx.spawn(async move |cx| {
+        let decoded = bg.spawn(async { tray_icon_rgba() }).await;
+        let _ = cx.update(|cx| {
+            let recent_entries = dock::recent_menu_entries(&recent_paths);
+            let recent_paths = recent_entries
+                .iter()
+                .map(|entry| entry.path.clone())
+                .collect();
+            match decoded.and_then(|rgba| attach(&recent_entries, rgba)) {
+                Ok(icon) => {
+                    cx.set_global(TrayService {
+                        _icon: Some(icon),
+                        recent_paths,
+                    });
+                    log::info!("Tray icon ready");
+                }
+                Err(error) => log::error!("Tray icon unavailable: {error:#}"),
             }
-            Err(error) => log::error!("Tray icon unavailable: {error:#}"),
-        }
-    });
+        });
+    })
+    .detach();
 }
 
 /// Resolve a native menu id. Updater-owned commands work without application
@@ -197,9 +208,9 @@ fn build_menu(recent: &[RecentMenuEntry]) -> Result<Menu> {
     Ok(menu)
 }
 
-fn attach(recent: &[RecentMenuEntry]) -> Result<TrayIcon> {
+fn attach(recent: &[RecentMenuEntry], decoded: (Vec<u8>, u32, u32)) -> Result<TrayIcon> {
     let menu = build_menu(recent)?;
-    let (rgba, width, height) = tray_icon_rgba()?;
+    let (rgba, width, height) = decoded;
     let icon = Icon::from_rgba(rgba, width, height).context("Invalid tray icon")?;
     let builder = TrayIconBuilder::new()
         .with_tooltip("GitHunk")
@@ -215,9 +226,13 @@ fn attach(recent: &[RecentMenuEntry]) -> Result<TrayIcon> {
 
 fn tray_icon_rgba() -> Result<(Vec<u8>, u32, u32)> {
     let image = image::load_from_memory(ICON_BYTES).context("Could not decode GitHunk icon")?;
-    let image = image
-        .resize_exact(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Triangle)
-        .to_rgba8();
+    let image = if image.width() == ICON_SIZE && image.height() == ICON_SIZE {
+        image.to_rgba8()
+    } else {
+        image
+            .resize_exact(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Triangle)
+            .to_rgba8()
+    };
     Ok((image.into_raw(), ICON_SIZE, ICON_SIZE))
 }
 
