@@ -209,8 +209,9 @@ pub(crate) fn author_filter_control<H: 'static>(
                         .ghost()
                         .small()
                         .focus_ring(false)
-                        .px_2()
+                        .px_1()
                         .w_full()
+                        .justify_between()
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .text_color(if active {
                             colors.foreground

@@ -77,6 +77,15 @@ impl GitHunk {
     }
 
     pub(crate) fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.open_repository_with_activation(path, true, cx);
+    }
+
+    pub(crate) fn open_repository_with_activation(
+        &mut self,
+        path: PathBuf,
+        activate: bool,
+        cx: &mut Context<Self>,
+    ) {
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         self.tab_state.open_error = None;
         let nested = self.repository_tabs().find(|tab| {
@@ -97,7 +106,7 @@ impl GitHunk {
                 let state = tab.read(cx);
                 state.loading && state.snapshot.is_none()
             };
-            if let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
+            if activate && let Some(index) = self.app_tab_index(AppTabId::Repository(id)) {
                 self.activate_app_tab(index, cx);
             }
             if !still_loading {
@@ -120,11 +129,13 @@ impl GitHunk {
         self.tab_state
             .tabs
             .push(AppTab::repository(id, placeholder));
-        self.activate_app_tab(self.tab_state.tabs.len() - 1, cx);
+        if activate {
+            self.activate_app_tab(self.tab_state.tabs.len() - 1, cx);
+        }
         app_log::info("repo", "open-repository", path.display().to_string());
         cx.notify();
 
-        self.start_repository_load(id, path, true, cx);
+        self.start_repository_load(id, path, activate, cx);
     }
 
     pub(crate) fn dismiss_restore_welcome(&mut self) {
@@ -243,6 +254,10 @@ impl GitHunk {
     pub(crate) fn sync_recent_repositories(&mut self, cx: &Context<Self>) {
         let paths = self
             .repository_tabs()
+            .filter(|tab| {
+                let tab_ref = tab.read(cx);
+                tab_ref.snapshot.is_some() || self.tab_state.restored_tabs.contains(&tab_ref.id)
+            })
             .map(|tab| Self::persisted_tab_path(tab.read(cx)))
             .collect::<Vec<_>>();
         for path in &paths {
@@ -252,7 +267,10 @@ impl GitHunk {
             self.tab_state.recent_repositories.set_tab_order(&paths);
         }
         if let Some(tab) = self.active_tab() {
-            self.tab_state.last_active_repository = Some(Self::persisted_tab_path(tab.read(cx)));
+            let tab_ref = tab.read(cx);
+            if tab_ref.snapshot.is_some() || self.tab_state.restored_tabs.contains(&tab_ref.id) {
+                self.tab_state.last_active_repository = Some(Self::persisted_tab_path(tab_ref));
+            }
         }
         if let Some(active) = self.tab_state.last_active_repository.take() {
             let canonical = std::fs::canonicalize(&active).unwrap_or(active);
@@ -993,6 +1011,59 @@ impl GitHunk {
         let _ = window;
     }
 
+    pub(crate) fn open_workspace_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app = cx.entity();
+        let paths = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(t!("welcome.open_workspace").to_string().into()),
+        });
+        cx.spawn(async move |_, cx| {
+            let Ok(Ok(Some(mut paths))) = paths.await else {
+                return;
+            };
+            let Some(workspace_dir) = paths.pop() else {
+                return;
+            };
+            let scan_dir = workspace_dir.clone();
+            let repos = cx
+                .background_executor()
+                .spawn(async move { discover_workspace_repositories(&scan_dir) })
+                .await;
+            app.update(cx, |app, cx| {
+                if repos.is_empty() {
+                    let message = t!(
+                        "welcome.workspace_empty",
+                        path = workspace_dir.display().to_string()
+                    )
+                    .to_string();
+                    app.tab_state.open_error = Some(message.clone());
+                    if let Some(welcome_index) = app.app_tab_index(AppTabId::Welcome) {
+                        app.activate_app_tab(welcome_index, cx);
+                    } else if let Some(active_tab) = app.active_tab() {
+                        active_tab.update(cx, |tab, cx| {
+                            tab.error = Some(message);
+                            cx.notify();
+                        });
+                    }
+                    cx.notify();
+                    return;
+                }
+                app_log::info(
+                    "repo",
+                    "open-workspace",
+                    format!("{} ({} repos)", workspace_dir.display(), repos.len()),
+                );
+                for (index, repo) in repos.into_iter().enumerate() {
+                    app.open_repository_with_activation(repo, index == 0, cx);
+                }
+            });
+        })
+        .detach();
+        let _ = window;
+    }
+
     pub(crate) fn open_active_repo_in_app(&mut self, app_id: &'static str, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
@@ -1142,4 +1213,88 @@ fn parse_oid_hex_str(hex: &str) -> Option<[u8; 20]> {
         oid[idx] = u8::from_str_radix(pair, 16).ok()?;
     }
     Some(oid)
+}
+
+/// Scans a workspace folder for valid Git repositories (checking direct
+/// children and one nested level for grouped folders), filtering out invalid
+/// directories and deduplicating by common git directory.
+pub(crate) fn discover_workspace_repositories(root: &Path) -> Vec<PathBuf> {
+    const SKIP_DIRS: &[&str] = &[
+        "node_modules",
+        "target",
+        "vendor",
+        "build",
+        "dist",
+        "__pycache__",
+        "venv",
+    ];
+
+    let mut seen_common_dirs = HashSet::new();
+    let mut found = Vec::new();
+
+    if let Ok(entries) = std::fs::read_dir(root) {
+        let mut child_dirs: Vec<PathBuf> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                let name = entry.file_name();
+                let name_str = name.to_string_lossy();
+                if name_str.starts_with('.') || SKIP_DIRS.contains(&name_str.as_ref()) {
+                    return None;
+                }
+                path.is_dir().then_some(path)
+            })
+            .collect();
+        child_dirs.sort();
+
+        for child in child_dirs {
+            if try_collect_git_repo(&child, &mut seen_common_dirs, &mut found) {
+                continue;
+            }
+            if let Ok(grand_entries) = std::fs::read_dir(&child) {
+                let mut grand_dirs: Vec<PathBuf> = grand_entries
+                    .flatten()
+                    .filter_map(|entry| {
+                        let path = entry.path();
+                        let name = entry.file_name();
+                        let name_str = name.to_string_lossy();
+                        if name_str.starts_with('.') || SKIP_DIRS.contains(&name_str.as_ref()) {
+                            return None;
+                        }
+                        path.is_dir().then_some(path)
+                    })
+                    .collect();
+                grand_dirs.sort();
+                for grand in grand_dirs {
+                    try_collect_git_repo(&grand, &mut seen_common_dirs, &mut found);
+                }
+            }
+        }
+    }
+
+    if found.is_empty() {
+        try_collect_git_repo(root, &mut seen_common_dirs, &mut found);
+    }
+
+    found.sort();
+    found
+}
+
+fn try_collect_git_repo(
+    dir: &Path,
+    seen_common_dirs: &mut HashSet<PathBuf>,
+    found: &mut Vec<PathBuf>,
+) -> bool {
+    if !dir.join(".git").exists() {
+        return false;
+    }
+    let Ok(ctx) = githunk_git_core::RepoContext::open(dir) else {
+        return false;
+    };
+    let common = std::fs::canonicalize(&ctx.common_dir).unwrap_or(ctx.common_dir);
+    if seen_common_dirs.insert(common) {
+        let work = std::fs::canonicalize(&ctx.work_dir).unwrap_or(ctx.work_dir);
+        found.push(work);
+    }
+    true
 }

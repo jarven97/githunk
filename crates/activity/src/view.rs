@@ -16,6 +16,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
@@ -149,7 +150,7 @@ impl ActivityView {
                 }
             });
 
-        let mut view = Self {
+        Self {
             prefs,
             cache_dir,
             reviews_dir,
@@ -204,9 +205,7 @@ impl ActivityView {
             sidebar_search_query: String::new(),
             _sidebar_search_subscription,
             heatmap_focus_handle: cx.focus_handle(),
-        };
-        view.recompute_aggregation(cx);
-        view
+        }
     }
 
     pub fn set_labels(
@@ -1492,8 +1491,159 @@ impl ActivityView {
             .into_any_element()
     }
 
+    fn is_initial_loading(&self) -> bool {
+        matches!(self.scan_progress.phase, ScanPhase::ScanningHeaders)
+            && self.scan_progress.headers_done == 0
+            && self
+                .aggregation
+                .as_ref()
+                .is_none_or(|agg| agg.total_commits == 0)
+    }
+
+    fn render_loading_skeleton(&self, cx: &Context<Self>) -> AnyElement {
+        let colors = cx.theme().colors;
+        let kpi_cards = (0..4).map(|_| {
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .p_3()
+                .gap_2()
+                .rounded_lg()
+                .bg(colors.background)
+                .border_1()
+                .border_color(colors.border)
+                .child(Skeleton::new().w(rems(5.0)).h_3().rounded_sm().secondary())
+                .child(Skeleton::new().w(rems(7.5)).h_6().rounded_sm().secondary())
+                .child(Skeleton::new().w(rems(9.0)).h_3().rounded_sm().secondary())
+        });
+        let leaderboard_rows = (0..6).map(|_| {
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .py_1()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .gap_1()
+                        .child(Skeleton::new().w(rems(8.0)).h_3().rounded_sm().secondary())
+                        .child(Skeleton::new().w(rems(11.0)).h_2p5().rounded_sm().secondary()),
+                )
+                .child(Skeleton::new().size_5().rounded_sm().secondary())
+        });
+        div()
+            .id("activity-loading-skeleton")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .min_h_0()
+            .child(
+                v_flex()
+                    .id("activity-skeleton-scroll")
+                    .size_full()
+                    .overflow_y_scrollbar()
+                    .p_4()
+                    .gap_4()
+                    .child(h_flex().gap_3().children(kpi_cards))
+                    .child(
+                        v_flex()
+                            .p_3()
+                            .gap_3()
+                            .rounded_lg()
+                            .bg(colors.background)
+                            .border_1()
+                            .border_color(colors.border)
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(Skeleton::new().w(rems(7.0)).h_4().rounded_sm().secondary())
+                                    .child(Skeleton::new().w(rems(10.0)).h_3().rounded_sm().secondary()),
+                            )
+                            .child(Skeleton::new().w_full().h(rems(8.5)).rounded_md().secondary()),
+                    )
+                    .child(
+                        h_flex()
+                            .items_start()
+                            .gap_4()
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .p_3()
+                                    .gap_3()
+                                    .rounded_lg()
+                                    .bg(colors.background)
+                                    .border_1()
+                                    .border_color(colors.border)
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                Skeleton::new()
+                                                    .w(rems(6.5))
+                                                    .h_4()
+                                                    .rounded_sm()
+                                                    .secondary(),
+                                            )
+                                            .child(
+                                                Skeleton::new()
+                                                    .w(rems(12.0))
+                                                    .h_6()
+                                                    .rounded_sm()
+                                                    .secondary(),
+                                            ),
+                                    )
+                                    .child(
+                                        Skeleton::new()
+                                            .w_full()
+                                            .h(rems(12.0))
+                                            .rounded_md()
+                                            .secondary(),
+                                    ),
+                            )
+                            .child(
+                                v_flex()
+                                    .w(rems(22.0))
+                                    .flex_shrink_0()
+                                    .p_3()
+                                    .gap_2p5()
+                                    .rounded_lg()
+                                    .bg(colors.background)
+                                    .border_1()
+                                    .border_color(colors.border)
+                                    .child(
+                                        h_flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                Skeleton::new()
+                                                    .w(rems(7.0))
+                                                    .h_4()
+                                                    .rounded_sm()
+                                                    .secondary(),
+                                            )
+                                            .child(
+                                                Skeleton::new()
+                                                    .w(rems(4.5))
+                                                    .h_5()
+                                                    .rounded_sm()
+                                                    .secondary(),
+                                            ),
+                                    )
+                                    .children(leaderboard_rows),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn render_activity_main(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.theme().colors;
+        if self.is_initial_loading() {
+            return self.render_loading_skeleton(cx);
+        }
         let ready_repos = self.ready_repos();
         if ready_repos.is_empty() && !matches!(self.scan_progress.phase, ScanPhase::ScanningHeaders)
         {

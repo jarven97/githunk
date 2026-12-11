@@ -1077,17 +1077,11 @@ impl GitHunk {
                 )
             })
             .unwrap_or_default();
-        let current_summary = self
-            .search_inputs
-            .commit_summary_input
-            .read(cx)
-            .value()
-            .to_string();
-        let current_description = self.search_inputs.commit_input.read(cx).value().to_string();
         if self.search_inputs.commit_input_scope != scope
-            || ui::join_commit_message(&current_summary, &current_description) != message
+            || self.search_inputs.commit_input_last_synced_message != message
         {
             self.search_inputs.commit_input_scope = scope;
+            self.search_inputs.commit_input_last_synced_message = message.clone();
             let (summary, description) = ui::split_commit_message(&message);
             self.search_inputs
                 .commit_summary_input

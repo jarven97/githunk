@@ -711,6 +711,12 @@ pub(crate) struct AppSettings {
     #[serde(default, serialize_with = "serialize_diff_mode")]
     pub(crate) diff_mode: DiffMode,
     #[serde(default)]
+    pub(crate) diff_full_context: bool,
+    #[serde(default)]
+    pub(crate) diff_char_inline: bool,
+    #[serde(default)]
+    pub(crate) diff_markdown_preview: bool,
+    #[serde(default)]
     pub(crate) pull_action: PullAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) open_in_app: Option<String>,
@@ -736,6 +742,12 @@ struct AppSettingsWire {
     custom_commands: Vec<CustomCommand>,
     #[serde(default)]
     diff_mode: Option<String>,
+    #[serde(default)]
+    diff_full_context: bool,
+    #[serde(default)]
+    diff_char_inline: bool,
+    #[serde(default)]
+    diff_markdown_preview: bool,
     #[serde(default)]
     pull_action: Option<String>,
     #[serde(default)]
@@ -767,6 +779,9 @@ impl<'de> Deserialize<'de> for AppSettings {
             branch_grouping_separator,
             custom_commands: wire.custom_commands,
             diff_mode: diff_mode_from_wire(wire.diff_mode.as_deref()),
+            diff_full_context: wire.diff_full_context,
+            diff_char_inline: wire.diff_char_inline,
+            diff_markdown_preview: wire.diff_markdown_preview,
             pull_action: wire
                 .pull_action
                 .as_deref()
@@ -789,6 +804,9 @@ impl Default for AppSettings {
             branch_grouping_separator: BranchGroupingRules::default(),
             custom_commands: Vec::new(),
             diff_mode: DiffMode::Unified,
+            diff_full_context: false,
+            diff_char_inline: false,
+            diff_markdown_preview: false,
             pull_action: PullAction::default(),
             open_in_app: None,
             dock: DockSettings::default(),

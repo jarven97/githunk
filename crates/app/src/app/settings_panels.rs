@@ -655,17 +655,17 @@ impl GitHunk {
     fn spawn_terminal_instance(
         &mut self,
         dir: PathBuf,
-        display_number: usize,
         cx: &mut Context<Self>,
     ) -> TerminalInstance {
         let id = self.bottom_panel.next_terminal_id;
         self.bottom_panel.next_terminal_id += 1;
         let labels = Self::terminal_labels();
         let view = cx.new(|cx| ui::TerminalView::with_labels(dir, labels, cx));
+        let _subscription = cx.observe(&view, |_, _, cx| cx.notify());
         TerminalInstance {
             id,
-            title: format!("#{display_number}"),
             view,
+            _subscription,
         }
     }
 
@@ -686,7 +686,7 @@ impl GitHunk {
         if !is_empty {
             return;
         }
-        let instance = self.spawn_terminal_instance(dir, 1, cx);
+        let instance = self.spawn_terminal_instance(dir, cx);
         let group = match scope {
             Some(key) => self.bottom_panel.terminal_sessions.entry(key).or_default(),
             None => &mut self.bottom_panel.fallback_terminal_sessions,
@@ -731,7 +731,7 @@ impl GitHunk {
             .iter()
             .map(|instance| ui::TerminalTabItem {
                 id: instance.id,
-                title: instance.title.clone(),
+                title: instance.view.read(cx).display_title().to_owned(),
             })
             .collect();
         let active_index = group
@@ -744,24 +744,18 @@ impl GitHunk {
     pub(crate) fn add_terminal_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ensure_active_terminal_group(cx);
         let (scope, dir) = self.active_terminal_scope(cx);
-        let next_num = match &scope {
-            Some(key) => {
-                self.bottom_panel
-                    .terminal_sessions
-                    .get(key)
-                    .map_or(0, |g| g.instances.len())
-                    + 1
-            }
-            None => self.bottom_panel.fallback_terminal_sessions.instances.len() + 1,
-        };
-        let instance = self.spawn_terminal_instance(dir, next_num, cx);
+        let instance = self.spawn_terminal_instance(dir, cx);
         let view = instance.view.clone();
         let group = match scope {
             Some(key) => self.bottom_panel.terminal_sessions.entry(key).or_default(),
             None => &mut self.bottom_panel.fallback_terminal_sessions,
         };
         group.instances.push(instance);
-        group.active_index = group.instances.len() - 1;
+        let active_index = group.instances.len() - 1;
+        group.active_index = active_index;
+        self.bottom_panel
+            .terminal_tabs_scroll
+            .scroll_to_item(active_index);
         window.focus(&view.read(cx).focus_handle(cx), cx);
         cx.notify();
     }
@@ -787,6 +781,9 @@ impl GitHunk {
             group.active_index = index;
             group.active_view()
         };
+        self.bottom_panel
+            .terminal_tabs_scroll
+            .scroll_to_item(index);
         if let Some(view) = view {
             window.focus(&view.read(cx).focus_handle(cx), cx);
         }

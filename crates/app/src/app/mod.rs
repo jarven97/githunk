@@ -201,7 +201,8 @@ pub(crate) struct FileTreeDiffState {
 }
 
 impl FileTreeDiffState {
-    fn new(diff_mode: DiffMode, cx: &mut Context<GitHunk>) -> Self {
+    fn new(settings: &AppSettings, cx: &mut Context<GitHunk>) -> Self {
+        let diff_mode = settings.diff_mode;
         let file_tree = cx.new(|cx| TreeState::new(cx));
         let _tree_subscription = cx.subscribe(&file_tree, |app, _, event, cx| {
             match event {
@@ -315,9 +316,9 @@ impl FileTreeDiffState {
             repo_file_tree,
             diff_states: bounded_cache(DIFF_STATE_CACHE_CAPACITY),
             diff_mode,
-            diff_markdown_preview: false,
-            diff_full_context: false,
-            diff_char_inline: false,
+            diff_markdown_preview: settings.diff_markdown_preview,
+            diff_full_context: settings.diff_full_context,
+            diff_char_inline: settings.diff_char_inline,
             empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode)),
             file_preview_diff_state,
             image_view: ui::ImageViewState::default(),
@@ -348,6 +349,7 @@ pub(crate) struct SearchInputState {
     pub(crate) commit_summary_input: Entity<InputState>,
     pub(crate) commit_input: Entity<TextareaState>,
     pub(crate) commit_input_scope: Option<(u64, PathBuf)>,
+    pub(crate) commit_input_last_synced_message: String,
     pub(crate) commit_search_input: Entity<InputState>,
     pub(crate) commit_search_open: bool,
     pub(crate) commit_search_input_scope: Option<(u64, PathBuf)>,
@@ -401,15 +403,17 @@ impl SearchInputState {
                     let tab = tab.read(cx);
                     (tab.id, tab.active_worktree.clone())
                 };
-                if app.search_inputs.commit_input_scope == Some((id, active_worktree.clone()))
-                    && let Some(tab) = app.repository_tabs().find(|tab| tab.read(cx).id == id)
-                {
-                    tab.update(cx, |tab, cx| {
-                        if tab.active_worktree == active_worktree {
-                            tab.set_commit_message(message);
-                            cx.notify();
-                        }
-                    });
+                if app.search_inputs.commit_input_scope == Some((id, active_worktree.clone())) {
+                    let target_tab = app.repository_tabs().find(|tab| tab.read(cx).id == id);
+                    if let Some(tab) = target_tab {
+                        app.search_inputs.commit_input_last_synced_message = message.clone();
+                        tab.update(cx, |tab, cx| {
+                            if tab.active_worktree == active_worktree {
+                                tab.set_commit_message(message);
+                                cx.notify();
+                            }
+                        });
+                    }
                 }
             }
         };
@@ -486,6 +490,7 @@ impl SearchInputState {
             commit_summary_input,
             commit_input,
             commit_input_scope: None,
+            commit_input_last_synced_message: String::new(),
             commit_search_input,
             commit_search_open: false,
             commit_search_input_scope: None,
@@ -526,8 +531,8 @@ pub(crate) struct WatcherState {
 
 pub(crate) struct TerminalInstance {
     pub(crate) id: u64,
-    pub(crate) title: String,
     pub(crate) view: Entity<ui::TerminalView>,
+    pub(crate) _subscription: Subscription,
 }
 
 #[derive(Default)]
@@ -555,6 +560,7 @@ pub(crate) struct BottomPanelState {
     pub(crate) app_log_filter: ui::AppLogFilter,
     pub(crate) app_log_scroll: ScrollHandle,
     pub(crate) app_log_last_revision: u64,
+    pub(crate) terminal_tabs_scroll: ScrollHandle,
     pub(crate) terminal_sessions: HashMap<(u64, PathBuf), TerminalSessionGroup>,
     pub(crate) fallback_terminal_sessions: TerminalSessionGroup,
     pub(crate) next_terminal_id: u64,
@@ -572,6 +578,7 @@ impl Default for BottomPanelState {
             app_log_filter: ui::AppLogFilter::All,
             app_log_scroll: ScrollHandle::new(),
             app_log_last_revision: 0,
+            terminal_tabs_scroll: ScrollHandle::new(),
             terminal_sessions: HashMap::new(),
             fallback_terminal_sessions: TerminalSessionGroup::default(),
             next_terminal_id: 1,
@@ -803,7 +810,7 @@ impl GitHunk {
         ]);
 
         let settings_form = SettingsFormState::new(window, cx);
-        let file_tree_diff = FileTreeDiffState::new(settings_form.settings.diff_mode, cx);
+        let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, cx);
         let search_inputs = SearchInputState::new(window, cx);
         let graph_ui =
             CommitGraphUiState::new(cx, settings_form.settings.commit_graph_column_widths);

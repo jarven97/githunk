@@ -18,6 +18,7 @@ pub(crate) struct WelcomeProps<'a> {
 pub(crate) fn render(
     props: WelcomeProps<'_>,
     on_open_picker: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_open_workspace: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_open_activity: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_open_repo: impl Fn(PathBuf, &mut Window, &mut App) + Clone + 'static,
     cx: &App,
@@ -88,6 +89,16 @@ pub(crate) fn render(
                                                 .primary()
                                                 .large()
                                                 .on_click(on_open_picker),
+                                        )
+                                        .child(
+                                            Button::new("welcome-open-workspace")
+                                                .icon(Icon::new(IconName::FolderGit2))
+                                                .label(
+                                                    crate::t!("welcome.open_workspace").to_string(),
+                                                )
+                                                .outline()
+                                                .large()
+                                                .on_click(on_open_workspace),
                                         )
                                         .child(
                                             Button::new("welcome-activity")
