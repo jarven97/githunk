@@ -19,6 +19,13 @@ mod welcome;
 mod workspace_dialog;
 mod workspace_dock;
 
+/// Single-family monospace font name understood natively by GPUI's font loader
+/// (passing a CSS comma-separated fallback stack triggers per-frame load warnings).
+#[cfg(target_os = "macos")]
+pub(crate) const MONO_FONT_FAMILY: &str = "Menlo";
+#[cfg(not(target_os = "macos"))]
+pub(crate) const MONO_FONT_FAMILY: &str = "Consolas";
+
 pub(crate) use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
     CommandPaletteOpenTab, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,

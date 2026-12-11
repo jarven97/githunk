@@ -1740,7 +1740,7 @@ pub(crate) fn render_file_history_panel(
                                         .border_1()
                                         .border_color(colors.border)
                                         .bg(colors.background)
-                                        .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
+                                        .font_family(crate::ui::MONO_FONT_FAMILY)
                                         .text_xs()
                                         .text_color(colors.foreground)
                                         .overflow_hidden()
@@ -1840,7 +1840,7 @@ pub(crate) fn render_blame_annotation(
             div()
                 .flex_shrink_0()
                 .text_xs()
-                .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
+                .font_family(crate::ui::MONO_FONT_FAMILY)
                 .text_color(colors.muted_foreground)
                 .child(format!("L{}", line.line)),
         )
@@ -2943,7 +2943,7 @@ fn render_submodule_diff(
                     .bg(colors.background)
                     .border_1()
                     .border_color(colors.border)
-                    .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
+                    .font_family(crate::ui::MONO_FONT_FAMILY)
                     .text_color(accent)
                     .child(oid.to_owned())
                     .into_any_element(),
