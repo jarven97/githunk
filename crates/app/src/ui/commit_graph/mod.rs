@@ -824,7 +824,7 @@ fn column_header(
     let mut author_filter = Some(author_filter);
     div()
         .when(flex_description, |this| this.w_full())
-        .py_1p5()
+        .h(px(28.0))
         .flex_shrink_0()
         .flex()
         .items_center()
