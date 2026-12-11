@@ -132,9 +132,9 @@ impl WorkspaceDock {
         let toggle_sub =
             cx.subscribe_in(&area, window, |app, _, event: &DockToggleEvent, _, cx| {
                 if event.placement() == DockPlacement::Bottom
-                    && app.log_panel_open != event.is_open()
+                    && app.bottom_panel.log_panel_open != event.is_open()
                 {
-                    app.log_panel_open = event.is_open();
+                    app.bottom_panel.log_panel_open = event.is_open();
                     cx.notify();
                 }
             });
@@ -267,7 +267,7 @@ impl WorkspaceDock {
             app.sidebar_expanded_width
         };
         self.set_sidebar_width(sidebar_rail, target_left_width, window, cx);
-        self.set_bottom_open(app.log_panel_open, window, cx);
+        self.set_bottom_open(app.bottom_panel.log_panel_open, window, cx);
         self.set_inspector_collapsed(app.inspector_collapsed, window, cx);
 
         let rail_width = if drag_active && sidebar_rail {

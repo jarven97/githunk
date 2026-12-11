@@ -149,8 +149,12 @@ impl SidebarView {
 
 pub(crate) fn sync(view: &Entity<SidebarView>, app: &GitHunk, cx: &mut Context<GitHunk>) -> bool {
     let tab = app.active_tab();
-    let separator = app.settings.branch_grouping_separator.cache_key();
-    let search_input = app.sidebar_search_input.clone();
+    let separator = app
+        .settings_form
+        .settings
+        .branch_grouping_separator
+        .cache_key();
+    let search_input = app.search_inputs.sidebar_search_input.clone();
     let matches_current = {
         let current_view = view.read(cx);
         let key_matches = match (current_view.key.as_ref(), tab.as_ref()) {

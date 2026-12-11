@@ -13,15 +13,17 @@ pub(super) fn render_comparison(
     let tab_state = tab.read(cx);
     let find_commit = |oid: [u8; 20]| tab_state.commit_by_oid(oid).cloned();
     let files_tree = {
-        let view = app.commit_file_tree_view;
+        let view = app.file_tree_diff.commit_file_tree_view;
         let tab_state = tab.read(cx);
         let files = target
             .and_then(|target| tab_state.comparison_files(target))
             .unwrap_or_default();
         let loading = target.is_some_and(|target| tab_state.comparison_files_loading(target));
-        let tree = app.comparison_file_tree.clone();
-        let all_expanded =
-            crate::ui::file_tree::commit_items_all_expanded(files, &app.expanded_tree_items);
+        let tree = app.file_tree_diff.comparison_file_tree.clone();
+        let all_expanded = crate::ui::file_tree::commit_items_all_expanded(
+            files,
+            &app.file_tree_diff.expanded_tree_items,
+        );
         let app_entity = cx.entity();
         file_tree_section(
             CommitFilesSection {

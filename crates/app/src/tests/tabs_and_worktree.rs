@@ -26,7 +26,7 @@ fn run_startup_repository_load(cx: &mut gpui_kit::TestAppContext) {
         NEXT_REPO.fetch_add(1, Ordering::Relaxed)
     ));
     app.update(cx, |app, cx| {
-        app.recent_repositories_path = Some(record_path.clone());
+        app.tab_state.recent_repositories_path = Some(record_path.clone());
         app.open_repository(repo.path.clone(), cx);
     });
     // The load paints the tab from the refs and only then reads the
@@ -39,7 +39,7 @@ fn run_startup_repository_load(cx: &mut gpui_kit::TestAppContext) {
     });
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tab_state.tabs.len(), 1);
         let tab = app.active_tab().expect("startup repository tab");
         let tab = tab.read(cx);
         assert!(tab.snapshot.is_some());
@@ -86,8 +86,8 @@ fn run_recent_repository_restore(cx: &mut gpui_kit::TestAppContext) {
     });
     let (app, cx) = cx.add_window_view(GitHunk::new);
     app.update(cx, |app, cx| {
-        app.recent_repositories_path = Some(record_path.clone());
-        app.recent_repositories = RecentRepositories::load(&record_path);
+        app.tab_state.recent_repositories_path = Some(record_path.clone());
+        app.tab_state.recent_repositories = RecentRepositories::load(&record_path);
         app.restore_repositories(cx);
     });
     cx.run_until_parked();
@@ -168,7 +168,8 @@ fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
         assert!(app.active_tab().is_none());
         assert_eq!(
-            app.tabs
+            app.tab_state
+                .tabs
                 .iter()
                 .filter(|tab| tab.id == AppTabId::Welcome)
                 .count(),
@@ -186,7 +187,8 @@ fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
         assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Settings);
         assert!(app.active_tab().is_none());
         assert_eq!(
-            app.tabs
+            app.tab_state
+                .tabs
                 .iter()
                 .filter(|tab| tab.id == AppTabId::Settings)
                 .count(),
@@ -230,10 +232,14 @@ fn run_welcome_and_settings_tabs(cx: &mut gpui_kit::TestAppContext) {
         let app = app.read(cx);
         assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
         assert_eq!(
-            app.tool_return_tabs.get(&AppTabId::Welcome),
+            app.tab_state.tool_return_tabs.get(&AppTabId::Welcome),
             Some(&AppTabId::Settings)
         );
-        assert!(!app.tool_return_tabs.contains_key(&AppTabId::Settings));
+        assert!(
+            !app.tab_state
+                .tool_return_tabs
+                .contains_key(&AppTabId::Settings)
+        );
     });
 
     cx.update(|window, cx| window.click(("close-app-tab", AppTabId::Welcome.key()), cx));
@@ -283,9 +289,9 @@ fn run_empty_startup_and_last_repository_close(cx: &mut gpui_kit::TestAppContext
         let app = app.read(cx);
         assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
         assert!(app.repository_tabs().next().is_none());
-        assert!(app.recent_repositories.paths().contains(&path));
-        assert!(app.file_tree_revision.is_none());
-        assert!(app.commit_file_tree_revision.is_none());
+        assert!(app.tab_state.recent_repositories.paths().contains(&path));
+        assert!(app.file_tree_diff.file_tree_revision.is_none());
+        assert!(app.file_tree_diff.commit_file_tree_revision.is_none());
     });
 }
 
@@ -297,7 +303,9 @@ fn run_settings_persist_and_apply(cx: &mut gpui_kit::TestAppContext) {
         std::process::id(),
         NEXT_REPO.fetch_add(1, Ordering::Relaxed)
     ));
-    app.update(cx, |app, _| app.settings_path = Some(path.clone()));
+    app.update(cx, |app, _| {
+        app.settings_form.settings_path = Some(path.clone())
+    });
     cx.update(|window, cx| window.click("titlebar-settings", cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
@@ -306,9 +314,12 @@ fn run_settings_persist_and_apply(cx: &mut gpui_kit::TestAppContext) {
     cx.run_until_parked();
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.settings.theme, crate::settings::ThemePreference::Light);
         assert_eq!(
-            app.settings.language,
+            app.settings_form.settings.theme,
+            crate::settings::ThemePreference::Light
+        );
+        assert_eq!(
+            app.settings_form.settings.language,
             crate::settings::LanguagePreference::English
         );
     });
@@ -330,8 +341,8 @@ fn run_restore_does_not_steal_user_focus(cx: &mut gpui_kit::TestAppContext) {
     crate::recent_repositories::save(&record_path, &record).expect("save restore focus fixture");
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
-        app.recent_repositories_path = Some(record_path.clone());
-        app.recent_repositories = RecentRepositories::load(&record_path);
+        app.tab_state.recent_repositories_path = Some(record_path.clone());
+        app.tab_state.recent_repositories = RecentRepositories::load(&record_path);
         app.restore_repositories(cx);
         app.open_settings(cx);
     });
@@ -361,8 +372,8 @@ fn run_failed_restore_shows_welcome(cx: &mut gpui_kit::TestAppContext) {
     crate::recent_repositories::save(&record_path, &record).expect("save failed restore fixture");
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
-        app.recent_repositories_path = Some(record_path.clone());
-        app.recent_repositories = RecentRepositories::load(&record_path);
+        app.tab_state.recent_repositories_path = Some(record_path.clone());
+        app.tab_state.recent_repositories = RecentRepositories::load(&record_path);
         app.restore_repositories(cx);
     });
     cx.run_until_parked();
@@ -371,7 +382,7 @@ fn run_failed_restore_shows_welcome(cx: &mut gpui_kit::TestAppContext) {
         let app = app.read(cx);
         assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
         assert!(app.repository_tabs().next().is_none());
-        assert!(app.last_active_repository.is_none());
+        assert!(app.tab_state.last_active_repository.is_none());
     });
     let saved = crate::recent_repositories::RecentRepositories::load(&record_path);
     assert!(saved.is_empty());
@@ -397,8 +408,8 @@ fn run_failed_restore_keeps_existing_path(cx: &mut gpui_kit::TestAppContext) {
     crate::recent_repositories::save(&record_path, &record).expect("save existing restore fixture");
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
-        app.recent_repositories_path = Some(record_path.clone());
-        app.recent_repositories = RecentRepositories::load(&record_path);
+        app.tab_state.recent_repositories_path = Some(record_path.clone());
+        app.tab_state.recent_repositories = RecentRepositories::load(&record_path);
         app.restore_repositories(cx);
     });
     cx.run_until_parked();
@@ -407,12 +418,15 @@ fn run_failed_restore_keeps_existing_path(cx: &mut gpui_kit::TestAppContext) {
         let app = app.read(cx);
         assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
         assert!(app.repository_tabs().next().is_none());
-        assert_eq!(app.recent_repositories.paths(), vec![existing.clone()]);
         assert_eq!(
-            app.recent_repositories.active_path(),
+            app.tab_state.recent_repositories.paths(),
+            vec![existing.clone()]
+        );
+        assert_eq!(
+            app.tab_state.recent_repositories.active_path(),
             Some(existing.clone())
         );
-        assert_eq!(app.last_active_repository, Some(existing.clone()));
+        assert_eq!(app.tab_state.last_active_repository, Some(existing.clone()));
     });
     let saved = crate::recent_repositories::RecentRepositories::load(&record_path);
     assert_eq!(saved.paths(), vec![existing.clone()]);
@@ -466,7 +480,7 @@ fn run_restore_preserves_preselected_tool_tab(cx: &mut gpui_kit::TestAppContext)
     let restored_path = repo.snapshot.context.work_dir.clone();
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
-        app.recent_repositories.record(&restored_path);
+        app.tab_state.recent_repositories.record(&restored_path);
         app.open_settings(cx);
         app.restore_repositories(cx);
     });
@@ -476,7 +490,12 @@ fn run_restore_preserves_preselected_tool_tab(cx: &mut gpui_kit::TestAppContext)
         let app = app.read(cx);
         assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Settings);
         assert_eq!(app.repository_tabs().count(), 1);
-        assert!(app.recent_repositories.paths().contains(&restored_path));
+        assert!(
+            app.tab_state
+                .recent_repositories
+                .paths()
+                .contains(&restored_path)
+        );
     });
 }
 
@@ -485,8 +504,8 @@ fn run_restore_keeps_repository_closed_while_loading(cx: &mut gpui_kit::TestAppC
     let restored_path = repo.snapshot.context.work_dir.clone();
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
-        app.recent_repositories.record(&restored_path);
-        app.recent_repositories.set_active(&restored_path);
+        app.tab_state.recent_repositories.record(&restored_path);
+        app.tab_state.recent_repositories.set_active(&restored_path);
         app.restore_repositories(cx);
         let index = app
             .app_tab_index(AppTabId::Repository(1))
@@ -498,7 +517,10 @@ fn run_restore_keeps_repository_closed_while_loading(cx: &mut gpui_kit::TestAppC
         let app = app.read(cx);
         assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Welcome);
         assert!(app.repository_tabs().next().is_none());
-        assert_eq!(app.recent_repositories.paths(), vec![restored_path.clone()]);
+        assert_eq!(
+            app.tab_state.recent_repositories.paths(),
+            vec![restored_path.clone()]
+        );
     });
 }
 
@@ -517,11 +539,12 @@ fn run_restore_preserves_user_selected_repository(cx: &mut gpui_kit::TestAppCont
     let second_path = second.snapshot.context.work_dir.clone();
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
-        app.recent_repositories.record(&first_path);
-        app.recent_repositories.record(&second_path);
-        app.recent_repositories
+        app.tab_state.recent_repositories.record(&first_path);
+        app.tab_state.recent_repositories.record(&second_path);
+        app.tab_state
+            .recent_repositories
             .set_tab_order(&[first_path.clone(), second_path.clone()]);
-        app.recent_repositories.set_active(&first_path);
+        app.tab_state.recent_repositories.set_active(&first_path);
         app.restore_repositories(cx);
         // The user picks the other restored tab while the recorded one is
         // still loading.
@@ -534,7 +557,10 @@ fn run_restore_preserves_user_selected_repository(cx: &mut gpui_kit::TestAppCont
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert_eq!(app.active_app_tab().unwrap().id, AppTabId::Repository(2));
-        assert_eq!(app.recent_repositories.active_path(), Some(second_path));
+        assert_eq!(
+            app.tab_state.recent_repositories.active_path(),
+            Some(second_path)
+        );
     });
 }
 
@@ -553,7 +579,7 @@ fn run_restore_shows_the_repository_immediately(cx: &mut gpui_kit::TestAppContex
     let restored_path = repo.snapshot.context.work_dir.clone();
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
-        app.recent_repositories.record(&restored_path);
+        app.tab_state.recent_repositories.record(&restored_path);
         app.restore_repositories(cx);
     });
 
@@ -597,11 +623,11 @@ fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContex
     let third_path = third.snapshot.context.work_dir.clone();
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
-        app.recent_repositories.record(&first_path);
-        app.recent_repositories.record(&second_path);
-        app.recent_repositories.record(&third_path);
-        app.recent_repositories.set_active(&second_path);
-        app.recent_repositories.set_tab_order(&[
+        app.tab_state.recent_repositories.record(&first_path);
+        app.tab_state.recent_repositories.record(&second_path);
+        app.tab_state.recent_repositories.record(&third_path);
+        app.tab_state.recent_repositories.set_active(&second_path);
+        app.tab_state.recent_repositories.set_tab_order(&[
             first_path.clone(),
             second_path.clone(),
             third_path.clone(),
@@ -621,9 +647,9 @@ fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContex
             .map(|tab| tab.read(cx).id)
             .collect::<Vec<_>>();
         assert_eq!(loaded, vec![1, 2, 3]);
-        assert!(app.pending_repositories.contains(&second_path));
-        assert!(!app.pending_repositories.contains(&first_path));
-        assert!(!app.pending_repositories.contains(&third_path));
+        assert!(app.tab_state.pending_repositories.contains(&second_path));
+        assert!(!app.tab_state.pending_repositories.contains(&first_path));
+        assert!(!app.tab_state.pending_repositories.contains(&third_path));
     });
 
     cx.run_until_parked();
@@ -639,7 +665,10 @@ fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContex
             .collect::<Vec<_>>();
         assert_eq!(untouched, vec![1, 3]);
         // The watcher follows the tab that is on screen, not every tab.
-        assert_eq!(app.watched_worktree.as_deref(), Some(second_path.as_path()));
+        assert_eq!(
+            app.watcher.watched_worktree.as_deref(),
+            Some(second_path.as_path())
+        );
     });
 
     app.update(cx, |app, cx| {
@@ -657,7 +686,10 @@ fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContex
             .read(cx);
         assert!(!third.loading);
         assert!(third.snapshot.is_some());
-        assert_eq!(app.watched_worktree.as_deref(), Some(third_path.as_path()));
+        assert_eq!(
+            app.watcher.watched_worktree.as_deref(),
+            Some(third_path.as_path())
+        );
     });
 }
 
@@ -851,9 +883,9 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
         for (offset, path) in paths.iter().enumerate() {
             let id = offset as u64 + 2;
             let repository = cx.new(|_| RepoTab::new(id, PathBuf::from(path)));
-            app.tabs.push(AppTab::repository(id, repository));
+            app.tab_state.tabs.push(AppTab::repository(id, repository));
         }
-        app.next_tab_id = paths.len() as u64 + 2;
+        app.tab_state.next_tab_id = paths.len() as u64 + 2;
         cx.notify();
     });
     cx.simulate_resize(gpui_kit::size(gpui_kit::px(640.), gpui_kit::px(640.)));
@@ -893,7 +925,7 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
     });
     cx.run_until_parked();
     with_app(cx, |cx| {
-        let handle = &app.read(cx).tab_bar_scroll;
+        let handle = &app.read(cx).tab_state.tab_bar_scroll;
         assert!(
             handle.offset().x < gpui_kit::px(0.0),
             "vertical wheel scrolls the tab strip horizontally: offset={:?}, content={:?}, viewport={:?}",
@@ -904,7 +936,8 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
     });
 
     app.update(cx, |app, cx| {
-        app.tab_bar_scroll
+        app.tab_state
+            .tab_bar_scroll
             .set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(0.0)));
         cx.notify();
     });
@@ -916,7 +949,11 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert_eq!(
-            app.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>(),
+            app.tab_state
+                .tabs
+                .iter()
+                .map(|tab| tab.id)
+                .collect::<Vec<_>>(),
             vec![
                 AppTabId::Repository(2),
                 AppTabId::Repository(1),
@@ -940,10 +977,10 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
     });
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.tabs[0].id, AppTabId::Repository(1));
-        assert_eq!(app.active_tab, Some(0));
+        assert_eq!(app.tab_state.tabs[0].id, AppTabId::Repository(1));
+        assert_eq!(app.tab_state.active_tab, Some(0));
         assert_eq!(
-            app.recent_repositories.tab_paths(),
+            app.tab_state.recent_repositories.tab_paths(),
             app.repository_tabs()
                 .map(|tab| tab.read(cx).active_worktree.clone())
                 .collect::<Vec<_>>()
@@ -1000,11 +1037,11 @@ fn run_submodule_entry_requires_double_click(cx: &mut gpui_kit::TestAppContext) 
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert_eq!(
-            app.tabs.len(),
+            app.tab_state.tabs.len(),
             1,
             "a single click must not open the submodule"
         );
-        assert!(app.open_error.is_none());
+        assert!(app.tab_state.open_error.is_none());
         assert!(
             app.sidebar_view.read(cx).selected_entry().is_none(),
             "a single click must not select the submodule entry"
@@ -1019,7 +1056,11 @@ fn run_submodule_entry_requires_double_click(cx: &mut gpui_kit::TestAppContext) 
     });
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.tabs.len(), 1, "the submodule opens in the current tab");
+        assert_eq!(
+            app.tab_state.tabs.len(),
+            1,
+            "the submodule opens in the current tab"
+        );
         let tab = app.active_tab().expect("active tab");
         let tab = tab.read(cx);
         assert!(
@@ -1044,7 +1085,7 @@ fn run_submodule_entry_requires_double_click(cx: &mut gpui_kit::TestAppContext) 
     cx.run_until_parked();
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tab_state.tabs.len(), 1);
         let tab = app.active_tab().expect("active tab");
         let tab = tab.read(cx);
         assert_eq!(
@@ -1181,7 +1222,7 @@ fn run_open_repository_opens_placeholder_tab_immediately_and_handles_worktree_an
 
     app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
-        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tab_state.tabs.len(), 1);
         let tab = app.active_tab().expect("immediate placeholder tab");
         assert!(tab.read(cx).loading);
         assert!(tab.read(cx).snapshot.is_none());
@@ -1198,7 +1239,7 @@ fn run_open_repository_opens_placeholder_tab_immediately_and_handles_worktree_an
 
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.tab_state.tabs.len(), 1);
         let tab = app.active_tab().expect("populated repo tab").read(cx);
         assert!(!tab.loading);
         assert!(tab.snapshot.is_some());
@@ -1216,7 +1257,7 @@ fn run_open_repository_opens_placeholder_tab_immediately_and_handles_worktree_an
     with_app(cx, |cx| {
         let app = app.read(cx);
         assert_eq!(
-            app.tabs.len(),
+            app.tab_state.tabs.len(),
             1,
             "opening a linked worktree must reuse the existing repository tab"
         );
@@ -1240,8 +1281,8 @@ fn run_open_repository_opens_placeholder_tab_immediately_and_handles_worktree_an
 
     with_app(cx, |cx| {
         let app = app.read(cx);
-        assert_eq!(app.tabs.len(), 1);
-        assert!(app.open_error.is_some());
+        assert_eq!(app.tab_state.tabs.len(), 1);
+        assert!(app.tab_state.open_error.is_some());
     });
 }
 

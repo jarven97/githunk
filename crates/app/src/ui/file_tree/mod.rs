@@ -38,7 +38,7 @@ pub(crate) fn render(
     let reviewed = tab.read(cx).reviewed_count();
     let busy = tab.read(cx).busy.is_some();
     let working_tree_loading = tab.read(cx).is_working_tree_loading();
-    let view = app.file_tree_view;
+    let view = app.file_tree_diff.file_tree_view;
     let mut viewed = HashSet::with_capacity(reviewed.min(total));
     let mut folder_counts: HashMap<SharedString, usize> = HashMap::new();
     let mut section_counts = [0; 2];
@@ -66,12 +66,15 @@ pub(crate) fn render(
         }
     }
     let colors = cx.theme().colors;
-    let state = app.file_tree.clone();
+    let state = app.file_tree_diff.file_tree.clone();
     let tree_state = state.clone();
     let app_entity: Entity<GitHunk> = cx.entity();
     let view_entity = app_entity.clone();
     let tree_entity = app_entity.clone();
-    let all_expanded = all_file_items_expanded(tab.read(cx).changes(), &app.expanded_tree_items);
+    let all_expanded = all_file_items_expanded(
+        tab.read(cx).changes(),
+        &app.file_tree_diff.expanded_tree_items,
+    );
     let (view_icon, view_label) = match view {
         FileTreeView::Tree => (
             AssetIconName::FolderTree,

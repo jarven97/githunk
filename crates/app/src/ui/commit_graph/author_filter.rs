@@ -94,7 +94,11 @@ pub(super) fn author_filter_state(
         let tab = tab.read(cx);
         (tab.id, tab.active_worktree.clone())
     };
-    if let Some(state) = app.commit_author_filter_comboboxes.get(&scope) {
+    if let Some(state) = app
+        .search_inputs
+        .commit_author_filter_comboboxes
+        .get(&scope)
+    {
         return (state.clone(), scope);
     }
 
@@ -128,9 +132,11 @@ pub(super) fn author_filter_state(
             }
         },
     );
-    app.commit_author_filter_comboboxes
+    app.search_inputs
+        .commit_author_filter_comboboxes
         .insert(scope.clone(), state.clone());
-    app.commit_author_filter_subscriptions
+    app.search_inputs
+        .commit_author_filter_subscriptions
         .insert(scope.clone(), subscription);
     (state, scope)
 }
@@ -147,6 +153,7 @@ pub(super) fn author_filter_control(
     // whether the dropdown items are stale without rebuilding a key list on
     // every frame.
     let authors_changed = app
+        .search_inputs
         .commit_author_filter_authors
         .get(&scope)
         .is_none_or(|cached| !Arc::ptr_eq(cached, &authors));
@@ -159,7 +166,8 @@ pub(super) fn author_filter_control(
         state.update(cx, |state, cx| {
             state.set_items(SearchableVec::new(items), window, cx)
         });
-        app.commit_author_filter_authors
+        app.search_inputs
+            .commit_author_filter_authors
             .insert(scope.clone(), authors.clone());
     }
     let selected = tab.read(cx).selected_commit_author_identities();

@@ -628,8 +628,8 @@ fn mount_repo<'a>(
             }
             cx.notify();
         });
-        app.tabs.push(AppTab::repository(1, tab.clone()));
-        app.active_tab = Some(0);
+        app.tab_state.tabs.push(AppTab::repository(1, tab.clone()));
+        app.tab_state.active_tab = Some(0);
         app.sync_file_tree(cx);
         app.sync_commit_file_tree(cx);
         app
@@ -669,8 +669,8 @@ fn mount_repo_with_root<'a>(
             cx.notify();
         });
         app.update(cx, |app, cx| {
-            app.tabs.push(AppTab::repository(1, tab.clone()));
-            app.active_tab = Some(0);
+            app.tab_state.tabs.push(AppTab::repository(1, tab.clone()));
+            app.tab_state.active_tab = Some(0);
             app.sync_file_tree(cx);
             app.sync_commit_file_tree(cx);
         });
@@ -899,7 +899,8 @@ fn diff_mode(cx: &mut gpui_kit::VisualTestContext, app: &Entity<GitHunk>) -> Dif
         let app = app.read(cx);
         let tab = app.active_tab().expect("active repository tab").read(cx);
         let target = tab.active_diff_target().expect("active diff target");
-        app.diff_states
+        app.file_tree_diff
+            .diff_states
             .peek(&(tab.id, tab.active_worktree.clone(), target))
             .expect("diff state is cached for the active target")
             .read(cx)
@@ -991,12 +992,16 @@ fn assert_sidebar_commit_jump(
             .unwrap_or_else(|| panic!("{identity} points at a commit in the graph"));
         let wip_offset = crate::ui::commit_row_offset_for_tab(tab);
         let total_rows = tab.history().expect("graph history").commits.len() + wip_offset;
-        let viewport = f32::from(app.commit_graph_scroll.bounds().size.height);
-        let content_height = app.commit_graph_row_height * total_rows as f32;
-        let expected = ((index + wip_offset) as f32 * app.commit_graph_row_height
-            - (viewport - app.commit_graph_row_height) * 0.5)
+        let viewport = f32::from(app.graph_ui.commit_graph_scroll.bounds().size.height);
+        let content_height = app.graph_ui.commit_graph_row_height * total_rows as f32;
+        let expected = ((index + wip_offset) as f32 * app.graph_ui.commit_graph_row_height
+            - (viewport - app.graph_ui.commit_graph_row_height) * 0.5)
             .clamp(0.0, (content_height - viewport).max(0.0));
-        (tab.selected_commit(), app.commit_graph_offset_y, expected)
+        (
+            tab.selected_commit(),
+            app.graph_ui.commit_graph_offset_y,
+            expected,
+        )
     });
     assert_eq!(
         selected,

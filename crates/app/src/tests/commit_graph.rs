@@ -818,7 +818,7 @@ fn run_graph_column_resize_and_reset_through_the_ui(cx: &mut gpui_kit::TestAppCo
 
     drag(cx, handle, gpui_kit::px(40.0));
     with_app(cx, |cx| {
-        let widths = app.read(cx).commit_graph_column_widths;
+        let widths = app.read(cx).graph_ui.commit_graph_column_widths;
         assert_eq!(widths[0], 216.0);
         assert_eq!(widths[1], 260.0);
         assert_eq!(widths[2], 0.0);
@@ -831,7 +831,7 @@ fn run_graph_column_resize_and_reset_through_the_ui(cx: &mut gpui_kit::TestAppCo
     cx.run_until_parked();
     cx.update(|window, cx| window.render_frame(cx));
     with_app(cx, |cx| {
-        let widths = app.read(cx).commit_graph_column_widths;
+        let widths = app.read(cx).graph_ui.commit_graph_column_widths;
         assert_eq!(widths[0], 176.0);
         assert_eq!(widths[2], 0.0);
     });
@@ -931,6 +931,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     with_app(cx, |cx| {
         assert!(
             app.read(cx)
+                .file_tree_diff
                 .expanded_tree_items
                 .contains(&gpui_kit::SharedString::from("dir:src"))
         );
@@ -943,7 +944,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     settle(cx);
     with_app(cx, |cx| {
         assert_eq!(
-            app.read(cx).commit_file_tree_view,
+            app.read(cx).file_tree_diff.commit_file_tree_view,
             crate::ui::FileTreeView::List
         );
     });
@@ -953,7 +954,7 @@ fn run_commit_comparison_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     settle(cx);
     with_app(cx, |cx| {
         assert_eq!(
-            app.read(cx).commit_file_tree_view,
+            app.read(cx).file_tree_diff.commit_file_tree_view,
             crate::ui::FileTreeView::Tree
         );
     });
@@ -1097,6 +1098,7 @@ fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|window, cx| {
         assert!(
             app.read(cx)
+                .search_inputs
                 .commit_search_input
                 .read(cx)
                 .focus_handle(cx)
@@ -1170,7 +1172,7 @@ fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let app = app.read(cx);
         let tab = tab.read(cx);
         assert_eq!(tab.commit_search_match_position(), Some(11));
-        assert!(app.commit_graph_offset_y > 0.0);
+        assert!(app.graph_ui.commit_graph_offset_y > 0.0);
     });
 
     cx.simulate_keystrokes("escape");
@@ -1186,6 +1188,7 @@ fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|window, cx| {
         assert!(
             !app.read(cx)
+                .search_inputs
                 .commit_search_input
                 .read(cx)
                 .focus_handle(cx)
@@ -1203,8 +1206,10 @@ fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         cx.notify();
     });
     app.update(cx, |app, cx| {
-        app.tabs.push(AppTab::repository(2, second.clone()));
-        app.active_tab = Some(1);
+        app.tab_state
+            .tabs
+            .push(AppTab::repository(2, second.clone()));
+        app.tab_state.active_tab = Some(1);
         cx.notify();
     });
     cx.run_until_parked();
@@ -1213,7 +1218,12 @@ fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let active = app.read(cx).active_tab().unwrap();
         assert_eq!(active.read(cx).commit_search_query(), "");
         assert_eq!(
-            app.read(cx).commit_search_input.read(cx).value().as_ref(),
+            app.read(cx)
+                .search_inputs
+                .commit_search_input
+                .read(cx)
+                .value()
+                .as_ref(),
             ""
         );
     });
@@ -1224,7 +1234,12 @@ fn run_commit_search_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
         let active = app.read(cx).active_tab().unwrap();
         assert_eq!(active.read(cx).commit_search_query(), "graph");
         assert_eq!(
-            app.read(cx).commit_search_input.read(cx).value().as_ref(),
+            app.read(cx)
+                .search_inputs
+                .commit_search_input
+                .read(cx)
+                .value()
+                .as_ref(),
             "graph"
         );
     });
@@ -1249,9 +1264,10 @@ fn run_commit_search_overlay_toggles_with_the_keyboard(cx: &mut gpui_kit::TestAp
     focus_commit_search_shortcut(cx);
     assert!(cx.debug_bounds("commit-search-overlay").is_some());
     cx.update(|window, cx| {
-        assert!(app.read(cx).commit_search_open);
+        assert!(app.read(cx).search_inputs.commit_search_open);
         assert!(
             app.read(cx)
+                .search_inputs
                 .commit_search_input
                 .read(cx)
                 .focus_handle(cx)
@@ -1265,7 +1281,7 @@ fn run_commit_search_overlay_toggles_with_the_keyboard(cx: &mut gpui_kit::TestAp
     assert!(cx.debug_bounds("commit-search-overlay").is_none());
     let root_focus = with_app(cx, |cx| app.read(cx).focus_handle.clone());
     with_app(cx, |cx| {
-        assert!(!app.read(cx).commit_search_open);
+        assert!(!app.read(cx).search_inputs.commit_search_open);
         assert_eq!(
             app.read(cx)
                 .active_tab()
@@ -1278,6 +1294,7 @@ fn run_commit_search_overlay_toggles_with_the_keyboard(cx: &mut gpui_kit::TestAp
     cx.update(|window, cx| {
         assert!(
             !app.read(cx)
+                .search_inputs
                 .commit_search_input
                 .read(cx)
                 .focus_handle(cx)
@@ -1321,6 +1338,7 @@ fn run_commit_author_filter_through_the_ui(cx: &mut gpui_kit::TestAppContext) {
     let commit_count = with_app(cx, |cx| tab.read(cx).history().unwrap().commits.len());
     let combo_state = with_app(cx, |cx| {
         app.read(cx)
+            .search_inputs
             .commit_author_filter_comboboxes
             .values()
             .next()
@@ -1464,7 +1482,7 @@ fn commit_menu_lists_only_configured_custom_commands() {
         ];
         let visible = commands[..2].to_vec();
         app.update(cx, |app, cx| {
-            app.settings.custom_commands = commands;
+            app.settings_form.settings.custom_commands = commands;
             cx.notify();
         });
         assert_eq!(
@@ -1515,7 +1533,7 @@ fn configured_custom_command_is_reachable_from_the_context_menu() {
             let repo = test_repo();
             let (app, cx) = mount_repo(cx, &repo);
             app.update(cx, |app, cx| {
-                app.settings.custom_commands = vec![CustomCommand {
+                app.settings_form.settings.custom_commands = vec![CustomCommand {
                     id: "menu-command".into(),
                     name: "UI Command".into(),
                     program: "git".into(),
@@ -2007,7 +2025,12 @@ fn run_stash_changes_uses_commit_draft_message_and_clears_it(cx: &mut gpui_kit::
     });
     with_app(cx, |cx| {
         assert_eq!(
-            app.read(cx).commit_input.read(cx).value().as_ref(),
+            app.read(cx)
+                .search_inputs
+                .commit_input
+                .read(cx)
+                .value()
+                .as_ref(),
             "wip feature draft"
         );
     });
@@ -2025,7 +2048,14 @@ fn run_stash_changes_uses_commit_draft_message_and_clears_it(cx: &mut gpui_kit::
         let tab = app.read(cx).active_tab().expect("active tab");
         let tab = tab.read(cx);
         assert!(tab.commit_message().is_empty());
-        assert!(app.read(cx).commit_input.read(cx).value().is_empty());
+        assert!(
+            app.read(cx)
+                .search_inputs
+                .commit_input
+                .read(cx)
+                .value()
+                .is_empty()
+        );
         assert!(tab.changes().is_empty());
         let stashes = &tab.snapshot.as_ref().expect("snapshot").stashes;
         assert!(

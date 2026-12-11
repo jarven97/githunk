@@ -259,8 +259,8 @@ pub(super) fn sync_body(
     let rem_size = window.rem_size();
     let scale_factor = window.scale_factor();
     let theme_key = CommitGraphThemeKey::from_app(cx);
-    let scroll_offset = app.commit_graph_scroll.offset();
-    let horizontal_offset = app.commit_graph_horizontal_scroll.offset().x;
+    let scroll_offset = app.graph_ui.commit_graph_scroll.offset();
+    let horizontal_offset = app.graph_ui.commit_graph_horizontal_scroll.offset().x;
     let locale = crate::i18n::current();
 
     let unchanged = {
@@ -279,9 +279,10 @@ pub(super) fn sync_body(
             && current.last_locale == locale
     };
 
-    app.commit_graph_row_height = f32::from(snapped_row_height(window));
-    app.commit_graph_lane_step = f32::from(px(snap_physical_pixels(BASE_LANE_STEP, scale_factor)));
-    app.commit_graph_offset_y = f32::from((-scroll_offset.y).max(px(0.0)));
+    app.graph_ui.commit_graph_row_height = f32::from(snapped_row_height(window));
+    app.graph_ui.commit_graph_lane_step =
+        f32::from(px(snap_physical_pixels(BASE_LANE_STEP, scale_factor)));
+    app.graph_ui.commit_graph_offset_y = f32::from((-scroll_offset.y).max(px(0.0)));
 
     if unchanged {
         return false;
@@ -335,16 +336,16 @@ pub(super) fn graph_content_width(
 /// centered when it is outside and left alone when it is already visible,
 /// mirroring what the vertical reveal does.
 pub(crate) fn reveal_commit_lane(app: &mut GitHunk, lane: LaneIndex, lane_count: usize) -> bool {
-    let graph_col_width = app.commit_graph_column_widths[CommitGraphColumn::Graph.index()];
-    let ref_width = app.commit_graph_column_widths[CommitGraphColumn::Ref.index()];
-    let scroll_width = f32::from(app.commit_graph_scroll.bounds().size.width);
+    let graph_col_width = app.graph_ui.commit_graph_column_widths[CommitGraphColumn::Graph.index()];
+    let ref_width = app.graph_ui.commit_graph_column_widths[CommitGraphColumn::Ref.index()];
+    let scroll_width = f32::from(app.graph_ui.commit_graph_scroll.bounds().size.width);
     let visible_graph_width = if scroll_width > 0.0 {
         graph_col_width.min((scroll_width - ref_width - COLUMN_GAP).max(0.0))
     } else {
         graph_col_width
     };
-    let lane_step = if app.commit_graph_lane_step > 0.0 {
-        app.commit_graph_lane_step
+    let lane_step = if app.graph_ui.commit_graph_lane_step > 0.0 {
+        app.graph_ui.commit_graph_lane_step
     } else {
         BASE_LANE_STEP
     };
@@ -364,7 +365,7 @@ pub(crate) fn reveal_commit_lane(app: &mut GitHunk, lane: LaneIndex, lane_count:
     let graph_column_width = visible_graph_width + COLUMN_GAP;
     let lane_x_unscrolled =
         COLUMN_GAP + LANE_INSET_LEFT + LANE_INSET_RIGHT + lane_step * f32::from(lane);
-    let offset = f32::from(app.commit_graph_horizontal_scroll.offset().x);
+    let offset = f32::from(app.graph_ui.commit_graph_horizontal_scroll.offset().x);
     let safe_margin = f32::from(commit_node_radius(px(lane_step))) + GRAPH_NODE_EDGE_GAP + 4.0;
     let on_screen = lane_x_unscrolled + offset;
     if on_screen >= safe_margin && on_screen <= graph_column_width - safe_margin {
@@ -374,10 +375,12 @@ pub(crate) fn reveal_commit_lane(app: &mut GitHunk, lane: LaneIndex, lane_count:
     if (target - offset).abs() < 0.5 {
         return false;
     }
-    app.commit_graph_horizontal_scroll.set_offset(point(
-        px(target),
-        app.commit_graph_horizontal_scroll.offset().y,
-    ));
+    app.graph_ui
+        .commit_graph_horizontal_scroll
+        .set_offset(point(
+            px(target),
+            app.graph_ui.commit_graph_horizontal_scroll.offset().y,
+        ));
     true
 }
 
@@ -614,11 +617,12 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     return;
                 };
                 app_entity.update(cx, |app, cx| {
-                    if app.commit_graph_resize_origin.is_some() {
+                    if app.graph_ui.commit_graph_resize_origin.is_some() {
                         return;
                     }
-                    let viewport = app.commit_graph_scroll.bounds();
-                    let offset_y = f32::from((-app.commit_graph_scroll.offset().y).max(px(0.0)));
+                    let viewport = app.graph_ui.commit_graph_scroll.bounds();
+                    let offset_y =
+                        f32::from((-app.graph_ui.commit_graph_scroll.offset().y).max(px(0.0)));
                     let Some(visual_index) = commit_at_position(
                         event.position(),
                         viewport,
@@ -738,7 +742,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                             let offset_y = f32::from((-next_y).max(px(0.0)));
                             scroll_app
                                 .update(cx, |app, _| {
-                                    app.commit_graph_offset_y = offset_y;
+                                    app.graph_ui.commit_graph_offset_y = offset_y;
                                 })
                                 .ok();
                             cx.notify();

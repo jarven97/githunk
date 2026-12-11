@@ -16,7 +16,7 @@ pub(crate) fn render(
     _window: &mut gpui_kit::Window,
 ) -> impl IntoElement {
     let colors = cx.theme().clone();
-    let recent = app.recent_repositories.paths();
+    let recent = app.tab_state.recent_repositories.paths();
     let recent_count = recent.len().min(20);
 
     div()
@@ -92,7 +92,7 @@ pub(crate) fn render(
                                         .child(Icon::new(IconName::ArrowDownToLine).size_4())
                                         .child(crate::t!("welcome.drop_hint").to_string()),
                                 )
-                                .when_some(app.open_error.as_deref(), |this, error| {
+                                .when_some(app.tab_state.open_error.as_deref(), |this, error| {
                                     this.child(Alert::error(
                                         "welcome-open-error",
                                         crate::t!("welcome.open_error", error = error).to_string(),

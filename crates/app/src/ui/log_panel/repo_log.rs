@@ -55,7 +55,7 @@ pub(super) fn render_repo_log_sections(
                     .selected(!errors_only)
                     .toggled(!errors_only)
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.log_panel_errors_only = false;
+                        app.bottom_panel.log_panel_errors_only = false;
                         cx.notify();
                     })),
             )
@@ -71,7 +71,7 @@ pub(super) fn render_repo_log_sections(
                     .selected(errors_only)
                     .toggled(errors_only)
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.log_panel_errors_only = true;
+                        app.bottom_panel.log_panel_errors_only = true;
                         cx.notify();
                     })),
             )

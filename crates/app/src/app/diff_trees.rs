@@ -108,7 +108,7 @@ impl GitHunk {
                         started,
                     );
                 }
-                let mode = self.diff_mode;
+                let mode = self.file_tree_diff.diff_mode;
                 let state = self.diff_state_for_target(&current, &target, cx);
                 state.update(cx, |state, cx| {
                     state.set_files(files, cx);
@@ -167,7 +167,7 @@ impl GitHunk {
             .map(|snapshot| (current.id, snapshot.context.work_dir.clone(), target));
         if request_key
             .as_ref()
-            .is_some_and(|key| self.comparison_file_requests.contains(key))
+            .is_some_and(|key| self.file_tree_diff.comparison_file_requests.contains(key))
         {
             return;
         }
@@ -181,7 +181,9 @@ impl GitHunk {
             return;
         };
         let request_key = (id, worktree.clone(), target);
-        self.comparison_file_requests.insert(request_key.clone());
+        self.file_tree_diff
+            .comparison_file_requests
+            .insert(request_key.clone());
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
@@ -197,15 +199,17 @@ impl GitHunk {
                 })
                 .await;
             app.update(cx, |app, cx| {
-                app.comparison_file_requests.remove(&request_key);
+                app.file_tree_diff
+                    .comparison_file_requests
+                    .remove(&request_key);
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
                 if matches!(target, Comparison::Worktree { .. }) && result.is_ok() {
-                    retain_cached(&mut app.comparison_diff_states, |key| {
+                    retain_cached(&mut app.file_tree_diff.comparison_diff_states, |key| {
                         key.0 != id || key.1 != worktree || key.3 != target
                     });
-                    retain_cached(&mut app.comparison_diffs, |key| {
+                    retain_cached(&mut app.file_tree_diff.comparison_diffs, |key| {
                         key.0 != id || key.1 != worktree || key.3 != target
                     });
                 }
@@ -272,8 +276,10 @@ impl GitHunk {
         self.sync_commit_file_tree(cx);
         let diff_key = (id, worktree.clone(), path.clone(), target);
         if let (Some(state), Some(diff)) = (
-            self.comparison_diff_states.get_mut(&diff_key),
-            self.comparison_diffs.get_mut(&diff_key),
+            self.file_tree_diff
+                .comparison_diff_states
+                .get_mut(&diff_key),
+            self.file_tree_diff.comparison_diffs.get_mut(&diff_key),
         ) && !state.read(cx).files().is_empty()
         {
             let state = state.clone();
@@ -281,7 +287,7 @@ impl GitHunk {
                 tab.apply_comparison_diff(target, diff.clone());
                 cx.notify();
             });
-            let mode = self.diff_mode;
+            let mode = self.file_tree_diff.diff_mode;
             if state.read(cx).mode() != mode {
                 state.update(cx, |state, cx| state.set_mode(mode, cx));
                 cx.notify();
@@ -332,15 +338,16 @@ impl GitHunk {
                                 started,
                             );
                             let diff = Arc::new(diff);
-                            let mode = app.diff_mode;
+                            let mode = app.file_tree_diff.diff_mode;
                             let state = if let Some(state) =
-                                app.comparison_diff_states.get_mut(&diff_key)
+                                app.file_tree_diff.comparison_diff_states.get_mut(&diff_key)
                             {
                                 state.clone()
                             } else {
                                 let state =
                                     cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
-                                app.comparison_diff_states
+                                app.file_tree_diff
+                                    .comparison_diff_states
                                     .put(diff_key.clone(), state.clone());
                                 state
                             };
@@ -350,7 +357,9 @@ impl GitHunk {
                                     state.set_mode(mode, cx);
                                 }
                             });
-                            app.comparison_diffs.put(diff_key, diff.clone());
+                            app.file_tree_diff
+                                .comparison_diffs
+                                .put(diff_key, diff.clone());
                             tab.apply_comparison_diff(target, diff);
                         }
                         Err(error) => {
@@ -507,8 +516,8 @@ impl GitHunk {
                 selected,
             )
         }) else {
-            self.file_tree_revision = None;
-            self.file_tree.update(cx, |tree, cx| {
+            self.file_tree_diff.file_tree_revision = None;
+            self.file_tree_diff.file_tree.update(cx, |tree, cx| {
                 tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
             });
             return;
@@ -517,14 +526,18 @@ impl GitHunk {
             id,
             generation,
             worktree,
-            self.tree_expansion_generation,
-            self.file_tree_view,
+            self.file_tree_diff.tree_expansion_generation,
+            self.file_tree_diff.file_tree_view,
         );
-        let changed = self.file_tree_revision.as_ref() != Some(&revision);
+        let changed = self.file_tree_diff.file_tree_revision.as_ref() != Some(&revision);
         let items = changed.then(|| {
-            ui::build_change_items(changes, &self.expanded_tree_items, self.file_tree_view)
+            ui::build_change_items(
+                changes,
+                &self.file_tree_diff.expanded_tree_items,
+                self.file_tree_diff.file_tree_view,
+            )
         });
-        self.file_tree.update(cx, |tree, cx| {
+        self.file_tree_diff.file_tree.update(cx, |tree, cx| {
             if let Some(items) = items {
                 tree.set_items(items, cx);
             }
@@ -536,15 +549,15 @@ impl GitHunk {
                 tree.set_selected_index(None, cx);
             }
         });
-        self.file_tree_revision = Some(revision);
+        self.file_tree_diff.file_tree_revision = Some(revision);
     }
 
     pub(crate) fn set_file_tree_view(&mut self, view: ui::FileTreeView, cx: &mut Context<Self>) {
-        if self.file_tree_view == view {
+        if self.file_tree_diff.file_tree_view == view {
             return;
         }
 
-        self.file_tree_view = view;
+        self.file_tree_diff.file_tree_view = view;
         self.sync_file_tree(cx);
         cx.notify();
     }
@@ -556,12 +569,12 @@ impl GitHunk {
             .unwrap_or_default();
         for id in ids {
             if expanded {
-                self.expanded_tree_items.insert(id);
+                self.file_tree_diff.expanded_tree_items.insert(id);
             } else {
-                self.expanded_tree_items.remove(&id);
+                self.file_tree_diff.expanded_tree_items.remove(&id);
             }
         }
-        self.tree_expansion_generation += 1;
+        self.file_tree_diff.tree_expansion_generation += 1;
         self.sync_file_tree(cx);
         cx.notify();
     }
@@ -571,11 +584,11 @@ impl GitHunk {
         view: ui::FileTreeView,
         cx: &mut Context<Self>,
     ) {
-        if self.commit_file_tree_view == view {
+        if self.file_tree_diff.commit_file_tree_view == view {
             return;
         }
 
-        self.commit_file_tree_view = view;
+        self.file_tree_diff.commit_file_tree_view = view;
         self.sync_commit_file_tree(cx);
         cx.notify();
     }
@@ -601,12 +614,12 @@ impl GitHunk {
             .unwrap_or_default();
         for id in ids {
             if expanded {
-                self.expanded_tree_items.insert(id);
+                self.file_tree_diff.expanded_tree_items.insert(id);
             } else {
-                self.expanded_tree_items.remove(&id);
+                self.file_tree_diff.expanded_tree_items.remove(&id);
             }
         }
-        self.tree_expansion_generation += 1;
+        self.file_tree_diff.tree_expansion_generation += 1;
         self.sync_commit_file_tree(cx);
         cx.notify();
     }
@@ -636,13 +649,15 @@ impl GitHunk {
                 (tab.id, tab.generation, oid, target, files_len, selected)
             })
         else {
-            self.commit_file_tree_revision = None;
-            self.commit_file_tree.update(cx, |tree, cx| {
+            self.file_tree_diff.commit_file_tree_revision = None;
+            self.file_tree_diff.commit_file_tree.update(cx, |tree, cx| {
                 tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
             });
-            self.comparison_file_tree.update(cx, |tree, cx| {
-                tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
-            });
+            self.file_tree_diff
+                .comparison_file_tree
+                .update(cx, |tree, cx| {
+                    tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
+                });
             return;
         };
         let revision = (
@@ -651,10 +666,10 @@ impl GitHunk {
             oid,
             target,
             files_len,
-            self.tree_expansion_generation,
-            self.commit_file_tree_view,
+            self.file_tree_diff.tree_expansion_generation,
+            self.file_tree_diff.commit_file_tree_view,
         );
-        let changed = self.commit_file_tree_revision.as_ref() != Some(&revision);
+        let changed = self.file_tree_diff.commit_file_tree_revision.as_ref() != Some(&revision);
         let items = changed.then(|| {
             self.active_tab().map_or_else(Vec::new, |tab| {
                 let tab = tab.read(cx);
@@ -664,24 +679,30 @@ impl GitHunk {
                         .and_then(|oid| tab.commit_files(oid))
                         .unwrap_or_default(),
                 };
-                ui::build_commit_items(files, &self.expanded_tree_items, self.commit_file_tree_view)
+                ui::build_commit_items(
+                    files,
+                    &self.file_tree_diff.expanded_tree_items,
+                    self.file_tree_diff.commit_file_tree_view,
+                )
             })
         });
         if target.is_some() {
-            self.comparison_file_tree.update(cx, |tree, cx| {
-                if let Some(items) = items {
-                    tree.set_items(items, cx);
-                }
-                if let Some(id) = selected {
-                    tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
-                    let index = tree.index_of(&id);
-                    tree.set_selected_index(index, cx);
-                } else {
-                    tree.set_selected_index(None, cx);
-                }
-            });
+            self.file_tree_diff
+                .comparison_file_tree
+                .update(cx, |tree, cx| {
+                    if let Some(items) = items {
+                        tree.set_items(items, cx);
+                    }
+                    if let Some(id) = selected {
+                        tree.reveal_item(&id, ScrollStrategy::Nearest, cx);
+                        let index = tree.index_of(&id);
+                        tree.set_selected_index(index, cx);
+                    } else {
+                        tree.set_selected_index(None, cx);
+                    }
+                });
         } else {
-            self.commit_file_tree.update(cx, |tree, cx| {
+            self.file_tree_diff.commit_file_tree.update(cx, |tree, cx| {
                 if let Some(items) = items {
                     tree.set_items(items, cx);
                 }
@@ -694,7 +715,7 @@ impl GitHunk {
                 }
             });
         }
-        self.commit_file_tree_revision = Some(revision);
+        self.file_tree_diff.commit_file_tree_revision = Some(revision);
     }
 
     pub(crate) fn select_path(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {
@@ -730,7 +751,7 @@ impl GitHunk {
     ) -> Entity<DiffState> {
         match tab.read(cx).active_diff_target() {
             Some(target) => self.diff_state_for_target(tab, &target, cx),
-            None => self.empty_diff_state.clone(),
+            None => self.file_tree_diff.empty_diff_state.clone(),
         }
     }
 
@@ -745,12 +766,12 @@ impl GitHunk {
             (tab.id, tab.active_worktree.clone())
         };
         let key = (id, worktree, target.clone());
-        if let Some(state) = self.diff_states.get_mut(&key) {
+        if let Some(state) = self.file_tree_diff.diff_states.get_mut(&key) {
             return state.clone();
         }
-        let mode = self.diff_mode;
+        let mode = self.file_tree_diff.diff_mode;
         let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
-        self.diff_states.put(key, state.clone());
+        self.file_tree_diff.diff_states.put(key, state.clone());
         state
     }
 
@@ -766,12 +787,14 @@ impl GitHunk {
             (tab.id, tab.active_worktree.clone())
         };
         let key = (id, worktree, path.to_path_buf(), target);
-        if let Some(state) = self.comparison_diff_states.get_mut(&key) {
+        if let Some(state) = self.file_tree_diff.comparison_diff_states.get_mut(&key) {
             return state.clone();
         }
-        let mode = self.diff_mode;
+        let mode = self.file_tree_diff.diff_mode;
         let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
-        self.comparison_diff_states.put(key, state.clone());
+        self.file_tree_diff
+            .comparison_diff_states
+            .put(key, state.clone());
         state
     }
 
@@ -781,20 +804,22 @@ impl GitHunk {
         mode: DiffMode,
         cx: &mut Context<Self>,
     ) {
-        if self.diff_mode == mode {
+        if self.file_tree_diff.diff_mode == mode {
             return;
         }
-        self.diff_mode = mode;
+        self.file_tree_diff.diff_mode = mode;
         state.update(cx, |state, cx| state.set_mode(mode, cx));
         // Files that were read before the toggle keep their own state, so the
         // cached ones are switched too; otherwise going back to an earlier file
         // would show the layout the reader just turned off.
         let cached = self
+            .file_tree_diff
             .diff_states
             .iter()
             .map(|(_, state)| state.clone())
             .chain(
-                self.comparison_diff_states
+                self.file_tree_diff
+                    .comparison_diff_states
                     .iter()
                     .map(|(_, state)| state.clone()),
             )
@@ -802,7 +827,7 @@ impl GitHunk {
         for state in cached {
             state.update(cx, |state, cx| state.set_mode(mode, cx));
         }
-        self.settings.diff_mode = mode;
+        self.settings_form.settings.diff_mode = mode;
         self.save_settings();
         cx.notify();
     }

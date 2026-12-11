@@ -35,7 +35,7 @@ impl GitHunk {
     pub(crate) fn select_commit(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
         // Any selection made from the graph replaces a sidebar jump that was
         // still waiting for its row to be loaded.
-        self.pending_reveal = None;
+        self.graph_ui.pending_reveal = None;
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 tab.select_commit_single(oid);
@@ -76,7 +76,7 @@ impl GitHunk {
         }
         self.select_commit(oid, cx);
         if !self.reveal_commit_row(oid, cx) {
-            self.pending_reveal = Some((tab_id, oid));
+            self.graph_ui.pending_reveal = Some((tab_id, oid));
             if center_view == CenterView::Diff && has_history {
                 cx.spawn(async move |app, cx| {
                     cx.background_executor()
@@ -101,15 +101,15 @@ impl GitHunk {
         let Some((index, total_rows, visual_index)) = self.commit_row_position(oid, cx) else {
             return false;
         };
-        let viewport_height = f32::from(self.commit_graph_scroll.bounds().size.height);
+        let viewport_height = f32::from(self.graph_ui.commit_graph_scroll.bounds().size.height);
         if viewport_height <= 0.0 {
             return false;
         }
-        let row_height = self.commit_graph_row_height;
+        let row_height = self.graph_ui.commit_graph_row_height;
         let top = visual_index as f32 * row_height;
         let mut moved = false;
-        if top < self.commit_graph_offset_y - 0.5
-            || top + row_height > self.commit_graph_offset_y + viewport_height + 0.5
+        if top < self.graph_ui.commit_graph_offset_y - 0.5
+            || top + row_height > self.graph_ui.commit_graph_offset_y + viewport_height + 0.5
         {
             self.scroll_row_to_middle(visual_index, total_rows, viewport_height);
             moved = true;
@@ -163,7 +163,7 @@ impl GitHunk {
         let Some((index, total_rows, visual_index)) = self.commit_row_position(oid, cx) else {
             return false;
         };
-        let viewport_height = f32::from(self.commit_graph_scroll.bounds().size.height);
+        let viewport_height = f32::from(self.graph_ui.commit_graph_scroll.bounds().size.height);
         if viewport_height <= 0.0 {
             return false;
         }
@@ -180,26 +180,27 @@ impl GitHunk {
         total_rows: usize,
         viewport_height: f32,
     ) {
-        let content_height = self.commit_graph_row_height * total_rows as f32;
+        let content_height = self.graph_ui.commit_graph_row_height * total_rows as f32;
         let max_offset = (content_height - viewport_height).max(0.0);
-        let target = (visual_index as f32 * self.commit_graph_row_height
-            - (viewport_height - self.commit_graph_row_height) * 0.5)
+        let target = (visual_index as f32 * self.graph_ui.commit_graph_row_height
+            - (viewport_height - self.graph_ui.commit_graph_row_height) * 0.5)
             .clamp(0.0, max_offset);
-        self.commit_graph_offset_y = target;
-        self.commit_graph_scroll
+        self.graph_ui.commit_graph_offset_y = target;
+        self.graph_ui
+            .commit_graph_scroll
             .set_offset(point(px(0.0), px(-target)));
     }
 
     /// Finishes a sidebar jump whose commit was not in the history yet.
     pub(crate) fn apply_pending_reveal(&mut self, cx: &mut Context<Self>) {
-        let Some((tab_id, oid)) = self.pending_reveal else {
+        let Some((tab_id, oid)) = self.graph_ui.pending_reveal else {
             return;
         };
         let active_matches = self
             .active_tab()
             .is_some_and(|tab| tab.read(cx).id == tab_id);
         if !active_matches || self.reveal_commit_row(oid, cx) {
-            self.pending_reveal = None;
+            self.graph_ui.pending_reveal = None;
         }
     }
 
@@ -626,13 +627,21 @@ impl GitHunk {
                 )
             })
             .unwrap_or_default();
-        if self.commit_search_input_scope != scope
-            || self.commit_search_input.read(cx).value().as_ref() != query.as_str()
+        if self.search_inputs.commit_search_input_scope != scope
+            || self
+                .search_inputs
+                .commit_search_input
+                .read(cx)
+                .value()
+                .as_ref()
+                != query.as_str()
         {
-            self.commit_search_input_scope = scope;
-            self.commit_search_input.update(cx, |input, cx| {
-                input.set_value(query, window, cx);
-            });
+            self.search_inputs.commit_search_input_scope = scope;
+            self.search_inputs
+                .commit_search_input
+                .update(cx, |input, cx| {
+                    input.set_value(query, window, cx);
+                });
         }
     }
 
@@ -644,7 +653,7 @@ impl GitHunk {
             let tab = tab.read(cx);
             (tab.id, tab.active_worktree.clone())
         };
-        if self.commit_search_input_scope.as_ref() != Some(&scope) {
+        if self.search_inputs.commit_search_input_scope.as_ref() != Some(&scope) {
             return;
         }
         let oid = tab.update(cx, |tab, _| tab.set_commit_search_query(query));
@@ -683,8 +692,8 @@ impl GitHunk {
             let tab = tab.read(cx);
             (tab.id, tab.active_worktree.clone())
         };
-        self.commit_search_reveal_generation += 1;
-        let generation = self.commit_search_reveal_generation;
+        self.search_inputs.commit_search_reveal_generation += 1;
+        let generation = self.search_inputs.commit_search_reveal_generation;
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             app.update(cx, |app, cx| {
@@ -692,7 +701,7 @@ impl GitHunk {
                     let tab = tab.read(cx);
                     (tab.id, tab.active_worktree.clone())
                 });
-                if app.commit_search_reveal_generation != generation
+                if app.search_inputs.commit_search_reveal_generation != generation
                     || current_scope.as_ref() != Some(&scope)
                 {
                     return;
@@ -717,19 +726,21 @@ impl GitHunk {
         {
             self.show_graph(cx);
         }
-        self.commit_search_open = true;
+        self.search_inputs.commit_search_open = true;
         cx.notify();
-        let input = self.commit_search_input.clone();
+        let input = self.search_inputs.commit_search_input.clone();
         cx.defer_in(window, move |_, window, cx| {
             input.update(cx, |input, cx| input.focus(window, cx));
         });
     }
 
     pub(crate) fn clear_commit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.commit_search_open = false;
-        self.commit_search_input.update(cx, |input, cx| {
-            input.set_value(String::new(), window, cx);
-        });
+        self.search_inputs.commit_search_open = false;
+        self.search_inputs
+            .commit_search_input
+            .update(cx, |input, cx| {
+                input.set_value(String::new(), window, cx);
+            });
         self.set_commit_search_query(String::new(), cx);
         self.focus_handle.focus(window, cx);
         cx.notify();
@@ -750,13 +761,21 @@ impl GitHunk {
                 )
             })
             .unwrap_or_default();
-        if self.sidebar_search_input_scope != scope
-            || self.sidebar_search_input.read(cx).value().as_ref() != query.as_str()
+        if self.search_inputs.sidebar_search_input_scope != scope
+            || self
+                .search_inputs
+                .sidebar_search_input
+                .read(cx)
+                .value()
+                .as_ref()
+                != query.as_str()
         {
-            self.sidebar_search_input_scope = scope;
-            self.sidebar_search_input.update(cx, |input, cx| {
-                input.set_value(query, window, cx);
-            });
+            self.search_inputs.sidebar_search_input_scope = scope;
+            self.search_inputs
+                .sidebar_search_input
+                .update(cx, |input, cx| {
+                    input.set_value(query, window, cx);
+                });
         }
     }
 
@@ -768,7 +787,7 @@ impl GitHunk {
             let tab = tab.read(cx);
             (tab.id, tab.active_worktree.clone())
         };
-        if self.sidebar_search_input_scope.as_ref() != Some(&scope) {
+        if self.search_inputs.sidebar_search_input_scope.as_ref() != Some(&scope) {
             return;
         }
         tab.update(cx, |tab, _| tab.set_sidebar_search_query(query));
@@ -776,9 +795,11 @@ impl GitHunk {
     }
 
     pub(crate) fn clear_sidebar_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sidebar_search_input.update(cx, |input, cx| {
-            input.set_value(String::new(), window, cx);
-        });
+        self.search_inputs
+            .sidebar_search_input
+            .update(cx, |input, cx| {
+                input.set_value(String::new(), window, cx);
+            });
         self.set_sidebar_search_query(String::new(), cx);
         self.focus_handle.focus(window, cx);
         cx.notify();
