@@ -792,7 +792,7 @@ review.branch_missing: "Branch %{branch} no longer exists"
 review.nothing_to_review: "No new commits since the last review"
 command_palette.title: Command Palette
 command_palette.tooltip: "Command Palette (Cmd/Ctrl+Shift+P or Cmd/Ctrl+K)"
-command_palette.placeholder: "Search commands, tabs, branches, or repos… (> commands · @ branches · w: worktrees)"
+command_palette.placeholder: "Search commands, branches, repos… (> · @ · w:)"
 command_palette.empty: No matching commands
 command_palette.count: "%{count} results"
 command_palette.hints: "> Commands · @ Branches · w: Worktrees · ↑↓ · ↵ · Esc"
