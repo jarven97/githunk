@@ -579,3 +579,174 @@ dock.history: History
 dock.inspector: Inspector
 inspector.collapse: Collapse inspector
 inspector.expand: Expand inspector
+welcome.activity: Activity & Review Stats
+commit_menu.view_author_activity: View author activity
+settings.activity.title: Activity
+settings.activity.defaults_title: Activity Statistics Defaults
+settings.activity.defaults_description: Default branch scope, calendar boundaries, and review thresholds for activity analytics.
+settings.activity.large_commit_threshold: Large commit warning threshold
+settings.activity.threshold_lines: "> %{count} lines"
+settings.activity.aliases_title: Author Email Alias Groups
+settings.activity.aliases_description: Merge multiple author email addresses into one contributor identity. If any email in a group matches your git user.email, the entire group counts as "Me".
+settings.activity.aliases_empty: No alias groups configured yet.
+settings.activity.alias_add: Add alias group
+settings.activity.alias_name_label: Display name
+settings.activity.alias_name_placeholder: e.g. Jarven
+settings.activity.alias_emails_label: Email addresses (comma or semicolon separated)
+settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
+settings.activity.alias_conflict: "Duplicate email %{email} is already claimed by %{group}"
+settings.activity.cache_title: Line Stats Disk Cache
+settings.activity.cache_summary: "Cached %{repos} repositories · %{commits} commits · %{size}"
+settings.activity.cache_clear: Clear activity cache
+activity.tab: Activity
+activity.nav.all_repos: All Repositories
+activity.nav.repository: Repository
+activity.nav.author: Author
+activity.nav.monthly: Monthly Report
+activity.search_repos: Filter repositories…
+activity.search_authors: Filter authors…
+activity.select_all: All
+activity.select_none: None
+activity.open_repos: Open Repositories
+activity.recent_repos: Recent Repositories
+activity.me_chip: Me
+activity.merge_alias: Merge into alias group…
+activity.clear_selection: Clear
+activity.options: Options
+activity.metric.commits: Commits
+activity.metric.lines: Lines (+/-)
+activity.insertions: Insertions
+activity.deletions: Deletions
+activity.range.last_12_months: Last 12 Months
+activity.range.last_90_days: Last 90 Days
+activity.range.last_30_days: Last 30 Days
+activity.branch_scope: Branch Scope
+activity.scope_local_and_head: Local Branches + HEAD
+activity.scope_head_only: HEAD Only
+activity.scope_all_refs: All Refs (incl. Remotes)
+activity.include_merges: Include Merge Commits
+activity.use_mailmap: Respect .mailmap
+activity.week_start: Week Starts On
+activity.week_sunday: Sunday
+activity.week_monday: Monday
+activity.date_basis: Timestamp Basis
+activity.date_author: Author Date
+activity.date_committer: Commit Date
+activity.manage_aliases: Manage author email aliases…
+activity.kpi.total_commits: Commits
+activity.kpi.active_days: Active Days
+activity.kpi.current_streak: Current Streak
+activity.kpi.longest_streak: Longest Streak
+activity.kpi.peak_day: Peak Day
+activity.kpi.none: "—"
+activity.heatmap.title: Contributions
+activity.heatmap.less: Less
+activity.heatmap.more: More
+activity.heatmap.no_commits: No commits
+activity.analytics.title: Distribution
+activity.chart.trend: Trend
+activity.chart.weekday: Weekday
+activity.chart.hour: Hour
+activity.leaderboard.repos: Top Repositories
+activity.leaderboard.authors: Contributors
+activity.sort.commits: Commits
+activity.sort.insertions: Insertions
+activity.sort.total_lines: Changed Lines
+activity.sort.active_days: Active Days
+activity.filter_in_graph: Filter in Commit Graph
+activity.day.title: Commits on Selected Day
+activity.day.loading: Loading commit details…
+activity.day.empty: No commits recorded on this day.
+activity.open_repo: Open repository
+activity.empty.repos_title: No repositories to analyze
+activity.empty.repos_description: Open a repository in GitHunk to see multi-repository activity statistics.
+activity.empty.commits_title: No matching commits
+activity.empty.commits_description: Try expanding the date range, changing branch scope, or clearing filters.
+activity.missing_repo: Missing
+activity.partial_line_stats: Loading line stats…
+activity.weekday.mon: Mon
+activity.weekday.tue: Tue
+activity.weekday.wed: Wed
+activity.weekday.thu: Thu
+activity.weekday.fri: Fri
+activity.weekday.sat: Sat
+activity.weekday.sun: Sun
+activity.monthly.title: Monthly Output & Review Report
+activity.monthly.local_source_hint: "Source: Local Reviews (Remote sync reserved)"
+activity.monthly.export: Export
+activity.monthly.copy_markdown: Copy Markdown
+activity.monthly.export_markdown: Save Markdown (.md)
+activity.monthly.export_csv: Save CSV (.csv)
+activity.monthly.copied: Monthly report Markdown copied
+activity.monthly.kpi_members: Active Members
+activity.monthly.kpi_output: Team Output
+activity.monthly.kpi_reviews: Completed Reviews
+activity.monthly.kpi_issues: Review Issues (B/M/S)
+activity.monthly.col_member: Member
+activity.monthly.col_commits: Commits
+activity.monthly.col_lines: Lines (+/-)
+activity.monthly.col_active_days: Days
+activity.monthly.col_large_commits: Large
+activity.monthly.col_reviewed: Reviewed
+activity.monthly.col_approval_rate: Pass Rate
+activity.monthly.col_issues: Issues
+activity.monthly.col_reviews_given: Reviews Given
+activity.monthly.detail_output: Output Breakdown
+activity.monthly.detail_received: Received Reviews
+activity.monthly.detail_given: Reviews Given
+activity.monthly.large_commits_title: Large Commits
+activity.monthly.empty: No commits or review records for this month.
+activity.monthly.no_reviews: No review records.
+activity.monthly.files_reviewed: "%{done}/%{total} files · +%{ins} / -%{del}"
+activity.review.verdict_approved: Approved
+activity.review.verdict_commented: Commented
+activity.review.verdict_changes_requested: Changes Requested
+activity.review.severity_blocker: Blocker
+activity.review.severity_major: Major
+activity.review.severity_suggestion: Suggestion
+activity.review.severity_note: Note
+activity.progress.headers: "Scanning commits %{done}/%{total}…"
+activity.progress.line_stats: "Scanning line stats %{done}/%{total}…"
+activity.commits_count: "%{count} commits"
+activity.streak_days: "%{days} d"
+activity.repos_count: "%{count} repos"
+review.menu.incremental: "Incremental review (since last reviewed)"
+review.menu.compare_base: "Review against base branch…"
+review.menu.clear_bookmark: "Clear review bookmark"
+review.verdict_label: Verdict
+review.verdict.approved: Approved
+review.verdict.commented: Commented
+review.verdict.changes_requested: Changes requested
+review.severity.blocker: Blocker
+review.severity.major: Major
+review.severity.suggestion: Suggestion
+review.severity.note: Note
+review.category.bug: Bug
+review.category.security: Security
+review.category.performance: Performance
+review.category.design: Design
+review.category.style: Style
+review.category.test: Test
+review.category.general: General
+review.progress: "%{reviewed}/%{total} files reviewed"
+review.summary_label: Review summary
+review.summary_placeholder: "Summarize the overall review…"
+review.comment_label: Comment
+review.comment_placeholder: "Describe the issue or suggestion…"
+review.comment_add: Add comment
+review.comment_cancel: Cancel
+review.comment_delete: Delete comment
+review.comment_file_level: File level
+review.copy_markdown: Copy Markdown feedback
+review.copied: Markdown feedback copied
+review.save: Save review
+review.saved: Review saved
+review.save_failed: "Failed to save review: %{error}"
+review.reviewer_me: Me
+review.bookmark.advance: "Advance %{branch} bookmark to %{oid}"
+review.bookmark.toggle: Advance bookmark
+review.bookmark.cleared: Review bookmark cleared
+review.bookmark.rebased_fallback: "Branch history was rewritten; showing full diff against %{base}"
+review.no_base_branch: "No base branch found for review"
+review.branch_missing: "Branch %{branch} no longer exists"
+review.nothing_to_review: "No new commits since the last review"

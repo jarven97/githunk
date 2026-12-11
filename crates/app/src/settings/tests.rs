@@ -49,13 +49,23 @@ impl Drop for TestDirectory {
 
 #[test]
 fn default_path_uses_the_platform_settings_location() {
+    #[cfg(target_os = "macos")]
+    let expected = std::env::var_os("HOME")
+        .map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("dev.GitHunk.GitHunk")
+        })
+        .unwrap_or_else(std::env::temp_dir)
+        .join(FILE_NAME);
     #[cfg(target_os = "windows")]
     let expected = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("GitHunk")
         .join(FILE_NAME);
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(all(unix, not(target_os = "macos")))]
     let expected = std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join(".githunk"))
         .unwrap_or_else(std::env::temp_dir)
@@ -132,6 +142,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     pull_action: PullAction::default(),
                     dock: DockSettings::default(),
                     commit_graph_column_widths: None,
+                    activity: ActivitySettings::default(),
                 };
                 save(&path, &settings).expect("save settings");
                 assert_eq!(AppSettings::load(&path), settings);
@@ -217,6 +228,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         pull_action: PullAction::default(),
         dock: DockSettings::default(),
         commit_graph_column_widths: None,
+        activity: ActivitySettings::default(),
     };
 
     save(&path, &settings).expect("save settings");
@@ -379,6 +391,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         pull_action: PullAction::default(),
         dock: DockSettings::default(),
         commit_graph_column_widths: None,
+        activity: ActivitySettings::default(),
     };
     save(&path, &expected).expect("save custom commands");
     let loaded = AppSettings::load(&path);
@@ -437,10 +450,16 @@ fn commit_graph_column_widths_round_trip_and_sanitize_invalid_values() {
         ..AppSettings::default()
     };
     save(&path, &settings).expect("save column widths");
-    assert_eq!(AppSettings::load(&path).commit_graph_column_widths, Some(widths));
+    assert_eq!(
+        AppSettings::load(&path).commit_graph_column_widths,
+        Some(widths)
+    );
 
-    fs::write(&path, br#"{"commit_graph_column_widths":[176,0,0,80,100,52]}"#)
-        .expect("write invalid column widths");
+    fs::write(
+        &path,
+        br#"{"commit_graph_column_widths":[176,0,0,80,100,52]}"#,
+    )
+    .expect("write invalid column widths");
     assert_eq!(AppSettings::load(&path).commit_graph_column_widths, None);
 }
 
@@ -449,7 +468,10 @@ fn pull_action_round_trips_and_unknown_values_fall_back() {
     let directory = TestDirectory::new();
     let path = directory.path("settings.json");
 
-    assert_eq!(AppSettings::default().pull_action, PullAction::FastForwardIfPossible);
+    assert_eq!(
+        AppSettings::default().pull_action,
+        PullAction::FastForwardIfPossible
+    );
     for action in PullAction::ALL {
         let settings = AppSettings {
             pull_action: action,
@@ -464,4 +486,42 @@ fn pull_action_round_trips_and_unknown_values_fall_back() {
         AppSettings::load(&path).pull_action,
         PullAction::FastForwardIfPossible
     );
+}
+
+#[test]
+fn activity_settings_deserialize_with_defaults_and_round_trip() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    // Existing JSON without `"activity"` must preserve defaults.
+    fs::write(&path, br#"{"theme":"dark","language":"zh-CN"}"#).expect("write legacy settings");
+    let legacy = AppSettings::load(&path);
+    assert_eq!(
+        legacy.activity.branch_scope,
+        ActivityBranchScopePreference::LocalBranchesAndHead
+    );
+    assert!(!legacy.activity.include_merges);
+    assert!(legacy.activity.use_mailmap);
+    assert_eq!(legacy.activity.large_commit_threshold, 500);
+    assert!(legacy.activity.author_alias_groups.is_empty());
+
+    let expected = AppSettings {
+        activity: ActivitySettings {
+            branch_scope: ActivityBranchScopePreference::AllRefs,
+            include_merges: true,
+            week_start: ActivityWeekStartPreference::Monday,
+            date_basis: ActivityDateBasisPreference::CommitterDate,
+            use_mailmap: false,
+            large_commit_threshold: 1000,
+            author_alias_groups: vec![AuthorAliasGroup {
+                id: "g1".to_owned(),
+                display_name: "Jarven".to_owned(),
+                emails: vec!["work@example.com".to_owned(), "personal@example.com".to_owned()],
+            }],
+        },
+        ..AppSettings::default()
+    };
+    save(&path, &expected).expect("save activity settings");
+    let loaded = AppSettings::load(&path);
+    assert_eq!(loaded, expected);
 }

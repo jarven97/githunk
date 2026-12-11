@@ -579,3 +579,174 @@ dock.history: 提交历史
 dock.inspector: 检查器
 inspector.collapse: 收起检查器
 inspector.expand: 展开检查器
+welcome.activity: 活跃度与 Review 统计
+commit_menu.view_author_activity: 查看作者活跃度
+settings.activity.title: 活跃度统计
+settings.activity.defaults_title: 默认统计口径
+settings.activity.defaults_description: 配置活跃度统计的默认分支范围、周起始日与月报大提交阈值。
+settings.activity.large_commit_threshold: 大提交告警阈值
+settings.activity.threshold_lines: "> %{count} 行"
+settings.activity.aliases_title: 自定义邮箱别名分组
+settings.activity.aliases_description: 将同一成员的多个提交邮箱合并为一个统计身份。组内任意邮箱命中本地/全局 git user.email 时，整组自动计入「我」。
+settings.activity.aliases_empty: 暂无自定义别名分组。
+settings.activity.alias_add: 添加别名分组
+settings.activity.alias_name_label: 显示名称
+settings.activity.alias_name_placeholder: 例如：Jarven
+settings.activity.alias_emails_label: 邮箱列表（英文逗号或分号分隔）
+settings.activity.alias_emails_placeholder: work@corp.com, personal@dev.io
+settings.activity.alias_conflict: "重复邮箱 %{email} 已被分组 %{group} 占用"
+settings.activity.cache_title: 行数统计磁盘缓存
+settings.activity.cache_summary: "已缓存 %{repos} 个仓库 · %{commits} 个提交 · %{size}"
+settings.activity.cache_clear: 清理统计缓存
+activity.tab: 活跃度
+activity.nav.all_repos: 全部仓库
+activity.nav.repository: 单仓库
+activity.nav.author: 按作者
+activity.nav.monthly: 月度研发报表
+activity.search_repos: 搜索仓库…
+activity.search_authors: 搜索作者…
+activity.select_all: 全选
+activity.select_none: 全不选
+activity.open_repos: 已打开仓库
+activity.recent_repos: 最近仓库
+activity.me_chip: 我
+activity.merge_alias: 合并为别名分组…
+activity.clear_selection: 清除选择
+activity.options: 统计选项
+activity.metric.commits: 提交数
+activity.metric.lines: 增删行数
+activity.insertions: 新增行数
+activity.deletions: 删除行数
+activity.range.last_12_months: 近 12 个月
+activity.range.last_90_days: 近 90 天
+activity.range.last_30_days: 近 30 天
+activity.branch_scope: 分支范围
+activity.scope_local_and_head: 全部本地分支 + HEAD
+activity.scope_head_only: 仅当前 HEAD
+activity.scope_all_refs: 全部分支含远程
+activity.include_merges: 包含 Merge 提交
+activity.use_mailmap: 应用 .mailmap
+activity.week_start: 周起始日
+activity.week_sunday: 周日
+activity.week_monday: 周一
+activity.date_basis: 时间口径
+activity.date_author: 作者时间
+activity.date_committer: 提交时间
+activity.manage_aliases: 管理作者邮箱别名分组…
+activity.kpi.total_commits: 提交次数
+activity.kpi.active_days: 活跃天数
+activity.kpi.current_streak: 当前连续活跃
+activity.kpi.longest_streak: 最长连续活跃
+activity.kpi.peak_day: 单日最高
+activity.kpi.none: "—"
+activity.heatmap.title: 贡献热力图
+activity.heatmap.less: 少
+activity.heatmap.more: 多
+activity.heatmap.no_commits: 无提交
+activity.analytics.title: 分布趋势
+activity.chart.trend: 趋势图
+activity.chart.weekday: 星期分布
+activity.chart.hour: 时段分布
+activity.leaderboard.repos: 仓库排行榜
+activity.leaderboard.authors: 作者排行榜
+activity.sort.commits: 按提交数
+activity.sort.insertions: 按新增行
+activity.sort.total_lines: 按总变动行
+activity.sort.active_days: 按活跃天数
+activity.filter_in_graph: 在提交图谱中筛选
+activity.day.title: 当日提交明细
+activity.day.loading: 正在加载提交明细…
+activity.day.empty: 当天没有提交记录。
+activity.open_repo: 打开仓库
+activity.empty.repos_title: 暂无可统计的仓库
+activity.empty.repos_description: 打开任意 Git 仓库后，即可在此查看多仓库聚合活跃度统计。
+activity.empty.commits_title: 没有匹配的提交
+activity.empty.commits_description: 尝试放宽时间范围、切换分支统计范围或清除作者筛选条件。
+activity.missing_repo: 路径失效
+activity.partial_line_stats: 正在统计代码行…
+activity.weekday.mon: 周一
+activity.weekday.tue: 周二
+activity.weekday.wed: 周三
+activity.weekday.thu: 周四
+activity.weekday.fri: 周五
+activity.weekday.sat: 周六
+activity.weekday.sun: 周日
+activity.monthly.title: 月度产出与 Code Review 报表
+activity.monthly.local_source_hint: "数据源：本地 Review（远程平台留占位）"
+activity.monthly.export: 导出报表
+activity.monthly.copy_markdown: 复制 Markdown 摘要
+activity.monthly.export_markdown: 导出 Markdown (.md)
+activity.monthly.export_csv: 导出 CSV (.csv)
+activity.monthly.copied: 已复制月度报表 Markdown
+activity.monthly.kpi_members: 参与人员
+activity.monthly.kpi_output: 团队代码产出
+activity.monthly.kpi_reviews: 完成 Review
+activity.monthly.kpi_issues: 审阅问题 (阻/般/建)
+activity.monthly.col_member: 人员
+activity.monthly.col_commits: 提交数
+activity.monthly.col_lines: 代码变更
+activity.monthly.col_active_days: 活跃天
+activity.monthly.col_large_commits: 大提交
+activity.monthly.col_reviewed: 被审次数
+activity.monthly.col_approval_rate: 一次通过率
+activity.monthly.col_issues: 问题 (阻/般/建)
+activity.monthly.col_reviews_given: 审阅他人
+activity.monthly.detail_output: 产出分解
+activity.monthly.detail_received: 被 Review 记录
+activity.monthly.detail_given: 审阅他人记录
+activity.monthly.large_commits_title: 大提交明细
+activity.monthly.empty: 本月暂无提交或 Review 记录。
+activity.monthly.no_reviews: 暂无 Review 记录。
+activity.monthly.files_reviewed: "已审 %{done}/%{total} 文件 · +%{ins} / -%{del}"
+activity.review.verdict_approved: 通过
+activity.review.verdict_commented: 已批注
+activity.review.verdict_changes_requested: 需修改
+activity.review.severity_blocker: 阻断
+activity.review.severity_major: 一般
+activity.review.severity_suggestion: 建议
+activity.review.severity_note: 备注
+activity.progress.headers: "扫描提交头 %{done}/%{total}…"
+activity.progress.line_stats: "统计代码行 %{done}/%{total}…"
+activity.commits_count: "%{count} 次提交"
+activity.streak_days: "%{days} 天"
+activity.repos_count: "%{count} 个仓库"
+review.menu.incremental: "增量审阅（自上次已审起）"
+review.menu.compare_base: "相对基准分支审阅…"
+review.menu.clear_bookmark: "清除分支审阅书签"
+review.verdict_label: 审阅结论
+review.verdict.approved: 通过
+review.verdict.commented: 有意见通过
+review.verdict.changes_requested: 需修改
+review.severity.blocker: 阻断
+review.severity.major: 一般
+review.severity.suggestion: 建议
+review.severity.note: 备注
+review.category.bug: 缺陷
+review.category.security: 安全
+review.category.performance: 性能
+review.category.design: 设计
+review.category.style: 风格
+review.category.test: 测试
+review.category.general: 其他
+review.progress: "已审 %{reviewed}/%{total} 文件"
+review.summary_label: 审阅总结
+review.summary_placeholder: "概述本次审阅的整体结论…"
+review.comment_label: 批注内容
+review.comment_placeholder: "描述问题或建议…"
+review.comment_add: 添加批注
+review.comment_cancel: 取消
+review.comment_delete: 删除批注
+review.comment_file_level: 文件级
+review.copy_markdown: 复制 Markdown 意见
+review.copied: 已复制 Markdown 意见
+review.save: 保存审阅
+review.saved: 审阅已保存
+review.save_failed: "保存审阅失败：%{error}"
+review.reviewer_me: 我
+review.bookmark.advance: "推进 %{branch} 审阅书签至 %{oid}"
+review.bookmark.toggle: 推进审阅书签
+review.bookmark.cleared: 已清除分支审阅书签
+review.bookmark.rebased_fallback: "分支历史已重写，已回退为基于 %{base} 的完整范围对比"
+review.no_base_branch: 未找到可用的基准分支
+review.branch_missing: "分支 %{branch} 已不存在"
+review.nothing_to_review: 该分支自上次审阅后暂无新提交
