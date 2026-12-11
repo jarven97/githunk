@@ -10,7 +10,7 @@ use gpui_kit::component::diff::{
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Disableable, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, ClickEvent, Entity, Window, div, px};
+use gpui_kit::{AnyElement, ClickEvent, Entity, Window, div, px, relative};
 use regex::RegexBuilder;
 
 /// Rough half-window of visible lines used to avoid scrolling when the target
@@ -29,6 +29,48 @@ pub(crate) struct DiffSearchOptions {
 pub(crate) struct DiffSearchMatch {
     pub(crate) position: DiffLinePosition,
     pub(crate) span: Range<usize>,
+}
+
+/// Independent search state for a single diff pane (`Original` = Left,
+/// `Modified` = Right / Unified).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SingleSideSearchState {
+    pub(crate) open: bool,
+    pub(crate) query: String,
+    pub(crate) options: DiffSearchOptions,
+    pub(crate) matches: Vec<DiffSearchMatch>,
+    pub(crate) active_index: Option<usize>,
+    pub(crate) regex_error: Option<String>,
+}
+
+impl SingleSideSearchState {
+    pub(crate) fn clear_results(&mut self) {
+        self.matches.clear();
+        self.active_index = None;
+        self.regex_error = None;
+    }
+
+    pub(crate) fn active_match_position(&self) -> Option<DiffLinePosition> {
+        self.active_index
+            .and_then(|ix| self.matches.get(ix))
+            .map(|m| m.position.clone())
+    }
+
+    pub(crate) fn step(&mut self, forward: bool) -> Option<DiffLinePosition> {
+        if self.matches.is_empty() {
+            self.active_index = None;
+            return None;
+        }
+        let len = self.matches.len();
+        let next = match self.active_index {
+            Some(ix) if forward => (ix + 1) % len,
+            Some(ix) => (ix + len - 1) % len,
+            None if forward => 0,
+            None => len - 1,
+        };
+        self.active_index = Some(next);
+        Some(self.matches[next].position.clone())
+    }
 }
 
 /// Cached per-side source lines extracted from the full patch so Split mode
@@ -143,17 +185,12 @@ fn parse_hunk_header_starts(line: &str) -> Option<(usize, usize)> {
     Some((old_start, new_start))
 }
 
-#[derive(Default)]
 pub(crate) struct DiffSearchState {
-    pub(crate) open: bool,
-    pub(crate) query: String,
-    pub(crate) options: DiffSearchOptions,
-    /// Active side for Split mode search & navigation (`Original` = Left, `Modified` = Right).
-    pub(crate) search_side: Option<DiffSide>,
+    pub(crate) left: SingleSideSearchState,
+    pub(crate) right: SingleSideSearchState,
+    /// Last interacted pane in Split mode (`Original` = Left, `Modified` = Right).
+    pub(crate) active_side: DiffSide,
     pub(crate) last_mode: DiffMode,
-    pub(crate) matches: Vec<DiffSearchMatch>,
-    pub(crate) active_index: Option<usize>,
-    pub(crate) regex_error: Option<String>,
     /// Selection match & `Cmd/Ctrl+D` state (scoped to `selection_side` in Split mode).
     pub(crate) selection_term: String,
     pub(crate) selection_side: Option<DiffSide>,
@@ -169,13 +206,77 @@ pub(crate) struct DiffSearchState {
     pub(crate) side_lines: SideLinesCache,
 }
 
+impl Default for DiffSearchState {
+    fn default() -> Self {
+        Self {
+            left: SingleSideSearchState::default(),
+            right: SingleSideSearchState::default(),
+            active_side: DiffSide::Modified,
+            last_mode: DiffMode::Unified,
+            selection_term: String::new(),
+            selection_side: None,
+            selection_matches: Vec::new(),
+            multi_selected: Vec::new(),
+            multi_cursor: None,
+            last_pointer_pos: None,
+            viewport_anchor_line: None,
+            file_fingerprint: 0,
+            side_lines: SideLinesCache::default(),
+        }
+    }
+}
+
 impl DiffSearchState {
-    pub(crate) fn effective_search_side(&self) -> DiffSide {
-        self.search_side.unwrap_or(DiffSide::Modified)
+    pub(crate) fn side_state(&self, side: DiffSide) -> &SingleSideSearchState {
+        match side {
+            DiffSide::Original => &self.left,
+            DiffSide::Modified => &self.right,
+        }
+    }
+
+    pub(crate) fn side_state_mut(&mut self, side: DiffSide) -> &mut SingleSideSearchState {
+        match side {
+            DiffSide::Original => &mut self.left,
+            DiffSide::Modified => &mut self.right,
+        }
+    }
+
+    pub(crate) fn is_any_open(&self) -> bool {
+        self.left.open || self.right.open
+    }
+
+    /// Returns `(has_left, has_right)` indicating which panes actually contain
+    /// lines in the current diff. Newly added files have `(false, true)` and
+    /// deleted files have `(true, false)`.
+    pub(crate) fn available_sides(&self) -> (bool, bool) {
+        let has_left = !self.side_lines.original.is_empty();
+        let has_right = !self.side_lines.modified.is_empty();
+        if !has_left && !has_right {
+            (false, true)
+        } else {
+            (has_left, has_right)
+        }
+    }
+
+    /// Resolves which pane's search bar should be activated.
+    /// - In Unified mode, always uses `Modified` (the single search bar).
+    /// - In Split mode, if one side is empty (added or deleted file), clamps to
+    ///   the non-empty side so an empty pane never gets an orphaned search bar.
+    pub(crate) fn resolve_target_side(&self, requested: DiffSide, mode: DiffMode) -> DiffSide {
+        if mode != DiffMode::Split {
+            return DiffSide::Modified;
+        }
+        let (has_left, has_right) = self.available_sides();
+        match (has_left, has_right) {
+            (true, false) => DiffSide::Original,
+            (false, true) => DiffSide::Modified,
+            _ => requested,
+        }
     }
 
     pub(crate) fn record_pointer_position(&mut self, pos: DiffLinePosition, offset: usize) {
         self.viewport_anchor_line = Some(pos.line());
+        self.active_side = pos.side();
         self.last_pointer_pos = Some((pos, offset));
     }
 
@@ -184,8 +285,26 @@ impl DiffSearchState {
         let side = pos.side();
         self.last_pointer_pos = Some((pos, 0));
         if mode == DiffMode::Split {
-            self.search_side = Some(side);
+            self.active_side = self.resolve_target_side(side, mode);
         }
+    }
+
+    fn clamp_open_sides_for_mode(&mut self, mode: DiffMode) {
+        if mode != DiffMode::Split {
+            self.left.open = false;
+            self.left.clear_results();
+            return;
+        }
+        let (has_left, has_right) = self.available_sides();
+        if !has_left {
+            self.left.open = false;
+            self.left.clear_results();
+        }
+        if !has_right {
+            self.right.open = false;
+            self.right.clear_results();
+        }
+        self.active_side = self.resolve_target_side(self.active_side, mode);
     }
 
     pub(crate) fn sync_for_files(
@@ -211,22 +330,16 @@ impl DiffSearchState {
             self.multi_cursor = None;
             self.last_pointer_pos = None;
             self.viewport_anchor_line = None;
-            if self.open && !self.query.is_empty() {
-                self.recompute_search(mode, files);
-            } else {
-                self.matches.clear();
-                self.active_index = None;
-                self.regex_error = None;
-            }
+            self.clamp_open_sides_for_mode(mode);
+            self.recompute_open_sides(mode, files);
         } else if mode_changed {
             self.last_mode = mode;
-            if self.open && !self.query.is_empty() {
-                self.recompute_search(mode, files);
-            }
+            self.clamp_open_sides_for_mode(mode);
+            self.recompute_open_sides(mode, files);
             if !self.selection_term.is_empty() {
                 let side_filter = (mode == DiffMode::Split).then(|| {
-                    self.selection_side
-                        .unwrap_or_else(|| self.effective_search_side())
+                    let preferred = self.selection_side.unwrap_or(self.active_side);
+                    self.resolve_target_side(preferred, mode)
                 });
                 self.selection_matches = find_selection_matches(
                     files,
@@ -240,49 +353,57 @@ impl DiffSearchState {
         }
     }
 
-    pub(crate) fn recompute_search(&mut self, mode: DiffMode, files: &[DiffFile]) {
-        if self.query.is_empty() {
-            self.matches.clear();
-            self.active_index = None;
-            self.regex_error = None;
+    fn recompute_open_sides(&mut self, mode: DiffMode, files: &[DiffFile]) {
+        if self.left.open {
+            self.recompute_search_side(DiffSide::Original, mode, files);
+        } else {
+            self.left.clear_results();
+        }
+        if self.right.open {
+            self.recompute_search_side(DiffSide::Modified, mode, files);
+        } else {
+            self.right.clear_results();
+        }
+    }
+
+    pub(crate) fn recompute_search_side(
+        &mut self,
+        side: DiffSide,
+        mode: DiffMode,
+        files: &[DiffFile],
+    ) {
+        let (query, options) = {
+            let state = self.side_state(side);
+            (state.query.clone(), state.options)
+        };
+        if query.is_empty() {
+            self.side_state_mut(side).clear_results();
             return;
         }
-        let side_filter = (mode == DiffMode::Split).then(|| self.effective_search_side());
+        let side_filter = (mode == DiffMode::Split).then_some(side);
         let (matches, regex_error) =
-            find_matches(files, &self.side_lines, &self.query, self.options, side_filter);
-        self.matches = matches;
-        self.regex_error = regex_error;
-        self.active_index = if self.matches.is_empty() {
+            find_matches(files, &self.side_lines, &query, options, side_filter);
+        let state = self.side_state_mut(side);
+        state.matches = matches;
+        state.regex_error = regex_error;
+        state.active_index = if state.matches.is_empty() {
             None
         } else {
             Some(
-                self.active_index
+                state
+                    .active_index
                     .unwrap_or(0)
-                    .min(self.matches.len().saturating_sub(1)),
+                    .min(state.matches.len().saturating_sub(1)),
             )
         };
     }
 
-    pub(crate) fn active_match_position(&self) -> Option<DiffLinePosition> {
-        self.active_index
-            .and_then(|ix| self.matches.get(ix))
-            .map(|m| m.position.clone())
-    }
-
-    pub(crate) fn step_search(&mut self, forward: bool) -> Option<DiffLinePosition> {
-        if self.matches.is_empty() {
-            self.active_index = None;
-            return None;
-        }
-        let len = self.matches.len();
-        let next = match self.active_index {
-            Some(ix) if forward => (ix + 1) % len,
-            Some(ix) => (ix + len - 1) % len,
-            None if forward => 0,
-            None => len - 1,
-        };
-        self.active_index = Some(next);
-        Some(self.matches[next].position.clone())
+    pub(crate) fn step_search_side(
+        &mut self,
+        side: DiffSide,
+        forward: bool,
+    ) -> Option<DiffLinePosition> {
+        self.side_state_mut(side).step(forward)
     }
 
     pub(crate) fn sync_selection_text(
@@ -296,11 +417,11 @@ impl DiffSearchState {
         match normalized {
             Some(term) => {
                 let target_side = if mode == DiffMode::Split {
-                    selected_side_hint
+                    let preferred = selected_side_hint
                         .or_else(|| self.last_pointer_pos.as_ref().map(|(p, _)| p.side()))
                         .or(self.selection_side)
-                        .or(self.search_side)
-                        .or(Some(DiffSide::Modified))
+                        .unwrap_or(self.active_side);
+                    Some(self.resolve_target_side(preferred, mode))
                 } else {
                     None
                 };
@@ -345,11 +466,11 @@ impl DiffSearchState {
         files: &[DiffFile],
     ) -> (bool, Option<DiffLinePosition>) {
         let target_side = if mode == DiffMode::Split {
-            selected_side_hint
+            let preferred = selected_side_hint
                 .or_else(|| self.last_pointer_pos.as_ref().map(|(p, _)| p.side()))
                 .or(self.selection_side)
-                .or(self.search_side)
-                .or(Some(DiffSide::Modified))
+                .unwrap_or(self.active_side);
+            Some(self.resolve_target_side(preferred, mode))
         } else {
             None
         };
@@ -365,13 +486,22 @@ impl DiffSearchState {
             self.multi_cursor = None;
         }
 
-        if self.selection_term.is_empty() && !self.query.is_empty() {
-            self.selection_term = self.query.clone();
-            self.selection_side = target_side;
-            self.selection_matches =
-                find_selection_matches(files, &self.side_lines, &self.selection_term, target_side);
-            self.multi_selected.clear();
-            self.multi_cursor = None;
+        if self.selection_term.is_empty() {
+            let fallback_query = target_side
+                .map(|s| self.side_state(s).query.clone())
+                .unwrap_or_else(|| self.right.query.clone());
+            if !fallback_query.is_empty() {
+                self.selection_term = fallback_query;
+                self.selection_side = target_side;
+                self.selection_matches = find_selection_matches(
+                    files,
+                    &self.side_lines,
+                    &self.selection_term,
+                    target_side,
+                );
+                self.multi_selected.clear();
+                self.multi_cursor = None;
+            }
         }
 
         let len = self.selection_matches.len();
@@ -382,11 +512,10 @@ impl DiffSearchState {
         let next_ix = match self.multi_cursor {
             Some(cursor) => (cursor + 1) % len,
             None => {
-                // First Cmd/Ctrl+D press: locate the occurrence the user already
-                // selected and include it, then advance to the next occurrence!
                 if let Some(anchor_ix) = self.find_anchor_occurrence_index() {
                     self.multi_selected.push(anchor_ix);
-                    self.viewport_anchor_line = Some(self.selection_matches[anchor_ix].position.line());
+                    self.viewport_anchor_line =
+                        Some(self.selection_matches[anchor_ix].position.line());
                     if len > 1 {
                         (anchor_ix + 1) % len
                     } else {
@@ -415,7 +544,6 @@ impl DiffSearchState {
 
     fn find_anchor_occurrence_index(&self) -> Option<usize> {
         let (pos, offset) = self.last_pointer_pos.as_ref()?;
-        // 1. Exact line + span containing or nearest to pointer offset.
         let mut best: Option<(usize, usize)> = None;
         for (ix, m) in self.selection_matches.iter().enumerate() {
             if m.position.path() == pos.path()
@@ -501,12 +629,17 @@ impl DiffSearchState {
             }
         }
 
-        // 2. Search match highlights (scoped to the active search side in Split mode).
-        if self.open && !self.matches.is_empty() {
+        // 2. Search match highlights — both Left and Right panes can be highlighted simultaneously!
+        let push_search_highlights = |side_state: &SingleSideSearchState,
+                                      spans: &mut Vec<DiffSpanHighlight>,
+                                      decorations: &mut Vec<DiffDecoration>| {
+            if !side_state.open || side_state.matches.is_empty() {
+                return;
+            }
             let match_bg = colors.warning.opacity(0.32);
             let active_bg = colors.warning.opacity(0.72);
-            for (ix, m) in self.matches.iter().enumerate() {
-                let is_active = self.active_index == Some(ix);
+            for (ix, m) in side_state.matches.iter().enumerate() {
+                let is_active = side_state.active_index == Some(ix);
                 let bg = if is_active { active_bg } else { match_bg };
                 let mut hl =
                     DiffSpanHighlight::new(m.position.clone(), m.span.clone()).with_background(bg);
@@ -526,7 +659,10 @@ impl DiffSearchState {
                     );
                 }
             }
-        }
+        };
+
+        push_search_highlights(&self.left, &mut spans, &mut decorations);
+        push_search_highlights(&self.right, &mut spans, &mut decorations);
 
         (spans, decorations)
     }
@@ -733,203 +869,223 @@ fn find_line_matches(
     spans
 }
 
-pub(crate) struct DiffSearchBarProps {
+pub(crate) struct DiffSearchPaneProps {
     pub(crate) open: bool,
-    pub(crate) split_mode: bool,
-    pub(crate) search_side: DiffSide,
     pub(crate) input: Entity<InputState>,
     pub(crate) options: DiffSearchOptions,
     pub(crate) match_count: usize,
     pub(crate) active_index: Option<usize>,
     pub(crate) regex_error: Option<String>,
+}
+
+pub(crate) struct DiffSearchOverlayProps {
+    pub(crate) split_mode: bool,
+    pub(crate) has_left: bool,
+    pub(crate) has_right: bool,
+    pub(crate) left: DiffSearchPaneProps,
+    pub(crate) right: DiffSearchPaneProps,
+    pub(crate) selection_side: Option<DiffSide>,
     pub(crate) selection_match_count: usize,
     pub(crate) multi_selected_count: usize,
 }
 
 pub(crate) type DiffSearchClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
-pub(crate) type DiffSearchStepCallback = Rc<dyn Fn(bool, &mut Window, &mut gpui_kit::App)>;
-pub(crate) type DiffSearchSideCallback = Rc<dyn Fn(DiffSide, &mut Window, &mut gpui_kit::App)>;
+pub(crate) type DiffSearchSideClickCallback =
+    Rc<dyn Fn(DiffSide, &mut Window, &mut gpui_kit::App)>;
+pub(crate) type DiffSearchSideStepCallback =
+    Rc<dyn Fn(DiffSide, bool, &mut Window, &mut gpui_kit::App)>;
 
 pub(crate) struct DiffSearchBarCallbacks {
-    pub(crate) on_set_side: DiffSearchSideCallback,
-    pub(crate) on_toggle_case_sensitive: DiffSearchClickCallback,
-    pub(crate) on_toggle_whole_word: DiffSearchClickCallback,
-    pub(crate) on_toggle_regex: DiffSearchClickCallback,
-    pub(crate) on_step: DiffSearchStepCallback,
-    pub(crate) on_close: DiffSearchClickCallback,
+    pub(crate) on_toggle_case_sensitive: DiffSearchSideClickCallback,
+    pub(crate) on_toggle_whole_word: DiffSearchSideClickCallback,
+    pub(crate) on_toggle_regex: DiffSearchSideClickCallback,
+    pub(crate) on_step: DiffSearchSideStepCallback,
+    pub(crate) on_close: DiffSearchSideClickCallback,
     pub(crate) on_select_next_occurrence: DiffSearchClickCallback,
     pub(crate) on_clear_multi_selection: DiffSearchClickCallback,
 }
 
-pub(crate) fn render_diff_search_overlay(
-    props: DiffSearchBarProps,
-    callbacks: DiffSearchBarCallbacks,
+fn render_single_search_bar(
+    side: DiffSide,
+    split_mode: bool,
+    pane: DiffSearchPaneProps,
+    callbacks: &DiffSearchBarCallbacks,
     colors: ThemeColor,
-) -> Option<AnyElement> {
-    if props.open {
-        let counter_label = if let Some(err) = &props.regex_error {
-            err.clone()
-        } else if props.match_count == 0 {
-            crate::t!("diff.search_no_results").to_string()
-        } else {
-            let current = props.active_index.map_or(1, |ix| ix + 1);
-            format!("{current} / {}", props.match_count)
-        };
-        let has_error = props.regex_error.is_some();
-        let has_matches = props.match_count > 0;
-        let on_set_side_left = callbacks.on_set_side.clone();
-        let on_set_side_right = callbacks.on_set_side.clone();
-        let on_step_prev = callbacks.on_step.clone();
-        let on_step_next = callbacks.on_step.clone();
-        let on_toggle_case = callbacks.on_toggle_case_sensitive.clone();
-        let on_toggle_word = callbacks.on_toggle_whole_word.clone();
-        let on_toggle_regex = callbacks.on_toggle_regex.clone();
-        let on_close = callbacks.on_close.clone();
+) -> AnyElement {
+    let suffix = match side {
+        DiffSide::Original => "left",
+        DiffSide::Modified => "right",
+    };
+    let counter_label = if let Some(err) = &pane.regex_error {
+        err.clone()
+    } else if pane.match_count == 0 {
+        crate::t!("diff.search_no_results").to_string()
+    } else {
+        let current = pane.active_index.map_or(1, |ix| ix + 1);
+        format!("{current} / {}", pane.match_count)
+    };
+    let has_error = pane.regex_error.is_some();
+    let has_matches = pane.match_count > 0;
+    let on_step_prev = callbacks.on_step.clone();
+    let on_step_next = callbacks.on_step.clone();
+    let on_toggle_case = callbacks.on_toggle_case_sensitive.clone();
+    let on_toggle_word = callbacks.on_toggle_whole_word.clone();
+    let on_toggle_regex = callbacks.on_toggle_regex.clone();
+    let on_close = callbacks.on_close.clone();
 
-        return Some(
+    let bar = div()
+        .debug_selector(move || {
+            if split_mode {
+                format!("diff-search-bar-{suffix}")
+            } else {
+                "diff-search-bar".to_string()
+            }
+        })
+        .key_context("DiffSearch")
+        .absolute()
+        .top_2()
+        .when(split_mode && side == DiffSide::Original, |el| {
+            el.right(relative(0.5)).mr_3()
+        })
+        .when(!split_mode || side == DiffSide::Modified, |el| el.right_4())
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .bg(colors.sidebar)
+        .border_1()
+        .border_color(if has_error {
+            colors.danger
+        } else {
+            colors.border
+        })
+        .shadow_md()
+        .child(
             div()
-                .debug_selector(|| "diff-search-bar".into())
-                .key_context("DiffSearch")
-                .absolute()
-                .top_2()
-                .right_4()
-                .flex()
-                .items_center()
-                .gap_1()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(colors.sidebar)
-                .border_1()
-                .border_color(if has_error {
+                .w(px(200.0))
+                .child(Input::new(&pane.input).small().cleanable(true)),
+        )
+        .child(
+            Button::new(format!("diff-search-case-{suffix}"))
+                .label("Aa")
+                .small()
+                .when(pane.options.case_sensitive, |b| b.secondary())
+                .when(!pane.options.case_sensitive, |b| b.ghost())
+                .toggled(pane.options.case_sensitive)
+                .tooltip(crate::t!("diff.search_match_case").to_string())
+                .debug_selector(move || format!("diff-search-case-{suffix}"))
+                .on_click(move |_, window, cx| on_toggle_case(side, window, cx)),
+        )
+        .child(
+            Button::new(format!("diff-search-word-{suffix}"))
+                .label("ab")
+                .small()
+                .when(pane.options.whole_word, |b| b.secondary())
+                .when(!pane.options.whole_word, |b| b.ghost())
+                .toggled(pane.options.whole_word)
+                .tooltip(crate::t!("diff.search_whole_word").to_string())
+                .debug_selector(move || format!("diff-search-word-{suffix}"))
+                .on_click(move |_, window, cx| on_toggle_word(side, window, cx)),
+        )
+        .child(
+            Button::new(format!("diff-search-regex-{suffix}"))
+                .label(".*")
+                .small()
+                .when(pane.options.regex, |b| b.secondary())
+                .when(!pane.options.regex, |b| b.ghost())
+                .toggled(pane.options.regex)
+                .tooltip(crate::t!("diff.search_regex").to_string())
+                .debug_selector(move || format!("diff-search-regex-{suffix}"))
+                .on_click(move |_, window, cx| on_toggle_regex(side, window, cx)),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("diff-search-count-{suffix}"))
+                .min_w(px(52.0))
+                .max_w(px(120.0))
+                .px_1p5()
+                .truncate()
+                .text_sm()
+                .text_color(if has_error {
                     colors.danger
                 } else {
-                    colors.border
+                    colors.muted_foreground
                 })
-                .shadow_md()
-                .when(props.split_mode, |bar| {
-                    let is_before = props.search_side == DiffSide::Original;
-                    bar.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_0p5()
-                            .pr_1()
-                            .border_r_1()
-                            .border_color(colors.border)
-                            .child(
-                                Button::new("diff-search-side-before")
-                                    .label(crate::t!("diff.search_side_before").to_string())
-                                    .small()
-                                    .when(is_before, |b| b.secondary())
-                                    .when(!is_before, |b| b.ghost())
-                                    .toggled(is_before)
-                                    .debug_selector(|| "diff-search-side-before".into())
-                                    .on_click(move |_, window, cx| {
-                                        on_set_side_left(DiffSide::Original, window, cx);
-                                    }),
-                            )
-                            .child(
-                                Button::new("diff-search-side-after")
-                                    .label(crate::t!("diff.search_side_after").to_string())
-                                    .small()
-                                    .when(!is_before, |b| b.secondary())
-                                    .when(is_before, |b| b.ghost())
-                                    .toggled(!is_before)
-                                    .debug_selector(|| "diff-search-side-after".into())
-                                    .on_click(move |_, window, cx| {
-                                        on_set_side_right(DiffSide::Modified, window, cx);
-                                    }),
-                            ),
-                    )
-                })
-                .child(
-                    div()
-                        .w(px(220.0))
-                        .child(Input::new(&props.input).small().cleanable(true)),
-                )
-                .child(
-                    Button::new("diff-search-case")
-                        .label("Aa")
-                        .small()
-                        .when(props.options.case_sensitive, |b| b.secondary())
-                        .when(!props.options.case_sensitive, |b| b.ghost())
-                        .toggled(props.options.case_sensitive)
-                        .tooltip(crate::t!("diff.search_match_case").to_string())
-                        .debug_selector(|| "diff-search-case".into())
-                        .on_click(move |event, window, cx| on_toggle_case(event, window, cx)),
-                )
-                .child(
-                    Button::new("diff-search-word")
-                        .label("ab")
-                        .small()
-                        .when(props.options.whole_word, |b| b.secondary())
-                        .when(!props.options.whole_word, |b| b.ghost())
-                        .toggled(props.options.whole_word)
-                        .tooltip(crate::t!("diff.search_whole_word").to_string())
-                        .debug_selector(|| "diff-search-word".into())
-                        .on_click(move |event, window, cx| on_toggle_word(event, window, cx)),
-                )
-                .child(
-                    Button::new("diff-search-regex")
-                        .label(".*")
-                        .small()
-                        .when(props.options.regex, |b| b.secondary())
-                        .when(!props.options.regex, |b| b.ghost())
-                        .toggled(props.options.regex)
-                        .tooltip(crate::t!("diff.search_regex").to_string())
-                        .debug_selector(|| "diff-search-regex".into())
-                        .on_click(move |event, window, cx| on_toggle_regex(event, window, cx)),
-                )
-                .child(
-                    div()
-                        .debug_selector(|| "diff-search-count".into())
-                        .min_w(px(56.0))
-                        .max_w(px(140.0))
-                        .px_1p5()
-                        .truncate()
-                        .text_sm()
-                        .text_color(if has_error {
-                            colors.danger
-                        } else {
-                            colors.muted_foreground
-                        })
-                        .child(counter_label),
-                )
-                .child(
-                    Button::new("diff-search-prev")
-                        .icon(Icon::new(AssetIconName::ArrowUp).size_3p5())
-                        .small()
-                        .ghost()
-                        .disabled(!has_matches)
-                        .tooltip(crate::t!("diff.search_previous").to_string())
-                        .debug_selector(|| "diff-search-prev".into())
-                        .on_click(move |_, window, cx| on_step_prev(false, window, cx)),
-                )
-                .child(
-                    Button::new("diff-search-next")
-                        .icon(Icon::new(AssetIconName::ArrowDown).size_3p5())
-                        .small()
-                        .ghost()
-                        .disabled(!has_matches)
-                        .tooltip(crate::t!("diff.search_next").to_string())
-                        .debug_selector(|| "diff-search-next".into())
-                        .on_click(move |_, window, cx| on_step_next(true, window, cx)),
-                )
-                .child(
-                    Button::new("diff-search-close")
-                        .icon(Icon::new(AssetIconName::X).size_3p5())
-                        .small()
-                        .ghost()
-                        .tooltip(crate::t!("diff.search_close").to_string())
-                        .debug_selector(|| "diff-search-close".into())
-                        .on_click(move |event, window, cx| on_close(event, window, cx)),
-                )
-                .into_any_element(),
+                .child(counter_label),
+        )
+        .child(
+            Button::new(format!("diff-search-prev-{suffix}"))
+                .icon(Icon::new(AssetIconName::ArrowUp).size_3p5())
+                .small()
+                .ghost()
+                .disabled(!has_matches)
+                .tooltip(crate::t!("diff.search_previous").to_string())
+                .debug_selector(move || format!("diff-search-prev-{suffix}"))
+                .on_click(move |_, window, cx| on_step_prev(side, false, window, cx)),
+        )
+        .child(
+            Button::new(format!("diff-search-next-{suffix}"))
+                .icon(Icon::new(AssetIconName::ArrowDown).size_3p5())
+                .small()
+                .ghost()
+                .disabled(!has_matches)
+                .tooltip(crate::t!("diff.search_next").to_string())
+                .debug_selector(move || format!("diff-search-next-{suffix}"))
+                .on_click(move |_, window, cx| on_step_next(side, true, window, cx)),
+        )
+        .child(
+            Button::new(format!("diff-search-close-{suffix}"))
+                .icon(Icon::new(AssetIconName::X).size_3p5())
+                .small()
+                .ghost()
+                .tooltip(crate::t!("diff.search_close").to_string())
+                .debug_selector(move || format!("diff-search-close-{suffix}"))
+                .on_click(move |_, window, cx| on_close(side, window, cx)),
         );
+
+    bar.into_any_element()
+}
+
+pub(crate) fn render_diff_search_overlays(
+    props: DiffSearchOverlayProps,
+    callbacks: DiffSearchBarCallbacks,
+    colors: ThemeColor,
+) -> Vec<AnyElement> {
+    let mut overlays = Vec::new();
+    let show_left = props.split_mode && props.has_left && props.left.open;
+    let show_right = (!props.split_mode || props.has_right) && props.right.open;
+
+    if show_left {
+        overlays.push(render_single_search_bar(
+            DiffSide::Original,
+            props.split_mode,
+            props.left,
+            &callbacks,
+            colors,
+        ));
+    }
+    if show_right {
+        overlays.push(render_single_search_bar(
+            DiffSide::Modified,
+            props.split_mode,
+            props.right,
+            &callbacks,
+            colors,
+        ));
     }
 
-    if props.multi_selected_count > 0 || props.selection_match_count > 1 {
+    let badge_side = if props.split_mode {
+        props.selection_side.unwrap_or(DiffSide::Modified)
+    } else {
+        DiffSide::Modified
+    };
+    let badge_side_has_bar = match badge_side {
+        DiffSide::Original => show_left,
+        DiffSide::Modified => show_right,
+    };
+    if !badge_side_has_bar && (props.multi_selected_count > 0 || props.selection_match_count > 1) {
         let label = if props.multi_selected_count > 0 {
             crate::t!(
                 "diff.selection_multi_count",
@@ -946,12 +1102,17 @@ pub(crate) fn render_diff_search_overlay(
         };
         let on_next = callbacks.on_select_next_occurrence.clone();
         let on_clear = callbacks.on_clear_multi_selection.clone();
-        return Some(
+        overlays.push(
             div()
                 .debug_selector(|| "diff-selection-match-badge".into())
                 .absolute()
                 .top_2()
-                .right_4()
+                .when(props.split_mode && badge_side == DiffSide::Original, |el| {
+                    el.right(relative(0.5)).mr_3()
+                })
+                .when(!props.split_mode || badge_side == DiffSide::Modified, |el| {
+                    el.right_4()
+                })
                 .flex()
                 .items_center()
                 .gap_1()
@@ -990,7 +1151,7 @@ pub(crate) fn render_diff_search_overlay(
         );
     }
 
-    None
+    overlays
 }
 
 #[cfg(test)]
@@ -1009,6 +1170,26 @@ mod tests {
         " return foo;\n",
     );
 
+    const ADDED_FILE_PATCH: &str = concat!(
+        "diff --git a/src/new.rs b/src/new.rs\n",
+        "new file mode 100644\n",
+        "--- /dev/null\n",
+        "+++ b/src/new.rs\n",
+        "@@ -0,0 +1,2 @@\n",
+        "+fn created() {}\n",
+        "+fn helper() {}\n",
+    );
+
+    const DELETED_FILE_PATCH: &str = concat!(
+        "diff --git a/src/old.rs b/src/old.rs\n",
+        "deleted file mode 100644\n",
+        "--- a/src/old.rs\n",
+        "+++ /dev/null\n",
+        "@@ -1,2 +0,0 @@\n",
+        "-fn removed() {}\n",
+        "-fn legacy() {}\n",
+    );
+
     fn sample_files() -> (Vec<DiffFile>, SideLinesCache) {
         let files = DiffFile::parse(SAMPLE_PATCH).expect("valid patch");
         let cache = SideLinesCache::from_patch(SAMPLE_PATCH, &files);
@@ -1019,13 +1200,11 @@ mod tests {
     fn search_supports_case_whole_word_regex_and_split_side_isolation() {
         let (files, cache) = sample_files();
 
-        // Unified (no side filter): foo, foo_bar, Foo (orig), Foo (mod), foo, FOO, foo = 7
         let (all_ci, err) =
             find_matches(&files, &cache, "foo", DiffSearchOptions::default(), None);
         assert!(err.is_none());
         assert_eq!(all_ci.len(), 7);
 
-        // Split Left (Original only): foo, foo_bar, Foo (orig), foo, FOO, foo = 6 (all Original)
         let (left_only, _) = find_matches(
             &files,
             &cache,
@@ -1040,7 +1219,6 @@ mod tests {
                 .all(|m| m.position.side() == DiffSide::Original)
         );
 
-        // Split Left finds `old_value`, Split Right does NOT
         let (left_old, _) = find_matches(
             &files,
             &cache,
@@ -1058,7 +1236,6 @@ mod tests {
         assert_eq!(left_old.len(), 1);
         assert!(right_old.is_empty());
 
-        // Case-sensitive literal (unified): foo, foo_bar, foo, foo = 4
         let (all_cs, _) = find_matches(
             &files,
             &cache,
@@ -1072,7 +1249,6 @@ mod tests {
         );
         assert_eq!(all_cs.len(), 4);
 
-        // Whole word (case-insensitive, unified): excludes foo_bar -> 6
         let (whole, _) = find_matches(
             &files,
             &cache,
@@ -1086,7 +1262,6 @@ mod tests {
         );
         assert_eq!(whole.len(), 6);
 
-        // Regex match: `(old|new)_value` -> 2
         let (re_matches, err) = find_matches(
             &files,
             &cache,
@@ -1101,7 +1276,6 @@ mod tests {
         assert!(err.is_none());
         assert_eq!(re_matches.len(), 2);
 
-        // Invalid regex reports error without panicking
         let (bad, err) = find_matches(
             &files,
             &cache,
@@ -1118,16 +1292,81 @@ mod tests {
     }
 
     #[test]
+    fn split_mode_supports_simultaneous_left_and_right_searches() {
+        let (files, _) = sample_files();
+        let mut state = DiffSearchState::default();
+        let fp = files_fingerprint(&files);
+        state.sync_for_files(fp, DiffMode::Split, Some(SAMPLE_PATCH), &files);
+
+        state.left.open = true;
+        state.left.query = "old_value".to_owned();
+        state.recompute_search_side(DiffSide::Original, DiffMode::Split, &files);
+
+        state.right.open = true;
+        state.right.query = "new_value".to_owned();
+        state.recompute_search_side(DiffSide::Modified, DiffMode::Split, &files);
+
+        assert!(state.left.open && state.right.open);
+        assert_eq!(state.left.matches.len(), 1);
+        assert_eq!(state.left.matches[0].position.side(), DiffSide::Original);
+        assert_eq!(state.right.matches.len(), 1);
+        assert_eq!(state.right.matches[0].position.side(), DiffSide::Modified);
+
+        let (spans, _) = state.build_highlights(ThemeColor::default());
+        assert_eq!(spans.len(), 2);
+        assert!(spans.iter().any(|s| s.position().side() == DiffSide::Original));
+        assert!(spans.iter().any(|s| s.position().side() == DiffSide::Modified));
+    }
+
+    #[test]
+    fn added_and_deleted_files_only_allow_non_empty_side_search() {
+        let added_files = DiffFile::parse(ADDED_FILE_PATCH).expect("valid added patch");
+        let mut state = DiffSearchState::default();
+        state.left.open = true;
+        state.sync_for_files(
+            files_fingerprint(&added_files),
+            DiffMode::Split,
+            Some(ADDED_FILE_PATCH),
+            &added_files,
+        );
+        assert_eq!(state.available_sides(), (false, true));
+        assert!(!state.left.open, "empty left side should auto-close on added file");
+        assert_eq!(
+            state.resolve_target_side(DiffSide::Original, DiffMode::Split),
+            DiffSide::Modified
+        );
+
+        let deleted_files = DiffFile::parse(DELETED_FILE_PATCH).expect("valid deleted patch");
+        state.right.open = true;
+        state.sync_for_files(
+            files_fingerprint(&deleted_files),
+            DiffMode::Split,
+            Some(DELETED_FILE_PATCH),
+            &deleted_files,
+        );
+        assert_eq!(state.available_sides(), (true, false));
+        assert!(!state.right.open, "empty right side should auto-close on deleted file");
+        assert_eq!(
+            state.resolve_target_side(DiffSide::Modified, DiffMode::Split),
+            DiffSide::Original
+        );
+    }
+
+    #[test]
     fn cmd_d_starts_from_selected_occurrence_stays_on_same_side_and_avoids_unnecessary_scroll() {
         let (files, _) = sample_files();
         let mut state = DiffSearchState::default();
         let fp = files_fingerprint(&files);
         state.sync_for_files(fp, DiffMode::Split, Some(SAMPLE_PATCH), &files);
 
-        // User selects `foo` on line 3 in the Left (Original) pane.
         let pos_line3 = DiffLinePosition::new("src/lib.rs", DiffSide::Original, 3);
         state.record_pointer_position(pos_line3, 14);
-        assert!(state.sync_selection_text("foo", Some(DiffSide::Original), DiffMode::Split, &files));
+        assert!(state.sync_selection_text(
+            "foo",
+            Some(DiffSide::Original),
+            DiffMode::Split,
+            &files
+        ));
         assert_eq!(state.selection_side, Some(DiffSide::Original));
         assert_eq!(state.selection_matches.len(), 4);
         assert!(
@@ -1137,15 +1376,15 @@ mod tests {
                 .all(|m| m.position.side() == DiffSide::Original)
         );
 
-        // First Cmd/Ctrl+D anchors on index 2 (line 3) and adds next index 3 (line 4),
-        // without scrolling because line 4 is right next to line 3!
         let (changed, scroll_pos) =
             state.select_next_occurrence("foo", Some(DiffSide::Original), DiffMode::Split, &files);
         assert!(changed);
-        assert!(scroll_pos.is_none(), "nearby occurrence should not force scroll to top");
+        assert!(
+            scroll_pos.is_none(),
+            "nearby occurrence should not force scroll to top"
+        );
         assert_eq!(state.multi_selected, vec![2, 3]);
 
-        // Next Cmd/Ctrl+D wraps to index 0 (line 1), still within visible window.
         let (changed, scroll_pos) =
             state.select_next_occurrence("foo", Some(DiffSide::Original), DiffMode::Split, &files);
         assert!(changed);

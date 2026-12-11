@@ -601,7 +601,7 @@ fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
     focus_commit_search_shortcut(cx);
     with_app(cx, |cx| {
         assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
-        assert!(app.read(cx).search_inputs.diff_search.open);
+        assert!(app.read(cx).search_inputs.diff_search.is_any_open());
     });
     assert!(cx.debug_bounds("diff-search-bar").is_some());
 
@@ -611,7 +611,7 @@ fn run_file_clicks_replace_history_and_close_tabs_through_the_ui(
     cx.update(|window, cx| window.draw(cx).clear(cx));
     with_app(cx, |cx| {
         assert_eq!(tab.read(cx).center_view(), CenterView::Diff);
-        assert!(!app.read(cx).search_inputs.diff_search.open);
+        assert!(!app.read(cx).search_inputs.diff_search.is_any_open());
     });
     assert!(cx.debug_bounds("diff-search-bar").is_none());
 
