@@ -307,7 +307,7 @@ submodule_dialog.url_required: Enter a repository URL.
 graph.no_commits: No commits yet
 graph.loading_history: Loading history…
 graph.history_not_loaded: Commit history is not loaded
-graph.search_commits: Search commits
+graph.search_commits: "Search commits (since: until: author: no-merges)"
 graph.search_empty: 0 of 0
 graph.search_position: "%{position} of %{count}"
 graph.previous_match: Previous commit match

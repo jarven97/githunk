@@ -353,20 +353,97 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
     if trimmed.is_empty() {
         return Vec::new();
     }
-    let hex_query = trimmed.to_ascii_lowercase();
+
+    let mut since: Option<&str> = None;
+    let mut until: Option<&str> = None;
+    let mut author_terms: Vec<&str> = Vec::new();
+    let mut ref_terms: Vec<&str> = Vec::new();
+    let mut merges_filter: Option<bool> = None;
+    let mut free_tokens: Vec<&str> = Vec::new();
+
+    for token in trimmed.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+        if lower == "no-merges" || lower == "-merge" || lower == "is:no-merge" {
+            merges_filter = Some(false);
+        } else if lower == "merges" || lower == "is:merge" {
+            merges_filter = Some(true);
+        } else if let Some(rest) = token
+            .strip_prefix("since:")
+            .or_else(|| token.strip_prefix("after:"))
+            .filter(|v| !v.is_empty())
+        {
+            since = Some(rest);
+        } else if let Some(rest) = token
+            .strip_prefix("until:")
+            .or_else(|| token.strip_prefix("before:"))
+            .filter(|v| !v.is_empty())
+        {
+            until = Some(rest);
+        } else if let Some(rest) = token.strip_prefix("author:").filter(|v| !v.is_empty()) {
+            author_terms.push(rest);
+        } else if let Some(rest) = token
+            .strip_prefix("ref:")
+            .or_else(|| token.strip_prefix("branch:"))
+            .filter(|v| !v.is_empty())
+        {
+            ref_terms.push(rest);
+        } else {
+            free_tokens.push(token);
+        }
+    }
+
+    let free_query = free_tokens.join(" ");
+    let hex_query = free_query.to_ascii_lowercase();
 
     history
         .commits
         .iter()
         .enumerate()
         .filter_map(|(index, commit)| {
-            let matches_text = crate::fuzzy::fuzzy_matches(&commit.subject, trimmed)
-                || crate::fuzzy::fuzzy_matches(&commit.author_name, trimmed)
-                || crate::fuzzy::fuzzy_matches(&commit.author_email, trimmed)
+            if let Some(want_merges) = merges_filter {
+                let is_merge = commit.parents.len() > 1;
+                if is_merge != want_merges {
+                    return None;
+                }
+            }
+            if let Some(since_date) = since {
+                let commit_date = commit.authored_at.get(..since_date.len()).unwrap_or(&commit.authored_at);
+                if commit_date < since_date {
+                    return None;
+                }
+            }
+            if let Some(until_date) = until {
+                let commit_date = commit.authored_at.get(..until_date.len()).unwrap_or(&commit.authored_at);
+                if commit_date > until_date {
+                    return None;
+                }
+            }
+            for term in &author_terms {
+                if !crate::fuzzy::fuzzy_matches(&commit.author_name, term)
+                    && !crate::fuzzy::fuzzy_matches(&commit.author_email, term)
+                {
+                    return None;
+                }
+            }
+            for term in &ref_terms {
+                if !commit
+                    .refs
+                    .iter()
+                    .any(|reference| crate::fuzzy::fuzzy_matches(reference, term))
+                {
+                    return None;
+                }
+            }
+            if free_query.is_empty() {
+                return Some(index);
+            }
+            let matches_text = crate::fuzzy::fuzzy_matches(&commit.subject, &free_query)
+                || crate::fuzzy::fuzzy_matches(&commit.author_name, &free_query)
+                || crate::fuzzy::fuzzy_matches(&commit.author_email, &free_query)
                 || commit
                     .refs
                     .iter()
-                    .any(|reference| crate::fuzzy::fuzzy_matches(reference, trimmed));
+                    .any(|reference| crate::fuzzy::fuzzy_matches(reference, &free_query));
             (matches_text || oid_contains(&commit.oid, hex_query.as_bytes())).then_some(index)
         })
         .collect()
