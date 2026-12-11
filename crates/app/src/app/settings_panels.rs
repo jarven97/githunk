@@ -545,6 +545,75 @@ impl GitHunk {
         self.save_settings();
     }
 
+    pub(crate) fn toggle_commit_box_collapsed(&mut self, cx: &mut Context<Self>) {
+        self.settings_form.settings.dock.commit_box_collapsed =
+            !self.settings_form.settings.dock.commit_box_collapsed;
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn reset_settings_to_defaults(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let defaults = AppSettings::default();
+        self.settings_form.settings = defaults.clone();
+
+        self.settings_form.branch_grouping_rule_inputs.clear();
+        self.settings_form
+            .branch_grouping_rule_subscriptions
+            .clear();
+        for rule in defaults.branch_grouping_separator.rules() {
+            let (input, subscription) = Self::new_branch_grouping_rule_input(
+                rule.id.clone(),
+                rule.pattern.clone(),
+                window,
+                cx,
+            );
+            self.settings_form.branch_grouping_rule_inputs.push(input);
+            self.settings_form
+                .branch_grouping_rule_subscriptions
+                .push(subscription);
+        }
+        self.settings_form.author_alias_group_inputs.clear();
+        self.settings_form.author_alias_group_subscriptions.clear();
+        self.settings_form.custom_command_inputs.clear();
+        self.settings_form.custom_command_subscriptions.clear();
+
+        apply_theme(defaults.theme, Some(window), cx);
+        self.set_language(defaults.language, window, cx);
+        self.file_tree_diff.diff_mode = defaults.diff_mode;
+        self.file_tree_diff.diff_full_context = defaults.diff_full_context;
+        self.file_tree_diff.diff_char_inline = defaults.diff_char_inline;
+        self.file_tree_diff.diff_markdown_preview = defaults.diff_markdown_preview;
+        self.file_tree_diff.expanded_tree_items = ui::change_expansion_ids(&[]);
+        self.file_tree_diff.tree_expansion_generation += 1;
+        self.graph_ui.commit_graph_column_widths = ui::DEFAULT_COMMIT_GRAPH_COLUMN_WIDTHS;
+        self.graph_ui.commit_graph_column_order = CommitGraphColumn::DEFAULT_ORDER;
+        self.graph_ui.commit_graph_hidden_columns.clear();
+        self.active_sidebar_panel = defaults.dock.sidebar_panel;
+        self.sidebar_expanded_width = rems(SIDEBAR_DEFAULT_WIDTH).to_pixels(window.rem_size());
+        self.inspector_collapsed = defaults.dock.right_collapsed;
+        self.bottom_panel.log_panel_open = defaults.dock.bottom_open;
+        self.bottom_panel.bottom_panel_tab = defaults.dock.bottom_tab;
+        self.workspace_dock.set_sidebar_width(
+            defaults.dock.left_collapsed,
+            self.sidebar_expanded_width,
+            window,
+            cx,
+        );
+        self.workspace_dock
+            .set_inspector_collapsed(defaults.dock.right_collapsed, window, cx);
+        self.workspace_dock
+            .set_bottom_open(defaults.dock.bottom_open, window, cx);
+        self.sync_activity_view_preferences(cx);
+        self.sync_file_tree(cx);
+        self.sync_commit_file_tree(cx);
+        self.save_settings();
+        cx.notify();
+    }
+
     pub(crate) fn commit_sidebar_live_width(
         &mut self,
         width: Option<Pixels>,

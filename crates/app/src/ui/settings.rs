@@ -7,7 +7,9 @@ use crate::settings::{
 };
 use githunk_activity::cache::DiskCacheSummary;
 use githunk_activity::format_bytes_human;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::switch::Switch;
@@ -78,6 +80,7 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_add_alias_group: WindowActionCallback,
     pub(crate) on_remove_alias_group: RemoveItemCallback,
     pub(crate) on_clear_activity_cache: ClearActivityCacheCallback,
+    pub(crate) on_reset_defaults: WindowActionCallback,
 }
 
 fn custom_command_row(
@@ -914,7 +917,102 @@ pub(crate) fn render(
                                             .text_color(colors.muted_foreground)
                                             .child(crate::t!("custom_command.help").to_string()),
                                     ),
-                            ),
+                            )
+                            .child({
+                                let on_reset = callbacks.on_reset_defaults.clone();
+                                v_flex()
+                                    .id("settings-reset-defaults")
+                                    .gap_3()
+                                    .pt_4()
+                                    .border_t_1()
+                                    .border_color(colors.border)
+                                    .child(
+                                        v_flex()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child(
+                                                        crate::t!("settings.reset.title")
+                                                            .to_string(),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(
+                                                        crate::t!("settings.reset.description")
+                                                            .to_string(),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        h_flex().child(
+                                            Button::new("settings-reset-defaults-button")
+                                                .danger()
+                                                .label(
+                                                    crate::t!("settings.reset.action").to_string(),
+                                                )
+                                                .on_click(move |_, window, cx| {
+                                                    let on_reset = on_reset.clone();
+                                                    window.open_dialog(cx, move |dialog, _, _| {
+                                                        let on_reset = on_reset.clone();
+                                                        dialog
+                                                            .title(
+                                                                crate::t!(
+                                                                    "settings.reset.confirm_title"
+                                                                )
+                                                                .to_string(),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_sm()
+                                                                    .child(
+                                                                        crate::t!(
+                                                                            "settings.reset.confirm_body"
+                                                                        )
+                                                                        .to_string(),
+                                                                    ),
+                                                            )
+                                                            .footer(
+                                                                DialogFooter::new()
+                                                                    .child(
+                                                                        DialogClose::new()
+                                                                            .trigger(|button| {
+                                                                                button.label(
+                                                                                    crate::t!(
+                                                                                        "common.cancel"
+                                                                                    )
+                                                                                    .to_string(),
+                                                                                )
+                                                                            }),
+                                                                    )
+                                                                    .child(
+                                                                        DialogAction::new().child(
+                                                                            Button::new(
+                                                                                "settings-reset-confirm",
+                                                                            )
+                                                                            .danger()
+                                                                            .label(
+                                                                                crate::t!(
+                                                                                    "settings.reset.action"
+                                                                                )
+                                                                                .to_string(),
+                                                                            ),
+                                                                        ),
+                                                                    ),
+                                                            )
+                                                            .on_ok(move |_, window, cx| {
+                                                                on_reset(window, cx);
+                                                                true
+                                                            })
+                                                    });
+                                                }),
+                                        ),
+                                    )
+                            }),
                     )
                 }),
         )

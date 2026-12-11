@@ -11,6 +11,11 @@ welcome.open_error: 无法打开 %{error}
 common.choose_directory: 选择目录…
 settings.title: 设置
 settings.general: 通用
+settings.reset.title: 恢复默认设置
+settings.reset.description: 将主题、语言、分支分组规则、自定义命令、Diff、图谱列及面板布局恢复为默认值。
+settings.reset.action: 恢复默认设置
+settings.reset.confirm_title: 确认恢复默认设置？
+settings.reset.confirm_body: 所有自定义偏好、分支分组规则、自定义命令和布局配置都将重置为默认值。
 settings.appearance: 外观
 settings.appearance.description: 选择 GitHunk 的外观。
 settings.theme.system: 跟随系统
