@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::base::StyledExt as _;
 use gpui_kit::component::alert::Alert;
@@ -6,18 +8,21 @@ use gpui_kit::component::empty::{Empty, EmptyHeader, EmptyMedia, EmptyMediaVaria
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{ClickEvent, SharedString, div, rems};
+use gpui_kit::{App, ClickEvent, SharedString, Window, div, rems};
 
-use crate::GitHunk;
+pub(crate) struct WelcomeProps<'a> {
+    pub(crate) recent: Vec<PathBuf>,
+    pub(crate) open_error: Option<&'a str>,
+}
 
 pub(crate) fn render(
-    app: &GitHunk,
-    cx: &mut gpui_kit::Context<GitHunk>,
-    _window: &mut gpui_kit::Window,
+    props: WelcomeProps<'_>,
+    on_open_picker: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_open_repo: impl Fn(PathBuf, &mut Window, &mut App) + Clone + 'static,
+    cx: &App,
 ) -> impl IntoElement {
     let colors = cx.theme().clone();
-    let recent = app.tab_state.recent_repositories.paths();
-    let recent_count = recent.len().min(20);
+    let recent_count = props.recent.len().min(20);
 
     div()
         .id("welcome")
@@ -76,11 +81,7 @@ pub(crate) fn render(
                                         .primary()
                                         .large()
                                         .mt(rems(1.0))
-                                        .on_click(cx.listener(
-                                            |app, _: &ClickEvent, window, cx| {
-                                                app.open_picker(window, cx)
-                                            },
-                                        )),
+                                        .on_click(on_open_picker),
                                 )
                                 .child(
                                     h_flex()
@@ -92,7 +93,7 @@ pub(crate) fn render(
                                         .child(Icon::new(IconName::ArrowDownToLine).size_4())
                                         .child(crate::t!("welcome.drop_hint").to_string()),
                                 )
-                                .when_some(app.tab_state.open_error.as_deref(), |this, error| {
+                                .when_some(props.open_error, |this, error| {
                                     this.child(Alert::error(
                                         "welcome-open-error",
                                         crate::t!("welcome.open_error", error = error).to_string(),
@@ -127,7 +128,7 @@ pub(crate) fn render(
                                     v_flex()
                                         .id("welcome-recent-list")
                                         .gap(rems(0.5))
-                                        .children(recent.into_iter().take(20).map(|path| {
+                                        .children(props.recent.into_iter().take(20).map(|path| {
                                             let full_path = path.display().to_string();
                                             let name = path
                                                 .file_name()
@@ -138,6 +139,7 @@ pub(crate) fn render(
                                             let accessibility_label =
                                                 format!("{name}\n{full_path}");
                                             let tooltip = SharedString::from(full_path.clone());
+                                            let on_open_repo = on_open_repo.clone();
 
                                             Button::new(id)
                                                 .accessibility_label(accessibility_label)
@@ -178,11 +180,9 @@ pub(crate) fn render(
                                                         .size_4()
                                                         .text_color(colors.muted_foreground),
                                                 )
-                                                .on_click(cx.listener(
-                                                    move |app, _: &ClickEvent, _, cx| {
-                                                        app.open_repository(path.clone(), cx)
-                                                    },
-                                                ))
+                                                .on_click(move |_, window, cx| {
+                                                    on_open_repo(path.clone(), window, cx)
+                                                })
                                         }))
                                         .into_any_element()
                                 }),

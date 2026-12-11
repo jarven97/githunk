@@ -1,32 +1,33 @@
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::Textarea;
+use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, Disableable, Sizable as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{ClickEvent, div, relative, rems};
+use gpui_kit::{App, ClickEvent, Entity, Window, div, relative, rems};
 
-use crate::GitHunk;
+pub(crate) struct CommitBoxProps<'a> {
+    pub(crate) tab_id: u64,
+    pub(crate) commit_input: &'a Entity<TextareaState>,
+    pub(crate) can_commit: bool,
+    pub(crate) no_verify: bool,
+    pub(crate) amend: bool,
+    pub(crate) can_amend: bool,
+    pub(crate) staged: usize,
+    pub(crate) busy: Option<&'a str>,
+}
 
-pub(crate) fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> impl IntoElement {
-    let Some(tab) = app.active_tab() else {
-        return div();
-    };
-    let id = tab.read(cx).id;
-    let can_commit = tab.read(cx).can_commit();
-    let no_verify = tab.read(cx).no_verify();
-    let amend = tab.read(cx).amend();
-    let can_amend = tab.read(cx).can_amend();
-    let action = crate::t!(commit_action_key(amend)).to_string();
-    let staged = tab
-        .read(cx)
-        .changes()
-        .iter()
-        .filter(|change| change.is_staged())
-        .count();
-    let busy = tab.read(cx).busy.clone();
+pub(crate) fn render(
+    props: CommitBoxProps<'_>,
+    on_no_verify_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    on_amend_change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    on_commit: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let id = props.tab_id;
+    let action = crate::t!(commit_action_key(props.amend)).to_string();
     let colors = cx.theme().colors;
-    let busy_message = busy.as_deref().map(busy_message);
+    let busy_message = props.busy.map(busy_message);
 
     div()
         .debug_selector(|| "commit-box".into())
@@ -59,7 +60,7 @@ pub(crate) fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> 
                     div()
                         .text_xs()
                         .text_color(colors.muted_foreground)
-                        .child(crate::t!("commit.staged_count", count = staged).to_string()),
+                        .child(crate::t!("commit.staged_count", count = props.staged).to_string()),
                 ),
         )
         .child(
@@ -71,7 +72,7 @@ pub(crate) fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> 
                 .min_h(rems(3.5))
                 .w_full()
                 .child(
-                    Textarea::new(&app.search_inputs.commit_input)
+                    Textarea::new(props.commit_input)
                         .aria_label(crate::t!("commit.message_label").to_string())
                         .small()
                         .h(relative(1.))
@@ -89,29 +90,17 @@ pub(crate) fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> 
                     Checkbox::new(("no-verify", id))
                         .label(crate::t!("commit.no_verify").to_string())
                         .small()
-                        .checked(no_verify)
-                        .disabled(busy.is_some())
-                        .on_change(cx.listener(move |app, checked: &bool, _, cx| {
-                            app.update_tab(
-                                id,
-                                |tab, cx| {
-                                    tab.set_no_verify(*checked);
-                                    cx.notify();
-                                },
-                                cx,
-                            );
-                        })),
+                        .checked(props.no_verify)
+                        .disabled(props.busy.is_some())
+                        .on_change(on_no_verify_change),
                 )
                 .child(
                     Checkbox::new(("amend", id))
                         .label(crate::t!("commit.amend").to_string())
                         .small()
-                        .checked(amend)
-                        .disabled(busy.is_some() || !can_amend)
-                        .on_change(cx.listener(move |app, checked: &bool, _, cx| {
-                            app.set_amend(id, *checked, cx);
-                            cx.notify();
-                        })),
+                        .checked(props.amend)
+                        .disabled(props.busy.is_some() || !props.can_amend)
+                        .on_change(on_amend_change),
                 ),
         )
         .when_some(busy_message, |panel, message| {
@@ -127,10 +116,10 @@ pub(crate) fn render(app: &mut GitHunk, cx: &mut gpui_kit::Context<GitHunk>) -> 
             Button::new(("commit", id))
                 .label(action)
                 .primary()
-                .disabled(!can_commit)
+                .disabled(!props.can_commit)
                 .flex_shrink_0()
                 .w_full()
-                .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.commit_active(cx))),
+                .on_click(on_commit),
         )
 }
 

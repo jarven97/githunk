@@ -341,15 +341,15 @@ impl Element for SidebarResizeTracker {
                 return;
             }
             let rem_size = window.rem_size();
-            let max_width = rems(crate::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
+            let max_width = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
             let live = {
                 let mut state = drag.borrow_mut();
                 let live = (event.position.x - state.origin_x).clamp(px(0.), max_width);
                 state.live_width = Some(live);
                 live
             };
-            let show_rail = live < rems(crate::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
-            let min_expanded = rems(crate::SIDEBAR_MIN_EXPANDED_WIDTH)
+            let show_rail = live < rems(crate::app::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
+            let min_expanded = rems(crate::app::SIDEBAR_MIN_EXPANDED_WIDTH)
                 .to_pixels(rem_size)
                 .max(PANEL_MIN_SIZE);
             let dock_width = live.clamp(min_expanded, max_width);

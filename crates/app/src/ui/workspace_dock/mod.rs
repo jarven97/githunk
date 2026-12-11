@@ -76,10 +76,10 @@ impl WorkspaceDock {
 
         let rem_size = window.rem_size();
         let clamped_left = initial_sidebar_width.clamp(
-            rems(crate::SIDEBAR_MIN_EXPANDED_WIDTH)
+            rems(crate::app::SIDEBAR_MIN_EXPANDED_WIDTH)
                 .to_pixels(rem_size)
                 .max(PANEL_MIN_SIZE),
-            rems(crate::SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
+            rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
         );
         area.update(cx, |area, cx| {
             area.set_locked(true, window, cx);
@@ -156,10 +156,10 @@ impl WorkspaceDock {
         cx: &mut Context<GitHunk>,
     ) {
         let rem_size = window.rem_size();
-        let left_min = rems(crate::SIDEBAR_MIN_EXPANDED_WIDTH)
+        let left_min = rems(crate::app::SIDEBAR_MIN_EXPANDED_WIDTH)
             .to_pixels(rem_size)
             .max(PANEL_MIN_SIZE);
-        let left_max = rems(crate::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
+        let left_max = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
         let right_min = rems(INSPECTOR_MIN_WIDTH).to_pixels(rem_size);
         let right_max = rems(INSPECTOR_MAX_WIDTH).to_pixels(rem_size);
         let bottom_min = rems(LOG_PANEL_MIN_HEIGHT).to_pixels(rem_size);
@@ -222,10 +222,10 @@ impl WorkspaceDock {
     ) {
         let rem_size = window.rem_size();
         let clamped = expanded_width.clamp(
-            rems(crate::SIDEBAR_MIN_EXPANDED_WIDTH)
+            rems(crate::app::SIDEBAR_MIN_EXPANDED_WIDTH)
                 .to_pixels(rem_size)
                 .max(PANEL_MIN_SIZE),
-            rems(crate::SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
+            rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size),
         );
         self.area.update(cx, |area, cx| {
             if area.is_dock_open(DockPlacement::Left) == collapsed {
@@ -255,7 +255,7 @@ impl WorkspaceDock {
             let drag = self.drag.borrow();
             (drag.active, drag.live_width)
         };
-        let threshold = rems(crate::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
+        let threshold = rems(crate::app::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
         let sidebar_rail = if drag_active {
             live_width.is_some_and(|width| width < threshold)
         } else {
@@ -271,9 +271,9 @@ impl WorkspaceDock {
         self.set_inspector_collapsed(app.inspector_collapsed, window, cx);
 
         let rail_width = if drag_active && sidebar_rail {
-            live_width.unwrap_or_else(|| rems(crate::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size))
+            live_width.unwrap_or_else(|| rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size))
         } else {
-            rems(crate::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size)
+            rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size)
         };
         let sidebar_view = app.sidebar_view.clone();
         let drag_prepaint = self.drag.clone();

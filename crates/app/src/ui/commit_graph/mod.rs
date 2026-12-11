@@ -378,16 +378,18 @@ pub(crate) fn render(
         .shadow_lg()
         .track_focus(&search_focus_handle)
         .key_context("CommitSearch")
-        .on_action(cx.listener(|app, _: &crate::NextCommitSearchMatch, _, cx| {
-            app.step_commit_search(true, cx);
-        }))
         .on_action(
-            cx.listener(|app, _: &crate::PreviousCommitSearchMatch, _, cx| {
-                app.step_commit_search(false, cx);
+            cx.listener(|app, _: &crate::actions::NextCommitSearchMatch, _, cx| {
+                app.step_commit_search(true, cx);
             }),
         )
+        .on_action(cx.listener(
+            |app, _: &crate::actions::PreviousCommitSearchMatch, _, cx| {
+                app.step_commit_search(false, cx);
+            },
+        ))
         .on_action(
-            cx.listener(|app, _: &crate::ClearCommitSearch, window, cx| {
+            cx.listener(|app, _: &crate::actions::ClearCommitSearch, window, cx| {
                 app.clear_commit_search(window, cx);
             }),
         )

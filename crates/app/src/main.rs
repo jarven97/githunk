@@ -20,6 +20,7 @@ mod ui;
 mod update_view;
 mod updater;
 
+mod actions;
 mod app;
 
 use std::time::Instant;
@@ -29,27 +30,13 @@ use gpui_kit::*;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
+pub(crate) use actions::*;
 pub(crate) use app::*;
 #[cfg(test)]
 use recent_repositories::RecentRepositories;
 use settings::AppSettings;
 #[cfg(test)]
 use state::repo_tab::{ActiveDiff, RepoTab};
-
-gpui_kit::actions!(
-    githunk,
-    [
-        OpenRepository,
-        Refresh,
-        CommitActive,
-        FocusCommitSearch,
-        NextCommitSearchMatch,
-        PreviousCommitSearchMatch,
-        ClearCommitSearch,
-        ClearSidebarSearch,
-        CloseDiff,
-    ]
-);
 
 #[cfg(target_os = "macos")]
 fn register_system_fonts(cx: &mut App) {
