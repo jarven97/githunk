@@ -381,7 +381,7 @@ pub(super) fn commit_card(
                                 .gap_1()
                                 .text_xs()
                                 .font_family(
-                                    "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                    crate::ui::MONO_FONT_FAMILY,
                                 )
                                 .text_color(colors.muted_foreground)
                                 .tooltip(move |window, cx| {

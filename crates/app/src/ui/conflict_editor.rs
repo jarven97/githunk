@@ -1022,7 +1022,7 @@ fn render_result_pane(
                         .w_full()
                         .flex_1()
                         .font_family(
-                            "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                            crate::ui::MONO_FONT_FAMILY,
                         )
                         .text_xs(),
                 ),
@@ -1043,7 +1043,7 @@ fn render_code_line(
         .flex()
         .items_center()
         .when_some(bg, |row, bg| row.bg(bg))
-        .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
+        .font_family(crate::ui::MONO_FONT_FAMILY)
         .text_xs()
         .child(
             div()

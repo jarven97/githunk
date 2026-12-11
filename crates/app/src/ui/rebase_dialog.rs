@@ -232,7 +232,7 @@ pub(crate) fn open_interactive_rebase_dialog(
                                                 div()
                                                     .flex_shrink_0()
                                                     .text_xs()
-                                                    .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
+                                                    .font_family(crate::ui::MONO_FONT_FAMILY)
                                                     .text_color(colors.muted_foreground)
                                                     .child(item.short_oid.clone()),
                                             )

@@ -571,18 +571,20 @@ fn render_reflog_view(
                     .hover(|s| s.bg(colors.list_hover.opacity(0.4)))
                     .child(
                         div()
-                            .w(px(74.0))
+                            .w(px(88.0))
                             .flex_shrink_0()
-                            .font_family(gpui_kit::SharedString::from("monospace"))
+                            .whitespace_nowrap()
+                            .font_family(crate::ui::MONO_FONT_FAMILY)
                             .text_xs()
                             .text_color(colors.primary)
                             .child(entry.selector.clone()),
                     )
                     .child(
                         div()
-                            .w(px(62.0))
+                            .w(px(96.0))
                             .flex_shrink_0()
-                            .font_family(gpui_kit::SharedString::from("monospace"))
+                            .whitespace_nowrap()
+                            .font_family(crate::ui::MONO_FONT_FAMILY)
                             .text_xs()
                             .text_color(colors.muted_foreground)
                             .child(short),

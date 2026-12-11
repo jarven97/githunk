@@ -251,7 +251,7 @@ pub(super) fn render_repo_log_view(
                                         colors.muted_foreground
                                     })
                                     .font_family(
-                                        "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                        crate::ui::MONO_FONT_FAMILY,
                                     )
                                     .child(preview),
                             )
@@ -298,7 +298,7 @@ pub(super) fn render_repo_log_view(
                                     div()
                                         .text_xs()
                                         .font_family(
-                                            "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                            crate::ui::MONO_FONT_FAMILY,
                                         )
                                         .text_color(colors.foreground)
                                         .child(format!("$ {full_summary}")),
@@ -316,7 +316,7 @@ pub(super) fn render_repo_log_view(
                                             .border_color(colors.border.opacity(0.6))
                                             .text_xs()
                                             .font_family(
-                                                "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                                crate::ui::MONO_FONT_FAMILY,
                                             )
                                             .text_color(colors.foreground)
                                             .child(detail_stdout),
@@ -343,7 +343,7 @@ pub(super) fn render_repo_log_view(
                                             })
                                             .text_xs()
                                             .font_family(
-                                                "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                                                crate::ui::MONO_FONT_FAMILY,
                                             )
                                             .text_color(if is_failed {
                                                 colors.danger
