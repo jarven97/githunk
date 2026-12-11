@@ -59,7 +59,7 @@ impl GitHunk {
             let target_for_load = target.clone();
             let Some(result) = run_git_latest(
                 cx,
-                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || load_worktree_changes_diff(&context, &target_for_load, &changes, staged),
             )
@@ -203,7 +203,7 @@ impl GitHunk {
         cx.spawn(async move |_, cx| {
             let Some(result) = run_git_latest(
                 cx,
-                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || match target {
                     Comparison::Commits(pair) => load_commit_pair_files(&context, &cli, pair),
@@ -337,7 +337,7 @@ impl GitHunk {
             let path_for_load = path.clone();
             let Some(result) = run_git_latest(
                 cx,
-                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || load_comparison_changes_diff(&context, target, &path_for_load, &changes_for_load),
             )
@@ -478,7 +478,7 @@ impl GitHunk {
             let target_for_load = target.clone();
             let Some(result) = run_git_latest(
                 cx,
-                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || load_commit_changes_diff(&context, &oid, &target_for_load, &changes_for_load),
             )
@@ -531,7 +531,7 @@ impl GitHunk {
         cx.spawn(async move |_, cx| {
             let Some(result) = run_git_latest(
                 cx,
-                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || load_commit_files(&context, &cli, oid),
             )
@@ -1467,7 +1467,7 @@ impl GitHunk {
         cx.spawn(async move |_, cx| {
             let Some(result) = run_git_task(
                 cx,
-                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
                 move || githunk_git_core::list_repository_files(&cli, &context),
             )
             .await
@@ -1601,7 +1601,7 @@ impl GitHunk {
             let path_for_load = path.clone();
             let Some(result) = run_git_latest(
                 cx,
-                githunk_git_core::GitExecutorPool::DiffAndMetadata,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || {
                     let preview = githunk_git_core::load_repo_file_content(&context, &path_for_load)

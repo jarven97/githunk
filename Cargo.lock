@@ -2349,6 +2349,7 @@ dependencies = [
  "embed-resource",
  "futures",
  "githunk-activity",
+ "githunk-executor",
  "githunk-external-apps",
  "githunk-file-tree",
  "githunk-git-core",
@@ -2388,6 +2389,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-executor"
+version = "0.0.1"
+dependencies = [
+ "futures",
+ "githunk-logger",
+ "parking_lot 0.13.0",
+]
+
+[[package]]
 name = "githunk-external-apps"
 version = "0.0.1"
 
@@ -2404,7 +2414,7 @@ name = "githunk-git-core"
 version = "0.0.1"
 dependencies = [
  "chrono",
- "futures",
+ "githunk-executor",
  "githunk-logger",
  "githunk-review-model",
  "gix",
