@@ -175,6 +175,7 @@ pub struct UpdateState {
     job: Option<Job>,
     last_check_path: PathBuf,
     last_check: Option<i64>,
+    last_check_loaded: bool,
     awaiting_prerelease_confirmation: bool,
     open_window: Option<fn(&mut App)>,
 }
@@ -190,6 +191,7 @@ impl Default for UpdateState {
             job: None,
             last_check_path: default_check_path(),
             last_check: None,
+            last_check_loaded: false,
             awaiting_prerelease_confirmation: false,
             open_window: None,
         }
@@ -286,13 +288,10 @@ fn ensure_initialized(cx: &mut App) {
 pub fn init(cx: &mut App, last_check_path: impl Into<PathBuf>) {
     #[cfg(target_os = "windows")]
     run_update_installer_helper();
-    let path = last_check_path.into();
-    let last_check = load_check(&path);
-    let mut state = UpdateState {
-        last_check,
+    let state = UpdateState {
+        last_check_path: last_check_path.into(),
         ..UpdateState::default()
     };
-    state.last_check_path = path;
     cx.set_global(state);
 }
 
@@ -301,8 +300,29 @@ pub fn schedule_automatic_check(cx: &mut App) {
     ensure_initialized(cx);
     cx.spawn(async move |cx| {
         cx.background_executor().timer(STARTUP_DELAY).await;
+        let load_path = cx.update(|cx| {
+            ensure_initialized(cx);
+            let state = cx.global::<UpdateState>();
+            (!state.last_check_loaded).then(|| state.last_check_path.clone())
+        });
+        let loaded = if let Some(path) = load_path {
+            Some(
+                cx.background_executor()
+                    .spawn(async move { load_check(&path) })
+                    .await,
+            )
+        } else {
+            None
+        };
         cx.update(|cx| {
             ensure_initialized(cx);
+            if let Some(loaded) = loaded {
+                let state = cx.global_mut::<UpdateState>();
+                if !state.last_check_loaded {
+                    state.last_check = loaded;
+                    state.last_check_loaded = true;
+                }
+            }
             let timestamp = now();
             if due(cx.global::<UpdateState>().last_check, timestamp) {
                 check(false, cx);
@@ -352,6 +372,7 @@ pub fn check(manual: bool, cx: &mut App) {
         state.source = None;
         state.awaiting_prerelease_confirmation = false;
         state.last_check = Some(now());
+        state.last_check_loaded = true;
         let path = state.last_check_path.clone();
         let timestamp = state.last_check;
         if let Some(timestamp) = timestamp {
