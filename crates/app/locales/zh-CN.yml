@@ -65,9 +65,9 @@ files.discard_all: 全部丢弃
 files.discarding: 正在丢弃改动…
 files.discarded: 已丢弃改动
 files.discard_changes: 丢弃改动
-files.stash_file: Stash 此文件
-files.stashing_file: 正在 Stash 文件…
-files.stashed_file: 已 Stash 文件
+files.stash_file: 储藏此文件
+files.stashing_file: 正在储藏文件…
+files.stashed_file: 已储藏文件
 files.ignore: 忽略
 files.ignore_file: "忽略 '%{name}'"
 files.ignore_ext: "忽略所有 '%{ext}' 扩展名文件"
@@ -101,8 +101,8 @@ commit.staging: 正在暂存…
 commit.unstaging: 正在取消暂存…
 commit.committing: 正在提交…
 commit.switching_branch: 正在切换分支…
-commit.popping_stash: 正在恢复 stash…
-commit.stashing_changes: 正在 stash 改动…
+commit.popping_stash: 正在恢复储藏…
+commit.stashing_changes: 正在储藏改动…
 commit.fetching: 正在获取…
 commit.pulling: 正在拉取…
 commit.pushing: 正在推送…
@@ -187,7 +187,7 @@ commit_detail.no_changed_files: 没有改动文件
 commit_detail.select_commit: 选择提交以查看详情
 commit_detail.close: 关闭提交详情
 sidebar.tags: 标签
-sidebar.stashes: Stash
+sidebar.stashes: 储藏
 sidebar.remote: 远程
 sidebar.local: 本地
 sidebar.worktrees: 工作树
@@ -213,11 +213,11 @@ sidebar.repo_files_empty: 仓库中暂无文件
 sidebar_menu.context_action: "%{name}，右键菜单"
 sidebar_menu.deleting_tag: 正在删除标签…
 sidebar_menu.tag_deleted: "已删除标签 %{name}"
-sidebar_menu.applying_stash: 正在应用 stash…
-sidebar_menu.stash_applied: 已应用 stash
-sidebar_menu.popping_stash: 正在弹出 stash…
-sidebar_menu.dropping_stash: 正在丢弃 stash…
-sidebar_menu.stash_dropped: 已丢弃 stash
+sidebar_menu.applying_stash: 正在应用储藏…
+sidebar_menu.stash_applied: 已应用储藏
+sidebar_menu.popping_stash: 正在弹出储藏…
+sidebar_menu.dropping_stash: 正在丢弃储藏…
+sidebar_menu.stash_dropped: 已丢弃储藏
 sidebar_menu.removing_worktree: 正在移除工作树…
 sidebar_menu.adding_submodule: 正在添加子模块…
 sidebar_menu.submodule_added: 已添加子模块
@@ -227,9 +227,9 @@ sidebar_menu.submodule_updated: 已更新子模块
 sidebar_menu.delete_tag_title: 删除标签？
 sidebar_menu.delete_tag_description: "从当前仓库删除标签 %{name}。"
 sidebar_menu.delete_tag: 删除标签
-sidebar_menu.drop_stash_title: 丢弃 stash？
+sidebar_menu.drop_stash_title: 丢弃储藏？
 sidebar_menu.drop_stash_description: "丢弃 %{reference}？GitHunk 将无法恢复其中保存的改动。"
-sidebar_menu.drop_stash: 丢弃 stash
+sidebar_menu.drop_stash: 丢弃储藏
 sidebar_menu.remove_worktree_title: 移除工作树？
 sidebar_menu.remove_worktree_description: "移除位于 %{path} 的工作树？Git 会拒绝移除有改动或锁定的工作树。"
 sidebar_menu.remove_worktree: 移除工作树
@@ -389,10 +389,10 @@ toolbar.pull_rebase: 拉取（变基 Rebase）
 toolbar.push: 推送
 toolbar.push_tooltip: 将提交推送到远程
 toolbar.branch: 分支
-toolbar.stash: Stash
-toolbar.stash_tooltip: 暂存当前工作树的改动
+toolbar.stash: 储藏
+toolbar.stash_tooltip: 储藏当前工作树的改动
 toolbar.pop: 恢复
-toolbar.pop_tooltip: 恢复当前工作树中最新的 stash
+toolbar.pop_tooltip: 恢复当前工作树中最新的储藏
 toolbar.open: 打开
 open_in.finder: 访达
 open_in.terminal: 终端
@@ -402,10 +402,10 @@ footer.changed: "%{count} 个改动"
 graph.filter_by_author: 按作者姓名或邮箱筛选
 commit.created: 提交已创建
 commit.amended: 提交已修改
-commit.no_stash: 没有可恢复的 stash
-commit.stash_popped: Stash 已恢复
-commit.no_changes_to_stash: 没有可暂存的改动
-commit.changes_stashed: 改动已 stash
+commit.no_stash: 没有可恢复的储藏
+commit.stash_popped: 储藏已恢复
+commit.no_changes_to_stash: 没有可储藏的改动
+commit.changes_stashed: 改动已储藏
 commit.branch_switched: 分支已切换
 commit.fetch_complete: 获取完成
 commit.pull_complete: 拉取完成
@@ -818,8 +818,8 @@ command_palette.category.terminal: 终端
 command_palette.category.settings: 设置
 command_palette.action.refresh: 刷新仓库
 command_palette.action.commit: 提交已暂存改动
-command_palette.action.stash: Stash 当前改动
-command_palette.action.pop_stash: 恢复最新 Stash
+command_palette.action.stash: 储藏当前改动
+command_palette.action.pop_stash: 恢复最新储藏
 command_palette.action.switch_branch: "切换到 %{branch}"
 command_palette.action.switch_tab: "切换到 %{name}"
 command_palette.action.close_current_tab: 关闭当前标签页
