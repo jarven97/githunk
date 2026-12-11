@@ -18,7 +18,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-env-changed=EMBED_RESOURCE_PATH");
     let profile = env::var("PROFILE").unwrap_or_else(|_| "debug".to_string());
-    let Ok(out_dir) = env::var_os("OUT_DIR") else {
+    let Some(out_dir) = env::var_os("OUT_DIR") else {
         fail_or_warn(
             "OUT_DIR is not set; Windows icon was not embedded",
             &profile,
