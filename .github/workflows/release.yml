@@ -1,6 +1,9 @@
 name: Release
 
 # Tags must match [workspace.package]. workflow_dispatch rebuilds an existing tag.
+# Pipeline order: prepare + quality run immediately; 4-target build matrix starts as soon as
+# prepare passes (in parallel with quality); release publishes latest.json, SHA256SUMS.txt,
+# and the GitHub Release only after prepare, quality, and all 4 builds succeed.
 # The toolchain always comes from rust-toolchain.toml; it is never floated.
 on:
   push:
@@ -8,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to build, for example v0.0.1"
+        description: "Existing tag to build and publish, for example v0.0.1"
         required: true
 
 permissions:
@@ -23,15 +26,39 @@ env:
   CARGO_INCREMENTAL: "0"
   RUST_MIN_STACK: "16777216"
   TAG: ${{ inputs.tag || github.ref_name }}
-  GITHUNK_UPDATE_REPO: jarven97/githunk
+  GITHUNK_UPDATE_REPO: ${{ github.repository }}
   MACOSX_DEPLOYMENT_TARGET: "13.0"
   GIT_CONFIG_COUNT: "1"
   GIT_CONFIG_KEY_0: core.autocrlf
   GIT_CONFIG_VALUE_0: "false"
 
 jobs:
+  prepare:
+    name: Check version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+      - name: Tag matches Cargo.toml
+        id: version
+        run: |
+          version="$(python3 - <<'PY'
+          import tomllib
+          with open("Cargo.toml", "rb") as manifest:
+              print(tomllib.load(manifest)["workspace"]["package"]["version"])
+          PY
+          )"
+          if [[ -z "$version" || "$TAG" != "v$version" ]]; then
+            echo "::error::Tag $TAG does not match [workspace.package] version $version (expected v$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   quality:
-    name: Tests and clippy (${{ matrix.os }})
+    name: Tests, clippy and release scripts (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -51,14 +78,14 @@ jobs:
           rustc --version
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: workspace-check
+          shared-key: githunk
           cache-on-failure: true
       - name: Test
         run: cargo test --locked --workspace
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: cargo clippy --no-deps --locked --workspace --all-targets -- -D warnings
       - name: Validate release scripts
-        if: runner.os == 'Linux' || runner.os == 'macOS'
+        if: runner.os == 'macOS'
         shell: bash
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
@@ -68,32 +95,9 @@ jobs:
           python3 -m py_compile scripts/*.py
           python3 scripts/test-release-packaging.py
 
-  prepare:
-    name: Check tag and workspace version
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ env.TAG }}
-      - id: version
-        run: |
-          version="$(python3 - <<'PY'
-          import tomllib
-          with open("Cargo.toml", "rb") as manifest:
-              print(tomllib.load(manifest)["workspace"]["package"]["version"])
-          PY
-          )"
-          if [[ -z "$version" || "$TAG" != "v$version" ]]; then
-            echo "::error::Tag $TAG does not match [workspace.package] version $version (expected v$version)"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
   build:
     name: Build ${{ matrix.key }}
-    needs: [prepare, quality]
+    needs: [prepare]
     strategy:
       fail-fast: false
       matrix:
@@ -107,8 +111,9 @@ jobs:
           - key: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
+          # Cross-compiled on x64 (same as SnapIt): shares windows-latest cache and host fxc.
           - key: windows-aarch64
-            os: windows-11-arm
+            os: windows-latest
             target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     defaults:
@@ -131,6 +136,7 @@ jobs:
           rustup target list --installed --toolchain "$channel"
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: githunk
           key: ${{ matrix.target }}
           cache-on-failure: true
       - name: Bundle and package macOS
@@ -149,7 +155,7 @@ jobs:
           test -s "out/$NAME.dmg"
       - name: Build Windows release binary
         if: runner.os == 'Windows'
-        run: cargo build --release --locked --target "${{ matrix.target }}"
+        run: cargo build --release --locked --target "${{ matrix.target }}" -p githunk
       - name: Install NSIS
         if: runner.os == 'Windows'
         run: choco install nsis -y --no-progress
@@ -223,6 +229,7 @@ jobs:
                   raise SystemExit(f"bad checksum: {name}")
           PY
           cat dist/latest.json dist/SHA256SUMS.txt
+          ls -l dist
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.TAG }}
