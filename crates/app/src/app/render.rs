@@ -639,7 +639,6 @@ impl GitHunk {
                             .and_then(|d| d.markdown_before.clone()),
                         patch: active_diff.as_ref().map(|d| d.patch.clone()),
                         markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
-                        visual_mode_active: self.file_tree_diff.diff_visual_mode,
                         full_context: self.file_tree_diff.diff_full_context,
                         char_inline: self.file_tree_diff.diff_char_inline,
                         search_open,
@@ -659,13 +658,6 @@ impl GitHunk {
                             let app = app_weak.clone();
                             move |_, _, cx| {
                                 app.update(cx, |app, cx| app.toggle_diff_markdown_preview(cx))
-                                    .ok();
-                            }
-                        }),
-                        on_toggle_visual_mode: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, _, cx| {
-                                app.update(cx, |app, cx| app.toggle_diff_visual_mode(cx))
                                     .ok();
                             }
                         }),

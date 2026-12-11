@@ -103,7 +103,7 @@ diff.stage: Stage
 diff.unstage: Unstage
 diff.preview: Preview
 diff.diff: Diff
-diff.visual: Visual
+diff.visual: Preview
 diff.patch: Patch
 diff.expand_context: Expand context
 diff.collapse_context: Compact context
