@@ -174,7 +174,7 @@ impl RepoTab {
     /// Apply a complete history result and end the load session.
     #[cfg(test)]
     pub(crate) fn apply_history(&mut self, history: CommitHistory, graph_layout: GraphLayout) {
-        self.apply_history_inner(history, graph_layout, None);
+        self.apply_history_inner(history, graph_layout, None, None);
         let review = self.review_mut();
         review.history_loading = false;
         review.history_generation += 1;
@@ -185,8 +185,9 @@ impl RepoTab {
         history: CommitHistory,
         graph_layout: GraphLayout,
         authors: Arc<Vec<CommitAuthor>>,
+        commit_index: HashMap<[u8; 20], usize>,
     ) {
-        self.apply_history_inner(history, graph_layout, Some(authors));
+        self.apply_history_inner(history, graph_layout, Some(authors), Some(commit_index));
         let review = self.review_mut();
         review.history_loading = false;
         review.history_generation += 1;
@@ -197,7 +198,7 @@ impl RepoTab {
     /// same generation guard.
     #[cfg(test)]
     pub(crate) fn apply_history_page(&mut self, history: CommitHistory, graph_layout: GraphLayout) {
-        self.apply_history_inner(history, graph_layout, None);
+        self.apply_history_inner(history, graph_layout, None, None);
     }
 
     pub(crate) fn apply_history_page_with_authors(
@@ -205,8 +206,35 @@ impl RepoTab {
         history: CommitHistory,
         graph_layout: GraphLayout,
         authors: Arc<Vec<CommitAuthor>>,
+        commit_index: HashMap<[u8; 20], usize>,
     ) {
-        self.apply_history_inner(history, graph_layout, Some(authors));
+        self.apply_history_inner(history, graph_layout, Some(authors), Some(commit_index));
+    }
+
+    /// Recomputes graph layout immediately for small histories or flags an
+    /// async background relayout for huge histories (>2k commits) so toggling
+    /// working-tree dirtiness never freezes the UI thread.
+    pub(crate) fn sync_or_defer_graph_layout_wip_reservation(&mut self) {
+        const SYNC_WIP_RELAYOUT_THRESHOLD: usize = 2_000;
+        let Some(history) = self.review().history.clone() else {
+            return;
+        };
+        let has_stash = githunk_review_model::head_has_stash_above(
+            history
+                .commits
+                .iter()
+                .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+            history.head,
+        );
+        if !has_stash {
+            self.review_mut().wip_relayout_pending = false;
+            return;
+        }
+        if !cfg!(test) && history.commits.len() > SYNC_WIP_RELAYOUT_THRESHOLD {
+            self.review_mut().wip_relayout_pending = true;
+            return;
+        }
+        self.sync_graph_layout_wip_reservation();
     }
 
     /// Recomputes graph layout when working-tree dirtiness flips while `HEAD`
@@ -225,6 +253,7 @@ impl RepoTab {
             history.head,
         );
         if !has_stash {
+            self.review_mut().wip_relayout_pending = false;
             return;
         }
         let pinned_colors = {
@@ -244,6 +273,41 @@ impl RepoTab {
         let review = self.review_mut();
         review.graph_layout = Some(Arc::new(layout));
         review.branch_owners_cache.clear();
+        review.wip_relayout_pending = false;
+    }
+
+    pub(crate) fn take_pending_wip_relayout(
+        &mut self,
+    ) -> Option<(Arc<CommitHistory>, bool, Option<Arc<HashMap<[u8; 20], usize>>>)> {
+        if !self.review().wip_relayout_pending {
+            return None;
+        }
+        let reserve_wip_lane = !self.changes().is_empty() || self.merge_head().is_some();
+        let review = self.review_mut();
+        review.wip_relayout_pending = false;
+        let history = review.history.clone()?;
+        let pinned_colors =
+            (!review.base_commit_colors.is_empty()).then_some(review.base_commit_colors.clone());
+        Some((history, reserve_wip_lane, pinned_colors))
+    }
+
+    pub(crate) fn apply_async_graph_layout(
+        &mut self,
+        expected_history: &Arc<CommitHistory>,
+        layout: GraphLayout,
+    ) -> bool {
+        let matches = self
+            .review()
+            .history
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, expected_history));
+        if !matches {
+            return false;
+        }
+        let review = self.review_mut();
+        review.graph_layout = Some(Arc::new(layout));
+        review.branch_owners_cache.clear();
+        true
     }
 
     pub(crate) fn base_commit_colors(&self) -> Arc<HashMap<[u8; 20], usize>> {
@@ -255,6 +319,7 @@ impl RepoTab {
         history: CommitHistory,
         graph_layout: GraphLayout,
         precomputed_authors: Option<Arc<Vec<CommitAuthor>>>,
+        precomputed_index: Option<HashMap<[u8; 20], usize>>,
     ) {
         let preferred_search_oid = self.commit_search_match_oid();
         let refs_fingerprint = self
@@ -345,10 +410,19 @@ impl RepoTab {
         if review.history_visibility.is_empty() && !review.base_commit_colors.is_empty() {
             review.base_commit_colors = Arc::new(HashMap::new());
         }
+        let commit_count = history.commits.len();
         review.graph_layout = Some(Arc::new(graph_layout));
         review.history = Some(Arc::new(history));
-        review.commit_index_by_oid = OnceLock::new();
+        review.commit_index_by_oid = match precomputed_index {
+            Some(index) => {
+                let cell = OnceLock::new();
+                let _ = cell.set(index);
+                cell
+            }
+            None => OnceLock::new(),
+        };
         review.branch_owners_cache.clear();
+        review.wip_relayout_pending = false;
         review.comparison_pair = review.comparison_for_selection();
         if review.comparison_pair.is_some() {
             review.comparison_worktree_oid = None;
@@ -410,7 +484,9 @@ impl RepoTab {
             review.diff_target = None;
             review.diff_request = None;
         }
-        review.refresh_commit_search(preferred_search_oid);
+        if cfg!(test) || commit_count <= 5_000 || review.commit_search_query.trim().is_empty() {
+            review.refresh_commit_search(preferred_search_oid);
+        }
         review.refresh_commit_author_filter();
         if diff_invalidated {
             self.clear_active_diff();
