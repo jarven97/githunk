@@ -1230,3 +1230,78 @@ fn pull_with_mode_handles_fetch_ff_only_ff_and_rebase_on_diverged_branches() {
     let _ = std::fs::remove_dir_all(&clone);
     let _ = std::fs::remove_dir_all(&remote);
 }
+
+#[test]
+fn fetch_all_syncs_new_and_pruned_remote_branches_without_pruning_local_tags() {
+    let repo = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&repo);
+    let remote = add_bare_remote(&repo, "fetch-all-prune");
+    cli.run(&repo.0, &["push", "-q", "-u", "origin", "main"])
+        .unwrap();
+    // Local-only tag that must survive `--prune --no-prune-tags`.
+    cli.run(&repo.0, &["tag", "local-only-tag"]).unwrap();
+
+    // Clone, create a new remote branch, then delete another remote branch.
+    let clone = repo.0.with_file_name(format!(
+        "{}-fetch-all-clone",
+        repo.0.file_name().unwrap().to_string_lossy()
+    ));
+    cli.run(
+        &repo.0,
+        &[
+            "clone",
+            "-q",
+            remote.to_str().unwrap(),
+            clone.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    cli.run(&clone, &["config", "user.name", "GitHunk Test"])
+        .unwrap();
+    cli.run(&clone, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    cli.run(&clone, &["switch", "-q", "-c", "feature/stale"])
+        .unwrap();
+    cli.run(&clone, &["push", "-q", "origin", "feature/stale"])
+        .unwrap();
+
+    // First fetch picks up `origin/feature/stale`.
+    fetch_all(&cli, &ctx).unwrap();
+    let snap1 = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(
+        snap1
+            .remote_branches
+            .contains(&"origin/feature/stale".to_owned())
+    );
+
+    // Now delete `feature/stale` on remote and push a new `feature/fresh` branch.
+    cli.run(&clone, &["push", "-q", "--delete", "origin", "feature/stale"])
+        .unwrap();
+    cli.run(&clone, &["switch", "-q", "-c", "feature/fresh"])
+        .unwrap();
+    std::fs::write(clone.join("fresh.txt"), "fresh\n").unwrap();
+    cli.run(&clone, &["add", "fresh.txt"]).unwrap();
+    cli.run(&clone, &["commit", "-qm", "fresh commit"])
+        .unwrap();
+    cli.run(&clone, &["push", "-q", "origin", "feature/fresh"])
+        .unwrap();
+
+    // Second fetch prunes `origin/feature/stale`, adds `origin/feature/fresh`, and keeps `local-only-tag`.
+    fetch_all(&cli, &ctx).unwrap();
+    let snap2 = crate::load_snapshot(&repo.0, &cli).unwrap();
+    assert!(
+        !snap2
+            .remote_branches
+            .contains(&"origin/feature/stale".to_owned())
+    );
+    assert!(
+        snap2
+            .remote_branches
+            .contains(&"origin/feature/fresh".to_owned())
+    );
+    assert!(snap2.tags.contains(&"local-only-tag".to_owned()));
+
+    let _ = std::fs::remove_dir_all(&clone);
+    let _ = std::fs::remove_dir_all(&remote);
+}
