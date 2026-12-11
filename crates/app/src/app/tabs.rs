@@ -2109,24 +2109,23 @@ impl GitHunk {
                     .and_then(|modified| modified.elapsed().ok())
                     .is_some_and(|age| age < Duration::from_secs(24 * 60 * 60));
 
-            if reused {
-                self.finish_startup(cx);
-            }
+            // Start restoring repositories and painting the initial gix snapshot
+            // immediately without waiting for login-shell startup; the shell
+            // environment refreshes in the background and updates `self.cli`
+            // as soon as it finishes.
+            self.finish_startup(cx);
 
             if !cache_is_fresh {
                 let started = Instant::now();
                 let app = cx.entity();
                 let cache_path = self.tab_state.shell_environment_path.clone();
-                let pool = if reused {
-                    githunk_executor::GitExecutorPool::RepoLoad
-                } else {
-                    githunk_executor::GitExecutorPool::Interactive
-                };
                 cx.spawn(async move |_, cx| {
                     let shell_for_capture = shell.clone();
-                    let Some(environment) = run_git_task(cx, pool, move || {
-                        capture_login_shell_environment(&shell_for_capture)
-                    })
+                    let Some(environment) = run_git_task(
+                        cx,
+                        githunk_executor::GitExecutorPool::RepoLoad,
+                        move || capture_login_shell_environment(&shell_for_capture),
+                    )
                     .await
                     else {
                         return;
@@ -2163,11 +2162,6 @@ impl GitHunk {
                             );
                             log::warn!("Could not capture login shell environment: {error}");
                         }
-                    }
-                    // Without a cache the repositories had to wait for the environment,
-                    // because git itself is found through it.
-                    if !reused {
-                        app.update(cx, |app, cx| app.finish_startup(cx));
                     }
                 })
                 .detach();
