@@ -122,7 +122,7 @@ fn graph_history(count: usize) -> githunk_git_core::CommitHistory {
                     .into(),
                     author_name: "A commit author whose complete name must remain available".into(),
                     author_email: "author@example.com".into(),
-                    authored_at: "2026-11-15T12:00:00Z".into(),
+                    authored_at: "2026-12-12T12:00:00Z".into(),
                     subject: format!(
                         "Commit {index} with a long subject that must truncate safely"
                     ),
@@ -2915,7 +2915,7 @@ fn mount_wide_graph(
         parents: parent_oids.iter().copied().collect(),
         author_name: "Ada".into(),
         author_email: "ada@example.com".into(),
-        authored_at: "2026-11-29T00:00:00Z".into(),
+        authored_at: "2026-12-12T00:00:00Z".into(),
         subject: "Wide octopus merge".into(),
         body: String::new(),
         refs: vec!["main".into()],
@@ -2926,7 +2926,7 @@ fn mount_wide_graph(
             parents: Default::default(),
             author_name: "Grace".into(),
             author_email: "grace@example.com".into(),
-            authored_at: "2026-11-29T00:00:00Z".into(),
+            authored_at: "2026-12-12T00:00:00Z".into(),
             subject: format!("Branch {index}"),
             body: String::new(),
             refs: Vec::new(),

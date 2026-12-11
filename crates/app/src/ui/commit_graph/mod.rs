@@ -1117,6 +1117,8 @@ fn column_header(
                             let label = div()
                                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                                 .text_color(colors.muted_foreground)
+                                .line_height(relative(1.0))
+                                .mt(px(1.0))
                                 .whitespace_nowrap()
                                 .child(label_text);
                             match column {
@@ -1127,6 +1129,7 @@ fn column_header(
                                     .flex_1()
                                     .min_w_0()
                                     .flex()
+                                    .items_center()
                                     .justify_center()
                                     .when(index > 0, |this| this.pr(px(COLUMN_GAP)))
                                     .child(
