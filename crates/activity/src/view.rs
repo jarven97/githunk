@@ -20,6 +20,10 @@ use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
+use gpui_kit::component::calendar::Date as PickerDate;
+use gpui_kit::component::date_picker::{
+    DatePicker, DatePickerEvent, DatePickerState, DateRangePreset,
+};
 use gpui_kit::component::{ActiveTheme, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -36,9 +40,9 @@ use crate::heatmap::{
 };
 use crate::model::{
     ActivityDateBasis, ActivityDimension, ActivityFilter, ActivityLeaderboardSort, ActivityMetric,
-    ActivityTimeRange, ActivityWeekStart, AggregatedActivity, AuthorIdentityResolver, HeatmapGrid,
+    ActivityTimeRange, ActivityWeekStart, AggregatedActivity, AuthorIdentityResolver,
     MonthlyReport, MonthlyReportFilter, RepoActivityInput, aggregate_activity,
-    build_monthly_report,
+    build_monthly_report, collect_day_commits,
 };
 use crate::monthly_report::{
     MonthlyReportCallbacks, MonthlyReportProps, MonthlySortColumn, render_monthly_report,
@@ -101,10 +105,11 @@ pub struct ActivityView {
     monthly_report_dirty: bool,
 
     aggregation: Option<Arc<AggregatedActivity>>,
-    heatmap_grid: Option<Arc<HeatmapGrid>>,
     repo_commit_counts: HashMap<PathBuf, u64>,
     me_canonical_ids: HashSet<String>,
 
+    range_picker: Entity<DatePickerState>,
+    _range_picker_subscription: Subscription,
     sidebar_search_input: Entity<InputState>,
     sidebar_search_query: String,
     _sidebar_search_subscription: Subscription,
@@ -140,6 +145,38 @@ impl ActivityView {
         ]);
 
         let today = Local::now().date_naive();
+        let (init_start, init_end) = ActivityTimeRange::Last12Months.resolve_bounds(today);
+        let range_picker = cx.new(|cx| {
+            let mut state = DatePickerState::range(window, cx)
+                .date_format("%Y-%m-%d")
+                .number_of_months(2);
+            state.set_date(
+                PickerDate::Range(
+                    naive_to_jiff_date(init_start),
+                    naive_to_jiff_date(init_end),
+                ),
+                window,
+                cx,
+            );
+            state
+        });
+        let _range_picker_subscription =
+            cx.subscribe(&range_picker, |view, _, event: &DatePickerEvent, cx| {
+                let DatePickerEvent::Change(dt) = event;
+                if let (Some(start), Some(end)) = (
+                    dt.start().and_then(|d| jiff_to_naive_date(d.date())),
+                    dt.end().and_then(|d| jiff_to_naive_date(d.date())),
+                ) {
+                    let today = Local::now().date_naive();
+                    let next = classify_time_range(start, end, today);
+                    if view.time_range != next {
+                        view.time_range = next;
+                        view.selected_date = None;
+                        view.recompute_aggregation(cx);
+                        cx.notify();
+                    }
+                }
+            });
         let sidebar_search_input =
             cx.new(|cx| InputState::new(window, cx).placeholder(labels.search_repos.to_string()));
         let _sidebar_search_subscription =
@@ -198,9 +235,10 @@ impl ActivityView {
             },
             monthly_report_dirty: true,
             aggregation: None,
-            heatmap_grid: None,
             repo_commit_counts: HashMap::new(),
             me_canonical_ids: HashSet::new(),
+            range_picker,
+            _range_picker_subscription,
             sidebar_search_input,
             sidebar_search_query: String::new(),
             _sidebar_search_subscription,
@@ -876,7 +914,6 @@ impl ActivityView {
         let needs_backfill = !agg.line_stats_complete
             && matches!(self.scan_progress.phase, ScanPhase::Ready)
             && !inputs.is_empty();
-        self.heatmap_grid = Some(Arc::new(agg.heatmap.clone()));
         self.aggregation = Some(Arc::new(agg));
         if self.dimension == ActivityDimension::MonthlyReport {
             self.recompute_monthly_report();
@@ -953,12 +990,73 @@ impl ActivityView {
     }
 
     fn load_day_details_for(&mut self, date: NaiveDate, cx: &mut Context<Self>) {
-        let refs = self
-            .aggregation
-            .as_ref()
-            .and_then(|agg| agg.day_commits.get(&date))
-            .cloned()
-            .unwrap_or_default();
+        let ready = self.ready_repos();
+        let resolver = self.identity_resolver();
+        let empty_stats = HashMap::new();
+        let scope = &self.prefs.branch_scope;
+        let use_mailmap = self.prefs.use_mailmap;
+        let mut owned_inputs = Vec::new();
+        for (ctx, name) in &ready {
+            if let Some(scan) =
+                self.memory_cache
+                    .get_headers_any_fp(&ctx.common_dir, scope, use_mailmap)
+            {
+                let stats = self
+                    .memory_cache
+                    .line_stats_for(&ctx.common_dir)
+                    .unwrap_or(&empty_stats);
+                owned_inputs.push((
+                    ctx.common_dir.as_path(),
+                    ctx.work_dir.as_path(),
+                    name.as_str(),
+                    scan,
+                    stats,
+                ));
+            }
+        }
+        let inputs: Vec<RepoActivityInput<'_>> = owned_inputs
+            .into_iter()
+            .map(
+                |(common_dir, work_dir, display_name, scan, line_stats)| RepoActivityInput {
+                    common_dir,
+                    work_dir,
+                    display_name,
+                    scan,
+                    line_stats,
+                },
+            )
+            .collect();
+        let selected_repos_filter = match self.dimension {
+            ActivityDimension::Repository => self
+                .active_repo
+                .as_ref()
+                .map(|dir| std::iter::once(dir.clone()).collect::<HashSet<_>>()),
+            _ => self.selected_repos.clone(),
+        };
+        let selected_authors_filter = match self.dimension {
+            ActivityDimension::Author if !self.selected_authors.is_empty() => {
+                Some(self.selected_authors.clone())
+            }
+            _ => None,
+        };
+        let today = Local::now().date_naive();
+        let refs = collect_day_commits(
+            &inputs,
+            &resolver,
+            &ActivityFilter {
+                dimension: self.dimension,
+                time_range: self.time_range,
+                metric: self.metric,
+                week_start: self.prefs.week_start,
+                date_basis: self.prefs.date_basis,
+                include_merges: self.prefs.include_merges,
+                selected_repos: selected_repos_filter,
+                selected_authors: selected_authors_filter,
+                selected_date: Some(date),
+                today,
+            },
+            date,
+        );
         self.day_detail_generation += 1;
         let detail_gen = self.day_detail_generation;
         if refs.is_empty() {
@@ -1041,8 +1139,37 @@ impl ActivityView {
             years.insert(0, current_year);
         }
 
-        let range_label = self.labels.format_time_range(self.time_range);
-        let range_labels = self.labels.clone();
+        let today = Local::now().date_naive();
+        let mut range_presets = Vec::new();
+        for (range, label) in [
+            (
+                ActivityTimeRange::Last12Months,
+                self.labels.range_last_12_months.clone(),
+            ),
+            (
+                ActivityTimeRange::Last90Days,
+                self.labels.range_last_90_days.clone(),
+            ),
+            (
+                ActivityTimeRange::Last30Days,
+                self.labels.range_last_30_days.clone(),
+            ),
+        ] {
+            let (start, end) = range.resolve_bounds(today);
+            if let (Some(s), Some(e)) = (naive_to_jiff_date(start), naive_to_jiff_date(end)) {
+                range_presets.push(DateRangePreset::range(label, s, e));
+            }
+        }
+        for &year in &years {
+            let (start, end) = ActivityTimeRange::Year(year).resolve_bounds(today);
+            if let (Some(s), Some(e)) = (naive_to_jiff_date(start), naive_to_jiff_date(end)) {
+                range_presets.push(DateRangePreset::range(
+                    (self.labels.format_year_label)(year),
+                    s,
+                    e,
+                ));
+            }
+        }
         let metric_index = match self.metric {
             ActivityMetric::Commits => 0,
             ActivityMetric::Lines => 1,
@@ -1108,82 +1235,15 @@ impl ActivityView {
                     .items_center()
                     .gap_2()
                     .when(!is_monthly, |controls| {
-                        let range_view = view_weak.clone();
-                        let range_view_menu = view_weak.clone();
-                        let years = years.clone();
                         let metric_view = view_weak.clone();
-                        let current_range = self.time_range;
 
                         controls
                             .child(
-                                DropdownButton::new("activity-range-dropdown")
-                                    .outline()
+                                DatePicker::new(&self.range_picker)
                                     .small()
-                                    .button(
-                                        Button::new("activity-range-btn")
-                                            .icon(Icon::new(AssetIconName::Calendar).size_3p5())
-                                            .label(range_label)
-                                            .on_click(move |_, _, _| {
-                                                let _ = &range_view;
-                                            }),
-                                    )
-                                    .dropdown_menu(move |mut menu, _, _| {
-                                        for (range, label) in [
-                                            (
-                                                ActivityTimeRange::Last12Months,
-                                                range_labels.range_last_12_months.to_string(),
-                                            ),
-                                            (
-                                                ActivityTimeRange::Last90Days,
-                                                range_labels.range_last_90_days.to_string(),
-                                            ),
-                                            (
-                                                ActivityTimeRange::Last30Days,
-                                                range_labels.range_last_30_days.to_string(),
-                                            ),
-                                        ] {
-                                            let view = range_view_menu.clone();
-                                            menu = menu.item(
-                                                PopupMenuItem::new(label)
-                                                    .checked(current_range == range)
-                                                    .on_click(move |_, _, cx| {
-                                                        view.update(cx, |v, cx| {
-                                                            v.time_range = range;
-                                                            v.selected_date = None;
-                                                            v.recompute_aggregation(cx);
-                                                            cx.notify();
-                                                        })
-                                                        .ok();
-                                                    }),
-                                            );
-                                        }
-                                        if !years.is_empty() {
-                                            menu = menu.separator();
-                                            for year in &years {
-                                                let yr = *year;
-                                                let view = range_view_menu.clone();
-                                                let label = (range_labels.format_year_label)(yr);
-                                                menu = menu.item(
-                                                    PopupMenuItem::new(label)
-                                                        .checked(
-                                                            current_range
-                                                                == ActivityTimeRange::Year(yr),
-                                                        )
-                                                        .on_click(move |_, _, cx| {
-                                                            view.update(cx, |v, cx| {
-                                                                v.time_range =
-                                                                    ActivityTimeRange::Year(yr);
-                                                                v.selected_date = None;
-                                                                v.recompute_aggregation(cx);
-                                                                cx.notify();
-                                                            })
-                                                            .ok();
-                                                        }),
-                                                );
-                                            }
-                                        }
-                                        menu
-                                    }),
+                                    .number_of_months(2)
+                                    .presets(range_presets)
+                                    .w(rems(14.5)),
                             )
                             .child(
                                 TabBar::new("activity-metric-tabs")
@@ -1767,10 +1827,7 @@ impl ActivityView {
         };
 
         let view_weak = cx.weak_entity();
-        let grid_arc = self
-            .heatmap_grid
-            .clone()
-            .unwrap_or_else(|| Arc::new(agg.heatmap.clone()));
+        let grid_arc = Arc::clone(&agg.heatmap);
         let hover_popover = self.hovered_cell.and_then(|info| {
             agg.heatmap
                 .weeks
@@ -1901,6 +1958,7 @@ impl ActivityView {
         h_flex()
             .id("activity-kpi-strip")
             .gap_3()
+            .items_stretch()
             .child(self.metric_card(
                 "activity-kpi-commits",
                 self.labels.kpi_total_commits.clone(),
@@ -1930,6 +1988,7 @@ impl ActivityView {
                     .id("activity-kpi-peak")
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .p_3()
                     .gap_1()
                     .rounded_lg()
@@ -1988,6 +2047,7 @@ impl ActivityView {
             .id(id)
             .flex_1()
             .min_w_0()
+            .h_full()
             .p_3()
             .gap_1()
             .rounded_lg()
@@ -2769,4 +2829,41 @@ fn step_year_month(year: i32, month: u32, delta: i32) -> (i32, u32) {
     let next_year = total.div_euclid(12);
     let next_month = total.rem_euclid(12) as u32 + 1;
     (next_year, next_month)
+}
+
+fn naive_to_jiff_date(date: NaiveDate) -> Option<jiff::civil::Date> {
+    let year = i16::try_from(date.year()).ok()?;
+    let month = i8::try_from(date.month()).ok()?;
+    let day = i8::try_from(date.day()).ok()?;
+    jiff::civil::Date::new(year, month, day).ok()
+}
+
+fn jiff_to_naive_date(date: jiff::civil::Date) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(
+        i32::from(date.year()),
+        u32::try_from(date.month()).ok()?,
+        u32::try_from(date.day()).ok()?,
+    )
+}
+
+fn classify_time_range(start: NaiveDate, end: NaiveDate, today: NaiveDate) -> ActivityTimeRange {
+    let (start, end) = if start <= end { (start, end) } else { (end, start) };
+    for preset in [
+        ActivityTimeRange::Last12Months,
+        ActivityTimeRange::Last90Days,
+        ActivityTimeRange::Last30Days,
+    ] {
+        if preset.resolve_bounds(today) == (start, end) {
+            return preset;
+        }
+    }
+    if start.month() == 1
+        && start.day() == 1
+        && end.month() == 12
+        && end.day() == 31
+        && start.year() == end.year()
+    {
+        return ActivityTimeRange::Year(start.year());
+    }
+    ActivityTimeRange::Custom { start, end }
 }

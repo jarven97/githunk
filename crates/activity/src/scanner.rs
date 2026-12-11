@@ -248,6 +248,19 @@ pub fn load_or_scan_repo_line_stats(
         );
     }
 
+    // Only keep commits inside the active time window in RAM; historical stats
+    // stay on disk in the binary cache and are reloaded on demand if the user
+    // widens the range.
+    if let Some(min_ts) = window_start_ts {
+        let in_window_oids: HashSet<[u8; 20]> = commits
+            .iter()
+            .filter(|c| c.authored_ts >= min_ts || c.committed_ts >= min_ts)
+            .map(|c| c.oid)
+            .collect();
+        stats_map.retain(|oid, _| in_window_oids.contains(oid));
+        stats_map.shrink_to_fit();
+    }
+
     RepoLineStatsTaskOutcome {
         common_dir: context.common_dir.clone(),
         stats: stats_map,
