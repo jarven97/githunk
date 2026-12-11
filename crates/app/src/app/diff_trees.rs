@@ -2293,6 +2293,21 @@ impl GitHunk {
                 self.sync_repo_file_tree(cx);
             }
         } else {
+            if !next_collapsed
+                && panel == settings::SidebarPanel::Worktrees
+                && tab
+                    .read(cx)
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.worktrees.len() > 1)
+            {
+                self.refresh_tab_scoped(
+                    tab,
+                    githunk_git_core::WatchScope::WORKTREES_META,
+                    true,
+                    cx,
+                );
+            }
             self.sidebar_view.update(cx, |_, cx| cx.notify());
         }
         cx.notify();

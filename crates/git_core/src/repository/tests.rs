@@ -647,3 +647,84 @@ fn untracked_files_are_left_out_of_the_count_for_other_worktrees() {
     assert_eq!(main_wt.uncommitted_changes, 1);
     assert!(main_wt.is_current);
 }
+
+#[test]
+fn scoped_worktree_only_refresh_skips_other_worktrees_until_requested() {
+    let temp = TempRepo::new("scoped-refresh-worktrees");
+    let linked = TempRepo::new("scoped-refresh-linked");
+    std::fs::remove_dir_all(&linked.0).expect("remove empty linked placeholder");
+    let cli = GitCli::default();
+    cli.run(&temp.0, &["init", "-b", "main"]).expect("git init");
+    cli.run(&temp.0, &["config", "user.name", "GitHunk Test"])
+        .expect("user.name");
+    cli.run(&temp.0, &["config", "user.email", "test@example.com"])
+        .expect("user.email");
+    std::fs::write(temp.0.join("tracked.txt"), "initial\n").expect("write tracked");
+    cli.run(&temp.0, &["add", "tracked.txt"]).expect("git add");
+    cli.run(&temp.0, &["commit", "-m", "initial"])
+        .expect("git commit");
+    cli.run(
+        &temp.0,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feature",
+            linked.0.to_str().expect("utf8 path"),
+        ],
+    )
+    .expect("create linked worktree");
+
+    let initial = load_snapshot(&temp.0, &cli).expect("initial snapshot");
+    let linked_canon = std::fs::canonicalize(&linked.0).unwrap();
+    assert_eq!(
+        initial
+            .worktrees
+            .iter()
+            .find(|wt| wt.path == linked_canon)
+            .unwrap()
+            .uncommitted_changes,
+        0
+    );
+
+    // Modify both the active worktree and the inactive linked worktree.
+    std::fs::write(temp.0.join("tracked.txt"), "changed in main\n").expect("edit main");
+    std::fs::write(linked.0.join("tracked.txt"), "changed in linked\n").expect("edit linked");
+
+    // Worktree-only scoped refresh updates main's changes while preserving the
+    // cached count for the inactive worktree without running `git status` on it.
+    let fast = refresh_snapshot_scoped(&initial, WatchScope::WORKTREE_FILES, false, &cli)
+        .expect("scoped worktree refresh");
+    assert_eq!(fast.changes.len(), 1);
+    assert_eq!(
+        fast.worktrees
+            .iter()
+            .find(|wt| wt.is_current)
+            .unwrap()
+            .uncommitted_changes,
+        1
+    );
+    assert_eq!(
+        fast.worktrees
+            .iter()
+            .find(|wt| wt.path == linked_canon)
+            .unwrap()
+            .uncommitted_changes,
+        0,
+        "inactive worktree should keep cached count when scan_other_worktrees is false"
+    );
+
+    // Requesting other worktrees (e.g. opening Worktrees panel) refreshes the badge.
+    let refreshed = refresh_snapshot_scoped(&fast, WatchScope::WORKTREES_META, true, &cli)
+        .expect("on-demand worktree refresh");
+    assert_eq!(
+        refreshed
+            .worktrees
+            .iter()
+            .find(|wt| wt.path == linked_canon)
+            .unwrap()
+            .uncommitted_changes,
+        1,
+        "inactive worktree count should update when scan_other_worktrees is true"
+    );
+}

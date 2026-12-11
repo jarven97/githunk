@@ -327,7 +327,29 @@ impl GitHunk {
     }
 
     pub(crate) fn refresh_tab(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
-        self.refresh_tab_inner(tab, cx, true, false, false);
+        let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
+        self.refresh_tab_with_options(tab, cx, true, false, false, None, scan_other_worktrees);
+    }
+
+    /// Incremental refresh driven by a watcher event or on-demand sidebar
+    /// panel switch, avoiding full scans when only a subset of the repo changed.
+    pub(crate) fn refresh_tab_scoped(
+        &mut self,
+        tab: Entity<RepoTab>,
+        scope: githunk_git_core::WatchScope,
+        scan_other_worktrees: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let invalidate_generation = !scope.is_worktree_files_only();
+        self.refresh_tab_with_options(
+            tab,
+            cx,
+            invalidate_generation,
+            false,
+            false,
+            Some(scope),
+            scan_other_worktrees,
+        );
     }
 
     /// Explicit user-triggered local refresh (e.g. Changed Files panel):
@@ -336,7 +358,7 @@ impl GitHunk {
         if tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
             self.load_repo_files(tab.clone(), cx);
         }
-        self.refresh_tab_inner(tab, cx, true, false, true);
+        self.refresh_tab_with_options(tab, cx, true, false, true, None, true);
     }
 
     /// Top-right toolbar refresh button & `Cmd+R`: syncs remote tracking
@@ -438,7 +460,7 @@ impl GitHunk {
                     {
                         app.load_repo_files(current.clone(), cx);
                     }
-                    app.refresh_tab_inner(current, cx, true, keep_messages, true);
+                    app.refresh_tab_with_options(current, cx, true, keep_messages, true, None, true);
                 }
                 cx.notify();
             });
@@ -456,7 +478,8 @@ impl GitHunk {
         tab: Entity<RepoTab>,
         cx: &mut Context<Self>,
     ) {
-        self.refresh_tab_inner(tab, cx, true, true, false);
+        let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
+        self.refresh_tab_with_options(tab, cx, true, true, false, None, scan_other_worktrees);
     }
 
     pub(crate) fn refresh_tab_inner(
@@ -467,7 +490,30 @@ impl GitHunk {
         keep_messages: bool,
         force_history_reload: bool,
     ) {
-        let (id, path, parent_stack, generation) = tab.update(cx, |tab, _| {
+        let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
+        self.refresh_tab_with_options(
+            tab,
+            cx,
+            invalidate_generation,
+            keep_messages,
+            force_history_reload,
+            None,
+            scan_other_worktrees,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn refresh_tab_with_options(
+        &mut self,
+        tab: Entity<RepoTab>,
+        cx: &mut Context<Self>,
+        invalidate_generation: bool,
+        keep_messages: bool,
+        force_history_reload: bool,
+        scope: Option<githunk_git_core::WatchScope>,
+        scan_other_worktrees: bool,
+    ) {
+        let (id, path, parent_stack, generation, previous_snapshot) = tab.update(cx, |tab, _| {
             if invalidate_generation {
                 tab.generation += 1;
             }
@@ -476,6 +522,7 @@ impl GitHunk {
                 tab.active_worktree.clone(),
                 tab.parent_stack.clone(),
                 tab.generation,
+                tab.snapshot.clone(),
             )
         });
         tab.update(cx, |tab, cx| {
@@ -526,7 +573,29 @@ impl GitHunk {
                     }
                     Some(
                         githunk_executor::MutationGate::global().with_read(&gate_dir, || {
-                            load_snapshot_with_parents(&path, parent_stack, &cli)
+                            match (previous_snapshot, scope) {
+                                (Some(prev), Some(watch_scope))
+                                    if prev.context.work_dir == path =>
+                                {
+                                    githunk_git_core::refresh_snapshot_scoped(
+                                        &prev,
+                                        watch_scope,
+                                        scan_other_worktrees,
+                                        &cli,
+                                    )
+                                }
+                                (Some(prev), None)
+                                    if !scan_other_worktrees && prev.context.work_dir == path =>
+                                {
+                                    githunk_git_core::refresh_snapshot_scoped(
+                                        &prev,
+                                        githunk_git_core::WatchScope::ALL,
+                                        false,
+                                        &cli,
+                                    )
+                                }
+                                _ => load_snapshot_with_parents(&path, parent_stack, &cli),
+                            }
                         }),
                     )
                 },
@@ -680,16 +749,18 @@ impl GitHunk {
                 cx.background_executor()
                     .timer(Duration::from_millis(250))
                     .await;
-                let (running, changed, retry_watcher) = app.update(cx, |app_cx, cx| {
+                let (running, changed_scope, retry_watcher) = app.update(cx, |app_cx, cx| {
                     if app_cx.watcher.watch_generation != generation {
-                        return (false, false, false);
+                        return (false, githunk_git_core::WatchScope::EMPTY, false);
                     }
-                    let mut changed_event = false;
+                    let mut changed_scope = githunk_git_core::WatchScope::EMPTY;
                     let mut failed_error = None;
                     if let Some(receiver) = app_cx.watcher.watch_receiver.as_ref() {
                         while let Ok(event) = receiver.try_recv() {
                             match event {
-                                WatchEvent::Changed(_) => changed_event = true,
+                                WatchEvent::Changed(scope) => {
+                                    changed_scope = changed_scope.union(scope);
+                                }
                                 WatchEvent::Failed(error) => {
                                     failed_error = Some(error);
                                     break;
@@ -705,8 +776,8 @@ impl GitHunk {
                         app_cx.watcher._watcher = None;
                         app_cx.watcher.watch_receiver = None;
                         app_cx.watcher.watched_worktree = None;
-                        (true, false, true)
-                    } else if changed_event {
+                        (true, githunk_git_core::WatchScope::EMPTY, true)
+                    } else if !changed_scope.is_empty() {
                         let suppressed = app_cx
                             .watcher
                             .watch_suppress_until
@@ -714,20 +785,33 @@ impl GitHunk {
                         if !suppressed {
                             app_cx.watcher.watch_suppress_until = None;
                         }
-                        (true, !suppressed, false)
+                        let emit = if suppressed {
+                            githunk_git_core::WatchScope::EMPTY
+                        } else {
+                            changed_scope
+                        };
+                        (true, emit, false)
                     } else {
-                        (true, false, false)
+                        (true, githunk_git_core::WatchScope::EMPTY, false)
                     }
                 });
                 if !running {
                     break;
                 }
-                if changed {
+                if !changed_scope.is_empty() {
                     let keep_watching = app.update(cx, |app, cx| {
                         if let Some(tab) = app.active_tab() {
                             let path = tab.read(cx).active_worktree.display().to_string();
-                            app_log::info("watcher", "repo-changed", path);
-                            app.refresh_tab(tab, cx);
+                            app_log::info(
+                                "watcher",
+                                "repo-changed",
+                                format!("{path} ({changed_scope:?})"),
+                            );
+                            let scan_other_worktrees = app.active_sidebar_panel
+                                == settings::SidebarPanel::Worktrees
+                                && changed_scope
+                                    .intersects(githunk_git_core::WatchScope::WORKTREES_META);
+                            app.refresh_tab_scoped(tab, changed_scope, scan_other_worktrees, cx);
                             true
                         } else {
                             false

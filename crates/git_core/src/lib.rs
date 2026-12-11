@@ -43,6 +43,7 @@ pub use oplog::{OpLogEntry, OpLogKind};
 pub use repository::{
     RemoteInfo, RepoSnapshot, SnapshotError, StashInfo, WorktreeInfo, load_snapshot,
     load_snapshot_fast, load_snapshot_with_parents, load_working_tree_snapshot,
+    refresh_snapshot_scoped,
 };
 pub use rewrite::{
     RebaseAction, RebasePlanItem, Rewrite, RewriteError, abort_rebase, continue_rebase,
