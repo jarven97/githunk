@@ -913,11 +913,7 @@ impl GitHunk {
             on_export_file: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |filename, bytes, _, cx| {
-                    let initial_dir = std::env::var_os("HOME")
-                        .or_else(|| std::env::var_os("USERPROFILE"))
-                        .map(PathBuf::from)
-                        .filter(|dir| dir.is_dir())
-                        .unwrap_or_else(std::env::temp_dir);
+                    let initial_dir = super::review::default_export_directory();
                     let receiver = cx.prompt_for_new_path(&initial_dir, Some(&filename));
                     let app_for_write = app.clone();
                     cx.spawn(async move |cx| {
