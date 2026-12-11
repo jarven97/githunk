@@ -79,7 +79,6 @@ pub(super) fn file_tree_section(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(crate::t!("commit_detail.changed_files").to_string()),
                 )
@@ -91,7 +90,6 @@ pub(super) fn file_tree_section(
                         .gap_1()
                         .child(
                             div()
-                                
                                 .text_color(colors.muted_foreground)
                                 .child(files.len().to_string()),
                         )
@@ -194,7 +192,6 @@ pub(super) fn file_tree_section(
                                     .w_4()
                                     .flex_shrink_0()
                                     .text_right()
-                                    
                                     .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                     .text_color(status_color(*kind, colors))
                                     .child(status_label(*kind)),

@@ -354,8 +354,6 @@ fn menu_scope_rejects_other_tabs_and_worktrees() {
     ));
 }
 
-
-
 #[test]
 fn destructive_git_actions_require_confirmation() {
     assert!(SidebarGitAction::DeleteTag("v1".into()).is_dangerous());

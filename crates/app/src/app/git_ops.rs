@@ -1430,11 +1430,7 @@ impl GitHunk {
         true
     }
 
-    pub(crate) fn run_pull_action(
-        &mut self,
-        action: settings::PullAction,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn run_pull_action(&mut self, action: settings::PullAction, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
         };

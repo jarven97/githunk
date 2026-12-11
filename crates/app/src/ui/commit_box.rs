@@ -108,11 +108,7 @@ pub(crate) fn render(
                     Input::new(props.commit_summary_input)
                         .aria_label(crate::t!("commit.summary_label").to_string())
                         .w_full()
-                        .suffix(
-                            div()
-                                .text_color(counter_color)
-                                .child(remaining.to_string()),
-                        ),
+                        .suffix(div().text_color(counter_color).child(remaining.to_string())),
                 ),
         )
         .child(

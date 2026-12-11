@@ -436,8 +436,7 @@ fn open_add_submodule_dialog(
                                         )
                                         .child({
                                             let browse_input = path_input.clone();
-                                            let repo_root =
-                                                tab.read(cx).active_worktree.clone();
+                                            let repo_root = tab.read(cx).active_worktree.clone();
                                             let browse_label =
                                                 crate::t!("common.choose_directory").to_string();
                                             Button::new("submodule-path-browse")
@@ -461,8 +460,7 @@ fn open_add_submodule_dialog(
                                                     );
                                                     let window_handle = window.window_handle();
                                                     cx.spawn(async move |cx| {
-                                                        if let Ok(Ok(Some(mut paths))) =
-                                                            paths.await
+                                                        if let Ok(Ok(Some(mut paths))) = paths.await
                                                             && let Some(chosen) = paths.pop()
                                                         {
                                                             let canonical_root =
@@ -487,8 +485,7 @@ fn open_add_submodule_dialog(
                                                                         cx,
                                                                         |input, cx| {
                                                                             input.set_value(
-                                                                                display, window,
-                                                                                cx,
+                                                                                display, window, cx,
                                                                             );
                                                                         },
                                                                     );
@@ -521,9 +518,7 @@ fn open_add_submodule_dialog(
                             DialogAction::new().child(
                                 Button::new("submodule-dialog-submit")
                                     .primary()
-                                    .label(
-                                        crate::t!("submodule_dialog.add_submit").to_string(),
-                                    ),
+                                    .label(crate::t!("submodule_dialog.add_submit").to_string()),
                             ),
                         ),
                 )
@@ -1071,12 +1066,7 @@ pub(super) fn render_worktree_indicators(
     if meta.ahead == 0 && meta.behind == 0 && meta.uncommitted_changes == 0 {
         return None;
     }
-    let mut row = div()
-        .flex_none()
-        .h_full()
-        .flex()
-        .items_center()
-        .gap_1p5();
+    let mut row = div().flex_none().h_full().flex().items_center().gap_1p5();
     if meta.ahead > 0 {
         row = row.child(
             div()

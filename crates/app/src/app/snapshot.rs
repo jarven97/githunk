@@ -397,7 +397,8 @@ impl GitHunk {
                 });
                 if accepted {
                     app.suppress_watcher_after_internal_op();
-                    if current.read(cx).repo_files_loaded() && !current.read(cx).repo_files_loading()
+                    if current.read(cx).repo_files_loaded()
+                        && !current.read(cx).repo_files_loading()
                     {
                         app.load_repo_files(current.clone(), cx);
                     }

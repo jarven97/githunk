@@ -90,9 +90,7 @@ pub(crate) fn render_file_preview(
     let body: AnyElement = if let Some(preview) = props.preview {
         match &preview.content {
             RepoFilePreviewContent::Text {
-                text,
-                is_markdown,
-                ..
+                text, is_markdown, ..
             } => {
                 if *is_markdown && props.markdown_rendered {
                     div()
@@ -150,8 +148,11 @@ pub(crate) fn render_file_preview(
             }
             RepoFilePreviewContent::Binary { size_bytes } => render_notice_card(
                 crate::t!("preview.binary_title").to_string(),
-                crate::t!("preview.binary_description", size = format_bytes(*size_bytes))
-                    .to_string(),
+                crate::t!(
+                    "preview.binary_description",
+                    size = format_bytes(*size_bytes)
+                )
+                .to_string(),
                 path_buf.clone(),
                 callbacks.on_open_default.clone(),
                 colors,
@@ -368,11 +369,7 @@ fn render_notice_card(
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(title),
                 )
-                .child(
-                    div()
-                        .text_color(colors.muted_foreground)
-                        .child(description),
-                )
+                .child(div().text_color(colors.muted_foreground).child(description))
                 .when_some(path, |card, path| {
                     card.child(
                         div().pt_2().child(
@@ -449,7 +446,9 @@ mod tests {
     fn unchanged_diff_file_handles_large_markdown_and_minified_single_line_js() {
         let mut large_md = String::with_capacity(48 * 1024);
         for i in 0..800 {
-            large_md.push_str(&format!("## Heading {i}\nSome paragraph text for line {i}.\n\n"));
+            large_md.push_str(&format!(
+                "## Heading {i}\nSome paragraph text for line {i}.\n\n"
+            ));
         }
         let md_file = DiffFile::unchanged("docs/README.md", &large_md);
         assert_eq!(md_file.status(), DiffFileStatus::Unchanged);

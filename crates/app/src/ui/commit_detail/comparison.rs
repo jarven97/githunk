@@ -56,11 +56,11 @@ pub(super) fn render_comparison(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_color(colors.muted_foreground)
-                            .child(format!("{} → {}", base.short_oid(), target.short_oid())),
-                    )
+                    .child(div().text_color(colors.muted_foreground).child(format!(
+                        "{} → {}",
+                        base.short_oid(),
+                        target.short_oid()
+                    )))
                     .child(
                         Button::new("swap-comparison")
                             .icon(Icon::new(AssetIconName::ArrowLeftRight))
@@ -86,15 +86,11 @@ pub(super) fn render_comparison(
             .border_b_1()
             .border_color(colors.sidebar_border)
             .child(commit_card(Some("A"), &commit, colors.info, colors))
-            .child(
-                div()
-                    .text_color(colors.muted_foreground)
-                    .child(format!(
-                        "{} → {}",
-                        commit.short_oid(),
-                        crate::t!("commit_detail.working_tree")
-                    )),
-            )
+            .child(div().text_color(colors.muted_foreground).child(format!(
+                "{} → {}",
+                commit.short_oid(),
+                crate::t!("commit_detail.working_tree")
+            )))
             .child(working_tree_card(colors.success, colors))
             .into_any_element()
     } else if let Some(commit) = anchor.and_then(find_commit) {
@@ -224,15 +220,11 @@ pub(super) fn commit_card(
         )
         .when(!commit.refs.is_empty(), |card| {
             card.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children(commit.refs.iter().map(|reference| {
-                        Tag::new()
-                            .text_color(colors.info)
-                            .child(reference.clone())
-                    })),
+                div().flex().flex_wrap().gap_1().children(
+                    commit.refs.iter().map(|reference| {
+                        Tag::new().text_color(colors.info).child(reference.clone())
+                    }),
+                ),
             )
         })
         .when(!commit.body.trim().is_empty(), |card| {

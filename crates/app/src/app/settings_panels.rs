@@ -781,9 +781,7 @@ impl GitHunk {
             group.active_index = index;
             group.active_view()
         };
-        self.bottom_panel
-            .terminal_tabs_scroll
-            .scroll_to_item(index);
+        self.bottom_panel.terminal_tabs_scroll.scroll_to_item(index);
         if let Some(view) = view {
             window.focus(&view.read(cx).focus_handle(cx), cx);
         }
