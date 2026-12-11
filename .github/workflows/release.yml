@@ -20,6 +20,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
   RUST_MIN_STACK: "16777216"
   TAG: ${{ inputs.tag || github.ref_name }}
   GITHUNK_UPDATE_REPO: jarven97/githunk
@@ -46,6 +47,9 @@ jobs:
           rustup component add clippy --toolchain "$channel"
           rustc --version
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: workspace-check
+          cache-on-failure: true
       - name: Test
         run: cargo test --locked --workspace
       - name: Clippy
@@ -125,6 +129,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+          cache-on-failure: true
       - name: Bundle and package macOS
         if: runner.os == 'macOS'
         env:
