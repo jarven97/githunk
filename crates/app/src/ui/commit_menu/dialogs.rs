@@ -283,7 +283,6 @@ pub(super) fn open_name_dialog(
                     ))
                     .child(
                         div()
-                            .text_xs()
                             .text_color(colors.foreground)
                             .child(name_label.clone()),
                     )
@@ -307,7 +306,6 @@ pub(super) fn open_name_dialog(
                         content
                             .child(
                                 div()
-                                    .text_xs()
                                     .text_color(colors.foreground)
                                     .child(crate::t!("commit_menu.tag_message_label")),
                             )
@@ -397,7 +395,6 @@ pub(super) fn open_text_dialog(
                     .child(description.clone())
                     .child(
                         div()
-                            .text_xs()
                             .text_color(colors.foreground)
                             .child(label.clone()),
                     )
@@ -576,7 +573,6 @@ pub(super) fn open_worktree_dialog(
                     .child(description.clone())
                     .child(
                         div()
-                            .text_xs()
                             .text_color(colors.foreground)
                             .child(crate::t!("commit_menu.worktree_path_label")),
                     )
@@ -640,7 +636,6 @@ pub(super) fn open_worktree_dialog(
                     )
                     .child(
                         div()
-                            .text_xs()
                             .text_color(colors.foreground)
                             .child(crate::t!("commit_menu.worktree_branch_label")),
                     )

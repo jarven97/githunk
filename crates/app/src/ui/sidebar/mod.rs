@@ -42,8 +42,8 @@ const GROUPS: [SidebarGroup; 6] = [
     SidebarGroup::Worktrees,
     SidebarGroup::Submodules,
 ];
-const HEADER_HEIGHT: f32 = 1.75;
-pub(crate) const ROW_HEIGHT: f32 = 1.625;
+const HEADER_HEIGHT: f32 = 2.0;
+pub(crate) const ROW_HEIGHT: f32 = 2.0;
 const TREE_BASE_LEAF_INDENT: f32 = 1.75;
 const TREE_DISCLOSURE_SLOT: f32 = 1.0;
 const TREE_INDENT_STEP: f32 = 1.0;

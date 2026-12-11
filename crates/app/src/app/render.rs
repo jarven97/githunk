@@ -1261,7 +1261,6 @@ impl GitHunk {
                     .render_trigger(move |_, _, _| {
                         Button::new(trigger_id.clone())
                             .ghost()
-                            .h_6()
                             .px_1p5()
                             .rounded_sm()
                             .dropdown_caret(true)
@@ -1282,7 +1281,6 @@ impl GitHunk {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_xs()
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(branch.clone()),
                             )
@@ -1350,7 +1348,6 @@ impl GitHunk {
             Button::new(("repo-crumb", tab_id))
                 .label(repo_name)
                 .ghost()
-                .h_6()
                 .px_1p5()
                 .rounded_sm()
                 .on_click(move |_, _, cx| {
@@ -1363,7 +1360,6 @@ impl GitHunk {
         } else {
             div()
                 .px_1()
-                .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(colors.foreground)
                 .child(repo_name)
@@ -1372,7 +1368,6 @@ impl GitHunk {
         let mut breadcrumb = div()
             .flex_shrink_0()
             .min_w_0()
-            .h_7()
             .px_1p5()
             .rounded_md()
             .bg(colors.background)
@@ -1411,7 +1406,6 @@ impl GitHunk {
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.foreground)
                             .child(label),
@@ -1425,7 +1419,6 @@ impl GitHunk {
                         format!("submodule-crumb-button:{}", path.display()).into(),
                     ))
                     .label(label)
-                    .xsmall()
                     .ghost()
                     .on_click(move |_, _, cx| {
                         app.update(cx, |app, cx| {
@@ -1597,7 +1590,6 @@ impl Render for GitHunk {
                             .flex_row()
                             .flex_shrink_0()
                             .max_w(rems(15.).to_pixels(window.rem_size()))
-                            .h_7()
                             .items_center()
                             .rounded_sm()
                             .when(selected, |tab| tab.bg(colors.accent))
@@ -1613,7 +1605,6 @@ impl Render for GitHunk {
                             .child(
                                 Button::new((element_kind, key))
                                     .label(name.clone())
-                                    .small()
                                     .custom(tab_button_variant)
                                     .flex_1()
                                     .min_w_0()
@@ -1634,10 +1625,7 @@ impl Render for GitHunk {
                             .child(
                                 Button::new(("close-app-tab", key))
                                     .icon(Icon::new(AssetIconName::X))
-                                    .small()
                                     .custom(tab_button_variant)
-                                    .w_6()
-                                    .h_6()
                                     .p_0()
                                     .flex_shrink_0()
                                     .accessibility_label(
@@ -1664,10 +1652,7 @@ impl Render for GitHunk {
             .child(
                 Button::new("titlebar-add-repository")
                     .icon(Icon::new(AssetIconName::Plus))
-                    .small()
                     .ghost()
-                    .w_6()
-                    .h_6()
                     .p_0()
                     .tooltip(t!("welcome.open").to_string())
                     .accessibility_label(t!("welcome.open").to_string())
@@ -1677,10 +1662,7 @@ impl Render for GitHunk {
             .child(
                 Button::new("titlebar-settings")
                     .icon(Icon::new(AssetIconName::Settings))
-                    .small()
                     .ghost()
-                    .w_6()
-                    .h_6()
                     .p_0()
                     .tooltip(t!("settings.title").to_string())
                     .accessibility_label(t!("settings.title").to_string())
@@ -1701,7 +1683,6 @@ impl Render for GitHunk {
         };
         let pill_group = || {
             div()
-                .h_7()
                 .px_0p5()
                 .rounded_md()
                 .bg(colors.background)
@@ -1741,7 +1722,6 @@ impl Render for GitHunk {
                             .child(
                                 Button::new("pull")
                                     .ghost()
-                                    .h_6()
                                     .px_2()
                                     .rounded_sm()
                                     .icon(Icon::new(AssetIconName::ArrowDownToLine).size_3p5())
@@ -1764,7 +1744,6 @@ impl Render for GitHunk {
                             .child(
                                 Button::new("push")
                                     .ghost()
-                                    .h_6()
                                     .px_2()
                                     .rounded_sm()
                                     .icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
@@ -1792,7 +1771,6 @@ impl Render for GitHunk {
                                     .button(
                                         Button::new("branch")
                                             .ghost()
-                                            .h_6()
                                             .px_2()
                                             .rounded_sm()
                                             .icon(Icon::new(AssetIconName::GitBranch).size_3p5())
@@ -1841,7 +1819,6 @@ impl Render for GitHunk {
                             .child(
                                 Button::new("stash")
                                     .ghost()
-                                    .h_6()
                                     .px_2()
                                     .rounded_sm()
                                     .icon(Icon::new(AssetIconName::Archive).size_3p5())
@@ -1855,7 +1832,6 @@ impl Render for GitHunk {
                             .child(
                                 Button::new("pop")
                                     .ghost()
-                                    .h_6()
                                     .px_2()
                                     .rounded_sm()
                                     .icon(Icon::new(AssetIconName::ArchiveRestore).size_3p5())
@@ -1879,7 +1855,6 @@ impl Render for GitHunk {
                         pill_group().child(
                             Button::new("header-refresh")
                                 .ghost()
-                                .h_6()
                                 .w_6()
                                 .p_0()
                                 .rounded_sm()
@@ -1898,7 +1873,6 @@ impl Render for GitHunk {
                         pill_group().child(
                             Button::new("open")
                                 .ghost()
-                                .h_6()
                                 .px_2()
                                 .rounded_sm()
                                 .icon(Icon::new(AssetIconName::FolderOpen).size_3p5())
@@ -2321,14 +2295,13 @@ impl Render for GitHunk {
             .child(
                 div()
                     .debug_selector(|| "app-status-bar".into())
-                    .h_7()
+                    .py_1()
                     .flex_shrink_0()
                     .px_3()
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_4()
-                    .text_xs()
                     .border_t_1()
                     .border_color(colors.border)
                     .bg(colors.sidebar)
@@ -2352,7 +2325,6 @@ impl Render for GitHunk {
                                         })
                                         .size_3p5(),
                                     )
-                                    .xsmall()
                                     .when(collapsed, |button| button.ghost())
                                     .when(!collapsed, |button| button.secondary())
                                     .selected(!collapsed)
@@ -2394,7 +2366,6 @@ impl Render for GitHunk {
                                             .child(
                                                 Button::new("status-bar-dismiss-status")
                                                     .icon(Icon::new(AssetIconName::X).size_3())
-                                                    .xsmall()
                                                     .ghost()
                                                     .tooltip(t!("common.dismiss").to_string())
                                                     .accessibility_label(
@@ -2413,7 +2384,6 @@ impl Render for GitHunk {
                                     .child(
                                         Button::new("status-bar-log-toggle")
                                             .icon(Icon::new(AssetIconName::Terminal).size_3p5())
-                                            .xsmall()
                                             .when(open, |button| button.secondary())
                                             .when(!open, |button| button.ghost())
                                             .selected(open)
@@ -2447,7 +2417,6 @@ impl Render for GitHunk {
                                                     })
                                                     .size_3p5(),
                                                 )
-                                                .xsmall()
                                                 .when(collapsed, |button| button.ghost())
                                                 .when(!collapsed, |button| button.secondary())
                                                 .selected(!collapsed)

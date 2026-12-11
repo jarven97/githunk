@@ -10,7 +10,7 @@ use gpui_kit::component::diff::{Diff, DiffMode, DiffState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Entity, Image, ImageFormat, ObjectFit, SharedString, Window, div,
@@ -186,7 +186,6 @@ pub(crate) fn render_diff(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .child(path_label),
                 )
@@ -274,7 +273,6 @@ pub(crate) fn render_diff(
                             div()
                                 .flex()
                                 .gap_2()
-                                .text_xs()
                                 .child(div().text_color(colors.success).child(format!("+{added}")))
                                 .child(
                                     div().text_color(colors.danger).child(format!("−{removed}")),
@@ -534,7 +532,6 @@ fn render_submodule_diff(
                     .gap_2()
                     .child(
                         div()
-                            .text_xs()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(accent)
                             .child(label),
@@ -542,7 +539,6 @@ fn render_submodule_diff(
                     .when(dirty, |row| {
                         row.child(
                             Tag::new()
-                                .small()
                                 .text_color(colors.warning)
                                 .child(crate::t!("diff.submodule_dirty").to_string()),
                         )
@@ -556,7 +552,6 @@ fn render_submodule_diff(
                     .border_1()
                     .border_color(colors.border)
                     .font_family("ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace")
-                    .text_xs()
                     .text_color(accent)
                     .child(oid.to_owned())
                     .into_any_element(),
@@ -566,7 +561,6 @@ fn render_submodule_diff(
                     .bg(colors.background)
                     .border_1()
                     .border_color(colors.border)
-                    .text_xs()
                     .text_color(colors.muted_foreground)
                     .child(crate::t!("diff.not_present").to_string())
                     .into_any_element(),
@@ -655,7 +649,6 @@ fn render_image_diff(image: &ImageDiff, colors: ThemeColor) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_xs()
                     .child(
                         div()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
@@ -689,7 +682,6 @@ fn render_image_diff(image: &ImageDiff, colors: ThemeColor) -> AnyElement {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_xs()
                     .text_color(colors.muted_foreground)
                     .child(empty_label)
                     .into_any_element(),
@@ -784,7 +776,6 @@ fn render_markdown_preview(
                     .bg(colors.sidebar)
                     .child(
                         div()
-                            .text_xs()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .text_color(accent)
                             .child(label),
@@ -812,7 +803,6 @@ fn render_markdown_preview(
                     .items_center()
                     .justify_center()
                     .p_6()
-                    .text_xs()
                     .text_color(colors.muted_foreground)
                     .child(crate::t!("diff.not_present").to_string())
                     .into_any_element(),

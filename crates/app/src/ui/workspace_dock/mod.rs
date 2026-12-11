@@ -400,7 +400,7 @@ fn render_activity_bar(
     cx: &App,
 ) -> AnyElement {
     use gpui_kit::component::button::{Button, ButtonVariants as _};
-    use gpui_kit::component::{Icon, Sizable};
+    use gpui_kit::component::Icon;
     use gpui_kit::prelude::FluentBuilder as _;
 
     let colors = cx.theme().colors;
@@ -451,7 +451,6 @@ fn render_activity_bar(
                         .debug_selector(move || id.into())
                         .icon(Icon::new(icon).size_4())
                         .ghost()
-                        .small()
                         .tooltip(tooltip.clone())
                         .accessibility_label(tooltip)
                         .text_color(if is_active {

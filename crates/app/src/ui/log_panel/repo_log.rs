@@ -53,7 +53,6 @@ pub(super) fn render_repo_log_sections(
             .child(
                 Button::new("log-panel-filter-all")
                     .label(crate::t!("log_panel.filter_all").to_string())
-                    .xsmall()
                     .when(!errors_only, |button| button.secondary())
                     .when(errors_only, |button| button.ghost())
                     .selected(!errors_only)
@@ -66,7 +65,6 @@ pub(super) fn render_repo_log_sections(
             .child(
                 Button::new("log-panel-filter-errors")
                     .label(crate::t!("log_panel.filter_errors").to_string())
-                    .xsmall()
                     .when(errors_only, |button| button.secondary())
                     .when(!errors_only, |button| button.ghost())
                     .selected(errors_only)
@@ -80,7 +78,6 @@ pub(super) fn render_repo_log_sections(
                 Button::new("log-panel-copy-all")
                     .icon(Icon::new(AssetIconName::Copy).size_3p5())
                     .label(crate::t!("log_panel.copy_all").to_string())
-                    .xsmall()
                     .ghost()
                     .disabled(filtered.is_empty())
                     .on_click(move |_, _, cx| {
@@ -99,7 +96,6 @@ pub(super) fn render_repo_log_sections(
                 Button::new("log-panel-clear")
                     .icon(Icon::new(AssetIconName::Ban).size_3p5())
                     .label(crate::t!("log_panel.clear").to_string())
-                    .xsmall()
                     .ghost()
                     .disabled(!has_any_entries)
                     .on_click(move |_, _, cx| {
@@ -187,7 +183,6 @@ pub(super) fn render_repo_log_sections(
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_xs()
                             .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
                             .on_click(move |_, _, cx| {
                                 copy_text_with_notice(

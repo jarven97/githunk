@@ -58,7 +58,6 @@ pub(super) fn render_comparison(
                     .justify_between()
                     .child(
                         div()
-                            .text_xs()
                             .text_color(colors.muted_foreground)
                             .child(format!("{} → {}", base.short_oid(), target.short_oid())),
                     )
@@ -89,7 +88,6 @@ pub(super) fn render_comparison(
             .child(commit_card(Some("A"), &commit, colors.info, colors))
             .child(
                 div()
-                    .text_xs()
                     .text_color(colors.muted_foreground)
                     .child(format!(
                         "{} → {}",
@@ -111,7 +109,6 @@ pub(super) fn render_comparison(
             .child(commit_card(Some("A"), &commit, colors.info, colors))
             .child(
                 div()
-                    .text_xs()
                     .text_color(colors.muted_foreground)
                     .child(crate::t!("commit_detail.select_another").to_string()),
             )
@@ -147,7 +144,6 @@ pub(super) fn working_tree_card(accent: gpui_kit::Hsla, colors: ThemeColor) -> A
                 .rounded_sm()
                 .bg(accent.opacity(0.18))
                 .text_color(accent)
-                .text_xs()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .flex()
                 .items_center()
@@ -156,7 +152,6 @@ pub(super) fn working_tree_card(accent: gpui_kit::Hsla, colors: ThemeColor) -> A
         )
         .child(
             div()
-                .text_xs()
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
                 .child(crate::t!("commit_detail.working_tree").to_string()),
         )
@@ -205,7 +200,6 @@ pub(super) fn commit_card(
                             .rounded_sm()
                             .bg(accent.opacity(0.18))
                             .text_color(accent)
-                            .text_xs()
                             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                             .flex()
                             .items_center()
@@ -218,14 +212,12 @@ pub(super) fn commit_card(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
                         .child(commit.subject.clone()),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(commit.short_oid()),
                 ),
@@ -238,7 +230,6 @@ pub(super) fn commit_card(
                     .gap_1()
                     .children(commit.refs.iter().map(|reference| {
                         Tag::new()
-                            .small()
                             .text_color(colors.info)
                             .child(reference.clone())
                     })),
@@ -248,7 +239,6 @@ pub(super) fn commit_card(
             card.child(
                 div()
                     .debug_selector(|| "commit-card-body".into())
-                    .text_xs()
                     .text_color(colors.sidebar_foreground.opacity(0.85))
                     .whitespace_normal()
                     .child(commit.body.trim().to_owned()),
@@ -259,7 +249,6 @@ pub(super) fn commit_card(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(meta),
         )

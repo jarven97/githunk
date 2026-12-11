@@ -89,13 +89,11 @@ pub(crate) fn render(
                 .gap_3()
                 .child(
                     div()
-                        .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(crate::t!("commit.title").to_string()),
                 )
                 .child(
                     div()
-                        .text_xs()
                         .text_color(colors.muted_foreground)
                         .child(crate::t!("commit.staged_count", count = props.staged).to_string()),
                 ),
@@ -113,7 +111,6 @@ pub(crate) fn render(
                         .w_full()
                         .suffix(
                             div()
-                                .text_xs()
                                 .text_color(counter_color)
                                 .child(remaining.to_string()),
                         ),
@@ -169,7 +166,6 @@ pub(crate) fn render(
             panel.child(
                 div()
                     .flex_shrink_0()
-                    .text_xs()
                     .text_color(colors.warning)
                     .child(message),
             )

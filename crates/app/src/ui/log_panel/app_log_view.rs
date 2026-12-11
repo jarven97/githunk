@@ -39,7 +39,6 @@ pub(super) fn render_app_log_sections(
             .child(
                 Button::new("app-log-filter-all")
                     .label(crate::t!("log_panel.filter_all").to_string())
-                    .xsmall()
                     .when(!alerts_only, |button| button.secondary())
                     .when(alerts_only, |button| button.ghost())
                     .selected(!alerts_only)
@@ -52,7 +51,6 @@ pub(super) fn render_app_log_sections(
             .child(
                 Button::new("app-log-filter-errors")
                     .label(crate::t!("log_panel.app_filter_alerts").to_string())
-                    .xsmall()
                     .when(alerts_only, |button| button.secondary())
                     .when(!alerts_only, |button| button.ghost())
                     .selected(alerts_only)
@@ -66,7 +64,6 @@ pub(super) fn render_app_log_sections(
                 Button::new("app-log-copy-all")
                     .icon(Icon::new(AssetIconName::Copy).size_3p5())
                     .label(crate::t!("log_panel.copy_all").to_string())
-                    .xsmall()
                     .ghost()
                     .disabled(filtered.is_empty())
                     .on_click(move |_, _, cx| {
@@ -85,7 +82,6 @@ pub(super) fn render_app_log_sections(
                 Button::new("app-log-clear")
                     .icon(Icon::new(AssetIconName::Ban).size_3p5())
                     .label(crate::t!("log_panel.clear").to_string())
-                    .xsmall()
                     .ghost()
                     .disabled(!has_any_entries)
                     .on_click(move |_, _, cx| on_clear(cx)),
@@ -148,7 +144,6 @@ pub(super) fn render_app_log_sections(
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_xs()
                             .hover(|style| style.bg(colors.list_hover.opacity(0.45)))
                             .on_click(move |_, _, cx| {
                                 copy_text_with_notice(
