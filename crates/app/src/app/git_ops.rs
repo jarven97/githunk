@@ -1241,7 +1241,7 @@ impl GitHunk {
         action: CommitHistoryAction,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((id, context, worktree, generation)) = tab.update(cx, |tab, cx| {
+        let Some((id, context, worktree)) = tab.update(cx, |tab, cx| {
             // Deleting a branch is about the branch, not the commit being on
             // screen: a branch whose tip sits past the loaded page of history
             // is still a branch the sidebar row can name.
@@ -1257,10 +1257,8 @@ impl GitHunk {
             tab.busy = Some(action.busy_message());
             tab.error = None;
             tab.notice = None;
-            tab.generation += 1;
-            let generation = tab.generation;
             cx.notify();
-            Some((tab.id, context, worktree, generation))
+            Some((tab.id, context, worktree))
         }) else {
             return false;
         };
@@ -1368,8 +1366,11 @@ impl GitHunk {
                 };
                 let mut failed = false;
                 let succeeded = current.update(cx, |tab, cx| {
+                    // Guard with `operation_generation` (not `tab.generation`): the file
+                    // watcher increments `tab.generation` while `git pull`/`push`/etc.
+                    // is writing to `.git/`, which must never discard the operation's
+                    // completion or leave `tab.busy` permanently stuck.
                     if tab.active_worktree != operation_worktree
-                        || tab.generation != generation
                         || !tab.accepts_operation(operation_generation)
                         || !tab.finish_operation(operation_generation)
                     {
