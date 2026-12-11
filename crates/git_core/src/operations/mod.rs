@@ -740,6 +740,124 @@ pub fn remove_remote(cli: &GitCli, context: &RepoContext, name: &str) -> Result<
     cli.run(&context.work_dir, &["remote", "remove", "--", name])
 }
 
+fn is_submodule_path(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<bool, CliError> {
+    let output = cli.output_unchecked(
+        &context.work_dir,
+        &[
+            OsStr::new("--literal-pathspecs"),
+            OsStr::new("ls-files"),
+            OsStr::new("--stage"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+        None,
+    )?;
+    if !output.status.success() {
+        return Ok(false);
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    Ok(text.lines().any(|line| line.starts_with("160000 ")))
+}
+
+fn list_submodule_paths(cli: &GitCli, context: &RepoContext) -> Result<Vec<PathBuf>, CliError> {
+    let output = cli.output_unchecked(&context.work_dir, &["ls-files", "--stage"], None)?;
+    if !output.status.success() {
+        return Ok(Vec::new());
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut paths = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("160000 ")
+            && let Some((_, path_str)) = line.split_once('\t')
+        {
+            let trimmed = path_str.trim();
+            if !trimmed.is_empty() {
+                paths.push(PathBuf::from(trimmed));
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn discard_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    let sub_dir =
+        crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
+            program: format!("discard submodule {}", path.display()),
+            source: err,
+        })?;
+    if sub_dir.join(".git").exists() {
+        let _ = cli.output_unchecked(&sub_dir, &["reset", "--hard", "HEAD"], None)?;
+        let _ = cli.output_unchecked(&sub_dir, &["clean", "-fd"], None)?;
+    }
+    let has_head = cli
+        .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
+        .status
+        .success();
+    if has_head {
+        let _ = cli.output_unchecked(
+            &context.work_dir,
+            &[
+                OsStr::new("--literal-pathspecs"),
+                OsStr::new("reset"),
+                OsStr::new("--quiet"),
+                OsStr::new("HEAD"),
+                OsStr::new("--"),
+                path.as_os_str(),
+            ],
+            None,
+        )?;
+        let update = cli.output_unchecked(
+            &context.work_dir,
+            &[
+                OsStr::new("submodule"),
+                OsStr::new("update"),
+                OsStr::new("--init"),
+                OsStr::new("--force"),
+                OsStr::new("--"),
+                path.as_os_str(),
+            ],
+            None,
+        )?;
+        if !update.status.success() {
+            // Fallback when `.gitmodules` is absent or the submodule commit is
+            // already local inside the submodule repo: reset directly to the
+            // gitlink OID recorded in HEAD.
+            let tree_entry = cli.output_unchecked(
+                &context.work_dir,
+                &[
+                    OsStr::new("--literal-pathspecs"),
+                    OsStr::new("ls-tree"),
+                    OsStr::new("HEAD"),
+                    OsStr::new("--"),
+                    path.as_os_str(),
+                ],
+                None,
+            )?;
+            let expected_oid = String::from_utf8_lossy(&tree_entry.stdout)
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(2))
+                .map(str::to_owned);
+            if let Some(oid) = expected_oid
+                && sub_dir.join(".git").exists()
+            {
+                cli.run(&sub_dir, &["checkout", "--force", "--detach", &oid])?;
+                cli.run(&sub_dir, &["clean", "-fd"])?;
+            } else {
+                return Err(CliError::Failed {
+                    program: format!("git submodule update --init --force -- {}", path.display()),
+                    status: update.status,
+                    stderr: String::from_utf8_lossy(&update.stderr).into_owned(),
+                });
+            }
+        }
+    }
+    if sub_dir.join(".git").exists() {
+        let _ = cli.output_unchecked(&sub_dir, &["clean", "-fd"], None)?;
+    }
+    Ok(())
+}
+
 pub fn discard_file_changes(
     cli: &GitCli,
     context: &RepoContext,
@@ -752,6 +870,9 @@ pub fn discard_file_changes(
     })?;
     if is_untracked {
         return delete_worktree_file(context, path);
+    }
+    if is_submodule_path(cli, context, path)? {
+        return discard_submodule(cli, context, path);
     }
     let has_head = cli
         .output_unchecked(&context.work_dir, &["rev-parse", "--verify", "HEAD"], None)?
@@ -800,7 +921,11 @@ pub fn discard_all_changes(cli: &GitCli, context: &RepoContext) -> Result<(), Cl
     } else {
         let _ = cli.output_unchecked(&context.work_dir, &["rm", "-rf", "--cached", "."], None)?;
     }
-    cli.run(&context.work_dir, &["clean", "-fd"])
+    cli.run(&context.work_dir, &["clean", "-fd"])?;
+    for submodule_path in list_submodule_paths(cli, context)? {
+        discard_submodule(cli, context, &submodule_path)?;
+    }
+    Ok(())
 }
 
 pub fn stash_file(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
