@@ -2416,7 +2416,9 @@ impl Render for GitHunk {
                                     .rounded_sm()
                                     .when(selected, |tab| tab.bg(colors.accent))
                                     .when(!selected, |tab| {
-                                        tab.group_hover(hover_group, |tab| tab.bg(hover_background))
+                                        tab.group_hover(hover_group.clone(), |tab| {
+                                            tab.bg(hover_background)
+                                        })
                                     })
                                     .on_drag(id, move |_, _, _, cx| {
                                         cx.new(|_| DraggedAppTabLabel(drag_label.clone()))
@@ -2639,25 +2641,36 @@ impl Render for GitHunk {
                                             )),
                                     )
                                     .child(
-                                        Button::new(("close-app-tab", key))
-                                            .icon(Icon::new(AssetIconName::X))
-                                            .custom(tab_button_variant)
-                                            .p_0()
+                                        div()
                                             .flex_shrink_0()
-                                            .accessibility_label(
-                                                t!("titlebar.close_tab", name = name).to_string(),
-                                            )
-                                            .when(selected, |tab| {
-                                                tab.text_color(colors.accent_foreground)
+                                            .when(!selected, |close| {
+                                                close.opacity(0.).group_hover(
+                                                    hover_group,
+                                                    |close| close.opacity(1.),
+                                                )
                                             })
-                                            .when(!selected, |tab| {
-                                                tab.text_color(colors.muted_foreground)
-                                            })
-                                            .on_click(cx.listener(
-                                                move |app, _: &ClickEvent, _, cx| {
-                                                    app.close_tab(index, cx);
-                                                },
-                                            )),
+                                            .child(
+                                                Button::new(("close-app-tab", key))
+                                                    .icon(Icon::new(AssetIconName::X))
+                                                    .custom(tab_button_variant)
+                                                    .p_0()
+                                                    .flex_shrink_0()
+                                                    .accessibility_label(
+                                                        t!("titlebar.close_tab", name = name)
+                                                            .to_string(),
+                                                    )
+                                                    .when(selected, |tab| {
+                                                        tab.text_color(colors.accent_foreground)
+                                                    })
+                                                    .when(!selected, |tab| {
+                                                        tab.text_color(colors.muted_foreground)
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        move |app, _: &ClickEvent, _, cx| {
+                                                            app.close_tab(index, cx);
+                                                        },
+                                                    )),
+                                            ),
                                     )
                             })
                             .collect::<Vec<_>>()
