@@ -340,7 +340,6 @@ pub fn render_status_bar_pet_slot(
             .w(slot_w)
             .h(slot_h)
             .rounded_sm()
-            .cursor_grab()
             .hover(|s| s.bg(colors.secondary.opacity(0.5)))
             .flex()
             .items_center()
