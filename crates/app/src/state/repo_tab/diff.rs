@@ -230,8 +230,9 @@ impl RepoTab {
             .viewed_hashes
             .get(&path)
             .is_some_and(|old| old != &fingerprint)
+            && review.viewed.contains(&path)
         {
-            review.viewed.remove(&path);
+            Arc::make_mut(&mut review.viewed).remove(&path);
         }
         review.viewed_hashes.insert(path, fingerprint);
         review.diff_target = Some(target);
@@ -250,9 +251,9 @@ impl RepoTab {
         let Some(path) = self.selected_path().map(ToOwned::to_owned) else {
             return;
         };
-        let review = self.review_mut();
-        if !review.viewed.remove(&path) {
-            review.viewed.insert(path);
+        let viewed = Arc::make_mut(&mut self.review_mut().viewed);
+        if !viewed.remove(&path) {
+            viewed.insert(path);
         }
     }
 
@@ -261,12 +262,12 @@ impl RepoTab {
     }
 
     pub(crate) fn set_viewed_paths(&mut self, paths: impl IntoIterator<Item = PathBuf>) {
-        let review = self.review_mut();
-        review.viewed.clear();
-        review.viewed.extend(paths);
+        let viewed = Arc::make_mut(&mut self.review_mut().viewed);
+        viewed.clear();
+        viewed.extend(paths);
     }
 
-    pub(crate) fn viewed_paths(&self) -> &HashSet<PathBuf> {
+    pub(crate) fn viewed_paths(&self) -> &Arc<HashSet<PathBuf>> {
         &self.review().viewed
     }
 

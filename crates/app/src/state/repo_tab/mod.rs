@@ -107,7 +107,7 @@ struct WorktreeReview {
     no_verify: bool,
     amend: bool,
     push_after_commit: bool,
-    viewed: HashSet<PathBuf>,
+    viewed: Arc<HashSet<PathBuf>>,
     viewed_hashes: HashMap<PathBuf, u64>,
     history: Option<Arc<CommitHistory>>,
     /// Branch/remote visibility filters narrowing or excluding graph refs.
@@ -169,7 +169,7 @@ impl Default for WorktreeReview {
             no_verify: false,
             amend: false,
             push_after_commit: false,
-            viewed: HashSet::new(),
+            viewed: Arc::new(HashSet::new()),
             viewed_hashes: HashMap::new(),
             history: None,
             history_visibility: HistoryVisibility::default(),
@@ -1001,9 +1001,14 @@ impl RepoTab {
             None => {}
         }
         let review = self.review_mut();
-        review
+        if review
             .viewed
-            .retain(|path| change_paths.contains(path.as_path()));
+            .iter()
+            .any(|path| !change_paths.contains(path.as_path()))
+        {
+            Arc::make_mut(&mut review.viewed)
+                .retain(|path| change_paths.contains(path.as_path()));
+        }
         self.snapshot = Some(snapshot);
         self.ref_metadata_cache = OnceLock::new();
         self.sidebar_revision += 1;
