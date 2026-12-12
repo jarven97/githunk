@@ -192,6 +192,15 @@ impl PetController {
                             .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
                             .unwrap_or(sleep_dur.as_secs_f32());
                         this.last_tick_at = Some(now);
+                        let prev_motion = this.runtime.motion;
+                        let prev_micro = this.runtime.micro_action;
+                        let prev_weather = this.runtime.weather;
+                        let prev_scene = this.runtime.active_scene;
+                        let prev_had_bubble = this.runtime.speech_bubble.is_some();
+                        let prev_had_toy = this.runtime.active_toy.is_some();
+                        let prev_had_treat = this.runtime.active_treat.is_some();
+                        let prev_animating = this.runtime.is_visually_animating();
+
                         let pos_changed = this.runtime.step(
                             dt,
                             this.window_size_px,
@@ -212,7 +221,26 @@ impl PetController {
                                 cx.emit(PetControllerEvent::SettingsChanged(this.settings.clone()));
                             }
                         }
-                        cx.notify();
+
+                        let now_animating = this.runtime.is_visually_animating();
+                        let should_notify = pos_changed
+                            || prev_animating
+                            || now_animating
+                            || prev_motion != this.runtime.motion
+                            || prev_micro != this.runtime.micro_action
+                            || prev_weather != this.runtime.weather
+                            || prev_scene != this.runtime.active_scene
+                            || prev_had_bubble != this.runtime.speech_bubble.is_some()
+                            || prev_had_toy != this.runtime.active_toy.is_some()
+                            || prev_had_treat != this.runtime.active_treat.is_some();
+                        if should_notify {
+                            cx.notify();
+                        }
+                        if this.runtime.desired_tick_interval(species).is_none() {
+                            this.ticker_running = false;
+                            this.last_tick_at = None;
+                            return false;
+                        }
                         true
                     })
                     .unwrap_or(false);
@@ -376,8 +404,8 @@ impl PetController {
         if hovered {
             self.runtime.physics.trigger_ear_twitch(true);
             self.ensure_ticker(cx);
+            cx.notify();
         }
-        cx.notify();
     }
 
     pub fn handle_docked_mouse_down(&mut self, origin_px: (f32, f32), cx: &mut Context<Self>) {
@@ -441,7 +469,6 @@ impl PetController {
         }
 
         if self.settings.species.is_visible() && self.settings.habitat == PetHabitatMode::FreeRoam {
-            let was_near = self.runtime.physics.cursor_near;
             let rub_activated = self.runtime.update_roam_cursor_attention(
                 Some(cursor),
                 window_size_px,
@@ -456,7 +483,7 @@ impl PetController {
                 ));
                 self.ensure_ticker(cx);
                 cx.notify();
-            } else if !was_near && self.runtime.physics.cursor_near {
+            } else if self.runtime.physics.is_animating_actively() || self.runtime.cursor_chase {
                 self.ensure_ticker(cx);
                 cx.notify();
             }

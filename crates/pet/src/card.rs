@@ -125,15 +125,17 @@ pub struct PetPreviewStageView {
     stage_bounds: Option<Bounds<Pixels>>,
     ticker_running: bool,
     last_tick_at: Option<Instant>,
-    last_render_at: Instant,
+    last_render_at: Option<Instant>,
     _subscription: Subscription,
 }
 
 impl PetPreviewStageView {
     pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&controller, |this, _, cx| {
-            this.ensure_ticker(cx);
-            cx.notify();
+            if this.is_recently_rendered() {
+                this.ensure_ticker(cx);
+                cx.notify();
+            }
         });
         Self {
             controller,
@@ -152,16 +154,30 @@ impl PetPreviewStageView {
             stage_bounds: None,
             ticker_running: false,
             last_tick_at: None,
-            last_render_at: Instant::now(),
+            last_render_at: None,
             _subscription: subscription,
         }
     }
 
+    fn is_recently_rendered(&self) -> bool {
+        self.last_render_at
+            .is_some_and(|t| t.elapsed() <= Duration::from_millis(500))
+    }
+
+    fn needs_animation_tick(&self, now: Instant) -> bool {
+        (self.transient_motion.is_some() && self.transient_until.is_some_and(|u| now < u))
+            || self.selected_pose != PetPreviewPose::Idle
+            || self.physics.is_animating_actively()
+    }
+
     pub fn ensure_ticker(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) || self.ticker_running {
+        if cfg!(test) || self.ticker_running || !self.is_recently_rendered() {
             return;
         }
         if !self.controller.read(cx).settings.species.is_visible() {
+            return;
+        }
+        if !self.needs_animation_tick(Instant::now()) {
             return;
         }
         self.ticker_running = true;
@@ -169,27 +185,22 @@ impl PetPreviewStageView {
         cx.spawn(async move |view, cx| {
             loop {
                 cx.background_executor()
-                    .timer(Duration::from_millis(16))
+                    .timer(Duration::from_millis(33))
                     .await;
                 let keep_going = view
                     .update(cx, |this, cx| {
-                        if !this.controller.read(cx).settings.species.is_visible() {
-                            this.ticker_running = false;
-                            this.last_tick_at = None;
-                            return false;
-                        }
-                        let now = Instant::now();
-                        if now.saturating_duration_since(this.last_render_at)
-                            > Duration::from_millis(300)
+                        if !this.controller.read(cx).settings.species.is_visible()
+                            || !this.is_recently_rendered()
                         {
                             this.ticker_running = false;
                             this.last_tick_at = None;
                             return false;
                         }
+                        let now = Instant::now();
                         let dt = this
                             .last_tick_at
                             .map(|prev| now.saturating_duration_since(prev).as_secs_f32())
-                            .unwrap_or(0.016)
+                            .unwrap_or(0.033)
                             .clamp(0.004, 0.05);
                         this.last_tick_at = Some(now);
                         this.elapsed_secs += dt;
@@ -244,6 +255,11 @@ impl PetPreviewStageView {
                         this.physics
                             .step_physics(dt, false, sleeping, tail_speed, tilt, nod, ear_l, ear_r);
                         cx.notify();
+                        if !this.needs_animation_tick(now) {
+                            this.ticker_running = false;
+                            this.last_tick_at = None;
+                            return false;
+                        }
                         true
                     })
                     .unwrap_or(false);
@@ -367,7 +383,7 @@ impl PetPreviewStageView {
 
 impl Render for PetPreviewStageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.last_render_at = Instant::now();
+        self.last_render_at = Some(Instant::now());
         self.ensure_ticker(cx);
         let ctrl = self.controller.read(cx);
         let settings = &ctrl.settings;
@@ -484,7 +500,9 @@ impl Render for PetPreviewStageView {
                         if this
                             .physics
                             .update_cursor_attention(Some(cursor), center, sz, sleeping)
+                            || this.physics.is_animating_actively()
                         {
+                            this.ensure_ticker(cx);
                             cx.notify();
                         }
                     })
@@ -501,6 +519,7 @@ impl Render for PetPreviewStageView {
                                 (1.0, 1.0),
                                 false,
                             );
+                            this.ensure_ticker(cx);
                             cx.notify();
                         })
                         .ok();

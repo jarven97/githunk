@@ -200,6 +200,15 @@ impl GitHunk {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let should_track = {
+            let ctrl = self.pet_controller.read(cx);
+            ctrl.runtime.is_pointer_tracking()
+                || (ctrl.settings.species.is_visible()
+                    && ctrl.settings.habitat == PetHabitatMode::FreeRoam)
+        };
+        if !should_track {
+            return;
+        }
         let cursor = (f32::from(position.x), f32::from(position.y));
         let viewport = window.viewport_size();
         let win_size = (f32::from(viewport.width), f32::from(viewport.height));
@@ -214,6 +223,9 @@ impl GitHunk {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.pet_controller.read(cx).runtime.is_pointer_tracking() {
+            return;
+        }
         let cursor = (f32::from(position.x), f32::from(position.y));
         let viewport = window.viewport_size();
         let win_size = (f32::from(viewport.width), f32::from(viewport.height));

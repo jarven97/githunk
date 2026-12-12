@@ -48,14 +48,29 @@ pub struct PetRoamOverlayCallbacks {
 /// animation isolated from the main application shell.
 pub struct PetRoamOverlayView {
     controller: Entity<PetController>,
+    was_visible: bool,
     _subscription: Subscription,
 }
 
 impl PetRoamOverlayView {
     pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&controller, |_, _, cx| cx.notify());
+        let initial_visible = {
+            let c = controller.read(cx);
+            c.settings.species.is_visible() && c.runtime.habitat == PetHabitatMode::FreeRoam
+        };
+        let subscription = cx.observe(&controller, |this, ctrl, cx| {
+            let visible = {
+                let c = ctrl.read(cx);
+                c.settings.species.is_visible() && c.runtime.habitat == PetHabitatMode::FreeRoam
+            };
+            if visible || this.was_visible {
+                this.was_visible = visible;
+                cx.notify();
+            }
+        });
         Self {
             controller,
+            was_visible: initial_visible,
             _subscription: subscription,
         }
     }

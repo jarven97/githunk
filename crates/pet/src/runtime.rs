@@ -34,9 +34,9 @@ pub const TAIL_POKE_DURATION: Duration = Duration::from_millis(1_100);
 pub const CURSOR_CHASE_MAX_DURATION: Duration = Duration::from_secs(30);
 pub const FEED_COMBO_WINDOW: Duration = Duration::from_secs(25);
 
-pub const ACTIVE_TICK_INTERVAL: Duration = Duration::from_millis(16);
-pub const AMBIENT_FX_TICK_INTERVAL: Duration = Duration::from_millis(33);
-pub const IDLE_TICK_INTERVAL: Duration = Duration::from_millis(120);
+pub const ACTIVE_TICK_INTERVAL: Duration = Duration::from_millis(33);
+pub const AMBIENT_FX_TICK_INTERVAL: Duration = Duration::from_millis(80);
+pub const IDLE_TICK_INTERVAL: Duration = Duration::from_millis(1_000);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PetFacing {
@@ -1024,20 +1024,29 @@ impl PetRuntimeState {
             .and_then(|(text, until)| (now < *until).then_some(text.as_str()))
     }
 
-    pub fn desired_tick_interval(&self, species: PetSpecies) -> Option<Duration> {
-        if species == PetSpecies::None {
-            return if self.is_busy {
-                Some(ACTIVE_TICK_INTERVAL)
-            } else {
-                None
-            };
-        }
-        if self.physics.is_animating_actively()
-            || self.hovering_pet
+    pub fn is_visually_animating(&self) -> bool {
+        self.is_busy
+            || self.dragging
+            || self.physics.is_animating_actively()
             || self.active_toy.is_some()
             || self.active_treat.is_some()
             || self.cursor_chase
             || self.toss_vx_px.abs() > 8.0
+            || self.micro_action != PetMicroAction::None
+            || !matches!(self.motion, PetMotion::Idle | PetMotion::Sleep)
+            || (self.habitat == PetHabitatMode::FreeRoam && self.weather != PetWeather::Sunny)
+    }
+
+    pub fn desired_tick_interval(&self, species: PetSpecies) -> Option<Duration> {
+        if species == PetSpecies::None {
+            return self.is_busy.then_some(ACTIVE_TICK_INTERVAL);
+        }
+        if self.physics.is_animating_actively()
+            || self.active_toy.is_some()
+            || self.active_treat.is_some()
+            || self.cursor_chase
+            || self.toss_vx_px.abs() > 8.0
+            || self.micro_action != PetMicroAction::None
         {
             return Some(ACTIVE_TICK_INTERVAL);
         }
@@ -1059,14 +1068,17 @@ impl PetRuntimeState {
             | PetMotion::BellyTickle
             | PetMotion::TailPoke => Some(ACTIVE_TICK_INTERVAL),
             PetMotion::BeachSunbathe | PetMotion::NightSleep => Some(AMBIENT_FX_TICK_INTERVAL),
-            PetMotion::Sleep => {
+            PetMotion::Idle | PetMotion::Sleep => {
                 if self.habitat == PetHabitatMode::FreeRoam && self.weather != PetWeather::Sunny {
                     Some(AMBIENT_FX_TICK_INTERVAL)
-                } else {
+                } else if self.speech_bubble.is_some() {
+                    Some(Duration::from_millis(250))
+                } else if self.habitat == PetHabitatMode::FreeRoam {
                     Some(IDLE_TICK_INTERVAL)
+                } else {
+                    None
                 }
             }
-            PetMotion::Idle => Some(AMBIENT_FX_TICK_INTERVAL),
         }
     }
 

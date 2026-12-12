@@ -429,11 +429,15 @@ impl PetPhysicsState {
         !self.squash_x.is_settled(1.0, 0.008)
             || !self.squash_y.is_settled(1.0, 0.008)
             || !self.pendulum_angle.is_settled(0.0, 0.008)
+            || !self.ear_l.is_settled(0.0, 0.015)
+            || !self.ear_r.is_settled(0.0, 0.015)
+            || !self.head_tilt.is_settled(0.0, 0.015)
+            || !self.head_nod.is_settled(0.0, 0.015)
+            || (self.look_x - self.look_target_x).abs() > 0.015
+            || (self.look_y - self.look_target_y).abs() > 0.015
             || self.jump_y > 0.002
             || self.jump_vel.abs() > 0.02
-            || self.blink_progress > 0.0
             || self.rub_energy > 0.2
             || self.landing_dust_timer > 0.0
-            || self.cursor_near
     }
 }
