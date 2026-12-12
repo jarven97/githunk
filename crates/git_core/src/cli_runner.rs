@@ -633,6 +633,7 @@ impl GitCli {
             crate::oplog::clear_command_pid(log_id);
             output
         });
+        let mut output = output;
         match &output {
             Ok(output) => crate::oplog::finish_command(
                 log_id,
@@ -656,6 +657,9 @@ impl GitCli {
                 error.to_string().as_bytes(),
                 false,
             ),
+        }
+        if let Ok(output) = &mut output {
+            output.stderr = strip_git_trace_performance_lines(&output.stderr);
         }
         output
     }
@@ -723,6 +727,7 @@ impl GitCli {
                 return Err(err);
             }
         };
+        let mut output = output;
         crate::oplog::finish_command(
             log_id,
             dir,
@@ -734,6 +739,7 @@ impl GitCli {
             &output.stderr,
             true,
         );
+        output.stderr = strip_git_trace_performance_lines(&output.stderr);
         if !output.status.success() {
             return Err(CliError::Failed {
                 program: format!("git {}", display_args(args)),
@@ -826,10 +832,11 @@ impl GitCli {
             true,
         );
         if !output.status.success() {
+            let cleaned_stderr = strip_git_trace_performance_lines(&output.stderr);
             return Err(CliError::Failed {
                 program: format!("git {}", display_args(args)),
                 status: output.status,
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                stderr: String::from_utf8_lossy(&cleaned_stderr).into_owned(),
             });
         }
         Ok(())
@@ -893,6 +900,7 @@ impl GitCli {
                 return Err(err);
             }
         };
+        let mut output = output;
         crate::oplog::finish_command(
             log_id,
             dir,
@@ -904,6 +912,9 @@ impl GitCli {
             &output.stderr,
             true,
         );
+        if program == "git" {
+            output.stderr = strip_git_trace_performance_lines(&output.stderr);
+        }
         if !output.status.success() {
             return Err(CliError::Failed {
                 program: program.to_string(),
@@ -957,9 +968,56 @@ impl GitCli {
             command.env_remove("SSH_ASKPASS");
             command.env("GIT_TERMINAL_PROMPT", "0");
             command.env("GIT_MERGE_AUTOEDIT", "no");
+            let has_trace_perf = self
+                .environment
+                .0
+                .keys()
+                .any(|key| key.eq_ignore_ascii_case("GIT_TRACE_PERFORMANCE"))
+                || std::env::var_os("GIT_TRACE_PERFORMANCE").is_some();
+            if !has_trace_perf {
+                command.env("GIT_TRACE_PERFORMANCE", "1");
+            }
         }
         command
     }
+}
+
+fn is_git_trace_performance_line(line: &str) -> bool {
+    let trimmed = line.trim_end_matches(['\r', '\n']);
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 16 {
+        return false;
+    }
+    let has_timestamp = bytes[0].is_ascii_digit()
+        && bytes[1].is_ascii_digit()
+        && bytes[2] == b':'
+        && bytes[3].is_ascii_digit()
+        && bytes[4].is_ascii_digit()
+        && bytes[5] == b':'
+        && bytes[6].is_ascii_digit()
+        && bytes[7].is_ascii_digit()
+        && bytes[8] == b'.'
+        && bytes[9..15].iter().all(u8::is_ascii_digit)
+        && bytes[15] == b' ';
+    if !has_timestamp {
+        return false;
+    }
+    let rest = &trimmed[16..];
+    let Some((location, after_location)) = rest.split_once(' ') else {
+        return false;
+    };
+    location.contains(':') && after_location.trim_start().starts_with("performance:")
+}
+
+fn strip_git_trace_performance_lines(stderr: &[u8]) -> Vec<u8> {
+    let mut cleaned = Vec::with_capacity(stderr.len());
+    for chunk in stderr.split_inclusive(|&byte| byte == b'\n') {
+        let line = String::from_utf8_lossy(chunk);
+        if !is_git_trace_performance_line(&line) {
+            cleaned.extend_from_slice(chunk);
+        }
+    }
+    cleaned
 }
 
 fn display_args(args: &[impl AsRef<OsStr>]) -> String {
@@ -1485,5 +1543,50 @@ mod tests {
         assert!(truncated.contains("\n...\n"));
         assert!(truncated.contains("Automatic merge failed; fix conflicts"));
         assert!(truncated.contains("hint: Please manually handle the merging"));
+    }
+
+    #[test]
+    fn git_commands_enable_trace_performance_by_default_and_strip_returned_stderr() {
+        let cli = GitCli::default();
+        let command = cli.command(Path::new("/"), &["status"]);
+        let trace_env = command
+            .get_envs()
+            .find(|(key, _)| key.eq_ignore_ascii_case("GIT_TRACE_PERFORMANCE"))
+            .and_then(|(_, value)| value.map(|v| v.to_string_lossy().into_owned()));
+        assert_eq!(trace_env.as_deref(), Some("1"));
+
+        let raw_stderr = concat!(
+            "22:03:54.970470 trace.c:416             performance: 0.001937000 s: git command: /usr/bin/git rev-parse --verify missing\n",
+            "fatal: Needed a single revision\n",
+            "22:03:54.971000 read-cache.c:2360       performance: 0.000500000 s: read cache .git/index\n",
+        );
+        let cleaned = strip_git_trace_performance_lines(raw_stderr.as_bytes());
+        assert_eq!(
+            String::from_utf8(cleaned).unwrap(),
+            "fatal: Needed a single revision\n"
+        );
+
+        let root = temp_dir("trace-perf");
+        cli.run(&root, &["init", "-q"]).unwrap();
+        let ok_output = cli.output(&root, &["rev-parse", "--git-dir"], None).unwrap();
+        assert!(
+            !String::from_utf8_lossy(&ok_output.stderr).contains("performance:"),
+            "returned stderr should strip GIT_TRACE_PERFORMANCE lines: {:?}",
+            String::from_utf8_lossy(&ok_output.stderr)
+        );
+        let err = cli
+            .output(&root, &["rev-parse", "--verify", "missing-ref"], None)
+            .unwrap_err();
+        match err {
+            CliError::Failed { stderr, .. } => {
+                assert!(
+                    !stderr.contains("performance:"),
+                    "error stderr should strip trace lines: {stderr:?}"
+                );
+                assert!(!stderr.trim().is_empty());
+            }
+            other => panic!("expected CliError::Failed, got {other:?}"),
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
