@@ -768,9 +768,10 @@ impl CommandPaletteCatalog {
                 kws.push(detail.as_str());
             }
             let action = CommandPaletteAction::SwitchTab(tab.id);
-            let label: SharedString = crate::t!("command_palette.action.switch_tab", name = &tab.label)
-                .to_string()
-                .into();
+            let label: SharedString =
+                crate::t!("command_palette.action.switch_tab", name = &tab.label)
+                    .to_string()
+                    .into();
             let search = Arc::new(PaletteEntrySearchIndex::new(
                 cat_tab.as_ref(),
                 label.as_ref(),
@@ -2107,7 +2108,6 @@ fn build_command_item(filtered: &FilteredEntry) -> CommandItem {
                 })
         })
 }
-
 
 pub(crate) type CommandPaletteExecuteCallback =
     Rc<dyn Fn(CommandPaletteAction, &mut Window, &mut App)>;

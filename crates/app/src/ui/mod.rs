@@ -7,6 +7,7 @@ mod conflict_editor;
 mod diff_search;
 mod diff_viewer;
 mod file_preview;
+mod hub;
 mod image_viewer;
 mod log_panel;
 mod pane_stack;
@@ -16,7 +17,6 @@ mod repo_dialogs;
 mod settings;
 pub(crate) mod sidebar;
 mod sidebar_branches;
-mod hub;
 mod workspace_dialog;
 mod workspace_dock;
 
@@ -86,17 +86,17 @@ pub(crate) use githunk_file_tree::{
     selected_file_id_for_section, selected_item_id_for_section, selected_tree_item_id,
 };
 pub(crate) use githunk_terminal::{TerminalLabels, TerminalView};
+pub(crate) use hub::{HubCallbacks, HubProps, render as render_hub};
 pub(crate) use image_viewer::{
     ImageViewCallbacks, ImageViewState, image_view_key_for_diff, image_view_key_for_side,
-};
-pub(crate) use pane_stack::{
-    AccordionPane, AccordionPaneStackState, collapsible_section_header,
-    render_accordion_pane_stack,
 };
 pub(crate) use log_panel::{
     AppLogCache, AppLogFilter, LogPanelCallbacks, LogPanelProps, ReflogRecoveryAction,
     RepoLogCache, TerminalTabItem, build_app_log_cache, build_repo_log_cache,
     render as render_log_panel,
+};
+pub(crate) use pane_stack::{
+    AccordionPane, AccordionPaneStackState, collapsible_section_header, render_accordion_pane_stack,
 };
 pub(crate) use rebase_dialog::open_interactive_rebase_dialog;
 pub(crate) use repo_dialogs::{open_clone_repository_dialog, open_init_repository_dialog};
@@ -104,7 +104,6 @@ pub(crate) use settings::{
     AuthorAliasGroupRowProps, BranchGroupingRuleRowProps, CustomCommandRowProps, SettingsCallbacks,
     SettingsProps, render as render_settings,
 };
-pub(crate) use hub::{HubCallbacks, HubProps, render as render_hub};
 pub(crate) use workspace_dialog::open_workspace_dialog;
 pub(crate) use workspace_dock::{
     DockLayoutSnapshot, INSPECTOR_DEFAULT_WIDTH, LOG_PANEL_DEFAULT_HEIGHT, WorkspaceDock,

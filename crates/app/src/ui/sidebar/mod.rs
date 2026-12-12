@@ -82,8 +82,8 @@ impl SidebarGroup {
 }
 
 use cache::*;
-pub(crate) use menu::{build_stash_context_menu, build_unified_ref_context_menu};
 use menu::*;
+pub(crate) use menu::{build_stash_context_menu, build_unified_ref_context_menu};
 use model::*;
 pub(crate) use model::{
     RemoteBranchDoubleClickPlan, SidebarGitAction, SidebarHost, SidebarStashAction,

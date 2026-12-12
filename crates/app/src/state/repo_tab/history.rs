@@ -243,10 +243,9 @@ impl RepoTab {
                         if !next_branch.is_empty() && next_branch != "HEAD" {
                             let expected = format!("HEAD -> {next_branch}");
                             commit.refs.iter().any(|r| r == &expected)
-                                && !commit
-                                    .refs
-                                    .iter()
-                                    .any(|r| r == "HEAD" || (r.starts_with("HEAD -> ") && r != &expected))
+                                && !commit.refs.iter().any(|r| {
+                                    r == "HEAD" || (r.starts_with("HEAD -> ") && r != &expected)
+                                })
                         } else {
                             commit.refs.iter().any(|r| r == "HEAD")
                                 && !commit.refs.iter().any(|r| r.starts_with("HEAD -> "))

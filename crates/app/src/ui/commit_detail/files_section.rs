@@ -251,8 +251,7 @@ pub(super) fn file_tree_section(
             let on_finder = on_show_in_finder.clone();
             let on_copy = on_copy_path.clone();
             move |_, entry, menu, _, _| {
-                let Some(menu_path) =
-                    githunk_file_tree::path_from_file_tree_id(&entry.item().id)
+                let Some(menu_path) = githunk_file_tree::path_from_file_tree_id(&entry.item().id)
                 else {
                     return menu;
                 };

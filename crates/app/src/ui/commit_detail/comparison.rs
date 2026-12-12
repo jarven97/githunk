@@ -146,8 +146,9 @@ pub(super) fn render_comparison_panes(
                 colors,
             ))
             .into_any_element()
-    } else if let Some(commit) =
-        base_commit.as_ref().filter(|_| matches!(target, Some(Comparison::Worktree { .. })))
+    } else if let Some(commit) = base_commit
+        .as_ref()
+        .filter(|_| matches!(target, Some(Comparison::Worktree { .. })))
     {
         div()
             .id("commit-comparison-cards-scroll")
@@ -490,9 +491,7 @@ pub(super) fn commit_card(
                                 .items_center()
                                 .gap_1()
                                 .text_xs()
-                                .font_family(
-                                    crate::ui::MONO_FONT_FAMILY,
-                                )
+                                .font_family(crate::ui::MONO_FONT_FAMILY)
                                 .text_color(colors.muted_foreground)
                                 .tooltip(move |window, cx| {
                                     Tooltip::new(hash_tooltip.clone()).build(window, cx)

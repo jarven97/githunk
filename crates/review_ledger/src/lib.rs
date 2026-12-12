@@ -259,10 +259,8 @@ mod tests {
     #[test]
     fn formats_excerpt_with_file_language_and_defaults_missing_viewed_files() {
         let mut record = sample_record("r2", "githunk", 1_700_000_000);
-        record.comments[0].code_excerpt = Some(
-            "let order = load();\nclient.charge_idempotent(order.id, key).await?;"
-                .to_owned(),
-        );
+        record.comments[0].code_excerpt =
+            Some("let order = load();\nclient.charge_idempotent(order.id, key).await?;".to_owned());
         let md = format_review_markdown(&record);
         assert!(md.contains("```rust"));
         assert!(!md.contains("```diff"));

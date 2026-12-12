@@ -1036,8 +1036,7 @@ impl RepoTab {
             .iter()
             .any(|path| !change_paths.contains(path.as_path()))
         {
-            Arc::make_mut(&mut review.viewed)
-                .retain(|path| change_paths.contains(path.as_path()));
+            Arc::make_mut(&mut review.viewed).retain(|path| change_paths.contains(path.as_path()));
         }
         let next_head = snapshot.head;
         self.snapshot = Some(snapshot);

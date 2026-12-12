@@ -101,7 +101,11 @@ fn load_reflog_gix(context: &RepoContext, limit: usize) -> Option<Vec<ReflogEntr
                     .unwrap_or("")
                     .trim()
                     .to_owned();
-                let ts = commit.committer().ok().map(|sig| sig.seconds()).unwrap_or(0);
+                let ts = commit
+                    .committer()
+                    .ok()
+                    .map(|sig| sig.seconds())
+                    .unwrap_or(0);
                 (subj, ts)
             })
             .unwrap_or_else(|| (String::new(), line.signature.time.seconds));

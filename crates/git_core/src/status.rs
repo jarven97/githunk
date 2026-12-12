@@ -258,9 +258,10 @@ pub fn count_tracked_changes(repo: &gix::Repository) -> Result<usize, StatusErro
             gix::status::Item::TreeIndex(change) => {
                 seen.insert(change.location().to_owned());
             }
-            gix::status::Item::IndexWorktree(
-                gix::status::index_worktree::Item::Modification { rela_path, .. },
-            ) => {
+            gix::status::Item::IndexWorktree(gix::status::index_worktree::Item::Modification {
+                rela_path,
+                ..
+            }) => {
                 seen.insert(rela_path);
             }
             _ => {}
@@ -284,9 +285,9 @@ pub fn is_dirty_tracked(repo: &gix::Repository) -> bool {
     for item in iter.flatten() {
         match item {
             gix::status::Item::TreeIndex(_)
-            | gix::status::Item::IndexWorktree(
-                gix::status::index_worktree::Item::Modification { .. },
-            ) => return true,
+            | gix::status::Item::IndexWorktree(gix::status::index_worktree::Item::Modification {
+                ..
+            }) => return true,
             _ => {}
         }
     }

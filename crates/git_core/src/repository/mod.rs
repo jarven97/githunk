@@ -7,7 +7,9 @@ pub use crate::remote::RemoteInfo;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-pub use refs::{LocalRefsSnapshot, RemoteAndTagRefsSnapshot, load_local_refs, load_remote_and_tag_refs};
+pub use refs::{
+    LocalRefsSnapshot, RemoteAndTagRefsSnapshot, load_local_refs, load_remote_and_tag_refs,
+};
 use refs::{
     branch_name, compute_snapshot_refs_fingerprint, parse_oid_hex, remotes, sidebar_fingerprint,
     sidebar_refs, stashes,

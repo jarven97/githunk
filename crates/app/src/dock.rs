@@ -203,7 +203,10 @@ fn build_dock_menu(entries: &[RecentMenuEntry]) -> Vec<MenuItem> {
 /// parent directory so dropping a file inside a repository onto the Dock icon
 /// opens that repository.
 pub(crate) fn parse_open_urls(urls: &[String]) -> Vec<PathBuf> {
-    let raw_paths: Vec<PathBuf> = urls.iter().filter_map(|url| file_url_to_path(url)).collect();
+    let raw_paths: Vec<PathBuf> = urls
+        .iter()
+        .filter_map(|url| file_url_to_path(url))
+        .collect();
     normalize_drop_paths(&raw_paths)
 }
 

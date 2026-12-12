@@ -1570,12 +1570,8 @@ mod tests {
         let mut search = DiffSearchState::default();
         search.sync_for_files(fp, DiffMode::Split, Some(SAMPLE_PATCH), &files);
 
-        let (changed, _) = search.select_next_occurrence(
-            "foo",
-            Some(DiffSide::Modified),
-            DiffMode::Split,
-            &files,
-        );
+        let (changed, _) =
+            search.select_next_occurrence("foo", Some(DiffSide::Modified), DiffMode::Split, &files);
         assert!(changed);
         assert!(!search.multi_selected.is_empty());
 

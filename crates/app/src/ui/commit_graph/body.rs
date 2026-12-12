@@ -6,8 +6,7 @@ pub(crate) type GraphWindowActionFn = Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui
 pub(crate) type GraphBranchFn = Rc<dyn Fn(String, &mut gpui_kit::App)>;
 pub(crate) type GraphWindowBranchFn = Rc<dyn Fn(String, &mut gpui_kit::Window, &mut gpui_kit::App)>;
 pub(crate) type GraphOidFn = Rc<dyn Fn([u8; 20], &mut gpui_kit::App)>;
-pub(crate) type GraphWindowOidFn =
-    Rc<dyn Fn([u8; 20], &mut gpui_kit::Window, &mut gpui_kit::App)>;
+pub(crate) type GraphWindowOidFn = Rc<dyn Fn([u8; 20], &mut gpui_kit::Window, &mut gpui_kit::App)>;
 pub(crate) type GraphOffsetYFn = Rc<dyn Fn(f32, &mut gpui_kit::App)>;
 
 #[derive(Clone)]
@@ -1336,15 +1335,22 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 if let Some(commit) = commit {
                     let badges = build_ref_slot_badges(&commit.refs, &context_ref_metadata);
                     let ref_target = if in_ref_column {
-                        badges.into_iter().next().and_then(|badge| badge.menu_target)
+                        badges
+                            .into_iter()
+                            .next()
+                            .and_then(|badge| badge.menu_target)
                     } else {
-                        badges.into_iter().find_map(|badge| match badge.menu_target {
-                            Some(
-                                target @ (crate::ui::commit_menu::RefMenuTarget::LocalBranch(_)
-                                | crate::ui::commit_menu::RefMenuTarget::RemoteBranch(_)),
-                            ) => Some(target),
-                            _ => None,
-                        })
+                        badges
+                            .into_iter()
+                            .find_map(|badge| match badge.menu_target {
+                                Some(
+                                    target @ (crate::ui::commit_menu::RefMenuTarget::LocalBranch(_)
+                                    | crate::ui::commit_menu::RefMenuTarget::RemoteBranch(
+                                        _,
+                                    )),
+                                ) => Some(target),
+                                _ => None,
+                            })
                     };
                     if let Some(ref_target) = ref_target {
                         return crate::ui::sidebar::build_unified_ref_context_menu(

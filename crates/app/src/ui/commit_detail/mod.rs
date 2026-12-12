@@ -121,7 +121,8 @@ pub(crate) fn render(
             cx,
         ))
     } else {
-        commit.map(|commit| render_single_commit_panes(&props, &callbacks, commit, title.clone(), cx))
+        commit
+            .map(|commit| render_single_commit_panes(&props, &callbacks, commit, title.clone(), cx))
     };
 
     let content: AnyElement = match panes {

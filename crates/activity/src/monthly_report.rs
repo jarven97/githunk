@@ -10,15 +10,11 @@ use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::table::{
-    Column, ColumnSort, DataTable, TableDelegate, TableState,
-};
+use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableState};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, Size, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    AnyElement, App, Context, ElementId, Entity, SharedString, Window, div, px, rems,
-};
+use gpui_kit::{AnyElement, App, Context, ElementId, Entity, SharedString, Window, div, px, rems};
 
 use crate::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
 use crate::model::{MonthlyReport, MonthlyReportRow, cmp_ignore_case};
@@ -105,7 +101,9 @@ impl MonthlyReportTableDelegate {
     }
 
     pub fn row_index_of(&self, canonical_id: &str) -> Option<usize> {
-        self.rows.iter().position(|r| r.canonical_id == canonical_id)
+        self.rows
+            .iter()
+            .position(|r| r.canonical_id == canonical_id)
     }
 
     fn sort_rows(&mut self) {
@@ -154,9 +152,21 @@ impl TableDelegate for MonthlyReportTableDelegate {
 
     fn column(&self, col_ix: usize, _cx: &App) -> Column {
         let (key, name, sort_col) = match col_ix {
-            0 => ("member", self.labels.monthly_col_member.clone(), MonthlySortColumn::Member),
-            1 => ("commits", self.labels.monthly_col_commits.clone(), MonthlySortColumn::Commits),
-            2 => ("lines", self.labels.monthly_col_lines.clone(), MonthlySortColumn::Lines),
+            0 => (
+                "member",
+                self.labels.monthly_col_member.clone(),
+                MonthlySortColumn::Member,
+            ),
+            1 => (
+                "commits",
+                self.labels.monthly_col_commits.clone(),
+                MonthlySortColumn::Commits,
+            ),
+            2 => (
+                "lines",
+                self.labels.monthly_col_lines.clone(),
+                MonthlySortColumn::Lines,
+            ),
             3 => (
                 "active_days",
                 self.labels.monthly_col_active_days.clone(),
@@ -177,7 +187,11 @@ impl TableDelegate for MonthlyReportTableDelegate {
                 self.labels.monthly_col_approval_rate.clone(),
                 MonthlySortColumn::ApprovalRate,
             ),
-            7 => ("issues", self.labels.monthly_col_issues.clone(), MonthlySortColumn::Issues),
+            7 => (
+                "issues",
+                self.labels.monthly_col_issues.clone(),
+                MonthlySortColumn::Issues,
+            ),
             _ => (
                 "reviews_given",
                 self.labels.monthly_col_reviews_given.clone(),
@@ -262,7 +276,8 @@ impl TableDelegate for MonthlyReportTableDelegate {
         let colors = cx.theme().colors;
         match col_ix {
             0 => {
-                let is_selected = self.selected_member.as_deref() == Some(row.canonical_id.as_str());
+                let is_selected =
+                    self.selected_member.as_deref() == Some(row.canonical_id.as_str());
                 h_flex()
                     .h_full()
                     .items_center()
@@ -577,8 +592,8 @@ pub fn render_monthly_report(
             .into_any_element()
     };
 
-    let selected_row_data = selected_member
-        .and_then(|id| report.rows.iter().find(|row| row.canonical_id == id));
+    let selected_row_data =
+        selected_member.and_then(|id| report.rows.iter().find(|row| row.canonical_id == id));
 
     v_flex()
         .id("activity-monthly-report")
@@ -996,9 +1011,8 @@ fn render_review_list(
                                         .on_click(move |_, window, cx| {
                                             cx.stop_propagation();
                                             let md = format_review_markdown(&rec_for_export);
-                                            let filename = suggested_review_markdown_filename(
-                                                &rec_for_export,
-                                            );
+                                            let filename =
+                                                suggested_review_markdown_filename(&rec_for_export);
                                             on_export(filename, md.into_bytes(), window, cx);
                                         }),
                                 ),

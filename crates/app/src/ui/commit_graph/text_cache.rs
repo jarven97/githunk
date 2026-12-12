@@ -384,7 +384,11 @@ impl CommitTextCache {
                 ),
             });
         }
-        &self.wip_label.as_ref().expect("wip label was just shaped").fitted
+        &self
+            .wip_label
+            .as_ref()
+            .expect("wip label was just shaped")
+            .fitted
     }
 }
 
@@ -427,9 +431,7 @@ pub(super) fn author_initials_chars(name: &str) -> ([char; 2], u8) {
                 first_camel_upper = Some(ch);
             }
         }
-        if has_lowercase
-            && let Some(camel) = first_camel_upper
-        {
+        if has_lowercase && let Some(camel) = first_camel_upper {
             return ([uppercase_char(first), camel], 2);
         }
         return ([uppercase_char(first), '\0'], 1);
