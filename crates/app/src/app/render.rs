@@ -5461,48 +5461,70 @@ fn render_titlebar_nprogress_bar(
     primary: gpui_kit::Hsla,
 ) -> gpui_kit::AnyElement {
     let clamped_opacity = opacity.clamp(0.0, 1.0);
-    div()
-        .id("titlebar-nprogress-bar")
-        .debug_selector(|| "titlebar-nprogress-bar".into())
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom(px(1.0))
-        .h(px(2.0))
-        .opacity(clamped_opacity)
-        .child(
-            div()
-                .relative()
-                .h_full()
-                .w(relative(progress.clamp(0.0, 1.0)))
-                .rounded_r_full()
-                .bg(primary)
-                .when(pet != crate::settings::ProgressPet::None, |fill| {
-                    fill.child(
-                        div()
-                            .id("titlebar-nprogress-pet")
-                            .debug_selector(|| "titlebar-nprogress-pet".into())
-                            .absolute()
-                            .right(px(0.0))
-                            .bottom(px(2.0))
-                            .w(px(16.0))
-                            .h(px(16.0))
-                            .child(render_progress_pet_canvas(
-                                pet,
-                                frame_tick,
-                                primary.opacity(clamped_opacity),
-                            )),
-                    )
-                }),
-        )
-        .into_any_element()
+    let rgb = |hex: u32| gpui_kit::Hsla::from(gpui_kit::rgb(hex));
+    let (track_start, track_end) = match pet {
+        crate::settings::ProgressPet::Rocket => (rgb(0xEF4444), rgb(0xFACC15)),
+        crate::settings::ProgressPet::Cat => (rgb(0xFB7185), rgb(0xFBBF24)),
+        crate::settings::ProgressPet::Dog => (rgb(0x34D399), rgb(0xFBBF24)),
+        crate::settings::ProgressPet::None => (primary.opacity(0.55), primary),
+    };
+    let bar_gradient = gpui_kit::linear_gradient(
+        90.0,
+        gpui_kit::linear_color_stop(track_start, 0.0),
+        gpui_kit::linear_color_stop(track_end, 1.0),
+    );
+    let (pet_w, pet_h, pet_right, pet_bottom) = match pet {
+        crate::settings::ProgressPet::Rocket => (px(28.0), px(18.0), px(-14.0), px(-8.0)),
+        crate::settings::ProgressPet::Cat | crate::settings::ProgressPet::Dog => {
+            (px(20.0), px(16.0), px(-2.0), px(2.0))
+        }
+        crate::settings::ProgressPet::None => (px(0.0), px(0.0), px(0.0), px(0.0)),
+    };
+    gpui_kit::deferred(
+        div()
+            .id("titlebar-nprogress-bar")
+            .debug_selector(|| "titlebar-nprogress-bar".into())
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(1.0))
+            .h(px(2.0))
+            .opacity(clamped_opacity)
+            .child(
+                div()
+                    .relative()
+                    .h_full()
+                    .w(relative(progress.clamp(0.0, 1.0)))
+                    .rounded_r_full()
+                    .bg(bar_gradient)
+                    .when(pet != crate::settings::ProgressPet::None, |fill| {
+                        fill.child(
+                            div()
+                                .id("titlebar-nprogress-pet")
+                                .debug_selector(|| "titlebar-nprogress-pet".into())
+                                .absolute()
+                                .right(pet_right)
+                                .bottom(pet_bottom)
+                                .w(pet_w)
+                                .h(pet_h)
+                                .child(render_progress_pet_canvas(
+                                    pet,
+                                    frame_tick,
+                                    clamped_opacity,
+                                )),
+                        )
+                    }),
+            ),
+    )
+    .with_priority(1)
+    .into_any_element()
 }
 
 #[inline(never)]
 fn render_progress_pet_canvas(
     pet: crate::settings::ProgressPet,
     frame_tick: u32,
-    color: gpui_kit::Hsla,
+    opacity: f32,
 ) -> gpui_kit::AnyElement {
     let stride = (frame_tick / 7) % 2;
     gpui_kit::canvas(
@@ -5513,102 +5535,379 @@ fn render_progress_pet_canvas(
             let w = f32::from(bounds.size.width);
             let h = f32::from(bounds.size.height);
             let pt = |nx: f32, ny: f32| gpui_kit::point(px(x0 + nx * w), px(y0 + ny * h));
+            let col = |hex: u32, alpha: f32| {
+                gpui_kit::Hsla::from(gpui_kit::rgb(hex)).opacity((alpha * opacity).clamp(0.0, 1.0))
+            };
+            let paint_poly = |window: &mut gpui_kit::Window, points: &[(f32, f32)], fill: gpui_kit::Hsla| {
+                if let Some((&(fx, fy), rest)) = points.split_first() {
+                    let mut path = gpui_kit::PathBuilder::fill();
+                    path.move_to(pt(fx, fy));
+                    for &(px_n, py_n) in rest {
+                        path.line_to(pt(px_n, py_n));
+                    }
+                    path.close();
+                    if let Ok(built) = path.build() {
+                        window.paint_path(built, fill);
+                    }
+                }
+            };
+            let paint_dot = |window: &mut gpui_kit::Window, cx: f32, cy: f32, r: f32, fill: gpui_kit::Hsla| {
+                let d = r * 2.0;
+                let dot_bounds = gpui_kit::Bounds::new(
+                    gpui_kit::point(px(x0 + cx * w - r), px(y0 + cy * h - r)),
+                    gpui_kit::size(px(d), px(d)),
+                );
+                window.paint_quad(
+                    gpui_kit::fill(dot_bounds, fill).corner_radii(gpui_kit::Corners::all(px(r))),
+                );
+            };
             let bob = if stride == 1 { -0.05 } else { 0.0 };
 
             match pet {
                 crate::settings::ProgressPet::Cat => {
-                    let mut body = gpui_kit::PathBuilder::fill();
-                    body.move_to(pt(0.08, 0.42 + bob));
-                    body.line_to(pt(0.22, 0.56 + bob));
-                    body.line_to(pt(0.62, 0.54 + bob));
-                    body.line_to(pt(0.68, 0.34 + bob));
-                    body.line_to(pt(0.66, 0.16 + bob));
-                    body.line_to(pt(0.75, 0.28 + bob));
-                    body.line_to(pt(0.84, 0.16 + bob));
-                    body.line_to(pt(0.88, 0.36 + bob));
-                    body.line_to(pt(0.95, 0.44 + bob));
-                    body.line_to(pt(0.84, 0.56 + bob));
+                    let orange = col(0xFB923C, 1.0);
+                    let stripe = col(0xC2410C, 0.9);
+                    let cream = col(0xFEF3C7, 1.0);
+                    let pink = col(0xFDA4AF, 1.0);
+                    let dark = col(0x1E293B, 1.0);
+
+                    // Back legs
                     if stride == 0 {
-                        body.line_to(pt(0.88, 0.88));
-                        body.line_to(pt(0.76, 0.88));
-                        body.line_to(pt(0.68, 0.68 + bob));
-                        body.line_to(pt(0.38, 0.68 + bob));
-                        body.line_to(pt(0.20, 0.88));
-                        body.line_to(pt(0.10, 0.86));
-                        body.line_to(pt(0.24, 0.62 + bob));
+                        paint_poly(
+                            window,
+                            &[
+                                (0.24, 0.64 + bob),
+                                (0.34, 0.64 + bob),
+                                (0.20, 0.94),
+                                (0.11, 0.90),
+                            ],
+                            stripe,
+                        );
+                        paint_poly(
+                            window,
+                            &[
+                                (0.68, 0.64 + bob),
+                                (0.78, 0.64 + bob),
+                                (0.90, 0.92),
+                                (0.80, 0.94),
+                            ],
+                            orange,
+                        );
                     } else {
-                        body.line_to(pt(0.74, 0.88));
-                        body.line_to(pt(0.64, 0.88));
-                        body.line_to(pt(0.64, 0.68 + bob));
-                        body.line_to(pt(0.42, 0.68 + bob));
-                        body.line_to(pt(0.38, 0.88));
-                        body.line_to(pt(0.28, 0.88));
-                        body.line_to(pt(0.24, 0.62 + bob));
+                        paint_poly(
+                            window,
+                            &[
+                                (0.26, 0.64 + bob),
+                                (0.36, 0.64 + bob),
+                                (0.42, 0.94),
+                                (0.32, 0.94),
+                            ],
+                            stripe,
+                        );
+                        paint_poly(
+                            window,
+                            &[
+                                (0.64, 0.64 + bob),
+                                (0.74, 0.64 + bob),
+                                (0.70, 0.94),
+                                (0.60, 0.94),
+                            ],
+                            orange,
+                        );
                     }
-                    body.line_to(pt(0.06, 0.50 + bob));
-                    body.close();
-                    if let Ok(path) = body.build() {
-                        window.paint_path(path, color);
-                    }
+                    // Curving tail
+                    let tail_y = if stride == 0 { 0.30 } else { 0.22 };
+                    paint_poly(
+                        window,
+                        &[
+                            (0.24, 0.54 + bob),
+                            (0.11, tail_y + bob),
+                            (0.04, tail_y + 0.08 + bob),
+                            (0.20, 0.64 + bob),
+                        ],
+                        orange,
+                    );
+                    // Main rounded body & head
+                    paint_poly(
+                        window,
+                        &[
+                            (0.22, 0.50 + bob),
+                            (0.64, 0.48 + bob),
+                            (0.68, 0.28 + bob),
+                            (0.66, 0.08 + bob),
+                            (0.76, 0.24 + bob),
+                            (0.86, 0.08 + bob),
+                            (0.90, 0.30 + bob),
+                            (0.97, 0.42 + bob),
+                            (0.88, 0.56 + bob),
+                            (0.76, 0.72 + bob),
+                            (0.28, 0.72 + bob),
+                            (0.18, 0.62 + bob),
+                        ],
+                        orange,
+                    );
+                    // Cream belly & cheek
+                    paint_poly(
+                        window,
+                        &[
+                            (0.32, 0.62 + bob),
+                            (0.72, 0.62 + bob),
+                            (0.68, 0.72 + bob),
+                            (0.34, 0.72 + bob),
+                        ],
+                        cream,
+                    );
+                    // Pink inner ear
+                    paint_poly(
+                        window,
+                        &[
+                            (0.69, 0.16 + bob),
+                            (0.73, 0.25 + bob),
+                            (0.68, 0.26 + bob),
+                        ],
+                        pink,
+                    );
+                    // Tabby stripes on back
+                    paint_poly(
+                        window,
+                        &[
+                            (0.38, 0.49 + bob),
+                            (0.45, 0.49 + bob),
+                            (0.43, 0.58 + bob),
+                            (0.36, 0.58 + bob),
+                        ],
+                        stripe,
+                    );
+                    paint_poly(
+                        window,
+                        &[
+                            (0.50, 0.49 + bob),
+                            (0.56, 0.49 + bob),
+                            (0.54, 0.58 + bob),
+                            (0.48, 0.58 + bob),
+                        ],
+                        stripe,
+                    );
+                    // Eye & pink nose
+                    paint_dot(window, 0.83, 0.37 + bob, 1.35, dark);
+                    paint_dot(window, 0.94, 0.43 + bob, 1.0, col(0xF43F5E, 1.0));
                 }
                 crate::settings::ProgressPet::Dog => {
-                    let mut body = gpui_kit::PathBuilder::fill();
-                    body.move_to(pt(0.08, 0.38 + bob));
-                    body.line_to(pt(0.18, 0.34 + bob));
-                    body.line_to(pt(0.24, 0.52 + bob));
-                    body.line_to(pt(0.60, 0.50 + bob));
-                    body.line_to(pt(0.66, 0.28 + bob));
-                    body.line_to(pt(0.72, 0.20 + bob));
-                    body.line_to(pt(0.82, 0.28 + bob));
-                    body.line_to(pt(0.96, 0.38 + bob));
-                    body.line_to(pt(0.94, 0.50 + bob));
-                    body.line_to(pt(0.80, 0.52 + bob));
+                    let coat = col(0xF59E0B, 1.0);
+                    let ear = col(0x92400E, 1.0);
+                    let cream = col(0xFEF3C7, 1.0);
+                    let collar = col(0xEF4444, 1.0);
+                    let dark = col(0x1E293B, 1.0);
+
+                    // Legs
                     if stride == 0 {
-                        body.line_to(pt(0.86, 0.88));
-                        body.line_to(pt(0.74, 0.88));
-                        body.line_to(pt(0.68, 0.66 + bob));
-                        body.line_to(pt(0.38, 0.66 + bob));
-                        body.line_to(pt(0.18, 0.88));
-                        body.line_to(pt(0.08, 0.84));
-                        body.line_to(pt(0.22, 0.60 + bob));
+                        paint_poly(
+                            window,
+                            &[
+                                (0.24, 0.62 + bob),
+                                (0.34, 0.62 + bob),
+                                (0.18, 0.94),
+                                (0.09, 0.88),
+                            ],
+                            ear,
+                        );
+                        paint_poly(
+                            window,
+                            &[
+                                (0.66, 0.62 + bob),
+                                (0.76, 0.62 + bob),
+                                (0.88, 0.92),
+                                (0.78, 0.94),
+                            ],
+                            coat,
+                        );
                     } else {
-                        body.line_to(pt(0.72, 0.88));
-                        body.line_to(pt(0.62, 0.88));
-                        body.line_to(pt(0.62, 0.66 + bob));
-                        body.line_to(pt(0.42, 0.66 + bob));
-                        body.line_to(pt(0.36, 0.88));
-                        body.line_to(pt(0.26, 0.88));
-                        body.line_to(pt(0.22, 0.60 + bob));
+                        paint_poly(
+                            window,
+                            &[
+                                (0.26, 0.62 + bob),
+                                (0.36, 0.62 + bob),
+                                (0.40, 0.94),
+                                (0.30, 0.94),
+                            ],
+                            ear,
+                        );
+                        paint_poly(
+                            window,
+                            &[
+                                (0.62, 0.62 + bob),
+                                (0.72, 0.62 + bob),
+                                (0.68, 0.94),
+                                (0.58, 0.94),
+                            ],
+                            coat,
+                        );
                     }
-                    body.close();
-                    if let Ok(path) = body.build() {
-                        window.paint_path(path, color);
-                    }
+                    // Wagging tail
+                    let tail_x = if stride == 0 { 0.06 } else { 0.12 };
+                    paint_poly(
+                        window,
+                        &[
+                            (0.22, 0.50 + bob),
+                            (tail_x, 0.28 + bob),
+                            (tail_x + 0.08, 0.26 + bob),
+                            (0.26, 0.56 + bob),
+                        ],
+                        coat,
+                    );
+                    // Body + head + snout
+                    paint_poly(
+                        window,
+                        &[
+                            (0.20, 0.48 + bob),
+                            (0.62, 0.46 + bob),
+                            (0.68, 0.24 + bob),
+                            (0.82, 0.22 + bob),
+                            (0.90, 0.34 + bob),
+                            (0.98, 0.38 + bob),
+                            (0.96, 0.50 + bob),
+                            (0.80, 0.52 + bob),
+                            (0.74, 0.70 + bob),
+                            (0.24, 0.70 + bob),
+                            (0.18, 0.60 + bob),
+                        ],
+                        coat,
+                    );
+                    // Cream belly & snout tip
+                    paint_poly(
+                        window,
+                        &[
+                            (0.32, 0.60 + bob),
+                            (0.70, 0.60 + bob),
+                            (0.66, 0.70 + bob),
+                            (0.34, 0.70 + bob),
+                        ],
+                        cream,
+                    );
+                    paint_poly(
+                        window,
+                        &[
+                            (0.86, 0.40 + bob),
+                            (0.96, 0.40 + bob),
+                            (0.95, 0.50 + bob),
+                            (0.84, 0.50 + bob),
+                        ],
+                        cream,
+                    );
+                    // Floppy brown ear
+                    let ear_lift = if stride == 0 { -0.04 } else { 0.02 };
+                    paint_poly(
+                        window,
+                        &[
+                            (0.68, 0.26 + bob),
+                            (0.76, 0.28 + bob),
+                            (0.70, 0.48 + bob + ear_lift),
+                            (0.61, 0.42 + bob + ear_lift),
+                        ],
+                        ear,
+                    );
+                    // Red collar
+                    paint_poly(
+                        window,
+                        &[
+                            (0.64, 0.46 + bob),
+                            (0.78, 0.48 + bob),
+                            (0.76, 0.55 + bob),
+                            (0.63, 0.53 + bob),
+                        ],
+                        collar,
+                    );
+                    // Eye & black nose
+                    paint_dot(window, 0.82, 0.33 + bob, 1.35, dark);
+                    paint_dot(window, 0.96, 0.40 + bob, 1.2, dark);
                 }
                 crate::settings::ProgressPet::Rocket => {
-                    let mut rocket = gpui_kit::PathBuilder::fill();
-                    rocket.move_to(pt(0.30, 0.34));
-                    rocket.line_to(pt(0.72, 0.34));
-                    rocket.line_to(pt(0.96, 0.52));
-                    rocket.line_to(pt(0.72, 0.70));
-                    rocket.line_to(pt(0.30, 0.70));
-                    rocket.line_to(pt(0.18, 0.84));
-                    rocket.line_to(pt(0.24, 0.64));
-                    rocket.line_to(pt(0.24, 0.40));
-                    rocket.line_to(pt(0.18, 0.20));
-                    rocket.close();
-                    if let Ok(path) = rocket.build() {
-                        window.paint_path(path, color);
-                    }
-                    let mut flame = gpui_kit::PathBuilder::fill();
-                    let flame_tip_x = if stride == 0 { 0.02 } else { 0.09 };
-                    flame.move_to(pt(0.22, 0.43));
-                    flame.line_to(pt(flame_tip_x, 0.52));
-                    flame.line_to(pt(0.22, 0.61));
-                    flame.close();
-                    if let Ok(path) = flame.build() {
-                        window.paint_path(path, color.opacity(0.75));
-                    }
+                    let body_white = col(0xF8FAFC, 1.0);
+                    let body_shade = col(0xCBD5E1, 1.0);
+                    let red = col(0xEF4444, 1.0);
+                    let red_dark = col(0xDC2626, 1.0);
+                    let window_ring = col(0x0284C7, 1.0);
+                    let window_blue = col(0x38BDF8, 1.0);
+                    let flame_outer = col(0xF97316, 0.95);
+                    let flame_inner = col(0xFEF08A, 1.0);
+
+                    // Flickering cartoon exhaust flame (aligns with progress bar center y=0.50)
+                    let outer_tip = if stride == 0 { 0.01 } else { 0.08 };
+                    let inner_tip = if stride == 0 { 0.09 } else { 0.14 };
+                    paint_poly(
+                        window,
+                        &[
+                            (0.28, 0.34),
+                            (outer_tip, 0.50),
+                            (0.28, 0.66),
+                        ],
+                        flame_outer,
+                    );
+                    paint_poly(
+                        window,
+                        &[
+                            (0.28, 0.41),
+                            (inner_tip, 0.50),
+                            (0.28, 0.59),
+                        ],
+                        flame_inner,
+                    );
+
+                    // Top & bottom red fins
+                    paint_poly(
+                        window,
+                        &[(0.28, 0.30), (0.46, 0.28), (0.20, 0.08), (0.26, 0.34)],
+                        red,
+                    );
+                    paint_poly(
+                        window,
+                        &[(0.28, 0.70), (0.46, 0.72), (0.20, 0.92), (0.26, 0.66)],
+                        red_dark,
+                    );
+
+                    // Nozzle base
+                    paint_poly(
+                        window,
+                        &[(0.25, 0.35), (0.31, 0.35), (0.31, 0.65), (0.25, 0.65)],
+                        col(0x64748B, 1.0),
+                    );
+
+                    // White fuselage + soft lower shading
+                    paint_poly(
+                        window,
+                        &[
+                            (0.30, 0.28),
+                            (0.68, 0.24),
+                            (0.78, 0.32),
+                            (0.78, 0.68),
+                            (0.68, 0.76),
+                            (0.30, 0.72),
+                        ],
+                        body_white,
+                    );
+                    paint_poly(
+                        window,
+                        &[
+                            (0.30, 0.56),
+                            (0.78, 0.56),
+                            (0.78, 0.68),
+                            (0.68, 0.76),
+                            (0.30, 0.72),
+                        ],
+                        body_shade,
+                    );
+
+                    // Red nose cone
+                    paint_poly(
+                        window,
+                        &[(0.74, 0.29), (0.98, 0.50), (0.74, 0.71)],
+                        red,
+                    );
+
+                    // Round sky-blue porthole window + white highlight
+                    paint_dot(window, 0.56, 0.50, 3.6, window_ring);
+                    paint_dot(window, 0.56, 0.50, 2.5, window_blue);
+                    paint_dot(window, 0.53, 0.45, 0.9, body_white);
                 }
                 crate::settings::ProgressPet::None => {}
             }
