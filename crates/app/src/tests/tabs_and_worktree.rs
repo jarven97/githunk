@@ -1551,6 +1551,40 @@ fn mru_inactive_repository_parking_and_transparent_wakeup() {
     );
 }
 
+#[gpui_kit::test]
+fn default_zero_warm_budget_parks_inactive_repo_immediately(cx: &mut gpui_kit::TestAppContext) {
+    let repo1 = test_repo();
+    let repo2 = test_repo();
+    let (app, cx) = mount_empty(cx);
+
+    app.update(cx, |app, cx| {
+        assert_eq!(app.tab_state.warm_inactive_repo_budget, 0);
+        app.open_repository(repo1.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    app.update(cx, |app, cx| {
+        app.open_repository(repo2.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let app = app.read(cx);
+        let tab1 = app.repository_tab(1, cx).unwrap().read(cx);
+        let tab2 = app.repository_tab(2, cx).unwrap().read(cx);
+        assert!(
+            tab1.is_parked(),
+            "with default warm budget 0, switching to repo2 should park repo1 immediately"
+        );
+        assert!(
+            tab2.snapshot.is_some(),
+            "active repo2 should remain loaded"
+        );
+    });
+}
+
 #[test]
 fn persisted_tab_path_keeps_parent_repository_when_viewing_submodule() {
     let parent = PathBuf::from("/tmp/parent-repo");

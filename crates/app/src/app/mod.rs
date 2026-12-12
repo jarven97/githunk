@@ -94,10 +94,11 @@ pub(crate) use settings_panels::is_conflict_error_message;
 pub(crate) use types::*;
 
 /// Default number of inactive repository tabs kept warm in memory alongside
-/// the active tab. Because deactivated warm tabs trim reloadable caches and
-/// expire after `WARM_INACTIVE_REPO_IDLE_TTL`, keeping 5 warm tabs bounds
-/// memory while preserving instant switching across active projects.
-pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 5;
+/// the active tab. Setting this to `0` immediately parks idle inactive tabs on
+/// tab switch (unless guarded by an unsaved commit draft or in-flight task) so
+/// only the active repository keeps snapshots, histories, and `gix` packfiles
+/// in memory.
+pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 0;
 
 /// Inactive warm repository tabs untouched for this duration are parked
 /// automatically to reclaim snapshots, histories, and `gix` packfile handles.
