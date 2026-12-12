@@ -64,30 +64,38 @@ pub(crate) struct HubProps<'a> {
     pub(crate) open_in_app: Option<&'a str>,
 }
 
+type HubClickFn = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type HubPathWindowFn = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
+type HubOpenInAppFn = Rc<dyn Fn(PathBuf, &'static str, &mut App)>;
+type HubStringWindowFn = Rc<dyn Fn(String, &mut Window, &mut App)>;
+type HubAssignRepoFn = Rc<dyn Fn(PathBuf, Option<String>, &mut App)>;
+type HubPathAppFn = Rc<dyn Fn(PathBuf, &mut App)>;
+
 pub(crate) struct HubCallbacks {
-    pub(crate) on_open_picker: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
-    pub(crate) on_clone_repo: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
-    pub(crate) on_init_repo: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
-    pub(crate) on_open_workspace: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
-    pub(crate) on_create_workspace: Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
-    pub(crate) on_open_repo: Rc<dyn Fn(PathBuf, &mut Window, &mut App)>,
-    pub(crate) on_open_in_app: Rc<dyn Fn(PathBuf, &'static str, &mut App)>,
-    pub(crate) on_toggle_workspace: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub(crate) on_open_workspace_all: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub(crate) on_edit_workspace: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub(crate) on_delete_workspace: Rc<dyn Fn(String, &mut Window, &mut App)>,
-    pub(crate) on_assign_repo: Rc<dyn Fn(PathBuf, Option<String>, &mut App)>,
-    pub(crate) on_remove_repo: Rc<dyn Fn(PathBuf, &mut App)>,
+    pub(crate) on_open_picker: HubClickFn,
+    pub(crate) on_clone_repo: HubClickFn,
+    pub(crate) on_init_repo: HubClickFn,
+    pub(crate) on_open_workspace: HubClickFn,
+    pub(crate) on_create_workspace: HubClickFn,
+    pub(crate) on_open_repo: HubPathWindowFn,
+    pub(crate) on_open_in_app: HubOpenInAppFn,
+    pub(crate) on_toggle_workspace: HubStringWindowFn,
+    pub(crate) on_open_workspace_all: HubStringWindowFn,
+    pub(crate) on_edit_workspace: HubStringWindowFn,
+    pub(crate) on_delete_workspace: HubStringWindowFn,
+    pub(crate) on_assign_repo: HubAssignRepoFn,
+    pub(crate) on_remove_repo: HubPathAppFn,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_repo_row(
     id_prefix: &str,
     path: PathBuf,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
-    on_open_repo: Rc<dyn Fn(PathBuf, &mut Window, &mut App)>,
-    on_open_in_app: Rc<dyn Fn(PathBuf, &'static str, &mut App)>,
-    on_remove_repo: Rc<dyn Fn(PathBuf, &mut App)>,
+    on_open_repo: HubPathWindowFn,
+    on_open_in_app: HubOpenInAppFn,
+    on_remove_repo: HubPathAppFn,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -287,14 +295,15 @@ fn render_repo_row(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_repo_grid(
     id_prefix: &str,
     repos: Vec<PathBuf>,
     accent: Option<Hsla>,
     preferred_app: &open_in::DetectedExternalApp,
-    on_open_repo: Rc<dyn Fn(PathBuf, &mut Window, &mut App)>,
-    on_open_in_app: Rc<dyn Fn(PathBuf, &'static str, &mut App)>,
-    on_remove_repo: Rc<dyn Fn(PathBuf, &mut App)>,
+    on_open_repo: HubPathWindowFn,
+    on_open_in_app: HubOpenInAppFn,
+    on_remove_repo: HubPathAppFn,
     cx: &App,
 ) -> AnyElement {
     let cols = if repos.len() > 1 { 2 } else { 1 };

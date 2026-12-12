@@ -2,8 +2,9 @@ use super::*;
 
 fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<ui::FileTreeLabels> {
     use std::cell::RefCell;
+    type FileTreeLabelsCacheEntry = (String, usize, usize, std::rc::Rc<ui::FileTreeLabels>);
     thread_local! {
-        static CACHE: RefCell<Option<(String, usize, usize, std::rc::Rc<ui::FileTreeLabels>)>> =
+        static CACHE: RefCell<Option<FileTreeLabelsCacheEntry>> =
             const { RefCell::new(None) };
     }
     let locale = rust_i18n::locale();
@@ -4158,10 +4159,11 @@ impl GitHunk {
                                         )
                                     };
 
-                                let mut ordered_entries: Vec<(
+                                type WorkspaceTabGroupEntry = (
                                     Option<crate::workspaces::Workspace>,
                                     Vec<(usize, AppTabId, String, Option<PathBuf>)>,
-                                )> = Vec::new();
+                                );
+                                let mut ordered_entries: Vec<WorkspaceTabGroupEntry> = Vec::new();
                                 if should_group_tabs {
                                     let mut remaining = scrollable_tabs;
                                     for ws in workspaces_slice {
@@ -5271,7 +5273,7 @@ impl GitHunk {
                                     .tooltip(tooltip.clone())
                                     .accessibility_label(tooltip)
                                     .child(open_in::render_app_icon(
-                                        &selected_app,
+                                        selected_app,
                                         rems(1.0).to_pixels(window.rem_size()),
                                     ))
                                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {

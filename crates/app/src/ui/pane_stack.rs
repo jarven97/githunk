@@ -26,6 +26,7 @@ pub(crate) struct AccordionPane {
 
 /// Reusable collapsible section header shared by right inspector panes and left
 /// sidebar collapsible groups.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn collapsible_section_header(
     id: impl Into<ElementId>,
     title: String,

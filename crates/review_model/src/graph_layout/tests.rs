@@ -584,8 +584,9 @@ fn pinned_colors_preserve_commit_and_edge_colors_across_solo() {
 
 #[test]
 fn deep_head_beyond_200_rows_still_reserves_clean_lane_zero_for_wip_connector() {
+    type TestCommitTuple = ([u8; 20], Vec<[u8; 20]>, Vec<String>);
     let head_oid = [0xAA; 20];
-    let mut commits: Vec<([u8; 20], Vec<[u8; 20]>, Vec<String>)> = Vec::with_capacity(260);
+    let mut commits: Vec<TestCommitTuple> = Vec::with_capacity(260);
     // 250 newer commits on another branch sitting above HEAD.
     for i in 0..250u16 {
         let mut id = [0u8; 20];
@@ -634,7 +635,7 @@ fn deep_head_beyond_200_rows_still_reserves_clean_lane_zero_for_wip_connector() 
 
 #[test]
 fn wip_commit_goes_straight_up_when_head_is_unobstructed() {
-    let commits = vec![
+    let commits = [
         (oid(1), vec![oid(3)], refs(&["other"])),
         (oid(2), vec![oid(3)], refs(&["HEAD -> main"])),
         (oid(3), vec![], refs(&[])),
@@ -671,7 +672,7 @@ fn wip_commit_goes_straight_up_when_head_is_unobstructed() {
 #[test]
 fn wip_commit_goes_straight_up_even_when_head_has_child_above() {
     // Commit 1 is a child of HEAD (commit 2), sitting above HEAD in the graph.
-    let commits = vec![
+    let commits = [
         (oid(1), vec![oid(2)], refs(&["feature"])),
         (oid(2), vec![oid(3)], refs(&["HEAD -> main"])),
         (oid(3), vec![], refs(&[])),
@@ -707,7 +708,7 @@ fn wip_commit_goes_straight_up_even_when_head_has_child_above() {
 
 #[test]
 fn wip_commit_with_merge_head_marks_both_parent_edges_dashed() {
-    let commits = vec![
+    let commits = [
         (oid(1), vec![oid(3)], refs(&["incoming"])),
         (oid(2), vec![oid(3)], refs(&["HEAD -> main"])),
         (oid(3), vec![], refs(&[])),

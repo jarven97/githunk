@@ -62,8 +62,10 @@ pub(crate) struct RepoTab {
 
 type CommitAuthorOids = Arc<HashMap<String, Arc<HashSet<[u8; 20]>>>>;
 
+type BranchOwnersSnapshot = (u64, Arc<Vec<Option<usize>>>);
+
 #[derive(Debug, Default)]
-struct BranchOwnersCache(std::sync::Mutex<Option<(u64, Arc<Vec<Option<usize>>>)>>);
+struct BranchOwnersCache(std::sync::Mutex<Option<BranchOwnersSnapshot>>);
 
 impl Clone for BranchOwnersCache {
     fn clone(&self) -> Self {
