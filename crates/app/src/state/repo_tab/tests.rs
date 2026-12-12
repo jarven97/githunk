@@ -2663,3 +2663,87 @@ fn park_preserves_diff_solo_selection_and_filters_across_staggered_unpark() {
             .is_hidden(&VisibilityTarget::RemoteBranch("origin/main".into()))
     );
 }
+
+#[test]
+fn trim_inactive_keeps_snapshot_bounded_history_and_ui_state_while_evicting_heavy_caches() {
+    use githunk_git_core::VisibilityTarget;
+
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-trim"));
+    let head = [0x55; 20];
+    let mut snap = snapshot("/repo-trim", "src/main.rs");
+    snap.head = Some(head);
+    snap.branches = vec!["main".into(), "feat".into()];
+    tab.apply_snapshot(snap);
+
+    let make_commit = |i: u8| githunk_git_core::CommitInfo {
+        oid: [i; 20],
+        parents: Default::default(),
+        author_name: "Alice".into(),
+        author_email: "alice@example.com".into(),
+        authored_at: "2026-12-11T00:00:00Z".into(),
+        subject: format!("commit {i}").into(),
+        body: Default::default(),
+        refs: Default::default(),
+    };
+
+    // Case 1: bounded history (<= initial window) stays warm while reloadable caches are evicted.
+    let small_history = CommitHistory {
+        commits: vec![make_commit(0x55), make_commit(0x56)],
+        head: Some(head),
+        truncated: false,
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&small_history, true, true, None, None);
+    tab.apply_history(small_history, layout);
+    tab.set_repo_files(vec![PathBuf::from("src/main.rs")]);
+    tab.apply_commit_files(
+        head,
+        vec![FileChange {
+            path: PathBuf::from("src/main.rs"),
+            old_path: None,
+            staged: Some(ChangeKind::Modified),
+            unstaged: None,
+        }],
+    );
+    tab.toggle_solo(VisibilityTarget::LocalBranch("feat".into()));
+    tab.select_commit(head);
+    tab.select_commit_path(PathBuf::from("src/main.rs"));
+
+    tab.trim_inactive();
+
+    assert!(tab.snapshot.is_some(), "trim keeps live snapshot warm");
+    assert!(
+        tab.history().is_some(),
+        "bounded history stays warm for instant switch-back"
+    );
+    assert!(tab.graph_layout().is_some());
+    assert!(tab.repo_files().is_empty(), "repo_files cache is evicted");
+    assert!(!tab.repo_files_loaded());
+    assert!(tab.commit_files(head).is_none(), "commit_files cache is evicted");
+    assert!(tab.diff().is_none(), "diff payload is evicted");
+    assert_eq!(tab.center_view(), CenterView::Diff);
+    assert!(
+        tab.history_visibility()
+            .is_soloed(&VisibilityTarget::LocalBranch("feat".into()))
+    );
+
+    // Case 2: oversized history (> initial window) is evicted on trim to bound memory.
+    tab.set_initial_history_window(2);
+    let oversized_history = CommitHistory {
+        commits: vec![make_commit(1), make_commit(2), make_commit(3)],
+        head: Some([1; 20]),
+        truncated: false,
+    };
+    let layout2 =
+        crate::app::layout_history_graph_with_colors(&oversized_history, true, true, None, None);
+    tab.apply_history(oversized_history, layout2);
+    assert!(tab.history().is_some());
+
+    tab.trim_inactive();
+    assert!(tab.snapshot.is_some(), "snapshot remains warm");
+    assert!(
+        tab.history().is_none(),
+        "oversized history above initial window is evicted on trim"
+    );
+    assert!(tab.graph_layout().is_none());
+    assert!(tab.history_needs_load());
+}

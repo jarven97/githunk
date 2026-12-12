@@ -1141,6 +1141,7 @@ impl GitHunk {
         if index >= self.tab_state.tabs.len() {
             return;
         }
+        let previous_repo_tab = self.active_tab();
         self.reset_blame_view();
         self.reset_code_pointer_state();
         self.review.active_popover = None;
@@ -1185,6 +1186,15 @@ impl GitHunk {
         self.graph_ui
             .commit_graph_scroll
             .set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(0.0)));
+        // When switching from one repository tab to another, trim reloadable
+        // caches on the deactivated tab so warm inactive tabs stay lean while
+        // keeping their snapshot, initial-window history, and UI state intact.
+        if let Some(prev) = previous_repo_tab
+            && let Some(next) = self.active_tab()
+            && prev != next
+        {
+            prev.update(cx, |tab, _| tab.trim_inactive());
+        }
         // A tab restored from the previous session or parked while inactive has
         // no snapshot yet: transparently reload its repository now that it is on screen.
         let pending_load = self.active_tab().and_then(|tab| {
@@ -1218,6 +1228,13 @@ impl GitHunk {
                 } else {
                     self.sync_repo_file_tree(cx);
                 }
+            }
+            if tab.read(cx).snapshot.is_some()
+                && tab.read(cx).center_view() == CenterView::FilePreview
+                && tab.read(cx).file_preview().is_none()
+                && let Some(preview_path) = tab.read(cx).file_preview_path().map(Path::to_path_buf)
+            {
+                self.open_repo_file(preview_path, cx);
             }
             self.load_active_diff(tab.clone(), cx);
             if let Some(target) = tab.read(cx).comparison_target() {
