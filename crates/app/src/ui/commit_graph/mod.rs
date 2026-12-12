@@ -34,7 +34,7 @@ use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::{ActiveTheme, Icon, ThemeColor, ThemeMode};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor, ThemeMode};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Corners, DragMoveEvent, Empty, Entity, Focusable, Hsla,
@@ -734,43 +734,71 @@ pub(crate) fn render(
         );
 
     let visibility = tab.read(cx).history_visibility().clone();
+    let is_solo = !visibility.solo.is_empty();
     let on_clear_visibility = callbacks.on_clear_visibility;
     let solo_banner = visibility_banner_content(&visibility).map(|(icon, text)| {
+        let accent_color = if is_solo {
+            colors.success
+        } else {
+            colors.warning
+        };
         let exit = Button::new("graph-solo-exit")
-            .icon(Icon::new(AssetIconName::Close))
+            .icon(Icon::new(AssetIconName::Close).size_3())
+            .xsmall()
             .ghost()
+            .compact()
+            .rounded_full()
             .accessibility_label(crate::t!("commit_menu.solo_exit").to_string())
             .tooltip(crate::t!("commit_menu.solo_exit").to_string())
             .on_click(move |_: &gpui_kit::ClickEvent, _, cx| {
                 on_clear_visibility(cx);
             });
         div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .py_1()
+            .absolute()
+            .bottom_3()
+            .left_0()
+            .right_0()
             .px_3()
-            .bg(colors.accent)
-            .border_b_1()
-            .border_color(colors.border)
-            .id("graph-solo-banner")
-            .debug_selector(|| "graph-solo-banner".into())
-            .test_support()
-            .child(
-                Icon::new(icon)
-                    .flex_shrink_0()
-                    .text_color(colors.accent_foreground),
-            )
+            .flex()
+            .justify_center()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(colors.accent_foreground)
-                    .child(text),
+                    .id("graph-solo-banner")
+                    .debug_selector(|| "graph-solo-banner".into())
+                    .test_support()
+                    .occlude()
+                    .max_w(relative(0.85))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h_7()
+                    .pl_3()
+                    .pr_1p5()
+                    .rounded_full()
+                    .bg(colors.popover.opacity(0.96))
+                    .border_1()
+                    .border_color(accent_color.opacity(0.45))
+                    .shadow_lg()
+                    .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation()
+                    })
+                    .child(
+                        Icon::new(icon)
+                            .size_3p5()
+                            .flex_shrink_0()
+                            .text_color(accent_color),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(colors.popover_foreground)
+                            .child(text),
+                    )
+                    .child(exit.flex_shrink_0()),
             )
-            .child(exit.flex_shrink_0())
             .into_any_element()
     });
 
@@ -783,8 +811,8 @@ pub(crate) fn render(
         .relative()
         .debug_selector(|| "commit-history-view".into())
         .children(props.bisect_banner)
-        .children(solo_banner)
         .child(content)
+        .children(solo_banner)
         .when(props.commit_search_open, |this| this.child(search_overlay))
 }
 
