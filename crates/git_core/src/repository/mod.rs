@@ -11,8 +11,8 @@ pub use refs::{
     LocalRefsSnapshot, RemoteAndTagRefsSnapshot, load_local_refs, load_remote_and_tag_refs,
 };
 use refs::{
-    branch_name, compute_snapshot_refs_fingerprint, parse_oid_hex, remotes, sidebar_fingerprint,
-    sidebar_refs, stashes,
+    branch_name, compute_snapshot_refs_fingerprint, git_remote_and_tag_refs_stamp,
+    load_local_refs_gix, parse_oid_hex, remotes, sidebar_fingerprint, sidebar_refs, stashes,
 };
 use worktrees::{submodules, worktrees_with_options};
 
@@ -66,6 +66,10 @@ pub struct RepoSnapshot {
     pub remote_url: Option<String>,
     pub refs_fingerprint: u64,
     pub sidebar_fingerprint: u64,
+    /// Stamp over `packed-refs`, `refs/remotes/*`, and `refs/tags/*` captured
+    /// when remote branches and tags were last loaded, so local-only refreshes
+    /// (commit, stash, checkout) can skip re-scanning remote and tag refs.
+    pub remote_and_tag_refs_stamp: Option<u64>,
     pub stashes: Vec<StashInfo>,
     pub worktrees: Vec<WorktreeInfo>,
     pub submodules: Vec<String>,
@@ -169,6 +173,7 @@ pub fn load_snapshot_head_only(
         remote_url,
         refs_fingerprint: 0,
         sidebar_fingerprint: 0,
+        remote_and_tag_refs_stamp: None,
         stashes: Vec::new(),
         worktrees: Vec::new(),
         submodules: Vec::new(),
@@ -230,6 +235,7 @@ pub fn apply_remote_and_tag_refs(
     snapshot.branch_tips = merged_tips;
     snapshot.tags = remote_tags.tags;
     snapshot.tag_tips = remote_tags.tag_tips;
+    snapshot.remote_and_tag_refs_stamp = git_remote_and_tag_refs_stamp(&snapshot.context);
     snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(snapshot);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(snapshot);
 }
@@ -405,7 +411,14 @@ pub fn refresh_snapshot_scoped(
             .union(WatchScope::WORKTREES_META),
     );
     let mut snapshot = if refresh_refs {
-        let mut fresh = snapshot_refs(previous.context.clone())?;
+        let current_remote_tag_stamp = git_remote_and_tag_refs_stamp(&previous.context);
+        let mut fresh = if previous.remote_and_tag_refs_stamp.is_some()
+            && current_remote_tag_stamp == previous.remote_and_tag_refs_stamp
+        {
+            snapshot_local_refs_preserving_remote_and_tags(previous)?
+        } else {
+            snapshot_refs(previous.context.clone())?
+        };
         fresh.stashes = previous.stashes.clone();
         fresh.worktrees = previous.worktrees.clone();
         fresh.submodules = previous.submodules.clone();
@@ -528,6 +541,7 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
     let merge_head = read_merge_head(&context.git_dir);
     let rebase_in_progress = crate::rewrite::rebase_in_progress(&context);
     let bisect_in_progress = is_bisect_in_progress(&context.git_dir);
+    let remote_and_tag_refs_stamp = git_remote_and_tag_refs_stamp(&context);
     let mut snapshot = RepoSnapshot {
         context,
         branch,
@@ -545,6 +559,73 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
         remote_url,
         refs_fingerprint: 0,
         sidebar_fingerprint: 0,
+        remote_and_tag_refs_stamp,
+        stashes: Vec::new(),
+        worktrees: Vec::new(),
+        submodules: Vec::new(),
+        changes: Vec::new(),
+    };
+    snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(&snapshot);
+    snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
+    Ok(snapshot)
+}
+
+/// Fast local-ref refresh used when `packed-refs`, `refs/remotes/*`, and
+/// `refs/tags/*` have not changed since `previous` was loaded. Reads only
+/// `HEAD`, configured remotes, and `refs/heads/*` via `gix` while preserving
+/// cached remote branches and tags from `previous`.
+fn snapshot_local_refs_preserving_remote_and_tags(
+    previous: &RepoSnapshot,
+) -> Result<RepoSnapshot, SnapshotError> {
+    let context = previous.context.clone();
+    let repo = crate::open_repo_cached(&context.work_dir)?;
+    let branch = branch_name(&repo)?;
+    let head = repo
+        .head_id()
+        .ok()
+        .and_then(|head| head.detach().as_slice().try_into().ok());
+    let local = load_local_refs_gix(&repo)?;
+    let mut branches = local.branches;
+    if !branches.contains(&branch) {
+        branches.insert(0, branch.clone());
+    }
+    let remote_set: std::collections::HashSet<&str> = previous
+        .remote_branches
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut branch_tips: Vec<(String, [u8; 20])> = previous
+        .branch_tips
+        .iter()
+        .filter(|(name, _)| remote_set.contains(name.as_str()))
+        .cloned()
+        .collect();
+    branch_tips.extend(local.branch_tips);
+    branch_tips.sort_unstable();
+    branch_tips.dedup();
+    let remotes = remotes(&repo);
+    let remote_url = crate::remote::remote_url_from_remotes(&remotes);
+    let merge_head = read_merge_head(&context.git_dir);
+    let rebase_in_progress = crate::rewrite::rebase_in_progress(&context);
+    let bisect_in_progress = is_bisect_in_progress(&context.git_dir);
+    let mut snapshot = RepoSnapshot {
+        context,
+        branch,
+        head,
+        merge_head,
+        rebase_in_progress,
+        bisect_in_progress,
+        branches,
+        remote_branches: previous.remote_branches.clone(),
+        tags: previous.tags.clone(),
+        branch_tips,
+        tag_tips: previous.tag_tips.clone(),
+        branch_upstreams: local.branch_upstreams,
+        remotes,
+        remote_url,
+        refs_fingerprint: 0,
+        sidebar_fingerprint: 0,
+        remote_and_tag_refs_stamp: previous.remote_and_tag_refs_stamp,
         stashes: Vec::new(),
         worktrees: Vec::new(),
         submodules: Vec::new(),

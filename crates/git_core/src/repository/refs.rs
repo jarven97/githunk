@@ -33,10 +33,21 @@ pub(super) struct SidebarRefs {
     pub(super) branch_upstreams: Vec<(String, String)>,
 }
 
-/// Streams local branch refs (`refs/heads/*`) in a single `git for-each-ref`
-/// pass, avoiding per-ref config probes and ignoring remote/tag refs on
-/// repositories with 100k+ references.
+/// Loads local branch refs (`refs/heads/*`) in-process via `gix`, falling back
+/// to `git for-each-ref` only if `gix` cannot open or iterate the repository.
 pub fn load_local_refs(
+    context: &crate::context::RepoContext,
+    cli: &GitCli,
+) -> Result<LocalRefsSnapshot, SnapshotError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
+        && let Ok(snapshot) = load_local_refs_gix(&repo)
+    {
+        return Ok(snapshot);
+    }
+    load_local_refs_cli(context, cli)
+}
+
+pub(super) fn load_local_refs_cli(
     context: &crate::context::RepoContext,
     cli: &GitCli,
 ) -> Result<LocalRefsSnapshot, SnapshotError> {
@@ -94,11 +105,22 @@ fn parse_local_ref_line(line: &str, out: &mut LocalRefsSnapshot) {
     out.branches.push(name_owned);
 }
 
-/// Streams remote branches (`refs/remotes/*`) and tags (`refs/tags/*`) in a
-/// single `git for-each-ref` pass. Git reads `packed-refs` natively in C and
-/// provides pre-peeled tag commit OIDs via `%(*objectname)` without opening
-/// individual tag objects.
+/// Loads remote branches (`refs/remotes/*`) and tags (`refs/tags/*`) in-process
+/// via `gix` (using pre-peeled OIDs from `packed-refs`), falling back to
+/// `git for-each-ref` only if `gix` cannot open or iterate the repository.
 pub fn load_remote_and_tag_refs(
+    context: &crate::context::RepoContext,
+    cli: &GitCli,
+) -> Result<RemoteAndTagRefsSnapshot, SnapshotError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
+        && let Ok(snapshot) = load_remote_and_tag_refs_gix(&repo)
+    {
+        return Ok(snapshot);
+    }
+    load_remote_and_tag_refs_cli(context, cli)
+}
+
+pub(super) fn load_remote_and_tag_refs_cli(
     context: &crate::context::RepoContext,
     cli: &GitCli,
 ) -> Result<RemoteAndTagRefsSnapshot, SnapshotError> {
@@ -461,6 +483,121 @@ pub(super) fn git_metadata_stamp(context: &RepoContext) -> Option<u64> {
     hash_worktrees_metadata(&context.common_dir.join("worktrees"), &mut hasher);
     let mut remaining = MAX_LOOSE_REF_STAT_ENTRIES;
     for dir_name in ["heads", "remotes", "tags"] {
+        dir_name.hash(&mut hasher);
+        let root = context.common_dir.join("refs").join(dir_name);
+        if !hash_loose_refs_dir(&root, &mut remaining, &mut hasher) {
+            return None;
+        }
+    }
+    Some(hasher.finish())
+}
+
+pub(super) fn load_local_refs_gix(
+    repo: &gix::Repository,
+) -> Result<LocalRefsSnapshot, SnapshotError> {
+    let mut snapshot = LocalRefsSnapshot::default();
+    for reference in repo.references()?.prefixed("refs/heads/")? {
+        let reference = reference?;
+        let Some(name) = reference.name().as_bstr().to_str().ok() else {
+            continue;
+        };
+        let Some(name) = name.strip_prefix("refs/heads/") else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let name = name.to_owned();
+        if let Some(Ok(tracking)) =
+            reference.remote_tracking_ref_name(gix::remote::Direction::Fetch)
+            && let Some(short_tracking) = tracking
+                .as_bstr()
+                .strip_prefix(b"refs/remotes/")
+                .and_then(|bytes| bytes.to_str().ok())
+        {
+            snapshot
+                .branch_upstreams
+                .push((name.clone(), short_tracking.to_owned()));
+        }
+        if let Some(oid) = reference_tip(&reference) {
+            snapshot.branch_tips.push((name.clone(), oid));
+        }
+        snapshot.branches.push(name);
+    }
+    snapshot.branches.sort_unstable();
+    snapshot.branches.dedup();
+    snapshot.branch_tips.sort_unstable();
+    snapshot.branch_tips.dedup();
+    snapshot.branch_upstreams.sort_unstable();
+    snapshot.branch_upstreams.dedup();
+    Ok(snapshot)
+}
+
+pub(super) fn load_remote_and_tag_refs_gix(
+    repo: &gix::Repository,
+) -> Result<RemoteAndTagRefsSnapshot, SnapshotError> {
+    let mut snapshot = RemoteAndTagRefsSnapshot::default();
+    let refs = repo.references()?;
+    for reference in refs.prefixed("refs/remotes/")? {
+        let reference = reference?;
+        let Some(name) = reference.name().as_bstr().to_str().ok() else {
+            continue;
+        };
+        let Some(name) = name.strip_prefix("refs/remotes/") else {
+            continue;
+        };
+        if name.is_empty() || name.ends_with("/HEAD") {
+            continue;
+        }
+        let name = name.to_owned();
+        if let Some(oid) = reference_tip(&reference) {
+            snapshot.remote_branch_tips.push((name.clone(), oid));
+        }
+        snapshot.remote_branches.push(name);
+    }
+    for reference in refs.prefixed("refs/tags/")? {
+        let reference = reference?;
+        let Some(name) = reference.name().as_bstr().to_str().ok() else {
+            continue;
+        };
+        let Some(name) = name.strip_prefix("refs/tags/") else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        let name = name.to_owned();
+        let peeled_oid = reference
+            .inner()
+            .peeled
+            .as_ref()
+            .and_then(|id| oid_bytes(id.as_ref()))
+            .or_else(|| {
+                let mut peeled = reference.clone();
+                peeled.peel_to_id().ok().and_then(|id| oid_bytes(&id))
+            });
+        if let Some(oid) = peeled_oid {
+            snapshot.tag_tips.push((name.clone(), oid));
+        }
+        snapshot.tags.push(name);
+    }
+    snapshot.remote_branches.sort_unstable();
+    snapshot.remote_branches.dedup();
+    snapshot.remote_branch_tips.sort_unstable();
+    snapshot.remote_branch_tips.dedup();
+    snapshot.tags.sort_unstable();
+    snapshot.tags.dedup();
+    snapshot.tag_tips.sort_unstable();
+    snapshot.tag_tips.dedup();
+    Ok(snapshot)
+}
+
+pub(super) fn git_remote_and_tag_refs_stamp(context: &RepoContext) -> Option<u64> {
+    let mut hasher = DefaultHasher::new();
+    b"packed_refs".hash(&mut hasher);
+    hash_path_metadata(&context.common_dir.join("packed-refs"), &mut hasher);
+    let mut remaining = MAX_LOOSE_REF_STAT_ENTRIES;
+    for dir_name in ["remotes", "tags"] {
         dir_name.hash(&mut hasher);
         let root = context.common_dir.join("refs").join(dir_name);
         if !hash_loose_refs_dir(&root, &mut remaining, &mut hasher) {
