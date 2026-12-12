@@ -3362,7 +3362,7 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let plan = {
+        let (plan, can_fast_forward_clean) = {
             let tab_ref = tab.read(cx);
             if tab_ref.busy.is_some() {
                 return false;
@@ -3370,7 +3370,30 @@ impl GitHunk {
             let Some(snapshot) = tab_ref.snapshot.as_ref() else {
                 return false;
             };
-            ui::sidebar::resolve_remote_branch_double_click(snapshot, &remote_branch)
+            let plan = ui::sidebar::resolve_remote_branch_double_click(snapshot, &remote_branch);
+            let can_fast_forward_clean = match &plan {
+                Some(ui::sidebar::RemoteBranchDoubleClickPlan::PromptDiverged {
+                    local_branch,
+                    remote_branch,
+                    ..
+                }) if snapshot.changes.is_empty() => {
+                    match (
+                        snapshot.ref_tip(local_branch),
+                        snapshot.ref_tip(remote_branch),
+                    ) {
+                        (Some(local_oid), Some(remote_oid)) => githunk_git_core::is_ancestor_oid(
+                            &snapshot.context,
+                            &self.cli,
+                            local_oid,
+                            remote_oid,
+                        )
+                        .unwrap_or(false),
+                        _ => false,
+                    }
+                }
+                _ => false,
+            };
+            (plan, can_fast_forward_clean)
         };
         let Some(plan) = plan else {
             return false;
@@ -3410,6 +3433,16 @@ impl GitHunk {
                 remote_short_oid,
                 already_checked_out,
             } => {
+                if can_fast_forward_clean {
+                    return self.execute_remote_branch_checkout(
+                        tab,
+                        remote_branch,
+                        local_branch,
+                        false,
+                        true,
+                        cx,
+                    );
+                }
                 self.open_diverged_remote_checkout_dialog(
                     tab,
                     remote_branch,
