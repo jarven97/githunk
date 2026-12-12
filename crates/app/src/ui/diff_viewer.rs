@@ -349,6 +349,8 @@ pub(crate) struct ConflictViewLayer {
     pub(crate) remaining_conflicted_files: usize,
     pub(crate) model: Option<crate::ui::ThreeWayConflictModel>,
     pub(crate) result_textarea: Entity<gpui_kit::component::input::EditorState>,
+    pub(crate) cursor: Option<(crate::ui::ConflictSide, usize)>,
+    pub(crate) focus_handle: Option<gpui_kit::FocusHandle>,
     pub(crate) current_scroll: crate::ui::ConflictPaneScroll,
     pub(crate) incoming_scroll: crate::ui::ConflictPaneScroll,
     pub(crate) on_set_mode: ConflictModeCallback,
@@ -399,11 +401,14 @@ pub(crate) struct BlameViewLayer {
     pub(crate) error: Option<String>,
     pub(crate) file_blame: Option<Arc<githunk_git_core::FileBlame>>,
     pub(crate) expanded_line: Option<DiffLinePosition>,
+    pub(crate) cursor_line: Option<usize>,
+    pub(crate) focus_handle: Option<gpui_kit::FocusHandle>,
     pub(crate) rev_override: Option<(PathBuf, String)>,
     pub(crate) can_go_back: bool,
     pub(crate) scroll_handle: gpui_kit::UniformListScrollHandle,
     pub(crate) on_toggle: DiffClickCallback,
     pub(crate) on_toggle_line: BlameToggleLineCallback,
+    pub(crate) on_click_code_line: Option<BlameToggleLineCallback>,
     pub(crate) on_close_detail: BlameCloseDetailCallback,
     pub(crate) on_open_commit: BlameOpenCommitCallback,
     pub(crate) on_annotate_previous: BlameAnnotatePreviousCallback,
@@ -887,6 +892,8 @@ pub(crate) fn render_diff(
                 busy,
                 model,
                 result_textarea: &layer.result_textarea,
+                cursor: layer.cursor,
+                focus_handle: layer.focus_handle.as_ref(),
                 current_scroll: &layer.current_scroll,
                 incoming_scroll: &layer.incoming_scroll,
                 span_highlights: &span_highlights,
@@ -2720,7 +2727,12 @@ pub(crate) fn render_idea_blame_view(
     let (prepared_rows, syntax_highlighter) = cached_blame_render(path, file_blame);
     let lines_arc = Arc::clone(file_blame);
     let on_toggle_line = blame.on_toggle_line.clone();
+    let on_click_code_line = blame
+        .on_click_code_line
+        .clone()
+        .unwrap_or_else(|| blame.on_toggle_line.clone());
     let expanded_line_no = blame.expanded_line.as_ref().map(|p| p.line());
+    let cursor_line_no = blame.cursor_line;
     let scroll_handle = blame.scroll_handle.clone();
     let blame_gutter_width = cx.theme().mono_font_size * 19.5 * crate::app::current_ui_zoom(cx);
 
@@ -2735,6 +2747,9 @@ pub(crate) fn render_idea_blame_view(
         .flex()
         .flex_col()
         .bg(colors.background)
+        .when_some(blame.focus_handle.as_ref(), |el, handle| {
+            el.track_focus(handle).key_context("CodeCursorView")
+        })
         .child(top_bar)
         .child(
             div()
@@ -2786,6 +2801,7 @@ pub(crate) fn render_idea_blame_view(
                                     let entry = &lines_arc.lines[ix];
                                     let row = &prepared_rows[ix];
                                     let is_selected = expanded_line_no == Some(entry.line);
+                                    let is_cursor = cursor_line_no == Some(entry.line);
                                     let line_search_spans = matched_spans.get(&entry.line);
                                     let same_commit = entry.oid.is_some()
                                         && highlight_oid.is_some()
@@ -2810,7 +2826,9 @@ pub(crate) fn render_idea_blame_view(
                                             0.25 + 0.65 * row.recency
                                         })
                                     };
-                                    let code_bg = if is_selected {
+                                    let code_bg = if is_cursor {
+                                        colors.primary.opacity(0.11)
+                                    } else if is_selected {
                                         colors.primary.opacity(0.14)
                                     } else if same_commit {
                                         colors.primary.opacity(0.08)
@@ -2824,7 +2842,9 @@ pub(crate) fn render_idea_blame_view(
                                         DiffSide::Modified,
                                         entry.line,
                                     );
+                                    let pos_for_code = pos.clone();
                                     let on_toggle = on_toggle_line.clone();
+                                    let on_click_code = on_click_code_line.clone();
                                     let tooltip = row.tooltip.clone();
 
                                     // Compute Tree-sitter syntax highlights + search span highlights
@@ -2952,22 +2972,57 @@ pub(crate) fn render_idea_blame_view(
                                         )
                                         .child(
                                             div()
-                                                .w(line_number_width)
-                                                .flex_shrink_0()
-                                                .pr_2()
-                                                .text_right()
-                                                .text_color(colors.muted_foreground)
-                                                .child(row.line_label.clone()),
-                                        )
-                                        .child(
-                                            div()
+                                                .id(("idea-blame-code", ix))
+                                                .when(is_cursor, |el| {
+                                                    el.debug_selector(|| "blame-cursor-row".into())
+                                                })
                                                 .flex_1()
                                                 .min_w_0()
-                                                .px_2()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_color(colors.foreground)
-                                                .child(code_el),
+                                                .h_full()
+                                                .flex()
+                                                .items_center()
+                                                .on_click(move |_, window, cx| {
+                                                    on_click_code(
+                                                        pos_for_code.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                })
+                                                .child(
+                                                    div()
+                                                        .w(px(2.0))
+                                                        .h_full()
+                                                        .flex_shrink_0()
+                                                        .when(is_cursor, |bar| {
+                                                            bar.bg(colors.primary)
+                                                        }),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .w(line_number_width)
+                                                        .flex_shrink_0()
+                                                        .pr_2()
+                                                        .text_right()
+                                                        .text_color(if is_cursor {
+                                                            colors.primary
+                                                        } else {
+                                                            colors.muted_foreground
+                                                        })
+                                                        .child(row.line_label.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .debug_selector(move || {
+                                                            format!("idea-blame-code-{ix}")
+                                                        })
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .px_2()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .text_color(colors.foreground)
+                                                        .child(code_el),
+                                                ),
                                         )
                                         .into_any_element()
                                 })
@@ -4975,6 +5030,8 @@ mod tests {
                     error: None,
                     file_blame: Some(super::Arc::clone(&self.file_blame)),
                     expanded_line: self.expanded_line.clone(),
+                    cursor_line: self.expanded_line.as_ref().map(|pos| pos.line()),
+                    focus_handle: None,
                     rev_override: None,
                     can_go_back: false,
                     scroll_handle: self.scroll_handle.clone(),
@@ -5007,6 +5064,7 @@ mod tests {
                                 .ok();
                         }
                     }),
+                    on_click_code_line: None,
                     on_close_detail: super::Rc::new({
                         let entity = entity.clone();
                         move |_, cx| {

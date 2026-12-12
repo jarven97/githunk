@@ -585,6 +585,8 @@ pub(crate) struct ConflictWorkspaceProps<'a> {
     pub(crate) busy: bool,
     pub(crate) model: &'a ThreeWayConflictModel,
     pub(crate) result_textarea: &'a Entity<EditorState>,
+    pub(crate) cursor: Option<(ConflictSide, usize)>,
+    pub(crate) focus_handle: Option<&'a gpui_kit::FocusHandle>,
     pub(crate) current_scroll: &'a ConflictPaneScroll,
     pub(crate) incoming_scroll: &'a ConflictPaneScroll,
     pub(crate) span_highlights: &'a [DiffSpanHighlight],
@@ -955,6 +957,23 @@ pub(crate) fn conflict_row_index_for_hunk(
     hunk_to_row.get(&hunk_index).copied()
 }
 
+pub(crate) fn conflict_side_line_numbers(
+    model: &ThreeWayConflictModel,
+    side: ConflictSide,
+    show_base: bool,
+) -> Vec<usize> {
+    let (_, line_ranges, _) = side_highlighter_for(None, side, model);
+    let (display_rows, _, _, _) = side_display_rows_for(side, show_base, model, &line_ranges);
+    display_rows
+        .iter()
+        .filter_map(|row| match row {
+            SideDisplayRow::CommonLine { line_no, .. }
+            | SideDisplayRow::HunkLine { line_no, .. } => Some(*line_no),
+            _ => None,
+        })
+        .collect()
+}
+
 struct CodeLineStyle<'a> {
     font_family: SharedString,
     font_size: Pixels,
@@ -973,6 +992,12 @@ pub(crate) fn render_conflict_workspace(
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
+    let current_cursor = props
+        .cursor
+        .and_then(|(side, line)| (side == ConflictSide::Current).then_some(line));
+    let incoming_cursor = props
+        .cursor
+        .and_then(|(side, line)| (side == ConflictSide::Incoming).then_some(line));
     let current_pane = render_side_pane(
         props.path,
         ConflictSide::Current,
@@ -980,6 +1005,7 @@ pub(crate) fn render_conflict_workspace(
         props.show_base,
         props.busy,
         props.model,
+        current_cursor,
         props.current_scroll,
         props.span_highlights,
         &callbacks,
@@ -993,6 +1019,7 @@ pub(crate) fn render_conflict_workspace(
         props.show_base,
         props.busy,
         props.model,
+        incoming_cursor,
         props.incoming_scroll,
         props.span_highlights,
         &callbacks,
@@ -1019,6 +1046,9 @@ pub(crate) fn render_conflict_workspace(
             .size_full()
             .overflow_hidden()
             .bg(colors.background)
+            .when_some(props.focus_handle, |el, handle| {
+                el.track_focus(handle).key_context("CodeCursorView")
+            })
             .child(
                 v_resizable("conflict-2plus1-v")
                     .child(
@@ -1054,6 +1084,9 @@ pub(crate) fn render_conflict_workspace(
             .size_full()
             .overflow_hidden()
             .bg(colors.background)
+            .when_some(props.focus_handle, |el, handle| {
+                el.track_focus(handle).key_context("CodeCursorView")
+            })
             .child(
                 h_resizable("conflict-3col-h")
                     .child(
@@ -1086,6 +1119,7 @@ fn render_side_pane(
     show_base: bool,
     busy: bool,
     model: &ThreeWayConflictModel,
+    cursor_line: Option<usize>,
     scroll: &ConflictPaneScroll,
     span_highlights: &[DiffSpanHighlight],
     callbacks: &ConflictWorkspaceCallbacks,
@@ -1275,6 +1309,7 @@ fn render_side_pane(
                                                     *line_no,
                                                     text,
                                                     byte_range.as_ref(),
+                                                    cursor_line == Some(*line_no),
                                                     None,
                                                     None,
                                                     matched_spans
@@ -1516,6 +1551,7 @@ fn render_side_pane(
                                                     *line_no,
                                                     text,
                                                     None,
+                                                    false,
                                                     Some(colors.muted.opacity(0.22)),
                                                     Some(colors.muted_foreground),
                                                     None,
@@ -1593,6 +1629,7 @@ fn render_side_pane(
                                                         *line_no,
                                                         text,
                                                         byte_range.as_ref(),
+                                                        cursor_line == Some(*line_no),
                                                         line_bg,
                                                         marker,
                                                         matched_spans
@@ -1800,6 +1837,7 @@ fn render_code_line(
     line_no: usize,
     text: &SharedString,
     byte_range: Option<&Range<usize>>,
+    is_cursor: bool,
     bg: Option<gpui_kit::Hsla>,
     accent_bar: Option<gpui_kit::Hsla>,
     search_spans: Option<&[(Range<usize>, Option<gpui_kit::Hsla>)]>,
@@ -1899,14 +1937,37 @@ fn render_code_line(
         })
         .child(code_el);
 
+    let effective_bar = if is_cursor {
+        Some(style.colors.primary)
+    } else {
+        accent_bar
+    };
+    let effective_bg = if is_cursor && bg.is_none() {
+        Some(style.colors.primary.opacity(0.09))
+    } else {
+        bg
+    };
+
     div()
         .id(row_id)
+        .when(is_cursor, |row| {
+            row.debug_selector(|| "conflict-cursor-row".into())
+        })
+        .relative()
         .w_full()
         .h(style.row_height)
         .flex_shrink_0()
         .flex()
         .items_center()
-        .when_some(bg, |row, bg| row.bg(bg))
+        .when_some(effective_bg, |row, bg| row.bg(bg))
+        .when(is_cursor && bg.is_some(), |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(style.colors.primary.opacity(0.09)),
+            )
+        })
         .font_family(style.font_family.clone())
         .text_size(style.font_size)
         .line_height(style.row_height)
@@ -1915,15 +1976,26 @@ fn render_code_line(
                 .w(px(3.0))
                 .h(style.row_height)
                 .flex_shrink_0()
-                .when_some(accent_bar, |bar, color| bar.bg(color)),
+                .when_some(effective_bar, |bar, color| bar.bg(color)),
         )
         .child(
             div()
+                .id((row_id.0, row_id.1.wrapping_add(2_000_000)))
                 .w(style.line_number_width)
                 .flex_shrink_0()
                 .pr_2()
                 .text_right()
-                .text_color(style.colors.muted_foreground.opacity(0.75))
+                .text_color(if is_cursor {
+                    style.colors.primary
+                } else {
+                    style.colors.muted_foreground.opacity(0.75)
+                })
+                .when_some(on_click_line.cloned(), |el, cb| {
+                    el.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            cb(side, line_no, window, cx);
+                        })
+                })
                 .child(line_no.to_string()),
         )
         .child(code_text)
@@ -2063,6 +2135,8 @@ mod tests {
                             busy: false,
                             model: &self.model,
                             result_textarea: &self.result_editor,
+                            cursor: None,
+                            focus_handle: None,
                             current_scroll: &self.current_scroll,
                             incoming_scroll: &self.incoming_scroll,
                             span_highlights: &[],

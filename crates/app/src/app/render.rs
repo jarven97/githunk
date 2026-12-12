@@ -979,7 +979,7 @@ impl GitHunk {
                     && self.file_tree_diff.conflict_view_mode
                         != settings::ConflictViewMode::Inline
                     && self.file_tree_diff.conflict_model.is_some();
-                let (span_highlights, decorations, search_overlays, search_open) =
+                let (span_highlights, mut decorations, search_overlays, search_open) =
                     if showing_structured_conflict
                         && let Some(model) = self.file_tree_diff.conflict_model.as_ref()
                     {
@@ -994,10 +994,32 @@ impl GitHunk {
                     } else {
                         self.prepare_code_search(&diff_state, active_patch, colors, cx)
                     };
+                if let Some(cursor) = self.active_code_cursor(cx) {
+                    decorations.insert(
+                        0,
+                        DiffDecoration::new(DiffLineRange::new(
+                            cursor.path().clone(),
+                            cursor.side(),
+                            cursor.line(),
+                            cursor.line(),
+                        ))
+                        .with_background(colors.primary.opacity(0.09)),
+                    );
+                }
                 let conflict_result_textarea = (is_worktree && change_is_conflict)
                     .then(|| self.ensure_conflict_result_textarea(window, cx));
                 let image_view = self.file_tree_diff.image_view.clone();
                 let app_weak = cx.weak_entity();
+                let conflict_cursor = self.active_code_cursor(cx).and_then(|pos| {
+                    let conflict_side = match pos.side() {
+                        DiffSide::Original => ui::ConflictSide::Current,
+                        DiffSide::Modified => ui::ConflictSide::Incoming,
+                    };
+                    (selected_path.as_ref().map(|p| p.display().to_string()).as_deref()
+                        == Some(pos.path().as_str()))
+                    .then_some((conflict_side, pos.line()))
+                });
+                let conflict_focus_handle = self.file_tree_diff.conflict_focus_handle.clone();
                 let conflict_layer = conflict_result_textarea.map(|result_textarea| {
                     let diff_state_for_nav = diff_state.clone();
                     ui::ConflictViewLayer {
@@ -1006,6 +1028,8 @@ impl GitHunk {
                         remaining_conflicted_files,
                         model: self.file_tree_diff.conflict_model.clone(),
                         result_textarea,
+                        cursor: conflict_cursor,
+                        focus_handle: Some(conflict_focus_handle.clone()),
                         current_scroll: self.file_tree_diff.conflict_current_scroll.clone(),
                         incoming_scroll: self.file_tree_diff.conflict_incoming_scroll.clone(),
                         on_set_mode: std::rc::Rc::new({
@@ -1069,9 +1093,11 @@ impl GitHunk {
                         }),
                         on_click_line: std::rc::Rc::new({
                             let app = app_weak.clone();
-                            move |side, line, _, cx| {
-                                app.update(cx, |app, cx| app.conflict_click_line(side, line, cx))
-                                    .ok();
+                            move |side, line, window, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.conflict_click_line(side, line, window, cx)
+                                })
+                                .ok();
                             }
                         }),
                         on_select_word: std::rc::Rc::new({
@@ -1181,9 +1207,11 @@ impl GitHunk {
                         }),
                         on_line_click: std::rc::Rc::new({
                             let app = app_weak.clone();
-                            move |pos, _, cx| {
-                                app.update(cx, |app, cx| app.record_diff_line_click(pos, cx))
-                                    .ok();
+                            move |pos, window, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.record_diff_line_click(pos, window, cx)
+                                })
+                                .ok();
                             }
                         }),
                         on_copy_patch: std::rc::Rc::new(move |patch, _, cx| {
@@ -1292,12 +1320,24 @@ impl GitHunk {
                         .image_view
                         .sync_key(ui::image_view_key_for_side(side));
                 }
-                let (span_highlights, decorations, search_overlays, search_open) =
+                let (span_highlights, mut decorations, search_overlays, search_open) =
                     if showing_text_source {
                         self.prepare_code_search(&diff_state, None, colors, cx)
                     } else {
                         (Vec::new(), Vec::new(), Vec::new(), false)
                     };
+                if showing_text_source && let Some(cursor) = self.active_code_cursor(cx) {
+                    decorations.insert(
+                        0,
+                        DiffDecoration::new(DiffLineRange::new(
+                            cursor.path().clone(),
+                            cursor.side(),
+                            cursor.line(),
+                            cursor.line(),
+                        ))
+                        .with_background(colors.primary.opacity(0.09)),
+                    );
+                }
                 let image_view = self.file_tree_diff.image_view.clone();
                 let app_weak = cx.weak_entity();
                 ui::render_file_preview(
@@ -1339,9 +1379,11 @@ impl GitHunk {
                         }),
                         on_line_click: std::rc::Rc::new({
                             let app = app_weak.clone();
-                            move |pos, _, cx| {
-                                app.update(cx, |app, cx| app.record_diff_line_click(pos, cx))
-                                    .ok();
+                            move |pos, window, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.record_diff_line_click(pos, window, cx)
+                                })
+                                .ok();
                             }
                         }),
                         on_copy_path: std::rc::Rc::new({
@@ -4457,6 +4499,16 @@ impl Render for GitHunk {
             }))
             .on_action(cx.listener(|app, _: &DiffSelectNextMatch, _, cx| {
                 app.diff_select_next_occurrence(cx);
+            }))
+            .on_action(cx.listener(|app, _: &CodeCursorUp, window, cx| {
+                if !app.step_code_cursor(-1, window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &CodeCursorDown, window, cx| {
+                if !app.step_code_cursor(1, window, cx) {
+                    cx.propagate();
+                }
             }))
             .on_action(cx.listener(|app, _: &ZoomIn, window, cx| {
                 app.zoom_in(window, cx);
