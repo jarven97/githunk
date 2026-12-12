@@ -1126,11 +1126,9 @@ impl GitHunk {
                     view.refresh_if_needed(cx);
                 });
             }
-        } else if was_activity_visible {
-            if let Some(view) = self.activity_view.clone() {
-                self.activity_view_last_active_at = Some(Instant::now());
-                view.update(cx, |view, cx| view.set_visible(false, cx));
-            }
+        } else if was_activity_visible && let Some(view) = self.activity_view.clone() {
+            self.activity_view_last_active_at = Some(Instant::now());
+            view.update(cx, |view, cx| view.set_visible(false, cx));
         }
         self.graph_ui.pending_reveal = None;
         self.tab_state.pending_tab_bar_scroll = Some(self.tab_state.tabs[index].id);
