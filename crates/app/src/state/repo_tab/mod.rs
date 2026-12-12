@@ -102,6 +102,19 @@ const COMMIT_FILES_CACHE_CAPACITY: usize = 32;
 const COMPARISON_FILES_CACHE_CAPACITY: usize = 8;
 const UNDO_STACK_CAPACITY: usize = 50;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingWipTransition {
+    /// Keep the WIP row placeholder visible while refreshed history (containing
+    /// the new commit or newly created stash) is still loading.
+    Hold {
+        change_count: usize,
+        merge_head: Option<[u8; 20]>,
+    },
+    /// Defer inserting the WIP row while refreshed history (removing a popped
+    /// stash currently visible in the graph) is still loading.
+    Suppress,
+}
+
 #[derive(Clone, Debug)]
 struct WorktreeReview {
     selected_path: Option<PathBuf>,
@@ -157,10 +170,9 @@ struct WorktreeReview {
     commit_index_by_oid: OnceLock<CompactOidIndex>,
     branch_owners_cache: BranchOwnersCache,
     wip_relayout_pending: bool,
-    /// Preserves the WIP row in the commit graph right after a commit lands
-    /// while the refreshed history (containing the new solid commit) is still
-    /// loading, preventing the graph from jumping up and back down by one row.
-    pending_commit_wip: Option<(usize, Option<[u8; 20]>)>,
+    /// Coordinates WIP row visibility across a commit, stash save, or stash pop
+    /// until the refreshed history arrives so the graph does not jump by a row.
+    pending_wip_transition: Option<PendingWipTransition>,
     repo_files: Arc<[PathBuf]>,
     repo_files_loaded: bool,
     repo_files_loading: bool,
@@ -226,7 +238,7 @@ impl Default for WorktreeReview {
             commit_index_by_oid: OnceLock::new(),
             branch_owners_cache: BranchOwnersCache::default(),
             wip_relayout_pending: false,
-            pending_commit_wip: None,
+            pending_wip_transition: None,
             repo_files: Arc::from([]),
             repo_files_loaded: false,
             repo_files_loading: false,
@@ -302,6 +314,7 @@ impl WorktreeReview {
             self.commit_search_match_index = 0;
             self.commit_author_matches = Arc::default();
             self.wip_relayout_pending = false;
+            self.pending_wip_transition = None;
         }
     }
 }
@@ -1038,15 +1051,19 @@ impl RepoTab {
     pub(crate) fn graph_wip_display(&self) -> (usize, Option<[u8; 20]>) {
         let count = self.changes().len();
         let merge_head = self.merge_head();
-        if count > 0 || merge_head.is_some() {
-            return (count, merge_head);
+        if !self.review().history_loaded {
+            match self.review().pending_wip_transition {
+                Some(PendingWipTransition::Hold {
+                    change_count,
+                    merge_head: held_merge_head,
+                }) if count == 0 && merge_head.is_none() => {
+                    return (change_count, held_merge_head);
+                }
+                Some(PendingWipTransition::Suppress) => return (0, None),
+                _ => {}
+            }
         }
-        if !self.review().history_loaded
-            && let Some(pending) = self.review().pending_commit_wip
-        {
-            return pending;
-        }
-        (0, None)
+        (count, merge_head)
     }
 
     pub(crate) fn apply_snapshot(&mut self, mut snapshot: RepoSnapshot) {
@@ -1058,6 +1075,9 @@ impl RepoTab {
             .snapshot
             .as_ref()
             .map(|existing| existing.branch.clone());
+        let prev_stash_oids: Vec<[u8; 20]> = self.snapshot.as_ref().map_or_else(Vec::new, |s| {
+            s.stashes.iter().map(|stash| stash.oid).collect()
+        });
         self.active_worktree = snapshot.context.work_dir.clone();
         self.parent_stack = snapshot.context.parent_stack.clone();
         if self.common_dir.is_none() {
@@ -1176,9 +1196,20 @@ impl RepoTab {
         self.working_tree_loading = false;
         self.error = None;
         let has_wip = !self.changes().is_empty() || self.merge_head().is_some();
-        let awaiting_committed_history = !repointed_in_place
+        let (stash_added, removed_visible_stash) = self.snapshot.as_ref().map_or((false, false), |s| {
+            let added = s.stashes.len() > prev_stash_oids.len()
+                || s.stashes
+                    .iter()
+                    .any(|stash| !prev_stash_oids.contains(&stash.oid));
+            let removed_visible = prev_stash_oids.iter().any(|oid| {
+                !s.stashes.iter().any(|stash| stash.oid == *oid)
+                    && self.review().commit_index(*oid).is_some()
+            });
+            (added, removed_visible)
+        });
+        let awaiting_wip_replacement = !repointed_in_place
             && !self.review().history_loaded
-            && prev_head != next_head
+            && (prev_head != next_head || stash_added)
             && !has_wip
             && (had_changes || had_merge_head.is_some())
             && self
@@ -1186,11 +1217,43 @@ impl RepoTab {
                 .graph_layout
                 .as_ref()
                 .is_some_and(|layout| layout.wip_row.is_some());
-        if awaiting_committed_history {
-            self.review_mut().pending_commit_wip = Some((prev_change_count, had_merge_head));
+        let awaiting_stash_pop_history = !repointed_in_place
+            && !self.review().history_loaded
+            && removed_visible_stash
+            && has_wip
+            && !had_changes
+            && had_merge_head.is_none()
+            && self
+                .review()
+                .graph_layout
+                .as_ref()
+                .is_some_and(|layout| layout.wip_row.is_none());
+        let keep_existing_hold = !self.review().history_loaded
+            && !has_wip
+            && matches!(
+                self.review().pending_wip_transition,
+                Some(PendingWipTransition::Hold { .. })
+            );
+        let keep_existing_suppress = !self.review().history_loaded
+            && has_wip
+            && matches!(
+                self.review().pending_wip_transition,
+                Some(PendingWipTransition::Suppress)
+            );
+        if awaiting_wip_replacement {
+            self.review_mut().pending_wip_transition = Some(PendingWipTransition::Hold {
+                change_count: prev_change_count,
+                merge_head: had_merge_head,
+            });
+        } else if awaiting_stash_pop_history {
+            self.review_mut().pending_wip_transition = Some(PendingWipTransition::Suppress);
+        } else if keep_existing_hold || keep_existing_suppress {
+            // Preserve the in-flight transition across intermediate snapshot
+            // refreshes until the matching history load completes.
         } else {
-            self.review_mut().pending_commit_wip = None;
-            if had_changes != !self.changes().is_empty()
+            let cleared_transition = self.review_mut().pending_wip_transition.take().is_some();
+            if cleared_transition
+                || had_changes != !self.changes().is_empty()
                 || had_merge_head != self.merge_head()
                 || (repointed_in_place && has_wip && prev_head != next_head)
             {

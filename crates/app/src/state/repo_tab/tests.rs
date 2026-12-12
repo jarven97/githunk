@@ -1895,3 +1895,193 @@ fn repointing_head_in_place_allocates_new_history_arc_for_cache_invalidation() {
     assert!(tab.review().history_generation > prev_gen);
     assert_eq!(next_history.commits[0].refs.as_slice(), &["HEAD -> feature"]);
 }
+
+#[test]
+fn stash_save_keeps_wip_row_placeholder_until_stash_history_arrives() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-stash-save"));
+    let head = [0x55; 20];
+    let stash_oid = [0x66; 20];
+
+    let mut dirty = snapshot("/repo-stash-save", "a.rs");
+    dirty.head = Some(head);
+    dirty.refs_fingerprint = 10;
+    tab.apply_snapshot(dirty);
+
+    let history = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid: head,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-11T00:00:00Z".into(),
+            subject: "initial".into(),
+            body: Default::default(),
+            refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+        }],
+        head: Some(head),
+        truncated: false,
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
+    assert!(layout.wip_row.is_some());
+    tab.apply_history(history, layout);
+    assert_eq!(tab.graph_wip_display(), (1, None));
+    assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 1);
+
+    // Stash push completes: HEAD is unchanged, working tree is now clean, and a
+    // new stash appears while the refreshed history is still loading.
+    let mut stashed = snapshot("/repo-stash-save", "a.rs");
+    stashed.head = Some(head);
+    stashed.refs_fingerprint = 11;
+    stashed.changes.clear();
+    stashed.stashes = vec![githunk_git_core::StashInfo {
+        reference: "stash@{0}".into(),
+        oid: stash_oid,
+        subject: "WIP on main: initial".into(),
+    }];
+    tab.apply_snapshot(stashed.clone());
+
+    assert!(tab.history_needs_load());
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
+    assert_eq!(tab.graph_wip_display(), (1, None));
+    assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 1);
+
+    // An intermediate watcher snapshot before history finishes must not drop
+    // the WIP placeholder prematurely.
+    tab.apply_snapshot(stashed);
+    assert_eq!(tab.graph_wip_display(), (1, None));
+    assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 1);
+
+    // Once refreshed history arrives with the stash node, WIP clears cleanly.
+    let next_history = CommitHistory {
+        commits: vec![
+            githunk_git_core::CommitInfo {
+                oid: stash_oid,
+                parents: [head].into_iter().collect(),
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-11T00:01:00Z".into(),
+                subject: "WIP on main: initial".into(),
+                body: Default::default(),
+                refs: ["refs/stash".to_owned()].into_iter().collect(),
+            },
+            githunk_git_core::CommitInfo {
+                oid: head,
+                parents: Default::default(),
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-11T00:00:00Z".into(),
+                subject: "initial".into(),
+                body: Default::default(),
+                refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+            },
+        ],
+        head: Some(head),
+        truncated: false,
+    };
+    let next_layout =
+        crate::app::layout_history_graph_with_colors(&next_history, true, false, None, None);
+    tab.apply_history(next_history, next_layout);
+    assert_eq!(tab.graph_wip_display(), (0, None));
+    assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 0);
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_none()));
+}
+
+#[test]
+fn stash_pop_suppresses_wip_row_until_popped_stash_history_arrives() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-stash-pop"));
+    let head = [0x77; 20];
+    let stash_oid = [0x88; 20];
+
+    let mut clean_with_stash = snapshot("/repo-stash-pop", "a.rs");
+    clean_with_stash.head = Some(head);
+    clean_with_stash.refs_fingerprint = 20;
+    clean_with_stash.changes.clear();
+    clean_with_stash.stashes = vec![githunk_git_core::StashInfo {
+        reference: "stash@{0}".into(),
+        oid: stash_oid,
+        subject: "WIP on main: initial".into(),
+    }];
+    tab.apply_snapshot(clean_with_stash);
+
+    let history_with_stash = CommitHistory {
+        commits: vec![
+            githunk_git_core::CommitInfo {
+                oid: stash_oid,
+                parents: [head].into_iter().collect(),
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-11T00:01:00Z".into(),
+                subject: "WIP on main: initial".into(),
+                body: Default::default(),
+                refs: ["refs/stash".to_owned()].into_iter().collect(),
+            },
+            githunk_git_core::CommitInfo {
+                oid: head,
+                parents: Default::default(),
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-11T00:00:00Z".into(),
+                subject: "initial".into(),
+                body: Default::default(),
+                refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+            },
+        ],
+        head: Some(head),
+        truncated: false,
+    };
+    let layout_with_stash =
+        crate::app::layout_history_graph_with_colors(&history_with_stash, true, false, None, None);
+    assert!(layout_with_stash.wip_row.is_none());
+    tab.apply_history(history_with_stash, layout_with_stash);
+    assert_eq!(tab.graph_wip_display(), (0, None));
+    assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 0);
+
+    // Stash pop completes: stash is removed and working tree is now dirty,
+    // while the popped stash commit is still in the stale history.
+    let mut popped = snapshot("/repo-stash-pop", "a.rs");
+    popped.head = Some(head);
+    popped.refs_fingerprint = 21;
+    tab.apply_snapshot(popped.clone());
+
+    assert!(tab.history_needs_load());
+    assert!(
+        tab.graph_layout().is_some_and(|l| l.wip_row.is_none()),
+        "stale graph layout containing popped stash must not insert WIP row yet"
+    );
+    assert_eq!(tab.graph_wip_display(), (0, None));
+    assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 0);
+
+    // An intermediate watcher snapshot before history finishes keeps suppression.
+    tab.apply_snapshot(popped);
+    assert_eq!(tab.graph_wip_display(), (0, None));
+    assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 0);
+
+    // If history load fails, finish_history_load must clear suppression and
+    // sync the layout so WIP is never stuck hidden.
+    tab.finish_history_load();
+    assert_eq!(tab.graph_wip_display(), (1, None));
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
+
+    // Normal path: when refreshed history arrives without the popped stash,
+    // the WIP row appears cleanly in the same frame.
+    let next_history = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid: head,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-11T00:00:00Z".into(),
+            subject: "initial".into(),
+            body: Default::default(),
+            refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+        }],
+        head: Some(head),
+        truncated: false,
+    };
+    let next_layout =
+        crate::app::layout_history_graph_with_colors(&next_history, true, true, None, None);
+    tab.apply_history(next_history, next_layout);
+    assert_eq!(tab.graph_wip_display(), (1, None));
+    assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 1);
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
+}
