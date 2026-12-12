@@ -677,12 +677,13 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        self.run_toolbar_git_operation(
+        self.run_toolbar_git_operation_inner(
             tab,
             t!("conflict.aborting_merge").to_string(),
             "merge --abort".to_owned(),
             githunk_git_core::abort_merge,
             Some(t!("conflict.merge_aborted").to_string()),
+            true,
             cx,
         );
     }

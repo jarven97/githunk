@@ -1097,12 +1097,15 @@ pub(crate) struct CurrentThemePreference(ThemePreference);
 
 impl Global for CurrentThemePreference {}
 
+pub(crate) const DEFAULT_APP_FONT_SIZE: Pixels = px(14.0);
+
 fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme) {
     #[cfg(target_os = "macos")]
     {
         theme.font_family = "Helvetica".into();
         theme.mono_font_family = "Menlo".into();
     }
+    theme.font_size = DEFAULT_APP_FONT_SIZE;
     theme.mono_font_size = theme.font_size;
     theme.focus_ring = false;
     theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;

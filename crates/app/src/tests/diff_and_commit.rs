@@ -1383,3 +1383,146 @@ fn commit_summary_and_description_join_and_esc_closes_commit_detail() {
         },
     );
 }
+
+#[test]
+fn abort_merge_clears_commit_summary_and_description() {
+    with_test_context("abort_merge_clears_commit_summary_and_description", |cx| {
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        let parent_hex = githunk_git_core::oid_hex(&repo.history.commits[1].oid);
+
+        cli.run(&repo.path, &["switch", "-c", "feature/conflict", &parent_hex])
+            .expect("create feature branch from parent");
+        fs::write(repo.path.join("notes.txt"), "feature conflict line\n")
+            .expect("write feature conflict");
+        cli.run(&repo.path, &["add", "notes.txt"])
+            .expect("stage feature conflict");
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "feature conflict",
+            ],
+            None,
+        )
+        .expect("commit feature conflict");
+        cli.run(&repo.path, &["switch", "main"])
+            .expect("switch back to main");
+        let merge_output = cli
+            .output_unchecked(&repo.path, &["merge", "feature/conflict"], None)
+            .expect("run conflicting merge");
+        assert!(
+            !merge_output.status.success(),
+            "expected merge conflict before abort"
+        );
+        reload_test_repo(&mut repo);
+
+        let (app, cx) = mount_repo(cx, &repo);
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+        app.update(cx, |app, cx| {
+            app.prefill_merge_commit_message_if_needed(&tab, false, cx);
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let app_ref = app.read(cx);
+            let tab_ref = tab.read(cx);
+            assert!(tab_ref.merge_head().is_some());
+            assert!(
+                !app_ref
+                    .search_inputs
+                    .commit_summary_input
+                    .read(cx)
+                    .value()
+                    .trim()
+                    .is_empty(),
+                "merge should prefill commit summary"
+            );
+            assert!(
+                app_ref
+                    .search_inputs
+                    .commit_input
+                    .read(cx)
+                    .value()
+                    .contains("notes.txt"),
+                "merge should prefill commit description with conflict list"
+            );
+        });
+
+        app.update(cx, |app, cx| app.abort_merge(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            let app_ref = app.read(cx);
+            let tab_ref = tab.read(cx);
+            assert!(tab_ref.busy.is_none());
+            assert!(tab_ref.merge_head().is_none());
+            assert!(
+                tab_ref.commit_message().is_empty(),
+                "commit draft should be empty after abort_merge, got: {:?}",
+                tab_ref.commit_message()
+            );
+            assert!(
+                app_ref
+                    .search_inputs
+                    .commit_summary_input
+                    .read(cx)
+                    .value()
+                    .is_empty(),
+                "commit summary input should be cleared after abort_merge"
+            );
+            assert!(
+                app_ref
+                    .search_inputs
+                    .commit_input
+                    .read(cx)
+                    .value()
+                    .is_empty(),
+                "commit description input should be cleared after abort_merge"
+            );
+        });
+    });
+}
+
+#[test]
+fn apply_theme_sets_default_font_size_to_14() {
+    use gpui_kit::component::ActiveTheme as _;
+    with_test_context("apply_theme_sets_default_font_size_to_14", |cx| {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            for preference in [
+                crate::settings::ThemePreference::System,
+                crate::settings::ThemePreference::Light,
+                crate::settings::ThemePreference::Dark,
+                crate::settings::ThemePreference::Dracula,
+            ] {
+                crate::apply_theme(preference, None, cx);
+                let theme = cx.theme();
+                assert_eq!(
+                    theme.font_size,
+                    gpui_kit::px(14.0),
+                    "font_size for {preference:?}"
+                );
+                assert_eq!(
+                    theme.mono_font_size,
+                    gpui_kit::px(14.0),
+                    "mono_font_size for {preference:?}"
+                );
+            }
+        });
+    });
+}
