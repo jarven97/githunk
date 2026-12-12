@@ -250,7 +250,8 @@ pub(crate) fn commit_row_offset_for_tab(tab: &RepoTab) -> usize {
     let Some(layout) = tab.graph_layout() else {
         return 0;
     };
-    usize::from(wip_row_for(history, layout, tab.changes().len(), tab.merge_head()).is_some())
+    let (change_count, merge_head) = tab.graph_wip_display();
+    usize::from(wip_row_for(history, layout, change_count, merge_head).is_some())
 }
 
 pub(crate) fn commit_lane_color(
