@@ -32,13 +32,66 @@ pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
     }
 }
 
+pub(crate) fn new_repo_tab_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    static NEXT_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    format!("repo-{ts}-{seq}")
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum PersistedSessionTab {
-    Repository { path: PathBuf },
-    Hub,
-    Settings,
-    Activity,
+    Repository { id: String, path: PathBuf },
+    Hub { id: String },
+    Settings { id: String },
+    Activity { id: String },
+}
+
+impl PersistedSessionTab {
+    pub(crate) const HUB_ID: &'static str = "hub";
+    pub(crate) const SETTINGS_ID: &'static str = "settings";
+    pub(crate) const ACTIVITY_ID: &'static str = "activity";
+
+    pub(crate) fn hub() -> Self {
+        Self::Hub {
+            id: Self::HUB_ID.to_owned(),
+        }
+    }
+
+    pub(crate) fn settings() -> Self {
+        Self::Settings {
+            id: Self::SETTINGS_ID.to_owned(),
+        }
+    }
+
+    pub(crate) fn activity() -> Self {
+        Self::Activity {
+            id: Self::ACTIVITY_ID.to_owned(),
+        }
+    }
+
+    pub(crate) fn repository(id: impl Into<String>, path: PathBuf) -> Self {
+        Self::Repository {
+            id: id.into(),
+            path,
+        }
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        match self {
+            Self::Repository { id, .. }
+            | Self::Hub { id }
+            | Self::Settings { id }
+            | Self::Activity { id } => id.as_str(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -46,23 +99,20 @@ pub(crate) struct RecentRepositories {
     version: u8,
     repositories: Vec<PathBuf>,
     active: Option<PathBuf>,
-    #[serde(default)]
-    open_tabs: Option<Vec<PathBuf>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session_tabs: Option<Vec<PersistedSessionTab>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    active_session_tab: Option<PersistedSessionTab>,
+    active_tab_id: Option<String>,
 }
 
 impl Default for RecentRepositories {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             repositories: Vec::new(),
             active: None,
-            open_tabs: None,
             session_tabs: None,
-            active_session_tab: None,
+            active_tab_id: None,
         }
     }
 }
@@ -80,49 +130,33 @@ impl RecentRepositories {
         };
         match serde_json::from_str::<Self>(&text) {
             Ok(mut record) => {
-                record.version = 1;
+                record.version = 2;
                 record.repositories.retain(|path| path.is_absolute());
                 record.repositories = deduplicated(record.repositories);
-                record.open_tabs = record.open_tabs.map(|paths| {
-                    deduplicated(
-                        paths
-                            .into_iter()
-                            .filter(|path| path.is_absolute() && record.repositories.contains(path))
-                            .collect(),
-                    )
-                });
-                record.active = record.active.filter(|path| {
-                    path.is_absolute()
-                        && (record.repositories.contains(path)
-                            || record
-                                .open_tabs
-                                .as_ref()
-                                .is_some_and(|tabs| tabs.contains(path)))
-                });
+                record.active = record
+                    .active
+                    .filter(|path| path.is_absolute() && record.repositories.contains(path));
                 record.session_tabs = record.session_tabs.map(|tabs| {
                     deduplicated_session_tabs(
                         tabs.into_iter()
                             .filter(|tab| match tab {
-                                PersistedSessionTab::Repository { path } => {
-                                    path.is_absolute() && record.repositories.contains(path)
+                                PersistedSessionTab::Repository { id, path } => {
+                                    !id.is_empty()
+                                        && path.is_absolute()
+                                        && record.repositories.contains(path)
                                 }
-                                PersistedSessionTab::Hub
-                                | PersistedSessionTab::Settings
-                                | PersistedSessionTab::Activity => true,
+                                PersistedSessionTab::Hub { id }
+                                | PersistedSessionTab::Settings { id }
+                                | PersistedSessionTab::Activity { id } => !id.is_empty(),
                             })
                             .collect(),
                     )
                 });
-                record.active_session_tab = record.active_session_tab.filter(|tab| match tab {
-                    PersistedSessionTab::Repository { path } => {
-                        path.is_absolute() && record.repositories.contains(path)
-                    }
-                    PersistedSessionTab::Hub
-                    | PersistedSessionTab::Settings
-                    | PersistedSessionTab::Activity => record
+                record.active_tab_id = record.active_tab_id.filter(|active_id| {
+                    record
                         .session_tabs
                         .as_ref()
-                        .is_some_and(|tabs| tabs.contains(tab)),
+                        .is_some_and(|tabs| tabs.iter().any(|tab| tab.id() == active_id))
                 });
                 record
             }
@@ -139,28 +173,18 @@ impl RecentRepositories {
     }
 
     pub(crate) fn has_saved_session(&self) -> bool {
-        !self.repositories.is_empty()
-            || self
-                .session_tabs
-                .as_ref()
-                .is_some_and(|tabs| !tabs.is_empty())
+        self.session_tabs
+            .as_ref()
+            .is_some_and(|tabs| !tabs.is_empty())
+            || !self.repositories.is_empty()
     }
 
     pub(crate) fn paths(&self) -> Vec<PathBuf> {
         self.repositories.clone()
     }
 
-    pub(crate) fn tab_paths(&self) -> Vec<PathBuf> {
-        self.open_tabs.clone().unwrap_or_else(|| self.paths())
-    }
-
     pub(crate) fn session_tabs(&self) -> Vec<PersistedSessionTab> {
-        self.session_tabs.clone().unwrap_or_else(|| {
-            self.tab_paths()
-                .into_iter()
-                .map(|path| PersistedSessionTab::Repository { path })
-                .collect()
-        })
+        self.session_tabs.clone().unwrap_or_default()
     }
 
     #[cfg(test)]
@@ -168,51 +192,37 @@ impl RecentRepositories {
         self.active.clone()
     }
 
-    pub(crate) fn active_session_tab(&self) -> Option<PersistedSessionTab> {
-        self.active_session_tab.clone().or_else(|| {
-            self.active
-                .clone()
-                .map(|path| PersistedSessionTab::Repository { path })
-        })
-    }
-
-    pub(crate) fn set_tab_order(&mut self, paths: &[PathBuf]) {
-        self.open_tabs = Some(deduplicated(
-            paths
-                .iter()
-                .map(|path| canonicalize_cached(path))
-                .filter(|path| path.is_absolute() && self.repositories.contains(path))
-                .collect(),
-        ));
+    pub(crate) fn active_tab_id(&self) -> Option<&str> {
+        self.active_tab_id.as_deref()
     }
 
     pub(crate) fn set_session_tabs(
         &mut self,
         tabs: Vec<PersistedSessionTab>,
-        active: Option<PersistedSessionTab>,
+        active_tab_id: Option<String>,
     ) {
         let normalized = deduplicated_session_tabs(
             tabs.into_iter()
                 .filter_map(|tab| match tab {
-                    PersistedSessionTab::Repository { path } => {
+                    PersistedSessionTab::Repository { id, path } => {
+                        if id.is_empty() {
+                            return None;
+                        }
                         let canonical = canonicalize_cached(&path);
                         (canonical.is_absolute() && self.repositories.contains(&canonical))
-                            .then_some(PersistedSessionTab::Repository { path: canonical })
+                            .then_some(PersistedSessionTab::Repository {
+                                id,
+                                path: canonical,
+                            })
                     }
-                    other => Some(other),
+                    other => (!other.id().is_empty()).then_some(other),
                 })
                 .collect(),
         );
-        let normalized_active = active.and_then(|tab| match tab {
-            PersistedSessionTab::Repository { path } => {
-                let canonical = canonicalize_cached(&path);
-                let candidate = PersistedSessionTab::Repository { path: canonical };
-                normalized.contains(&candidate).then_some(candidate)
-            }
-            other => normalized.contains(&other).then_some(other),
-        });
+        let normalized_active =
+            active_tab_id.filter(|active_id| normalized.iter().any(|tab| tab.id() == active_id));
         self.session_tabs = Some(normalized);
-        self.active_session_tab = normalized_active;
+        self.active_tab_id = normalized_active;
     }
 
     pub(crate) fn record(&mut self, path: &Path) {
@@ -235,22 +245,25 @@ impl RecentRepositories {
 
     pub(crate) fn remove(&mut self, path: &Path) {
         self.repositories.retain(|stored| stored != path);
-        if let Some(open_tabs) = &mut self.open_tabs {
-            open_tabs.retain(|stored| stored != path);
-        }
+        let mut removed_ids = Vec::new();
         if let Some(session_tabs) = &mut self.session_tabs {
-            session_tabs.retain(|tab| {
-                !matches!(tab, PersistedSessionTab::Repository { path: stored } if stored == path)
+            session_tabs.retain(|tab| match tab {
+                PersistedSessionTab::Repository { id, path: stored } if stored == path => {
+                    removed_ids.push(id.clone());
+                    false
+                }
+                _ => true,
             });
         }
         if self.active.as_deref() == Some(path) {
             self.active = None;
         }
-        if matches!(
-            &self.active_session_tab,
-            Some(PersistedSessionTab::Repository { path: stored }) if stored == path
-        ) {
-            self.active_session_tab = None;
+        if self
+            .active_tab_id
+            .as_ref()
+            .is_some_and(|active_id| removed_ids.iter().any(|id| id == active_id))
+        {
+            self.active_tab_id = None;
         }
     }
 }
@@ -292,9 +305,13 @@ fn deduplicated(paths: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 fn deduplicated_session_tabs(tabs: Vec<PersistedSessionTab>) -> Vec<PersistedSessionTab> {
-    let mut unique = Vec::with_capacity(tabs.len());
+    let mut unique: Vec<PersistedSessionTab> = Vec::with_capacity(tabs.len());
     for tab in tabs {
-        if !unique.contains(&tab) {
+        let dup_id = unique.iter().any(|existing| existing.id() == tab.id());
+        let dup_repo = matches!(&tab, PersistedSessionTab::Repository { path, .. } if unique.iter().any(|existing| {
+            matches!(existing, PersistedSessionTab::Repository { path: existing_path, .. } if existing_path == path)
+        }));
+        if !dup_id && !dup_repo {
             unique.push(tab);
         }
     }
@@ -388,30 +405,6 @@ mod tests {
     }
 
     #[test]
-    fn tab_order_is_independent_from_recent_repository_order() {
-        let first = test_repo_path("first");
-        let second = test_repo_path("second");
-        let mut record = RecentRepositories::default();
-        record.record(&first);
-        record.record(&second);
-        record.set_tab_order(&[second.clone(), first.clone()]);
-        record.set_active(&first);
-
-        assert_eq!(record.repositories, vec![second.clone(), first.clone()]);
-        assert_eq!(record.tab_paths(), vec![second, first]);
-    }
-
-    #[test]
-    fn an_explicitly_empty_tab_order_does_not_restore_recent_repositories() {
-        let path = test_repo_path("first");
-        let mut record = RecentRepositories::default();
-        record.record(&path);
-        assert_eq!(record.tab_paths(), vec![path]);
-        record.set_tab_order(&[]);
-        assert!(record.tab_paths().is_empty());
-    }
-
-    #[test]
     fn saving_and_loading_round_trips_and_removes_stale_entries() {
         let path = TestPath::new();
         let first = test_repo_path("first");
@@ -419,17 +412,27 @@ mod tests {
         let mut record = RecentRepositories::default();
         record.record(&first);
         record.record(&second);
-        record.set_tab_order(&[second.clone(), first.clone()]);
+        let tabs = vec![
+            PersistedSessionTab::repository("tab-2", second.clone()),
+            PersistedSessionTab::repository("tab-1", first.clone()),
+        ];
+        record.set_session_tabs(tabs.clone(), Some("tab-1".to_owned()));
         record.set_active(&first);
         save(&path.0, &record).expect("save recent repositories");
 
         let mut loaded = RecentRepositories::load(&path.0);
         assert_eq!(loaded.repositories, record.repositories);
         assert_eq!(loaded.active, record.active);
-        assert_eq!(loaded.tab_paths(), vec![second.clone(), first.clone()]);
+        assert_eq!(loaded.session_tabs(), tabs);
+        assert_eq!(loaded.active_tab_id(), Some("tab-1"));
         loaded.remove(&first);
-        assert_eq!(loaded.repositories, vec![second]);
+        assert_eq!(loaded.repositories, vec![second.clone()]);
         assert_eq!(loaded.active, None);
+        assert_eq!(loaded.active_tab_id(), None);
+        assert_eq!(
+            loaded.session_tabs(),
+            vec![PersistedSessionTab::repository("tab-2", second)]
+        );
     }
 
     #[test]
@@ -447,26 +450,26 @@ mod tests {
     }
 
     #[test]
-    fn session_tabs_preserve_tool_tabs_order_and_active_tab() {
+    fn session_tabs_preserve_tool_tabs_order_and_active_tab_id() {
         let path = TestPath::new();
         let repo = test_repo_path("first");
         let mut record = RecentRepositories::default();
         record.record(&repo);
         let tabs = vec![
-            PersistedSessionTab::Hub,
-            PersistedSessionTab::Repository { path: repo.clone() },
-            PersistedSessionTab::Activity,
-            PersistedSessionTab::Settings,
+            PersistedSessionTab::hub(),
+            PersistedSessionTab::repository("tab-repo-1", repo.clone()),
+            PersistedSessionTab::activity(),
+            PersistedSessionTab::settings(),
         ];
-        record.set_session_tabs(tabs.clone(), Some(PersistedSessionTab::Activity));
+        record.set_session_tabs(
+            tabs.clone(),
+            Some(PersistedSessionTab::ACTIVITY_ID.to_owned()),
+        );
         save(&path.0, &record).expect("save session tabs");
 
         let loaded = RecentRepositories::load(&path.0);
         assert!(loaded.has_saved_session());
         assert_eq!(loaded.session_tabs(), tabs);
-        assert_eq!(
-            loaded.active_session_tab(),
-            Some(PersistedSessionTab::Activity)
-        );
+        assert_eq!(loaded.active_tab_id(), Some(PersistedSessionTab::ACTIVITY_ID));
     }
 }

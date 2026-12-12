@@ -332,6 +332,7 @@ impl GitHunk {
         let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
         let tab = cx.new(|_| {
             let mut tab = RepoTab::new(id, path.clone());
+            tab.mark_session_confirmed();
             tab.set_sidebar_collapsed(sidebar_collapsed);
             tab
         });
@@ -370,16 +371,24 @@ impl GitHunk {
             self.show_initial_hub(cx);
             return;
         }
-        let active_session = self.tab_state.recent_repositories.active_session_tab();
+        let active_tab_id = self
+            .tab_state
+            .recent_repositories
+            .active_tab_id()
+            .map(str::to_owned);
         let should_activate = self.tab_state.tabs.is_empty()
             || (self.tab_state.tabs.len() == 1
                 && self.active_app_tab().map(|tab| tab.id) == Some(AppTabId::Hub));
-        self.tab_state.last_active_repository = match &active_session {
-            Some(recent_repositories::PersistedSessionTab::Repository { path }) => {
-                Some(path.clone())
-            }
-            _ => None,
-        };
+        self.tab_state.last_active_repository = active_tab_id.as_deref().and_then(|active_id| {
+            session_tabs.iter().find_map(|tab| match tab {
+                recent_repositories::PersistedSessionTab::Repository { id, path }
+                    if id == active_id =>
+                {
+                    Some(path.clone())
+                }
+                _ => None,
+            })
+        });
         if should_activate {
             self.dismiss_restore_hub();
         }
@@ -389,7 +398,7 @@ impl GitHunk {
         let mut missing_paths = Vec::new();
         for persisted in session_tabs {
             let pushed_index = match &persisted {
-                recent_repositories::PersistedSessionTab::Repository { path } => {
+                recent_repositories::PersistedSessionTab::Repository { id: session_id, path } => {
                     // A recorded tab whose directory is gone would only come back as a
                     // strip entry that fails the moment it is clicked.
                     if !path.exists() {
@@ -405,8 +414,11 @@ impl GitHunk {
                     let id = self.tab_state.next_tab_id;
                     self.tab_state.next_tab_id += 1;
                     let sidebar_collapsed = self.settings_form.settings.dock.left_collapsed;
+                    let session_id = session_id.clone();
                     let tab = cx.new(|_| {
                         let mut tab = RepoTab::new(id, path.clone());
+                        tab.set_session_id(session_id);
+                        tab.mark_session_confirmed();
                         tab.set_sidebar_collapsed(sidebar_collapsed);
                         tab
                     });
@@ -414,21 +426,21 @@ impl GitHunk {
                     self.tab_state.restored_tabs.insert(id);
                     self.tab_state.tabs.len() - 1
                 }
-                recent_repositories::PersistedSessionTab::Hub => {
+                recent_repositories::PersistedSessionTab::Hub { .. } => {
                     if self.app_tab_index(AppTabId::Hub).is_some() {
                         continue;
                     }
                     self.tab_state.tabs.push(AppTab::hub());
                     self.tab_state.tabs.len() - 1
                 }
-                recent_repositories::PersistedSessionTab::Settings => {
+                recent_repositories::PersistedSessionTab::Settings { .. } => {
                     if self.app_tab_index(AppTabId::Settings).is_some() {
                         continue;
                     }
                     self.tab_state.tabs.push(AppTab::settings());
                     self.tab_state.tabs.len() - 1
                 }
-                recent_repositories::PersistedSessionTab::Activity => {
+                recent_repositories::PersistedSessionTab::Activity { .. } => {
                     if self.app_tab_index(AppTabId::Activity).is_some() {
                         continue;
                     }
@@ -438,19 +450,7 @@ impl GitHunk {
             };
             first_index.get_or_insert(pushed_index);
             if active_index.is_none()
-                && active_session
-                    .as_ref()
-                    .is_some_and(|active| match (active, &persisted) {
-                        (
-                            recent_repositories::PersistedSessionTab::Repository { path: a },
-                            recent_repositories::PersistedSessionTab::Repository { path: b },
-                        ) => {
-                            a == b
-                                || recent_repositories::canonicalize_cached(a)
-                                    == recent_repositories::canonicalize_cached(b)
-                        }
-                        _ => active == &persisted,
-                    })
+                && active_tab_id.as_deref() == Some(persisted.id())
             {
                 active_index = Some(pushed_index);
             }
@@ -478,19 +478,7 @@ impl GitHunk {
     }
 
     pub(crate) fn persisted_tab_path_fast(tab: &RepoTab) -> PathBuf {
-        if let Some(root) = tab.parent_stack.first() {
-            return root.clone();
-        }
-        tab.snapshot
-            .as_ref()
-            .and_then(|snapshot| {
-                snapshot
-                    .worktrees
-                    .iter()
-                    .find(|wt| wt.is_main)
-                    .map(|wt| wt.path.clone())
-            })
-            .unwrap_or_else(|| tab.navigation_root())
+        tab.root_repo_path.clone()
     }
 
     pub(crate) fn persisted_tab_path(tab: &RepoTab) -> PathBuf {
@@ -504,14 +492,17 @@ impl GitHunk {
         cx: &Context<Self>,
     ) -> Option<recent_repositories::PersistedSessionTab> {
         match tab.id {
-            AppTabId::Hub => Some(recent_repositories::PersistedSessionTab::Hub),
-            AppTabId::Settings => Some(recent_repositories::PersistedSessionTab::Settings),
-            AppTabId::Activity => Some(recent_repositories::PersistedSessionTab::Activity),
+            AppTabId::Hub => Some(recent_repositories::PersistedSessionTab::hub()),
+            AppTabId::Settings => Some(recent_repositories::PersistedSessionTab::settings()),
+            AppTabId::Activity => Some(recent_repositories::PersistedSessionTab::activity()),
             AppTabId::Repository(_) => {
                 let repo = tab.repository.as_ref()?.read(cx);
-                (repo.snapshot.is_some() || self.tab_state.restored_tabs.contains(&repo.id)).then(
-                    || recent_repositories::PersistedSessionTab::Repository {
-                        path: Self::persisted_tab_path(repo),
+                (repo.session_confirmed || self.tab_state.restored_tabs.contains(&repo.id)).then(
+                    || {
+                        recent_repositories::PersistedSessionTab::repository(
+                            repo.session_id.clone(),
+                            Self::persisted_tab_path(repo),
+                        )
                     },
                 )
             }
@@ -523,7 +514,7 @@ impl GitHunk {
             .repository_tabs()
             .filter(|tab| {
                 let tab_ref = tab.read(cx);
-                tab_ref.snapshot.is_some() || self.tab_state.restored_tabs.contains(&tab_ref.id)
+                tab_ref.session_confirmed || self.tab_state.restored_tabs.contains(&tab_ref.id)
             })
             .map(|tab| Self::persisted_tab_path(tab.read(cx)))
             .collect::<Vec<_>>();
@@ -536,24 +527,22 @@ impl GitHunk {
         for path in &paths {
             self.tab_state.recent_repositories.record(path);
         }
-        if !paths.is_empty() || self.tab_state.session_restored {
-            self.tab_state.recent_repositories.set_tab_order(&paths);
-        }
         let session_tabs = self
             .tab_state
             .tabs
             .iter()
             .filter_map(|tab| self.persisted_session_tab_for(tab, cx))
             .collect::<Vec<_>>();
-        let active_session_tab = self
+        let active_tab_id = self
             .active_app_tab()
-            .and_then(|tab| self.persisted_session_tab_for(tab, cx));
+            .and_then(|tab| self.persisted_session_tab_for(tab, cx))
+            .map(|tab| tab.id().to_owned());
         self.tab_state
             .recent_repositories
-            .set_session_tabs(session_tabs, active_session_tab);
+            .set_session_tabs(session_tabs, active_tab_id);
         if let Some(tab) = self.active_tab() {
             let tab_ref = tab.read(cx);
-            if tab_ref.snapshot.is_some() || self.tab_state.restored_tabs.contains(&tab_ref.id) {
+            if tab_ref.session_confirmed || self.tab_state.restored_tabs.contains(&tab_ref.id) {
                 self.tab_state.last_active_repository = Some(Self::persisted_tab_path(tab_ref));
             }
         }
