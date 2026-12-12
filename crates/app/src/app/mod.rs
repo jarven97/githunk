@@ -6,7 +6,7 @@ pub(crate) use diff_trees::{
 };
 mod git_ops;
 mod history;
-mod pet;
+pub(crate) mod pet;
 mod render;
 pub(crate) mod review;
 mod settings_panels;
@@ -1101,7 +1101,9 @@ pub(crate) struct GitHunk {
     pub(crate) _pet_controller_subscription: Subscription,
     pub(crate) pet_growth: githunk_pet::PetGrowthSnapshot,
     pub(crate) pet_activity_summary: githunk_pet::PetActivitySummary,
+    pub(crate) pet_activity_cache: pet::PetActivityHeaderCache,
     pub(crate) pet_activity_scan_gen: u64,
+    pub(crate) pet_activity_scan_task: Option<Task<()>>,
     pub(crate) last_pet_runtime_sync: Option<pet::PetRuntimeSyncKey>,
     pub(crate) graph_ui: CommitGraphUiState,
     pub(crate) file_tree_diff: FileTreeDiffState,
@@ -1622,7 +1624,9 @@ impl GitHunk {
             _pet_controller_subscription,
             pet_growth,
             pet_activity_summary: githunk_pet::PetActivitySummary::default(),
+            pet_activity_cache: pet::PetActivityHeaderCache::default(),
             pet_activity_scan_gen: 0,
+            pet_activity_scan_task: None,
             last_pet_runtime_sync: None,
             graph_ui,
             file_tree_diff,

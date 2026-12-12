@@ -1058,7 +1058,7 @@ impl GitHunk {
         if let Some(view) = self.activity_view.clone() {
             view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
         } else {
-            self.refresh_pet_activity_summary(cx);
+            self.schedule_pet_activity_summary_refresh(cx);
         }
     }
 
