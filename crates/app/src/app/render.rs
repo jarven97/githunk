@@ -3955,7 +3955,7 @@ impl GitHunk {
                 raw_paths.push(p);
             }
         }
-        for path in self.tab_state.recent_repositories.paths() {
+        for path in self.tab_state.workspaces.repository_paths() {
             if seen.insert(path.clone()) {
                 raw_paths.push(path);
             }
@@ -4009,7 +4009,7 @@ impl GitHunk {
         for tab in self.repository_tabs() {
             Self::persisted_tab_path_fast(tab.read(cx)).hash(&mut hasher);
         }
-        self.tab_state.recent_repositories.paths().hash(&mut hasher);
+        self.tab_state.workspaces.repository_paths().hash(&mut hasher);
         hasher.finish()
     }
 
@@ -6495,7 +6495,7 @@ impl GitHunk {
 
     #[inline(never)]
     fn render_hub_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let recent = self.tab_state.recent_repositories.paths();
+        let recent = self.tab_state.workspaces.repository_paths();
         let workspaces_list = self.tab_state.workspaces.workspaces().to_vec();
         let should_group = self.tab_state.workspaces.should_group();
         let grouped = self.tab_state.workspaces.group_repositories(&recent);
