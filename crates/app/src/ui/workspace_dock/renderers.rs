@@ -102,13 +102,14 @@ impl TabGroupRenderer for WorkspaceTabGroupRenderer {
 pub(super) struct WorkspaceDockRenderer {
     pub(super) skin: Rc<DockSkin>,
     pub(super) bottom_open: Rc<Cell<bool>>,
+    pub(super) rem_size: Rc<Cell<Pixels>>,
 }
 
 impl DockAreaRenderer for WorkspaceDockRenderer {
     fn closed_dock_extent(&self, placement: DockPlacement) -> Pixels {
         if placement == DockPlacement::Bottom {
             return if self.bottom_open.get() {
-                LOG_PANEL_HEADER_HEIGHT
+                rems(LOG_PANEL_HEADER_HEIGHT_REMS).to_pixels(self.rem_size.get())
             } else {
                 px(0.)
             };

@@ -2554,8 +2554,8 @@ impl GitHunk {
             .child(
                 Combobox::new(&state)
                     .appearance(false)
-                    .menu_width(px(320.))
-                    .menu_max_h(px(360.))
+                    .menu_width(rems(20.).to_pixels(window.rem_size()))
+                    .menu_max_h(rems(22.5).to_pixels(window.rem_size()))
                     .search_placeholder(t!("navigation.search_branch").to_string())
                     .render_trigger(move |_, _, _| {
                         Button::new(trigger_id.clone())
@@ -2862,8 +2862,8 @@ impl GitHunk {
             let repo_state = self.repo_switcher_state(window, cx, &current_root);
             Combobox::new(&repo_state)
                 .appearance(false)
-                .menu_width(px(320.))
-                .menu_max_h(px(360.))
+                .menu_width(rems(20.).to_pixels(window.rem_size()))
+                .menu_max_h(rems(22.5).to_pixels(window.rem_size()))
                 .search_placeholder(t!("navigation.search_repository").to_string())
                 .render_trigger(move |_, _, _| {
                     Button::new(("repo-crumb", tab_id))
@@ -3279,7 +3279,7 @@ impl Render for GitHunk {
                                     .flex_shrink_0()
                                     .items_center()
                                     .gap_1()
-                                    .h(px(22.0))
+                                    .h(rems(1.375))
                                     .px_2()
                                     .rounded_md()
                                     .bg(accent)
@@ -4249,7 +4249,10 @@ impl Render for GitHunk {
                                     .rounded_sm()
                                     .tooltip(tooltip.clone())
                                     .accessibility_label(tooltip)
-                                    .child(open_in::render_app_icon(&selected_app, px(16.0)))
+                                    .child(open_in::render_app_icon(
+                                        &selected_app,
+                                        rems(1.0).to_pixels(window.rem_size()),
+                                    ))
                                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                                         app.open_active_repo_in_app(selected_id, cx);
                                     })),
@@ -4257,7 +4260,7 @@ impl Render for GitHunk {
                             .menu_accessibility_label(t!("open_in.menu_label").to_string())
                             .dropdown_menu({
                                 let app = cx.weak_entity();
-                                move |menu, _, menu_cx| {
+                                move |menu, menu_window, menu_cx| {
                                     let current_id = app
                                         .update(menu_cx, |app, _| {
                                             open_in::resolve_selected_app(
@@ -4266,9 +4269,10 @@ impl Render for GitHunk {
                                             .id
                                         })
                                         .unwrap_or(selected_id);
+                                    let menu_rem = menu_window.rem_size();
                                     let mut menu = menu
                                         .check_side(gpui_kit::component::Side::Right)
-                                        .min_w(px(176.0));
+                                        .min_w(rems(11.0).to_pixels(menu_rem));
                                     for candidate in open_in::installed_apps() {
                                         let app = app.clone();
                                         let candidate_id = candidate.id;
@@ -4277,7 +4281,7 @@ impl Render for GitHunk {
                                         let icon_app = candidate.clone();
                                         let item_label = label.clone();
                                         menu = menu.item(
-                                            PopupMenuItem::element(move |_, _| {
+                                            PopupMenuItem::element(move |window, _| {
                                                 div()
                                                     .flex()
                                                     .items_center()
@@ -4286,7 +4290,7 @@ impl Render for GitHunk {
                                                     .py_0p5()
                                                     .child(open_in::render_app_icon(
                                                         &icon_app,
-                                                        px(18.0),
+                                                        rems(1.125).to_pixels(window.rem_size()),
                                                     ))
                                                     .child(
                                                         div().text_sm().child(item_label.clone()),
@@ -4420,6 +4424,15 @@ impl Render for GitHunk {
             }))
             .on_action(cx.listener(|app, _: &DiffSelectNextMatch, _, cx| {
                 app.diff_select_next_occurrence(cx);
+            }))
+            .on_action(cx.listener(|app, _: &ZoomIn, window, cx| {
+                app.zoom_in(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ZoomOut, window, cx| {
+                app.zoom_out(window, cx);
+            }))
+            .on_action(cx.listener(|app, _: &ZoomReset, window, cx| {
+                app.zoom_reset(window, cx);
             }))
             .child(titlebar)
             .when(has_repository_tab, move |this| {
@@ -5210,6 +5223,65 @@ impl Render for GitHunk {
                                                 }))
                                         }),
                                 )
+                            })
+                            .child({
+                                let zoom = self.ui_zoom();
+                                let zoom_percent = settings::ui_zoom_percent(zoom);
+                                let can_zoom_out = zoom > settings::UI_ZOOM_MIN + 0.005;
+                                let can_zoom_in = zoom < settings::UI_ZOOM_MAX - 0.005;
+                                let is_default = (zoom - settings::UI_ZOOM_DEFAULT).abs() < 0.005;
+                                div()
+                                    .debug_selector(|| "status-bar-zoom-control".into())
+                                    .flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .when(has_repository_tab, |el| {
+                                        el.pl_1()
+                                            .border_l_1()
+                                            .border_color(colors.border)
+                                    })
+                                    .child(
+                                        Button::new("status-bar-zoom-out")
+                                            .debug_selector(|| "status-bar-zoom-out".into())
+                                            .icon(Icon::new(AssetIconName::Minus).size_3())
+                                            .small()
+                                            .ghost()
+                                            .disabled(!can_zoom_out)
+                                            .tooltip(t!("zoom.out").to_string())
+                                            .accessibility_label(t!("zoom.out").to_string())
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.zoom_out(window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("status-bar-zoom-reset")
+                                            .debug_selector(|| "status-bar-zoom-reset".into())
+                                            .label(format!("{zoom_percent}%"))
+                                            .small()
+                                            .when(is_default, |btn| btn.ghost())
+                                            .when(!is_default, |btn| btn.secondary())
+                                            .tooltip(t!("zoom.reset").to_string())
+                                            .accessibility_label(
+                                                t!("zoom.label", percent = zoom_percent)
+                                                    .to_string(),
+                                            )
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.zoom_reset(window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("status-bar-zoom-in")
+                                            .debug_selector(|| "status-bar-zoom-in".into())
+                                            .icon(Icon::new(AssetIconName::Plus).size_3())
+                                            .small()
+                                            .ghost()
+                                            .disabled(!can_zoom_in)
+                                            .tooltip(t!("zoom.in").to_string())
+                                            .accessibility_label(t!("zoom.in").to_string())
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.zoom_in(window, cx);
+                                            })),
+                                    )
                             }),
                     ),
             )

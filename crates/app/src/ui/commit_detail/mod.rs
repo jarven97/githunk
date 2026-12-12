@@ -243,7 +243,7 @@ pub(crate) use review_bar::*;
 fn centered_message(message: &str, colors: ThemeColor) -> AnyElement {
     div()
         .flex_1()
-        .min_h(px(80.0))
+        .min_h(gpui_kit::rems(5.0))
         .flex()
         .items_center()
         .justify_center()

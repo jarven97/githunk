@@ -117,6 +117,10 @@ impl CommitTextCache {
             .epoch
             .as_ref()
             .is_none_or(|current| current.palette_hash != palette_hash);
+        let rem_size_changed = self
+            .epoch
+            .as_ref()
+            .is_none_or(|current| current.rem_size_bits != rem_size_bits);
         let ref_meta_changed = self
             .epoch
             .as_ref()
@@ -160,7 +164,7 @@ impl CommitTextCache {
         self.rows.clear();
         self.ghost_refs.clear();
         self.wip_label = None;
-        if palette_changed {
+        if palette_changed || rem_size_changed {
             self.author_initials.clear();
         }
     }

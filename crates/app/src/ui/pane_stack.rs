@@ -113,15 +113,20 @@ pub(crate) struct AccordionPaneStackState {
 }
 
 impl AccordionPaneStackState {
-    fn compute_expanded_heights(&self, panes: &[AccordionPane]) -> HashMap<&'static str, f32> {
+    fn compute_expanded_heights(
+        &self,
+        panes: &[AccordionPane],
+        zoom: f32,
+    ) -> HashMap<&'static str, f32> {
         let mut result = HashMap::new();
         let expanded: Vec<&AccordionPane> = panes.iter().filter(|p| p.expanded).collect();
         if expanded.len() <= 1 || self.container_height <= 0.0 {
             return result;
         }
+        let header_height = PANE_HEADER_HEIGHT * zoom;
         let collapsed_count = panes.len() - expanded.len();
-        let min_sum: f32 = expanded.iter().map(|p| p.min_height).sum();
-        let available = (self.container_height - collapsed_count as f32 * PANE_HEADER_HEIGHT)
+        let min_sum: f32 = expanded.iter().map(|p| p.min_height * zoom).sum();
+        let available = (self.container_height - collapsed_count as f32 * header_height)
             .max(min_sum)
             .max(1.0);
 
@@ -129,14 +134,16 @@ impl AccordionPaneStackState {
         let mut raw: Vec<(&'static str, f32, f32, f32)> = expanded
             .iter()
             .map(|p| {
-                let max_h = p.max_height.unwrap_or(f32::INFINITY).max(p.min_height);
+                let min_h = p.min_height * zoom;
+                let scaled_max = p.max_height.map(|h| h * zoom);
+                let max_h = scaled_max.unwrap_or(f32::INFINITY).max(min_h);
                 let initial = self
                     .heights
                     .get(p.id)
                     .copied()
-                    .unwrap_or_else(|| p.max_height.unwrap_or(default_share));
-                let h = initial.clamp(p.min_height, max_h);
-                (p.id, h, p.min_height, max_h)
+                    .unwrap_or_else(|| scaled_max.unwrap_or(default_share));
+                let h = initial.clamp(min_h, max_h);
+                (p.id, h, min_h, max_h)
             })
             .collect();
 
@@ -190,15 +197,20 @@ pub(crate) fn render_accordion_pane_stack(
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
+    let zoom = crate::app::current_ui_zoom(cx);
+    let header_height = PANE_HEADER_HEIGHT * zoom;
     let pane_count = panes.len();
     let expanded_count = panes.iter().filter(|p| p.expanded).count();
-    let computed_heights = state.read(cx).compute_expanded_heights(&panes);
+    let computed_heights = state.read(cx).compute_expanded_heights(&panes, zoom);
     let active_drag_lower = state.read(cx).drag.as_ref().map(|d| d.lower_id);
     let min_heights: HashMap<&'static str, f32> =
-        panes.iter().map(|p| (p.id, p.min_height)).collect();
+        panes.iter().map(|p| (p.id, p.min_height * zoom)).collect();
     let max_heights: HashMap<&'static str, f32> = panes
         .iter()
-        .map(|p| (p.id, p.max_height.unwrap_or(f32::INFINITY).max(p.min_height)))
+        .map(|p| {
+            let min_h = p.min_height * zoom;
+            (p.id, p.max_height.map(|h| h * zoom).unwrap_or(f32::INFINITY).max(min_h))
+        })
         .collect();
     let single_capped = expanded_count == 1
         && panes
@@ -213,6 +225,8 @@ pub(crate) fn render_accordion_pane_stack(
     let mut children: Vec<AnyElement> = Vec::with_capacity(pane_count + 1);
     for (pane_ix, pane) in panes.into_iter().enumerate() {
         let pane_id = pane.id;
+        let pane_min_h = pane.min_height * zoom;
+        let pane_max_h = pane.max_height.map(|h| h * zoom);
         let is_expanded = pane.expanded;
         let is_first = pane_ix == 0;
         let is_last = pane_ix + 1 == pane_count;
@@ -224,14 +238,14 @@ pub(crate) fn render_accordion_pane_stack(
                 let upper_h = computed_heights
                     .get(upper_id)
                     .copied()
-                    .unwrap_or_else(|| min_heights.get(upper_id).copied().unwrap_or(140.0));
+                    .unwrap_or_else(|| min_heights.get(upper_id).copied().unwrap_or(140.0 * zoom));
                 let lower_h = computed_heights
                     .get(pane_id)
                     .copied()
-                    .unwrap_or(pane.min_height);
-                let upper_min = min_heights.get(upper_id).copied().unwrap_or(120.0);
+                    .unwrap_or(pane_min_h);
+                let upper_min = min_heights.get(upper_id).copied().unwrap_or(120.0 * zoom);
                 let upper_max = max_heights.get(upper_id).copied().unwrap_or(f32::INFINITY);
-                let lower_min = pane.min_height;
+                let lower_min = pane_min_h;
                 let lower_max = max_heights.get(pane_id).copied().unwrap_or(f32::INFINITY);
                 let is_active = active_drag_lower == Some(pane_id);
                 let handle_group: SharedString =
@@ -291,7 +305,7 @@ pub(crate) fn render_accordion_pane_stack(
                 div()
                     .id(ElementId::Name(format!("{id}-pane-{pane_id}").into()))
                     .w_full()
-                    .h(px(PANE_HEADER_HEIGHT))
+                    .h(px(header_height))
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
@@ -311,7 +325,7 @@ pub(crate) fn render_accordion_pane_stack(
                 .id(ElementId::Name(format!("{id}-pane-{pane_id}").into()))
                 .relative()
                 .w_full()
-                .min_h(px(pane.min_height))
+                .min_h(px(pane_min_h))
                 .flex()
                 .flex_col()
                 .overflow_hidden()
@@ -339,14 +353,14 @@ pub(crate) fn render_accordion_pane_stack(
                 .children(sash);
 
             if expanded_count == 1 {
-                if let Some(max_h) = pane.max_height {
+                if let Some(max_h) = pane_max_h {
                     container = container.h(px(max_h)).flex_shrink_0();
                 } else {
                     container = container.flex_1();
                 }
             } else if let Some(&h) = computed_heights.get(pane_id) {
                 container = container.h(px(h)).flex_shrink_0();
-            } else if let Some(max_h) = pane.max_height {
+            } else if let Some(max_h) = pane_max_h {
                 container = container.h(px(max_h)).flex_shrink_0();
             } else {
                 container = container.flex_1();

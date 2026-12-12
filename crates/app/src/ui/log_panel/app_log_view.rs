@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::{ScrollStrategy, UniformListScrollHandle, px};
+use gpui_kit::{ScrollStrategy, UniformListScrollHandle};
 
 use super::log_viewer::{
     LogViewerCallbacks, LogViewerFilterTab, LogViewerProps, log_panel_skeleton, render_log_viewer,
@@ -94,7 +94,7 @@ pub(super) fn render_app_log_view(
                             let entry_for_copy = entry.clone();
                             div()
                                 .id(("app-log-entry", entry.id))
-                                .h(px(24.0))
+                                .h(gpui_kit::rems(1.5))
                                 .w_full()
                                 .px_3()
                                 .overflow_hidden()

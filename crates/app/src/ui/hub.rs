@@ -125,7 +125,7 @@ fn render_repo_row(
     div()
         .id(id.clone())
         .group(hover_group.clone())
-        .h(px(54.0))
+        .h(gpui_kit::rems(54.0 / 16.0))
         .w_full()
         .min_w_0()
         .px_3()

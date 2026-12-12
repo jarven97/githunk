@@ -199,7 +199,7 @@ pub(crate) fn author_filter_control<H: 'static>(
                 .w_full()
                 .disabled(disabled)
                 .menu_width(px(320.))
-                .menu_max_h(px(360.))
+                .menu_max_h(gpui_kit::rems(22.5))
                 .search_placeholder(crate::t!("graph.filter_by_author").to_string())
                 .render_trigger(move |trigger, _, cx| {
                     let colors = cx.theme().colors;

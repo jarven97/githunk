@@ -193,7 +193,11 @@ pub(super) fn build(
     cx: &mut gpui_kit::Context<PopupMenu>,
 ) -> PopupMenu {
     let Some(oid) = oid else {
-        return menu.min_w(px(240.0)).max_h(px(460.0)).scrollable(true);
+        let rem_size = window.rem_size();
+        return menu
+            .min_w(gpui_kit::rems(15.0).to_pixels(rem_size))
+            .max_h(gpui_kit::rems(28.75).to_pixels(rem_size))
+            .scrollable(true);
     };
     let target = CommitMenuTarget {
         host,

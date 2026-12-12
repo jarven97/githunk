@@ -254,7 +254,7 @@ fn render_terminal_tab(
                 .id(("terminal-session-tab", id))
                 .relative()
                 .flex_shrink_0()
-                .max_w(px(160.0))
+                .max_w(gpui_kit::rems(10.0))
                 .flex()
                 .items_center()
                 .gap_1()
@@ -584,7 +584,7 @@ fn render_reflog_view(
                     .hover(|s| s.bg(colors.list_hover.opacity(0.4)))
                     .child(
                         div()
-                            .w(px(88.0))
+                            .w(gpui_kit::rems(5.5))
                             .flex_shrink_0()
                             .whitespace_nowrap()
                             .font_family(crate::ui::MONO_FONT_FAMILY)
@@ -594,7 +594,7 @@ fn render_reflog_view(
                     )
                     .child(
                         div()
-                            .w(px(96.0))
+                            .w(gpui_kit::rems(6.0))
                             .flex_shrink_0()
                             .whitespace_nowrap()
                             .font_family(crate::ui::MONO_FONT_FAMILY)

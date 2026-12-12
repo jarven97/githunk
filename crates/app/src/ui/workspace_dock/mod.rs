@@ -32,7 +32,7 @@ pub(crate) const INSPECTOR_DEFAULT_WIDTH: f32 = 19.;
 pub(crate) const INSPECTOR_MIN_WIDTH: f32 = 17.;
 pub(crate) const INSPECTOR_MAX_WIDTH: f32 = 28.;
 pub(crate) const LOG_PANEL_DEFAULT_HEIGHT: f32 = 13.;
-pub(crate) const LOG_PANEL_HEADER_HEIGHT: Pixels = px(33.);
+pub(crate) const LOG_PANEL_HEADER_HEIGHT_REMS: f32 = 33. / 16.;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WorkspaceDockInitialLayout {
@@ -117,6 +117,7 @@ pub(crate) struct WorkspaceDock {
     sidebar_view: Entity<ui::sidebar::SidebarView>,
     drag: Rc<RefCell<SidebarDragState>>,
     bottom_open: Rc<Cell<bool>>,
+    rem_size: Rc<Cell<Pixels>>,
     _subscriptions: Rc<Vec<Subscription>>,
 }
 
@@ -132,8 +133,10 @@ impl WorkspaceDock {
         let host = cx.entity();
         let drag = Rc::new(RefCell::new(SidebarDragState::default()));
         let bottom_open = Rc::new(Cell::new(initial.bottom_open));
+        let rem_size = Rc::new(Cell::new(window.rem_size()));
         let mut skin_slot = None;
         let renderer_bottom_open = bottom_open.clone();
+        let renderer_rem_size = rem_size.clone();
         let area = cx.new(|cx| {
             let skin = DockSkin::new(cx);
             skin_slot = Some(skin.clone());
@@ -141,6 +144,7 @@ impl WorkspaceDock {
                 WorkspaceDockRenderer {
                     skin,
                     bottom_open: renderer_bottom_open,
+                    rem_size: renderer_rem_size,
                 },
             ))
         });
@@ -158,10 +162,10 @@ impl WorkspaceDock {
             cx.new(|cx| WorkspaceInspectorPanel::new(&host, callbacks.render_inspector, cx));
         let log_panel = cx.new(|cx| WorkspaceLogPanel::new(&host, callbacks.render_log_panel, cx));
 
-        let rem_size = window.rem_size();
+        let initial_rem_size = window.rem_size();
         let clamped_right = initial.right_width.clamp(
-            rems(INSPECTOR_MIN_WIDTH).to_pixels(rem_size),
-            rems(INSPECTOR_MAX_WIDTH).to_pixels(rem_size),
+            rems(INSPECTOR_MIN_WIDTH).to_pixels(initial_rem_size),
+            rems(INSPECTOR_MAX_WIDTH).to_pixels(initial_rem_size),
         );
         let bottom_height = initial.bottom_height.max(PANEL_MIN_SIZE);
         area.update(cx, |area, cx| {
@@ -232,6 +236,7 @@ impl WorkspaceDock {
             sidebar_view,
             drag,
             bottom_open,
+            rem_size,
             _subscriptions: Rc::new(vec![toggle_sub, layout_sub, clamp_sub]),
         }
     }
@@ -294,6 +299,23 @@ impl WorkspaceDock {
     ) {
     }
 
+    pub(crate) fn scale_dock_sizes(&self, ratio: f32, window: &mut Window, cx: &mut App) {
+        self.rem_size.set(window.rem_size());
+        if !ratio.is_finite() || ratio <= 0.0 || (ratio - 1.0).abs() < 0.001 {
+            return;
+        }
+        self.area.update(cx, |area, cx| {
+            if let Some(right) = area.dock_size(DockPlacement::Right) {
+                area.set_dock_size(DockPlacement::Right, right * ratio, window, cx);
+            }
+            if let Some(bottom) = area.dock_size(DockPlacement::Bottom) {
+                let next = (bottom * ratio).max(PANEL_MIN_SIZE);
+                area.set_dock_size(DockPlacement::Bottom, next, window, cx);
+            }
+        });
+        clamp_dock_sizes(&self.area, window, cx);
+    }
+
     pub(crate) fn render(
         &self,
         props: WorkspaceDockRenderProps,
@@ -302,6 +324,7 @@ impl WorkspaceDock {
         cx: &mut App,
     ) -> AnyElement {
         let rem_size = window.rem_size();
+        self.rem_size.set(rem_size);
         let rail_min = rems(crate::app::SIDEBAR_RAIL_WIDTH).to_pixels(rem_size);
         let max_width = rems(crate::app::SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
         let threshold = rems(crate::app::SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);

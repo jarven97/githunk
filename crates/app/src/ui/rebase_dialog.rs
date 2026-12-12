@@ -10,7 +10,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, Window, div, px, rems};
+use gpui_kit::{App, Entity, Window, div, rems};
 
 pub(crate) type RebaseSubmitCallback = Rc<dyn Fn(String, Vec<RebasePlanItem>, &mut App)>;
 
@@ -112,7 +112,7 @@ pub(crate) fn open_interactive_rebase_dialog(
                 div()
                     .debug_selector(|| "interactive-rebase-dialog".into())
                     .w(rems(46.).to_pixels(window.rem_size()))
-                    .max_h(px(460.0))
+                    .max_h(gpui_kit::rems(28.75))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -126,7 +126,7 @@ pub(crate) fn open_interactive_rebase_dialog(
                         div()
                             .flex_1()
                             .min_h_0()
-                            .max_h(px(380.0))
+                            .max_h(gpui_kit::rems(23.75))
                             .overflow_y_scrollbar()
                             .rounded_md()
                             .border_1()

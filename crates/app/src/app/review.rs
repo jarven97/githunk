@@ -1391,7 +1391,7 @@ pub(crate) fn open_markdown_preview_dialog(
             .child(
                 div()
                     .w_full()
-                    .max_h(px(520.0))
+                    .max_h(gpui_kit::rems(32.5))
                     .overflow_y_scrollbar()
                     .p_3()
                     .rounded_md()
