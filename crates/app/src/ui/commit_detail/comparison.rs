@@ -58,6 +58,7 @@ pub(super) fn render_comparison_panes(
     target: Option<Comparison>,
     pair: Option<CommitPair>,
     commits_title: String,
+    files_body_override: Option<AnyElement>,
     cx: &App,
 ) -> Vec<AccordionPane> {
     let colors = cx.theme().colors;
@@ -86,6 +87,7 @@ pub(super) fn render_comparison_panes(
                 on_show_in_finder: callbacks.on_show_in_finder.clone(),
                 on_copy_path: callbacks.on_copy_path.clone(),
             },
+            files_body_override,
             colors,
             callbacks.on_select_comparison_path.clone(),
         )

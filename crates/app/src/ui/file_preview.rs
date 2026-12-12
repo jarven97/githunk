@@ -311,10 +311,10 @@ pub(crate) fn render_file_preview(
 
     div()
         .debug_selector(|| "file-preview-view".into())
+        .size_full()
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .h_full()
         .overflow_hidden()
         .bg(colors.background)
         .text_color(colors.foreground)

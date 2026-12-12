@@ -145,6 +145,82 @@ impl Render for LogPanelBodyView {
     }
 }
 
+/// Cached Commit Detail / Comparison file tree body isolated from review and
+/// unrelated workspace updates.
+pub(crate) struct CommitDetailFilesView {
+    app: WeakEntity<GitHunk>,
+    last_key: Option<u64>,
+    _commit_tree_observer: Subscription,
+    _comparison_tree_observer: Subscription,
+}
+
+impl CommitDetailFilesView {
+    pub(crate) fn new(
+        app: WeakEntity<GitHunk>,
+        commit_tree: Entity<TreeState>,
+        comparison_tree: Entity<TreeState>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let _commit_tree_observer = cx.observe(&commit_tree, |_, _, cx| cx.notify());
+        let _comparison_tree_observer = cx.observe(&comparison_tree, |_, _, cx| cx.notify());
+        Self {
+            app,
+            last_key: None,
+            _commit_tree_observer,
+            _comparison_tree_observer,
+        }
+    }
+
+    pub(crate) fn sync(&mut self, key: u64, cx: &mut Context<Self>) {
+        if self.last_key != Some(key) {
+            self.last_key = Some(key);
+            cx.notify();
+        }
+    }
+}
+
+impl Render for CommitDetailFilesView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let app = self.app.clone();
+        app.update(cx, |app, cx| app.render_commit_detail_files_body(cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
+/// Cached window titlebar isolated from workspace diff, tree, and input updates.
+pub(crate) struct TitlebarView {
+    app: WeakEntity<GitHunk>,
+    active: Option<AppTabId>,
+    last_key: Option<u64>,
+}
+
+impl TitlebarView {
+    pub(crate) fn new(app: WeakEntity<GitHunk>) -> Self {
+        Self {
+            app,
+            active: None,
+            last_key: None,
+        }
+    }
+
+    pub(crate) fn sync(&mut self, active: Option<AppTabId>, key: u64, cx: &mut Context<Self>) {
+        if self.active != active || self.last_key != Some(key) {
+            self.active = active;
+            self.last_key = Some(key);
+            cx.notify();
+        }
+    }
+}
+
+impl Render for TitlebarView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let app = self.app.clone();
+        let active = self.active;
+        app.update(cx, |app, cx| app.render_titlebar_body(active, window, cx))
+            .unwrap_or_else(|_| div().size_full().into_any_element())
+    }
+}
+
 fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<ui::FileTreeLabels> {
     use std::cell::RefCell;
     type FileTreeLabelsCacheEntry = (String, usize, usize, std::rc::Rc<ui::FileTreeLabels>);
@@ -1164,154 +1240,327 @@ impl GitHunk {
                 let Some(tab) = self.active_tab() else {
                     return div().into_any_element();
                 };
-                let (path, preview, error) = {
-                    let tab_ref = tab.read(cx);
-                    (
-                        tab_ref.file_preview_path().map(Path::to_path_buf),
-                        tab_ref.file_preview().cloned(),
-                        tab_ref.error.clone(),
-                    )
-                };
-                let markdown_rendered = self.file_tree_diff.diff_markdown_preview;
-                let diff_state = self.file_tree_diff.file_preview_diff_state.clone();
-                let colors = cx.theme().colors;
-                let showing_text_source = preview.as_ref().is_some_and(|p| {
-                    matches!(
-                        p.content,
-                        githunk_git_core::RepoFilePreviewContent::Text { is_markdown, .. }
-                            if !(is_markdown && markdown_rendered)
-                    )
-                });
                 if let Some(githunk_git_core::RepoFilePreviewContent::Image(side)) =
-                    preview.as_ref().map(|p| &p.content)
+                    tab.read(cx).file_preview().map(|p| &p.content)
                 {
                     self.file_tree_diff
                         .image_view
                         .sync_key(ui::image_view_key_for_side(side));
                 }
-                let (span_highlights, mut decorations, search_overlays, search_open) =
-                    if showing_text_source {
-                        self.prepare_code_search(&diff_state, None, colors, cx)
-                    } else {
-                        (Vec::new(), Vec::new(), Vec::new(), false)
-                    };
-                if showing_text_source && let Some(cursor) = self.active_code_cursor(cx) {
-                    decorations.insert(
-                        0,
-                        DiffDecoration::new(DiffLineRange::new(
-                            cursor.path().clone(),
-                            cursor.side(),
-                            cursor.line(),
-                            cursor.line(),
-                        ))
-                        .with_background(colors.primary.opacity(0.16)),
-                    );
-                }
-                let selected_range = if showing_text_source {
-                    self.active_code_selection_range(cx)
-                } else {
-                    None
-                };
-                let image_view = self.file_tree_diff.image_view.clone();
-                let app_weak = cx.weak_entity();
-                ui::render_file_preview(
-                    ui::FilePreviewProps {
-                        path: path.as_deref(),
-                        preview: preview.as_ref(),
-                        error: error.as_deref(),
-                        markdown_rendered,
-                        diff_state,
-                        search_open,
-                        span_highlights,
-                        decorations,
-                        selected_range,
-                        search_overlays,
-                        image_view: &image_view,
-                        blame: Some(self.blame_view_layer(cx)),
-                        file_history: Some(self.file_history_view_layer(cx)),
-                    },
-                    ui::FilePreviewCallbacks {
-                        on_toggle_markdown_rendered: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, _, cx| {
-                                app.update(cx, |app, cx| app.toggle_diff_markdown_preview(cx))
-                                    .ok();
-                            }
-                        }),
-                        on_toggle_search: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, window, cx| {
-                                app.update(cx, |app, cx| app.toggle_diff_search(window, cx))
-                                    .ok();
-                            }
-                        }),
-                        on_text_hover: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |pos, _, cx| {
-                                app.update(cx, |app, _| app.record_diff_text_hover(pos))
-                                    .ok();
-                            }
-                        }),
-                        on_line_click: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |pos, window, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.record_diff_line_click(pos, window, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        pointer: Self::code_pointer_callbacks(
-                            app_weak.clone(),
-                            Some(std::rc::Rc::new({
-                                let app = app_weak.clone();
-                                move |menu, window, cx| {
-                                    let Some(app) = app.upgrade() else {
-                                        return menu;
-                                    };
-                                    app.update(cx, |app, cx| {
-                                        app.build_preview_context_menu(menu, window, cx)
-                                    })
-                                }
-                            })),
-                        ),
-                        on_copy_path: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |path, _, cx| {
-                                app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
-                                    .ok();
-                            }
-                        }),
-                        on_open_default: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |path, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.open_worktree_path_default(path, false, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_close: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, _, cx| {
-                                app.update(cx, |app, cx| app.show_graph(cx)).ok();
-                            }
-                        }),
-                        image_view: Self::image_view_callbacks(app_weak),
-                        on_request_redraw: None,
-                    },
-                    cx,
-                )
-                .into_any_element()
+                let diff_state = self.file_tree_diff.file_preview_diff_state.clone();
+                let key = self.file_preview_center_cache_key(&tab, &diff_state, window, cx);
+                let search_left = self.search_inputs.diff_search_left_input.clone();
+                let search_right = self.search_inputs.diff_search_right_input.clone();
+                let view = self.file_tree_diff.diff_center_view.clone();
+                view.update(cx, |view, cx| {
+                    view.sync(key, diff_state, None, search_left, search_right, None, cx);
+                });
+                view.cached(gpui_kit::StyleRefinement::default().size_full())
+                    .into_any_element()
             }
         }
+    }
+
+    fn render_file_preview_center_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(tab) = self.active_tab() else {
+            return div().into_any_element();
+        };
+        let (path, preview, error) = {
+            let tab_ref = tab.read(cx);
+            (
+                tab_ref.file_preview_path().map(Path::to_path_buf),
+                tab_ref.file_preview().cloned(),
+                tab_ref.error.clone(),
+            )
+        };
+        let markdown_rendered = self.file_tree_diff.diff_markdown_preview;
+        let diff_state = self.file_tree_diff.file_preview_diff_state.clone();
+        let colors = cx.theme().colors;
+        let showing_text_source = preview.as_ref().is_some_and(|p| {
+            matches!(
+                p.content,
+                githunk_git_core::RepoFilePreviewContent::Text { is_markdown, .. }
+                    if !(is_markdown && markdown_rendered)
+            )
+        });
+        if let Some(githunk_git_core::RepoFilePreviewContent::Image(side)) =
+            preview.as_ref().map(|p| &p.content)
+        {
+            self.file_tree_diff
+                .image_view
+                .sync_key(ui::image_view_key_for_side(side));
+        }
+        let (span_highlights, mut decorations, search_overlays, search_open) =
+            if showing_text_source {
+                self.prepare_code_search(&diff_state, None, colors, cx)
+            } else {
+                (Vec::new(), Vec::new(), Vec::new(), false)
+            };
+        if showing_text_source && let Some(cursor) = self.active_code_cursor(cx) {
+            decorations.insert(
+                0,
+                DiffDecoration::new(DiffLineRange::new(
+                    cursor.path().clone(),
+                    cursor.side(),
+                    cursor.line(),
+                    cursor.line(),
+                ))
+                .with_background(colors.primary.opacity(0.16)),
+            );
+        }
+        let selected_range = if showing_text_source {
+            self.active_code_selection_range(cx)
+        } else {
+            None
+        };
+        let image_view = self.file_tree_diff.image_view.clone();
+        let app_weak = cx.weak_entity();
+        ui::render_file_preview(
+            ui::FilePreviewProps {
+                path: path.as_deref(),
+                preview: preview.as_ref(),
+                error: error.as_deref(),
+                markdown_rendered,
+                diff_state,
+                search_open,
+                span_highlights,
+                decorations,
+                selected_range,
+                search_overlays,
+                image_view: &image_view,
+                blame: Some(self.blame_view_layer(cx)),
+                file_history: Some(self.file_history_view_layer(cx)),
+            },
+            ui::FilePreviewCallbacks {
+                on_toggle_markdown_rendered: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, _, cx| {
+                        app.update(cx, |app, cx| app.toggle_diff_markdown_preview(cx))
+                            .ok();
+                    }
+                }),
+                on_toggle_search: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, window, cx| {
+                        app.update(cx, |app, cx| app.toggle_diff_search(window, cx))
+                            .ok();
+                    }
+                }),
+                on_text_hover: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |pos, _, cx| {
+                        app.update(cx, |app, _| app.record_diff_text_hover(pos))
+                            .ok();
+                    }
+                }),
+                on_line_click: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |pos, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.record_diff_line_click(pos, window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                pointer: Self::code_pointer_callbacks(
+                    app_weak.clone(),
+                    Some(std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |menu, window, cx| {
+                            let Some(app) = app.upgrade() else {
+                                return menu;
+                            };
+                            app.update(cx, |app, cx| {
+                                app.build_preview_context_menu(menu, window, cx)
+                            })
+                        }
+                    })),
+                ),
+                on_copy_path: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, _, cx| {
+                        app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
+                            .ok();
+                    }
+                }),
+                on_open_default: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.open_worktree_path_default(path, false, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_close: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, _, cx| {
+                        app.update(cx, |app, cx| app.show_graph(cx)).ok();
+                    }
+                }),
+                image_view: Self::image_view_callbacks(app_weak),
+                on_request_redraw: Some(self.diff_center_redraw_callback()),
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
+    fn commit_detail_callbacks(&self, cx: &Context<Self>) -> ui::CommitDetailCallbacks {
+        let app_weak = cx.weak_entity();
+        ui::CommitDetailCallbacks {
+            on_select_commit_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, _, cx| {
+                    app.update(cx, |app, cx| app.select_commit_path(path, cx))
+                        .ok();
+                }
+            }),
+            on_select_comparison_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, _, cx| {
+                    app.update(cx, |app, cx| app.select_comparison_path(path, cx))
+                        .ok();
+                }
+            }),
+            on_open_default: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| {
+                        app.open_worktree_path_default(path, false, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_show_in_finder: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| app.open_worktree_path_default(path, true, cx))
+                        .ok();
+                }
+            }),
+            on_copy_path: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, cx| {
+                    app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
+                        .ok();
+                }
+            }),
+            on_swap_comparison: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| app.swap_comparison(cx)).ok();
+                }
+            }),
+            on_set_file_tree_view: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |view, cx| {
+                    app.update(cx, |app, cx| app.set_commit_file_tree_view(view, cx))
+                        .ok();
+                }
+            }),
+            on_set_all_expanded: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |expanded, cx| {
+                    app.update(cx, |app, cx| {
+                        app.set_all_commit_file_items_expanded(expanded, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_toggle_commits_collapsed: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.cd_commits_collapsed =
+                            !app.file_tree_diff.cd_commits_collapsed;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_toggle_files_collapsed: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| {
+                        app.file_tree_diff.commit_files_collapsed =
+                            !app.file_tree_diff.commit_files_collapsed;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_close: std::rc::Rc::new(move |cx| {
+                app_weak
+                    .update(cx, |app, cx| app.select_working_tree(cx))
+                    .ok();
+            }),
+        }
+    }
+
+    fn commit_detail_files_cache_key(&self, tab: &Entity<RepoTab>, cx: &App) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let tab_ref = tab.read(cx);
+        tab_ref.id.hash(&mut h);
+        tab_ref.active_worktree.hash(&mut h);
+        if let Some(target) = tab_ref.comparison_target() {
+            1u8.hash(&mut h);
+            target.hash(&mut h);
+            let files = tab_ref.comparison_files(target).unwrap_or_default();
+            (files.as_ptr() as usize).hash(&mut h);
+            files.len().hash(&mut h);
+            tab_ref.comparison_files_loading(target).hash(&mut h);
+        } else if let Some(oid) = tab_ref.selected_commit() {
+            2u8.hash(&mut h);
+            oid.hash(&mut h);
+            let files = tab_ref.commit_files(oid).unwrap_or_default();
+            (files.as_ptr() as usize).hash(&mut h);
+            files.len().hash(&mut h);
+            tab_ref.commit_files_loading(oid).hash(&mut h);
+        } else {
+            0u8.hash(&mut h);
+        }
+        std::mem::discriminant(&self.file_tree_diff.commit_file_tree_view).hash(&mut h);
+        (Arc::as_ptr(&self.file_tree_diff.commit_files_statuses) as usize).hash(&mut h);
+        self.file_tree_diff.commit_files_statuses.len().hash(&mut h);
+        let theme = cx.theme();
+        std::mem::discriminant(&theme.mode).hash(&mut h);
+        theme.colors.primary.h.to_bits().hash(&mut h);
+        theme.colors.primary.s.to_bits().hash(&mut h);
+        theme.colors.primary.l.to_bits().hash(&mut h);
+        theme.colors.sidebar.l.to_bits().hash(&mut h);
+        crate::i18n::current().hash(&mut h);
+        current_ui_zoom(cx).to_bits().hash(&mut h);
+        h.finish()
+    }
+
+    pub(crate) fn render_commit_detail_files_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(tab) = self.active_tab() else {
+            return div().size_full().into_any_element();
+        };
+        let callbacks = self.commit_detail_callbacks(cx);
+        ui::render_commit_detail_files_body(
+            &tab,
+            self.file_tree_diff.commit_file_tree.clone(),
+            self.file_tree_diff.comparison_file_tree.clone(),
+            Arc::clone(&self.file_tree_diff.commit_files_statuses),
+            &callbacks,
+            cx,
+        )
     }
 
     fn render_active_commit_detail(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };
-        let app_weak = cx.weak_entity();
+        let files_key = self.commit_detail_files_cache_key(&tab, cx);
+        let files_view = self.file_tree_diff.commit_detail_files_view.clone();
+        files_view.update(cx, |view, cx| view.sync(files_key, cx));
+        let files_body = files_view
+            .cached(gpui_kit::StyleRefinement::default().size_full())
+            .into_any_element();
+        let callbacks = self.commit_detail_callbacks(cx);
         ui::render_commit_detail(
             ui::CommitDetailProps {
                 tab,
@@ -1325,95 +1574,9 @@ impl GitHunk {
                 review_collapsed: self.commit_box_collapsed,
                 pane_stack: self.file_tree_diff.cd_pane_stack.clone(),
                 review_pane: self.render_review_bar_pane_parts(cx),
+                files_body_override: Some(files_body),
             },
-            ui::CommitDetailCallbacks {
-                on_select_commit_path: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, _, cx| {
-                        app.update(cx, |app, cx| app.select_commit_path(path, cx))
-                            .ok();
-                    }
-                }),
-                on_select_comparison_path: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, _, cx| {
-                        app.update(cx, |app, cx| app.select_comparison_path(path, cx))
-                            .ok();
-                    }
-                }),
-                on_open_default: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, cx| {
-                        app.update(cx, |app, cx| {
-                            app.open_worktree_path_default(path, false, cx)
-                        })
-                        .ok();
-                    }
-                }),
-                on_show_in_finder: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, cx| {
-                        app.update(cx, |app, cx| app.open_worktree_path_default(path, true, cx))
-                            .ok();
-                    }
-                }),
-                on_copy_path: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |path, cx| {
-                        app.update(cx, |app, cx| app.copy_worktree_path(path, cx))
-                            .ok();
-                    }
-                }),
-                on_swap_comparison: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| app.swap_comparison(cx)).ok();
-                    }
-                }),
-                on_set_file_tree_view: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |view, cx| {
-                        app.update(cx, |app, cx| app.set_commit_file_tree_view(view, cx))
-                            .ok();
-                    }
-                }),
-                on_set_all_expanded: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |expanded, cx| {
-                        app.update(cx, |app, cx| {
-                            app.set_all_commit_file_items_expanded(expanded, cx)
-                        })
-                        .ok();
-                    }
-                }),
-                on_toggle_commits_collapsed: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| {
-                            app.file_tree_diff.cd_commits_collapsed =
-                                !app.file_tree_diff.cd_commits_collapsed;
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                }),
-                on_toggle_files_collapsed: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| {
-                            app.file_tree_diff.commit_files_collapsed =
-                                !app.file_tree_diff.commit_files_collapsed;
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                }),
-                on_close: std::rc::Rc::new(move |cx| {
-                    app_weak
-                        .update(cx, |app, cx| app.select_working_tree(cx))
-                        .ok();
-                }),
-            },
+            callbacks,
             cx,
         )
         .into_any_element()
@@ -1429,6 +1592,7 @@ impl GitHunk {
     ) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
+        0u8.hash(&mut h);
 
         let tab_ref = tab.read(cx);
         tab_ref.id.hash(&mut h);
@@ -1657,6 +1821,152 @@ impl GitHunk {
         h.finish()
     }
 
+    fn file_preview_center_cache_key(
+        &self,
+        tab: &Entity<RepoTab>,
+        diff_state: &Entity<DiffState>,
+        window: &Window,
+        cx: &App,
+    ) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        1u8.hash(&mut h);
+
+        let tab_ref = tab.read(cx);
+        tab_ref.id.hash(&mut h);
+        tab_ref.active_worktree.hash(&mut h);
+        tab_ref.file_preview_path().hash(&mut h);
+        tab_ref.error.hash(&mut h);
+        if let Some(preview) = tab_ref.file_preview() {
+            1u8.hash(&mut h);
+            preview.path.hash(&mut h);
+            match &preview.content {
+                githunk_git_core::RepoFilePreviewContent::Text {
+                    text,
+                    is_markdown,
+                    ..
+                } => {
+                    1u8.hash(&mut h);
+                    (text.as_ptr() as usize).hash(&mut h);
+                    text.len().hash(&mut h);
+                    is_markdown.hash(&mut h);
+                }
+                githunk_git_core::RepoFilePreviewContent::Image(side) => {
+                    2u8.hash(&mut h);
+                    ui::image_view_key_for_side(side).hash(&mut h);
+                }
+                githunk_git_core::RepoFilePreviewContent::Binary { size_bytes } => {
+                    3u8.hash(&mut h);
+                    size_bytes.hash(&mut h);
+                }
+                githunk_git_core::RepoFilePreviewContent::TooLarge { size_bytes } => {
+                    4u8.hash(&mut h);
+                    size_bytes.hash(&mut h);
+                }
+                githunk_git_core::RepoFilePreviewContent::Submodule { .. } => {
+                    5u8.hash(&mut h);
+                }
+                githunk_git_core::RepoFilePreviewContent::Missing => {
+                    6u8.hash(&mut h);
+                }
+            }
+        } else {
+            0u8.hash(&mut h);
+        }
+
+        let ds = diff_state.read(cx);
+        diff_state.entity_id().hash(&mut h);
+        ds.files().len().hash(&mut h);
+        if let Some(sel) = ds.selected_lines() {
+            sel.path().hash(&mut h);
+            std::mem::discriminant(&sel.side()).hash(&mut h);
+            sel.start().hash(&mut h);
+            sel.end().hash(&mut h);
+        }
+
+        let ftd = &self.file_tree_diff;
+        ftd.diff_markdown_preview.hash(&mut h);
+        ftd.diff_blame_enabled.hash(&mut h);
+        ftd.blame_expanded_line.hash(&mut h);
+        ftd.blame_rev_override.hash(&mut h);
+        ftd.blame_rev_stack.len().hash(&mut h);
+        if ftd.diff_blame_enabled
+            && let Some(key) = self.active_blame_key(cx)
+        {
+            match ftd.blame_cache.peek(&key) {
+                None => 0u8.hash(&mut h),
+                Some(BlameCacheEntry::Loading) => 1u8.hash(&mut h),
+                Some(BlameCacheEntry::Loaded(b)) => {
+                    2u8.hash(&mut h);
+                    (Arc::as_ptr(b) as usize).hash(&mut h);
+                }
+                Some(BlameCacheEntry::Failed(err)) => {
+                    3u8.hash(&mut h);
+                    err.hash(&mut h);
+                }
+            }
+        }
+        ftd.file_history_open.hash(&mut h);
+        ftd.file_history_range.hash(&mut h);
+        ftd.file_history_expanded_oid.hash(&mut h);
+        if ftd.file_history_open
+            && let Some(key) = self.active_file_history_key(cx)
+        {
+            match ftd.file_history_cache.peek(&key) {
+                None => 0u8.hash(&mut h),
+                Some(FileHistoryCacheEntry::Loading) => 1u8.hash(&mut h),
+                Some(FileHistoryCacheEntry::Loaded(list)) => {
+                    2u8.hash(&mut h);
+                    (Arc::as_ptr(list) as usize).hash(&mut h);
+                }
+                Some(FileHistoryCacheEntry::Failed(err)) => {
+                    3u8.hash(&mut h);
+                    err.hash(&mut h);
+                }
+            }
+        }
+        ftd.image_view.zoom.to_bits().hash(&mut h);
+        ftd.image_view.pan_x.to_bits().hash(&mut h);
+        ftd.image_view.pan_y.to_bits().hash(&mut h);
+        ftd.image_view.is_dragging().hash(&mut h);
+        ftd.image_view.key.hash(&mut h);
+        self.active_code_cursor(cx).hash(&mut h);
+        ftd.code_text_dragging.hash(&mut h);
+        ftd.code_text_drag_anchor.hash(&mut h);
+        ftd.code_text_drag_focus.hash(&mut h);
+
+        let ds_search = &self.search_inputs.diff_search;
+        for side in [&ds_search.left, &ds_search.right] {
+            side.open.hash(&mut h);
+            side.query.hash(&mut h);
+            side.options.case_sensitive.hash(&mut h);
+            side.options.whole_word.hash(&mut h);
+            side.options.regex.hash(&mut h);
+            side.matches.len().hash(&mut h);
+            side.active_index.hash(&mut h);
+            side.regex_error.hash(&mut h);
+        }
+        ds_search.selection_term.hash(&mut h);
+        ds_search
+            .selection_side
+            .map(|s| std::mem::discriminant(&s))
+            .hash(&mut h);
+        ds_search.multi_selected.len().hash(&mut h);
+        ds_search.multi_cursor.hash(&mut h);
+
+        let theme = cx.theme();
+        std::mem::discriminant(&theme.mode).hash(&mut h);
+        theme.colors.primary.h.to_bits().hash(&mut h);
+        theme.colors.primary.s.to_bits().hash(&mut h);
+        theme.colors.primary.l.to_bits().hash(&mut h);
+        theme.colors.background.l.to_bits().hash(&mut h);
+        crate::i18n::current().hash(&mut h);
+        current_ui_zoom(cx).to_bits().hash(&mut h);
+        f32::from(window.rem_size()).to_bits().hash(&mut h);
+
+        h.finish()
+    }
+
     pub(crate) fn render_diff_center_body(
         &mut self,
         window: &mut Window,
@@ -1665,6 +1975,9 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return div().into_any_element();
         };
+        if tab.read(cx).center_view() == CenterView::FilePreview {
+            return self.render_file_preview_center_body(cx);
+        }
         let target = tab.read(cx).active_diff_target();
         let selected_path = target.as_ref().map(|target| target.path().to_path_buf());
         let has_diff = tab.read(cx).diff().is_some();
@@ -4665,8 +4978,86 @@ impl GitHunk {
             .into_any_element()
     }
 
+    fn titlebar_cache_key(
+        &self,
+        active: Option<AppTabId>,
+        window: &Window,
+        cx: &App,
+    ) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        active.hash(&mut h);
+        window.is_fullscreen().hash(&mut h);
+        f32::from(window.rem_size()).to_bits().hash(&mut h);
+        window.scale_factor().to_bits().hash(&mut h);
+        current_ui_zoom(cx).to_bits().hash(&mut h);
+        crate::i18n::current().hash(&mut h);
+
+        let theme = cx.theme();
+        std::mem::discriminant(&theme.mode).hash(&mut h);
+        theme.colors.primary.h.to_bits().hash(&mut h);
+        theme.colors.primary.s.to_bits().hash(&mut h);
+        theme.colors.primary.l.to_bits().hash(&mut h);
+        theme.colors.background.l.to_bits().hash(&mut h);
+        theme.colors.title_bar.l.to_bits().hash(&mut h);
+
+        self.tab_state.tabs.len().hash(&mut h);
+        for tab in &self.tab_state.tabs {
+            tab.id.hash(&mut h);
+            if let Some(repo) = &tab.repository {
+                let repo = repo.read(cx);
+                repo.repo_name().hash(&mut h);
+                repo.active_worktree.hash(&mut h);
+                repo.snapshot
+                    .as_ref()
+                    .map(|s| &s.context.work_dir)
+                    .hash(&mut h);
+            }
+        }
+        self.tab_state.workspaces.should_group().hash(&mut h);
+        for ws in self.tab_state.workspaces.workspaces() {
+            ws.id.hash(&mut h);
+            ws.name.hash(&mut h);
+            ws.color.hash(&mut h);
+            ws.repositories.hash(&mut h);
+        }
+        std::mem::discriminant(&self.settings_form.settings.tab_bar_display_mode).hash(&mut h);
+        self.settings_form.settings.open_in_app.hash(&mut h);
+        if let Some((tab_id, side)) = self.tab_state.tab_drag_indicator {
+            1u8.hash(&mut h);
+            tab_id.hash(&mut h);
+            std::mem::discriminant(&side).hash(&mut h);
+        } else {
+            0u8.hash(&mut h);
+        }
+        self.tab_state.pending_tab_bar_scroll.hash(&mut h);
+        let scroll_offset = self.tab_state.tab_bar_scroll.offset();
+        f32::from(scroll_offset.x).to_bits().hash(&mut h);
+
+        h.finish()
+    }
+
     #[inline(never)]
     fn render_titlebar(
+        &mut self,
+        active: Option<AppTabId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = self.titlebar_cache_key(active, window, cx);
+        let view = self.titlebar_view.clone();
+        view.update(cx, |view, cx| view.sync(active, key, cx));
+        view.cached(
+            gpui_kit::StyleRefinement::default()
+                .w_full()
+                .h_10()
+                .flex_shrink_0(),
+        )
+        .into_any_element()
+    }
+
+    #[inline(never)]
+    pub(crate) fn render_titlebar_body(
         &mut self,
         active: Option<AppTabId>,
         window: &mut Window,
@@ -5635,6 +6026,7 @@ impl GitHunk {
 
         let titlebar = div()
             .debug_selector(|| "app-titlebar".into())
+            .size_full()
             .relative()
             .flex_shrink_0()
             .on_drop(cx.listener(|app, dragged: &AppTabId, _, cx| {

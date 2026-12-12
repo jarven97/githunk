@@ -20,6 +20,7 @@ pub(super) struct CommitFilesSection<'a> {
 
 pub(super) fn file_tree_section(
     section: CommitFilesSection<'_>,
+    body_override: Option<AnyElement>,
     colors: ThemeColor,
     on_file_click: CommitPathCallback,
 ) -> (AnyElement, AnyElement) {
@@ -143,7 +144,36 @@ pub(super) fn file_tree_section(
         )
         .into_any_element();
 
-    let body = if loading && files.is_empty() {
+    let body = body_override.unwrap_or_else(|| {
+        file_tree_section_body(
+            tree,
+            files,
+            statuses,
+            loading,
+            on_open_default,
+            on_show_in_finder,
+            on_copy_path,
+            colors,
+            on_file_click,
+        )
+    });
+
+    (header, body)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn file_tree_section_body(
+    tree: Entity<TreeState>,
+    files: &[githunk_git_core::FileChange],
+    statuses: std::sync::Arc<HashMap<PathBuf, ChangeKind>>,
+    loading: bool,
+    on_open_default: CommitFilePathCallback,
+    on_show_in_finder: CommitFilePathCallback,
+    on_copy_path: CommitFilePathCallback,
+    colors: ThemeColor,
+    on_file_click: CommitPathCallback,
+) -> AnyElement {
+    if loading && files.is_empty() {
         centered_message(&crate::t!("commit_detail.loading_files"), colors)
     } else if files.is_empty() {
         centered_message(&crate::t!("commit_detail.no_changed_files"), colors)
@@ -281,7 +311,5 @@ pub(super) fn file_tree_section(
         })
         .size_full()
         .into_any_element()
-    };
-
-    (header, body)
+    }
 }
