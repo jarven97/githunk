@@ -197,6 +197,79 @@ fn repo_has_submodules(context: &RepoContext) -> bool {
     context.work_dir.join(".gitmodules").exists() || context.git_dir.join("modules").exists()
 }
 
+fn parse_gitmodules_paths(content: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut in_submodule = false;
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_submodule = line
+                .get(1..line.len() - 1)
+                .is_some_and(|section| section.trim().starts_with("submodule "));
+            continue;
+        }
+        if in_submodule
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case("path")
+        {
+            let path = value.trim().trim_matches('"').trim();
+            if !path.is_empty() {
+                paths.push(path.to_owned());
+            }
+        }
+    }
+    paths
+}
+
+/// Checks in-process via `gix` whether switching from `HEAD` to `target_spec`
+/// changes `.gitmodules` or any submodule gitlink OID. Skipping
+/// `--recurse-submodules` when all submodule pointers are identical saves
+/// seconds on repositories with large submodules.
+fn switch_changes_submodules(context: &RepoContext, target_spec: Option<&str>) -> bool {
+    if !repo_has_submodules(context) {
+        return false;
+    }
+    let Some(target_spec) = target_spec else {
+        return true;
+    };
+    let Ok(gitmodules) = std::fs::read_to_string(context.work_dir.join(".gitmodules")) else {
+        return true;
+    };
+    let sub_paths = parse_gitmodules_paths(&gitmodules);
+    if sub_paths.is_empty() {
+        return true;
+    }
+    let Ok(repo) = crate::open_repo_cached(&context.work_dir) else {
+        return true;
+    };
+    let tree_for = |spec: &str| -> Option<gix::Tree<'_>> {
+        repo.rev_parse_single(spec)
+            .ok()?
+            .object()
+            .ok()?
+            .peel_to_tree()
+            .ok()
+    };
+    let (Some(head_tree), Some(target_tree)) = (tree_for("HEAD"), tree_for(target_spec)) else {
+        return true;
+    };
+    let entry_id = |tree: &gix::Tree<'_>, path: &str| -> Option<gix::ObjectId> {
+        tree.lookup_entry_by_path(path)
+            .ok()
+            .flatten()
+            .map(|entry| entry.object_id())
+    };
+    if entry_id(&head_tree, ".gitmodules") != entry_id(&target_tree, ".gitmodules") {
+        return true;
+    }
+    sub_paths
+        .iter()
+        .any(|path| entry_id(&head_tree, path) != entry_id(&target_tree, path))
+}
+
 /// Validates a local branch name in-process using `gix`'s ref-format validator
 /// instead of spawning a `git check-ref-format --branch` subprocess.
 fn validate_branch_name(branch: &str) -> Result<(), CliError> {
@@ -217,6 +290,7 @@ fn validate_full_ref_name(full_ref: &str) -> Result<(), CliError> {
 fn run_git_switch(
     cli: &GitCli,
     context: &RepoContext,
+    target_spec: Option<&str>,
     switch_args: &[&str],
 ) -> Result<(), CliError> {
     let mut args = Vec::with_capacity(switch_args.len() + 7);
@@ -228,7 +302,7 @@ fn run_git_switch(
         "switch",
         "--quiet",
     ]);
-    if repo_has_submodules(context) {
+    if switch_changes_submodules(context, target_spec) {
         args.push("--recurse-submodules");
     }
     args.extend_from_slice(switch_args);
@@ -236,7 +310,7 @@ fn run_git_switch(
 }
 
 pub fn checkout_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
-    run_git_switch(cli, context, &["--detach", "--", oid])
+    run_git_switch(cli, context, Some(oid), &["--detach", "--", oid])
 }
 
 pub fn create_branch(
@@ -278,7 +352,7 @@ pub fn create_tag(
 }
 
 pub fn checkout_tag(cli: &GitCli, context: &RepoContext, tag: &str) -> Result<(), CliError> {
-    run_git_switch(cli, context, &["--detach", "--", tag])
+    run_git_switch(cli, context, Some(tag), &["--detach", "--", tag])
 }
 
 pub fn delete_tag(cli: &GitCli, context: &RepoContext, tag: &str) -> Result<(), CliError> {
@@ -419,7 +493,7 @@ pub fn revert_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(
 /// Checks out an existing branch by name, updating initialized submodules when
 /// the repository contains submodules.
 pub fn checkout_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result<(), CliError> {
-    run_git_switch(cli, context, &["--", branch])
+    run_git_switch(cli, context, Some(branch), &["--", branch])
 }
 
 /// Checks out a local branch corresponding to `remote_branch`, creating and
@@ -437,7 +511,12 @@ pub fn checkout_remote_branch(
     }
     validate_branch_name(local_branch)?;
     let remote_ref = format!("refs/remotes/{remote_branch}");
-    run_git_switch(cli, context, &["-c", local_branch, "--track", &remote_ref])
+    run_git_switch(
+        cli,
+        context,
+        Some(&remote_ref),
+        &["-c", local_branch, "--track", &remote_ref],
+    )
 }
 
 /// Resets `local_branch` to `refs/remotes/{remote_branch}`, sets its upstream
@@ -457,7 +536,12 @@ pub fn reset_branch_to_remote(
     }
     validate_branch_name(local_branch)?;
     let remote_ref = format!("refs/remotes/{remote_branch}");
-    run_git_switch(cli, context, &["-C", local_branch, "--track", &remote_ref])
+    run_git_switch(
+        cli,
+        context,
+        Some(&remote_ref),
+        &["-C", local_branch, "--track", &remote_ref],
+    )
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
