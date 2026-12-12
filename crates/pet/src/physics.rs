@@ -425,6 +425,10 @@ impl PetPhysicsState {
         }
     }
 
+    pub fn has_cursor_look_target(&self) -> bool {
+        self.look_target_x.abs() > 0.01 || self.look_target_y.abs() > 0.01
+    }
+
     pub fn is_animating_actively(&self) -> bool {
         !self.squash_x.is_settled(1.0, 0.008)
             || !self.squash_y.is_settled(1.0, 0.008)

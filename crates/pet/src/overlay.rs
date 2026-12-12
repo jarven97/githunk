@@ -1,13 +1,15 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, ScrollDelta, ScrollEvent,
-    Subscription, Window, canvas, deferred, div, px,
+    AnyElement, App, Context, DispatchPhase, Entity, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollDelta, ScrollEvent, Subscription,
+    WeakEntity, Window, canvas, deferred, div, point, px,
 };
 
 use crate::controller::PetController;
@@ -22,11 +24,78 @@ use crate::runtime::{
 };
 use crate::sprites::{PetSpriteParams, render_pet_canvas};
 
+pub const FLOATING_PET_WINDOW_BASE_W_PX: f32 = 320.0;
+pub const FLOATING_PET_WINDOW_BASE_H_PX: f32 = 164.0;
+pub const FLOATING_PET_LOCAL_TOP_BASE_PX: f32 = 48.0;
+
 pub type PetOverlayMouseDownFn = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type PetOverlayActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type PetOverlayScrollFn = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 pub type PetOverlayWeatherFn = Rc<dyn Fn(PetWeatherMode, &mut Window, &mut App)>;
 pub type PetOverlaySceneFn = Rc<dyn Fn(PetScene, &mut Window, &mut App)>;
+pub type PetFloatingContextMenuFn = Rc<dyn Fn(Point<Pixels>, &mut App)>;
+pub type PetFloatingToMainPosFn =
+    Rc<dyn Fn(Point<Pixels>, &Window, &mut App) -> Option<(f32, f32)>>;
+
+/// Geometry of the independent floating pet window relative to the main window's
+/// content area (top-left origin, logical pixels).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PetFloatingGeometry {
+    pub win_origin_x: f32,
+    pub win_origin_y: f32,
+    pub win_w: f32,
+    pub win_h: f32,
+    pub pet_local_x: f32,
+    pub pet_local_y: f32,
+    pub pet_main_x: f32,
+    pub pet_main_y: f32,
+    pub pet_w: f32,
+    pub pet_h: f32,
+}
+
+pub fn compute_pet_floating_geometry(
+    runtime: &PetRuntimeState,
+    main_win_size: (f32, f32),
+    rem_scale: f32,
+) -> PetFloatingGeometry {
+    let scale = rem_scale.clamp(0.5, 4.0);
+    let pet_w = (ROAM_PET_BASE_W_PX * scale).round().max(1.0);
+    let pet_h = (ROAM_PET_BASE_H_PX * scale).round().max(1.0);
+    let win_w = (FLOATING_PET_WINDOW_BASE_W_PX * scale).round().max(pet_w);
+    let win_h = (FLOATING_PET_WINDOW_BASE_H_PX * scale).round().max(pet_h);
+
+    let (pet_main_x, pet_main_y) = runtime.clamped_pixel_pos(main_win_size, (pet_w, pet_h));
+    let desired_local_y = (FLOATING_PET_LOCAL_TOP_BASE_PX * scale).round();
+    let raw_origin_x = (pet_main_x + pet_w * 0.5 - win_w * 0.5).round();
+    let raw_origin_y = (pet_main_y - desired_local_y).round();
+    let max_origin_x = (main_win_size.0 - win_w).max(0.0);
+    let max_origin_y = (main_win_size.1 - win_h).max(0.0);
+    let win_origin_x = if main_win_size.0 >= win_w {
+        raw_origin_x.clamp(0.0, max_origin_x)
+    } else {
+        raw_origin_x
+    };
+    let win_origin_y = if main_win_size.1 >= win_h {
+        raw_origin_y.clamp(0.0, max_origin_y)
+    } else {
+        raw_origin_y
+    };
+    let pet_local_x = pet_main_x - win_origin_x;
+    let pet_local_y = pet_main_y - win_origin_y;
+
+    PetFloatingGeometry {
+        win_origin_x,
+        win_origin_y,
+        win_w,
+        win_h,
+        pet_local_x,
+        pet_local_y,
+        pet_main_x,
+        pet_main_y,
+        pet_w,
+        pet_h,
+    }
+}
 
 pub struct PetRoamOverlayCallbacks {
     pub on_mouse_down: PetOverlayMouseDownFn,
@@ -44,10 +113,252 @@ pub struct PetRoamOverlayCallbacks {
     pub on_open_settings: PetOverlayActionFn,
 }
 
-/// Independent roaming overlay view observing `PetController`, keeping 60fps
-/// animation isolated from the main application shell.
+/// Builds the full FreeRoam pet context menu bound to `controller`.
+///
+/// Shared between the in-window overlay fallback and the main-window context
+/// menu host used when the pet lives in an independent floating window.
+pub fn build_pet_context_menu(
+    menu: PopupMenu,
+    controller: WeakEntity<PetController>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let Some(ctrl_entity) = controller.upgrade() else {
+        return menu;
+    };
+    let (
+        label_feed_treat,
+        label_do_trick,
+        label_throw_toy,
+        label_chase_cursor,
+        cursor_chase_active,
+        label_menu_scenes,
+        label_menu_weather,
+        label_scene_stroll,
+        label_scene_beach,
+        label_scene_night,
+        label_scene_mischief,
+        label_weather_auto,
+        label_weather_sunny,
+        label_weather_rainy,
+        label_weather_thunder,
+        label_weather_snowy,
+        label_dock,
+        label_toggle_wander,
+        label_open_card,
+        label_open_settings,
+        allow_wander,
+        weather_mode,
+        active_scene,
+    ) = {
+        let ctrl = ctrl_entity.read(cx);
+        (
+            ctrl.interaction_labels.action_feed_treat.clone(),
+            ctrl.interaction_labels.action_do_trick.clone(),
+            ctrl.labels.action_throw_toy.clone(),
+            ctrl.interaction_labels.action_chase_cursor.clone(),
+            ctrl.runtime.cursor_chase,
+            ctrl.labels.menu_scenes.clone(),
+            ctrl.labels.menu_weather.clone(),
+            ctrl.labels.scene_stroll.clone(),
+            ctrl.labels.scene_short_beach.clone(),
+            ctrl.labels.scene_short_night_sleep.clone(),
+            ctrl.labels.scene_short_mischief.clone(),
+            ctrl.labels.weather_short_auto.clone(),
+            ctrl.labels.weather_short_sunny.clone(),
+            ctrl.labels.weather_short_rainy.clone(),
+            ctrl.labels.weather_short_thunder.clone(),
+            ctrl.labels.weather_short_snowy.clone(),
+            ctrl.labels.action_dock.clone(),
+            ctrl.labels.action_toggle_wander.clone(),
+            ctrl.labels.action_open_card.clone(),
+            ctrl.labels.action_open_settings.clone(),
+            ctrl.settings.allow_wander,
+            ctrl.settings.weather_mode,
+            ctrl.runtime.active_scene,
+        )
+    };
+
+    let c_feed = controller.clone();
+    let c_trick = controller.clone();
+    let c_toy = controller.clone();
+    let c_chase = controller.clone();
+    let c_scenes = controller.clone();
+    let c_weather = controller.clone();
+    let c_dock = controller.clone();
+    let c_wander = controller.clone();
+    let c_card = controller.clone();
+    let c_settings = controller;
+
+    menu.item(
+        PopupMenuItem::new(label_feed_treat).on_click(move |_, _, cx| {
+            c_feed.update(cx, |this, cx| this.feed_treat(cx)).ok();
+        }),
+    )
+    .item(
+        PopupMenuItem::new(label_do_trick).on_click(move |_, _, cx| {
+            c_trick.update(cx, |this, cx| this.do_trick(cx)).ok();
+        }),
+    )
+    .item(
+        PopupMenuItem::new(label_throw_toy).on_click(move |_, _, cx| {
+            c_toy.update(cx, |this, cx| this.throw_toy(cx)).ok();
+        }),
+    )
+    .item(
+        PopupMenuItem::new(label_chase_cursor)
+            .checked(cursor_chase_active)
+            .on_click(move |_, _, cx| {
+                c_chase
+                    .update(cx, |this, cx| this.toggle_cursor_chase(cx))
+                    .ok();
+            }),
+    )
+    .separator()
+    .submenu(label_menu_scenes, window, cx, move |sub, _, _| {
+        let c_stroll = c_scenes.clone();
+        let c_beach = c_scenes.clone();
+        let c_night = c_scenes.clone();
+        let c_mischief = c_scenes.clone();
+        sub.item(
+            PopupMenuItem::new(label_scene_stroll.clone()).on_click(move |_, _, cx| {
+                c_stroll
+                    .update(cx, |this, cx| this.trigger_stroll_now(cx))
+                    .ok();
+            }),
+        )
+        .separator()
+        .item(
+            PopupMenuItem::new(label_scene_beach.clone())
+                .checked(active_scene == PetScene::BeachSunbathe)
+                .on_click(move |_, _, cx| {
+                    c_beach
+                        .update(cx, |this, cx| {
+                            this.trigger_scene(PetScene::BeachSunbathe, cx)
+                        })
+                        .ok();
+                }),
+        )
+        .item(
+            PopupMenuItem::new(label_scene_night.clone())
+                .checked(active_scene == PetScene::NightSleep)
+                .on_click(move |_, _, cx| {
+                    c_night
+                        .update(cx, |this, cx| this.trigger_scene(PetScene::NightSleep, cx))
+                        .ok();
+                }),
+        )
+        .item(
+            PopupMenuItem::new(label_scene_mischief.clone())
+                .checked(active_scene == PetScene::Mischief)
+                .on_click(move |_, _, cx| {
+                    c_mischief
+                        .update(cx, |this, cx| this.trigger_scene(PetScene::Mischief, cx))
+                        .ok();
+                }),
+        )
+    })
+    .submenu(label_menu_weather, window, cx, move |sub, _, _| {
+        let c_auto = c_weather.clone();
+        let c_sun = c_weather.clone();
+        let c_rain = c_weather.clone();
+        let c_thunder = c_weather.clone();
+        let c_snow = c_weather.clone();
+        sub.item(
+            PopupMenuItem::new(label_weather_auto.clone())
+                .checked(weather_mode == PetWeatherMode::Auto)
+                .on_click(move |_, _, cx| {
+                    c_auto
+                        .update(cx, |this, cx| {
+                            this.set_weather_mode(PetWeatherMode::Auto, cx)
+                        })
+                        .ok();
+                }),
+        )
+        .item(
+            PopupMenuItem::new(label_weather_sunny.clone())
+                .checked(weather_mode == PetWeatherMode::Sunny)
+                .on_click(move |_, _, cx| {
+                    c_sun
+                        .update(cx, |this, cx| {
+                            this.set_weather_mode(PetWeatherMode::Sunny, cx)
+                        })
+                        .ok();
+                }),
+        )
+        .item(
+            PopupMenuItem::new(label_weather_rainy.clone())
+                .checked(weather_mode == PetWeatherMode::Rainy)
+                .on_click(move |_, _, cx| {
+                    c_rain
+                        .update(cx, |this, cx| {
+                            this.set_weather_mode(PetWeatherMode::Rainy, cx)
+                        })
+                        .ok();
+                }),
+        )
+        .item(
+            PopupMenuItem::new(label_weather_thunder.clone())
+                .checked(weather_mode == PetWeatherMode::Thunder)
+                .on_click(move |_, _, cx| {
+                    c_thunder
+                        .update(cx, |this, cx| {
+                            this.set_weather_mode(PetWeatherMode::Thunder, cx)
+                        })
+                        .ok();
+                }),
+        )
+        .item(
+            PopupMenuItem::new(label_weather_snowy.clone())
+                .checked(weather_mode == PetWeatherMode::Snowy)
+                .on_click(move |_, _, cx| {
+                    c_snow
+                        .update(cx, |this, cx| {
+                            this.set_weather_mode(PetWeatherMode::Snowy, cx)
+                        })
+                        .ok();
+                }),
+        )
+    })
+    .separator()
+    .item(PopupMenuItem::new(label_dock).on_click(move |_, _, cx| {
+        c_dock
+            .update(cx, |this, cx| this.set_habitat(PetHabitatMode::Docked, cx))
+            .ok();
+    }))
+    .item(
+        PopupMenuItem::new(label_toggle_wander)
+            .checked(allow_wander)
+            .on_click(move |_, _, cx| {
+                c_wander
+                    .update(cx, |this, cx| this.toggle_allow_wander(cx))
+                    .ok();
+            }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new(label_open_card).on_click(move |_, _, cx| {
+            c_card.update(cx, |this, cx| this.open_growth_card(cx)).ok();
+        }),
+    )
+    .item(
+        PopupMenuItem::new(label_open_settings).on_click(move |_, _, cx| {
+            c_settings
+                .update(cx, |this, cx| this.open_settings(cx))
+                .ok();
+        }),
+    )
+}
+
+/// Independent roaming overlay view mounted inside the main window.
+///
+/// When `floating_window_active` is `true`, the pet sprite and speech bubble are
+/// rendered inside an independent transparent floating window so pet animation
+/// causes zero main-window redraws; this overlay only wakes up for full-window
+/// effects (thrown toy and cursor-chase laser dot).
 pub struct PetRoamOverlayView {
     controller: Entity<PetController>,
+    floating_window_active: bool,
     was_visible: bool,
     _subscription: Subscription,
 }
@@ -61,7 +372,16 @@ impl PetRoamOverlayView {
         let subscription = cx.observe(&controller, |this, ctrl, cx| {
             let visible = {
                 let c = ctrl.read(cx);
-                c.settings.species.is_visible() && c.runtime.habitat == PetHabitatMode::FreeRoam
+                if c.settings.species.is_visible() && c.runtime.habitat == PetHabitatMode::FreeRoam
+                {
+                    if this.floating_window_active {
+                        Self::has_main_window_fx(&c.runtime)
+                    } else {
+                        true
+                    }
+                } else {
+                    false
+                }
             };
             if visible || this.was_visible {
                 this.was_visible = visible;
@@ -70,15 +390,57 @@ impl PetRoamOverlayView {
         });
         Self {
             controller,
+            floating_window_active: false,
             was_visible: initial_visible,
             _subscription: subscription,
         }
+    }
+
+    pub fn set_floating_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.floating_window_active == active {
+            return;
+        }
+        self.floating_window_active = active;
+        let visible = {
+            let c = self.controller.read(cx);
+            if c.settings.species.is_visible() && c.runtime.habitat == PetHabitatMode::FreeRoam {
+                if active {
+                    Self::has_main_window_fx(&c.runtime)
+                } else {
+                    true
+                }
+            } else {
+                false
+            }
+        };
+        if visible || self.was_visible {
+            self.was_visible = visible;
+            cx.notify();
+        }
+    }
+
+    pub fn is_floating_window_active(&self) -> bool {
+        self.floating_window_active
+    }
+
+    fn has_main_window_fx(runtime: &PetRuntimeState) -> bool {
+        runtime.active_toy.is_some() || (runtime.cursor_chase && runtime.laser_dot_px.is_some())
     }
 }
 
 impl Render for PetRoamOverlayView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Reading the controller during a draw makes every controller tick redraw the
+        // main window, which is exactly what the floating pet window exists to avoid.
+        if !self.was_visible {
+            return div().hidden().into_any_element();
+        }
         let ctrl = self.controller.read(cx);
+        if self.floating_window_active {
+            return render_pet_main_window_fx_only(&ctrl.settings, &ctrl.runtime, window, cx)
+                .unwrap_or_else(|| div().hidden().into_any_element());
+        }
+
         let controller_weak = self.controller.downgrade();
 
         let callbacks = PetRoamOverlayCallbacks {
@@ -228,6 +590,414 @@ impl Render for PetRoamOverlayView {
         )
         .unwrap_or_else(|| div().hidden().into_any_element())
     }
+}
+
+/// View mounted inside the small, transparent, independent floating pet window.
+///
+/// Only renders the pet sprite, speech bubble, and hover tooltip so the main
+/// application window never has to replay its scene or re-rasterize for pet
+/// animation.
+pub struct PetFloatingWindowView {
+    controller: Entity<PetController>,
+    on_context_menu: PetFloatingContextMenuFn,
+    to_main_pos: PetFloatingToMainPosFn,
+    last_geom: Rc<Cell<PetFloatingGeometry>>,
+    _subscription: Subscription,
+}
+
+impl PetFloatingWindowView {
+    pub fn new(
+        controller: Entity<PetController>,
+        on_context_menu: PetFloatingContextMenuFn,
+        to_main_pos: PetFloatingToMainPosFn,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let initial_geom = {
+            let c = controller.read(cx);
+            compute_pet_floating_geometry(&c.runtime, c.window_size_px, c.rem_scale)
+        };
+        let subscription = cx.observe(&controller, |_, _, cx| {
+            cx.notify();
+        });
+        Self {
+            controller,
+            on_context_menu,
+            to_main_pos,
+            last_geom: Rc::new(Cell::new(initial_geom)),
+            _subscription: subscription,
+        }
+    }
+}
+
+fn resolve_floating_main_pos(
+    pos: Point<Pixels>,
+    to_main_pos: &PetFloatingToMainPosFn,
+    geom: &Cell<PetFloatingGeometry>,
+    window: &Window,
+    cx: &mut App,
+) -> (f32, f32) {
+    if let Some(mapped) = to_main_pos(pos, window, cx) {
+        return mapped;
+    }
+    let g = geom.get();
+    (
+        g.win_origin_x + f32::from(pos.x),
+        g.win_origin_y + f32::from(pos.y),
+    )
+}
+
+impl Render for PetFloatingWindowView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let ctrl = self.controller.read(cx);
+        if ctrl.settings.species == PetSpecies::None
+            || ctrl.runtime.habitat != PetHabitatMode::FreeRoam
+        {
+            return div().size_full().into_any_element();
+        }
+
+        let theme = cx.theme();
+        let colors = theme.colors;
+        let is_dark = theme.is_dark();
+        let rem_scale = ctrl.rem_scale.max(0.5);
+        let main_win_size = ctrl.window_size_px;
+        let geom = compute_pet_floating_geometry(&ctrl.runtime, main_win_size, rem_scale);
+        self.last_geom.set(geom);
+
+        let species_name = ctrl.labels.species_name(ctrl.settings.species);
+        let nickname = ctrl
+            .settings
+            .display_nickname(species_name.as_ref())
+            .to_string();
+        let mood_text = ctrl.labels.mood_name(ctrl.growth.mood);
+        let tooltip_text = if let Some(busy_msg) = ctrl.runtime.busy_label.as_deref() {
+            format!("{nickname} · Lv.{} · {busy_msg}", ctrl.growth.level)
+        } else {
+            format!(
+                "{nickname} · Lv.{} · {mood_text} · {}: {}",
+                ctrl.growth.level, ctrl.labels.today_commits_label, ctrl.growth.today_commits
+            )
+        };
+
+        let now = Instant::now();
+        let bubble_text = ctrl.runtime.active_speech_bubble(now).map(str::to_owned);
+        let bubble_align = bubble_horizontal_align(geom.pet_main_x, main_win_size.0);
+
+        let sprite = render_pet_canvas(PetSpriteParams {
+            species: ctrl.settings.species,
+            stage: ctrl.growth.stage,
+            mood: ctrl.growth.mood,
+            motion: ctrl.runtime.motion,
+            micro_action: ctrl.runtime.micro_action,
+            facing: ctrl.runtime.facing,
+            accessory: ctrl.settings.accessory,
+            weather: ctrl.runtime.weather,
+            scene: ctrl.runtime.active_scene,
+            lightning_flash: ctrl.runtime.is_lightning_flashing(now),
+            thunder_cowering: ctrl.runtime.is_thunder_cowering(now),
+            show_weather_fx: true,
+            is_dark_theme: is_dark,
+            physics: ctrl.runtime.physics.clone(),
+            elapsed_secs: ctrl.runtime.elapsed_secs,
+            frame_tick: ctrl.runtime.anim_tick,
+            opacity: 1.0,
+            toy: None,
+            toy_rel_offset: None,
+            treat_progress: ctrl.runtime.active_treat.map(|t| t.progress),
+            trick_progress: ctrl.runtime.trick_progress,
+        });
+
+        let controller_weak = self.controller.downgrade();
+        let last_geom = self.last_geom.clone();
+        let on_context_menu = self.on_context_menu.clone();
+        let to_main_pos = self.to_main_pos.clone();
+        let dragging = ctrl.runtime.dragging;
+
+        let pet_hit_box = div()
+            .id("pet-floating-hit-box")
+            .debug_selector(|| "pet-roam-hit-box".into())
+            .absolute()
+            .left(px(geom.pet_local_x))
+            .top(px(geom.pet_local_y))
+            .w(px(geom.pet_w))
+            .h(px(geom.pet_h))
+            .when(dragging, |el| el.cursor_grabbing())
+            .when(!dragging, |el| el.cursor_grab())
+            .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+            .on_mouse_down(MouseButton::Left, {
+                let c = controller_weak.clone();
+                let geom_cell = last_geom.clone();
+                let to_main_pos = to_main_pos.clone();
+                move |event: &MouseDownEvent, window, cx| {
+                    let g = geom_cell.get();
+                    let mx = f32::from(event.position.x);
+                    let my = f32::from(event.position.y);
+                    let main_pos = resolve_floating_main_pos(
+                        event.position,
+                        &to_main_pos,
+                        &geom_cell,
+                        window,
+                        cx,
+                    );
+                    let rel_x = ((mx - g.pet_local_x) / g.pet_w.max(1.0)).clamp(0.0, 1.0);
+                    let rel_y = ((my - g.pet_local_y) / g.pet_h.max(1.0)).clamp(0.0, 1.0);
+                    let click_count = event.click_count;
+                    c.update(cx, |this, cx| {
+                        let zone = detect_touch_zone(rel_x, rel_y, this.runtime.facing);
+                        this.handle_roam_mouse_down_with_meta(main_pos, click_count, zone, cx);
+                    })
+                    .ok();
+                }
+            })
+            .on_mouse_down(MouseButton::Right, {
+                let geom_cell = last_geom.clone();
+                let to_main_pos = to_main_pos.clone();
+                move |event: &MouseDownEvent, window, cx| {
+                    let (main_x, main_y) = resolve_floating_main_pos(
+                        event.position,
+                        &to_main_pos,
+                        &geom_cell,
+                        window,
+                        cx,
+                    );
+                    let main_pos = point(px(main_x), px(main_y));
+                    cx.stop_propagation();
+                    on_context_menu(main_pos, cx);
+                }
+            })
+            .on_scroll({
+                let c = controller_weak.clone();
+                move |event: &ScrollEvent, _, cx| {
+                    let delta_y = match event.delta {
+                        ScrollDelta::Lines(delta) => delta.y,
+                        ScrollDelta::Pixels(delta) => f32::from(delta.y) / 24.0,
+                    };
+                    c.update(cx, |this, cx| {
+                        this.handle_scroll_tickle(delta_y, cx);
+                    })
+                    .ok();
+                    cx.stop_propagation();
+                }
+            })
+            .child(div().w_full().h_full().child(sprite));
+
+        let _ = window;
+        div()
+            .size_full()
+            .relative()
+            .child(
+                canvas(
+                    move |_, _, _| {},
+                    move |_, _, window, _| {
+                        window.on_mouse_event({
+                            let c = controller_weak.clone();
+                            let geom_cell = last_geom.clone();
+                            let to_main_pos = to_main_pos.clone();
+                            move |event: &MouseMoveEvent, phase, window, cx| {
+                                if phase != DispatchPhase::Bubble {
+                                    return;
+                                }
+                                let main_cursor = resolve_floating_main_pos(
+                                    event.position,
+                                    &to_main_pos,
+                                    &geom_cell,
+                                    window,
+                                    cx,
+                                );
+                                c.update(cx, |this, cx| {
+                                    let win_size = this.window_size_px;
+                                    this.handle_window_mouse_move(main_cursor, win_size, cx);
+                                    this.update_floating_pointer(main_cursor, cx);
+                                })
+                                .ok();
+                            }
+                        });
+                        window.on_mouse_event({
+                            let c = controller_weak.clone();
+                            let geom_cell = last_geom.clone();
+                            let to_main_pos = to_main_pos.clone();
+                            move |event: &MouseUpEvent, phase, window, cx| {
+                                if phase != DispatchPhase::Bubble
+                                    || event.button != MouseButton::Left
+                                {
+                                    return;
+                                }
+                                let main_cursor = resolve_floating_main_pos(
+                                    event.position,
+                                    &to_main_pos,
+                                    &geom_cell,
+                                    window,
+                                    cx,
+                                );
+                                c.update(cx, |this, cx| {
+                                    if this.runtime.is_pointer_tracking() {
+                                        let win_size = this.window_size_px;
+                                        this.handle_window_mouse_up(main_cursor, win_size, cx);
+                                    }
+                                    this.update_floating_pointer(main_cursor, cx);
+                                })
+                                .ok();
+                            }
+                        });
+                        window.on_mouse_event({
+                            let c = controller_weak;
+                            move |_: &MouseExitEvent, phase, _, cx| {
+                                if phase != DispatchPhase::Bubble {
+                                    return;
+                                }
+                                c.update(cx, |this, cx| {
+                                    this.clear_floating_pointer(cx);
+                                })
+                                .ok();
+                            }
+                        });
+                    },
+                )
+                .size_full()
+                .absolute()
+                .inset_0(),
+            )
+            .child(pet_hit_box)
+            .when_some(bubble_text, |root, msg| {
+                let place_below = geom.pet_main_y < 72.0;
+                root.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .px_2()
+                        .when(!place_below, |b| {
+                            b.bottom(px(geom.win_h - geom.pet_local_y + 4.0))
+                        })
+                        .when(place_below, |b| {
+                            b.top(px(geom.pet_local_y + geom.pet_h + 4.0))
+                        })
+                        .flex()
+                        .when(bubble_align == BubbleHorizontalAlign::Left, |b| {
+                            b.justify_start()
+                        })
+                        .when(bubble_align == BubbleHorizontalAlign::Right, |b| {
+                            b.justify_end()
+                        })
+                        .when(bubble_align == BubbleHorizontalAlign::Center, |b| {
+                            b.justify_center()
+                        })
+                        .child(
+                            div()
+                                .id("pet-roam-speech-bubble")
+                                .max_w_full()
+                                .truncate()
+                                .px_2()
+                                .py_0p5()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(colors.border)
+                                .bg(colors.popover)
+                                .text_xs()
+                                .text_color(colors.popover_foreground)
+                                .shadow_sm()
+                                .child(msg),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+fn render_pet_main_window_fx_only(
+    settings: &PetSettings,
+    runtime: &PetRuntimeState,
+    window: &Window,
+    cx: &App,
+) -> Option<AnyElement> {
+    if settings.species == PetSpecies::None || runtime.habitat != PetHabitatMode::FreeRoam {
+        return None;
+    }
+
+    let is_dark = cx.theme().is_dark();
+    let rem_scale = f32::from(window.rem_size()) / 16.0;
+    let pet_w = (ROAM_PET_BASE_W_PX * rem_scale).round();
+    let pet_h = (ROAM_PET_BASE_H_PX * rem_scale).round();
+    let viewport = window.viewport_size();
+    let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+    let now = Instant::now();
+
+    let toy_element = runtime
+        .active_toy
+        .filter(|toy| now < toy.expires_at)
+        .map(|toy| {
+            let (min_x, max_x, min_y, max_y) =
+                PetRuntimeState::safe_area_px(win_size, (pet_w, pet_h));
+            let span_x = (max_x - min_x).max(1.0);
+            let span_y = (max_y - min_y).max(1.0);
+            let interp_x =
+                toy.origin_norm.0 + (toy.pos_norm.0 - toy.origin_norm.0) * toy.arc_progress;
+            let interp_y =
+                toy.origin_norm.1 + (toy.pos_norm.1 - toy.origin_norm.1) * toy.arc_progress;
+            let arc_lift = if toy.arc_progress < 1.0 {
+                -(toy.arc_progress * std::f32::consts::PI).sin() * 44.0 * rem_scale
+            } else {
+                0.0
+            };
+            let toy_size = (22.0 * rem_scale).round();
+            let toy_left = min_x + interp_x * span_x + pet_w * 0.5 - toy_size * 0.5;
+            let toy_top = min_y + interp_y * span_y + pet_h * 0.72 - toy_size * 0.5 + arc_lift;
+            let species = settings.species;
+            div()
+                .id("pet-roam-toy")
+                .absolute()
+                .left(px(toy_left))
+                .top(px(toy_top))
+                .w(px(toy_size))
+                .h(px(toy_size))
+                .child(
+                    canvas(
+                        move |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            paint_standalone_toy(species, toy.spin, is_dark, bounds, window);
+                        },
+                    )
+                    .size_full(),
+                )
+        });
+
+    let laser_element = if runtime.cursor_chase
+        && let Some((lx, ly)) = runtime.laser_dot_px
+    {
+        let dot_size = (14.0 * rem_scale).round();
+        let elapsed = runtime.elapsed_secs;
+        Some(
+            div()
+                .absolute()
+                .left(px(lx - dot_size * 0.5))
+                .top(px(ly - dot_size * 0.5))
+                .w(px(dot_size))
+                .h(px(dot_size))
+                .child(
+                    canvas(
+                        move |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            paint_laser_dot(bounds, elapsed, window);
+                        },
+                    )
+                    .size_full(),
+                ),
+        )
+    } else {
+        None
+    };
+
+    if toy_element.is_none() && laser_element.is_none() {
+        return None;
+    }
+
+    let mut layer = div().absolute().inset_0();
+    if let Some(toy_el) = toy_element {
+        layer = layer.child(toy_el);
+    }
+    if let Some(laser_el) = laser_element {
+        layer = layer.child(laser_el);
+    }
+    Some(deferred(layer).with_priority(2).into_any_element())
 }
 
 #[allow(clippy::too_many_arguments)]

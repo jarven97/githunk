@@ -12,6 +12,8 @@ mod drag_drop;
 mod events;
 mod i18n;
 mod open_in;
+mod pet_window;
+mod pet_window_platform;
 mod recent_repositories;
 mod resource_limits;
 mod settings;
@@ -46,6 +48,7 @@ use state::repo_tab::{ActiveDiff, RepoTab};
 struct MainWindowState {
     window: Option<WindowHandle<gpui_kit::base::Root>>,
     app: Option<Entity<GitHunk>>,
+    _pet_window_manager: Option<Entity<pet_window::PetFloatingWindowManager>>,
 }
 
 impl Global for MainWindowState {}
@@ -102,10 +105,13 @@ struct WindowBuildTimings {
     root_ms: u64,
 }
 
+type MainWindowOpenResult =
+    Result<(WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>, WindowBuildTimings)>;
+
 fn create_main_window(
     startup: Option<StartupConfig>,
     cx: &mut App,
-) -> Task<Result<(WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>, WindowBuildTimings)>> {
+) -> Task<MainWindowOpenResult> {
     let initial_size = default_window_size(
         cx.primary_display()
             .map(|display| display.visible_bounds().size),
@@ -128,6 +134,8 @@ fn create_main_window(
     let app_view_for_build = app_view.clone();
     let build_timings = std::rc::Rc::new(std::cell::Cell::new(WindowBuildTimings::default()));
     let build_timings_for_cb = build_timings.clone();
+    let pet_parts = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let pet_parts_for_build = pet_parts.clone();
     let window_task = cx.open_window(options, move |window, cx| {
         let app_new_started = Instant::now();
         let startup = startup.take().unwrap_or_else(StartupConfig::load);
@@ -141,11 +149,19 @@ fn create_main_window(
                 app_ref.pet_roam_overlay_view.clone(),
             )
         };
+        let context_menu_host =
+            cx.new(|_| pet_window::PetContextMenuHost::new(pet_controller.clone()));
+        *pet_parts_for_build.borrow_mut() = Some((
+            pet_controller.clone(),
+            pet_overlay.clone(),
+            context_menu_host.clone(),
+        ));
         let app_for_drop = app.downgrade();
         let drop_target = drag_drop::install_with_pet_overlay(
             app.clone(),
             pet_controller,
             pet_overlay,
+            context_menu_host,
             window,
             cx,
             move |paths, cx| {
@@ -170,10 +186,22 @@ fn create_main_window(
             .take()
             .expect("GitHunk window content was created");
         let timings = build_timings.get();
+        let (pet_controller, pet_overlay, context_menu_host) = pet_parts
+            .borrow_mut()
+            .take()
+            .expect("GitHunk pet parts were created");
         cx.update(|cx| {
+            let pet_window_manager = pet_window::PetFloatingWindowManager::install(
+                handle,
+                pet_controller,
+                pet_overlay,
+                context_menu_host,
+                cx,
+            );
             cx.set_global(MainWindowState {
                 window: Some(handle),
                 app: Some(app.clone()),
+                _pet_window_manager: Some(pet_window_manager),
             });
         });
         Ok((handle, app, timings))

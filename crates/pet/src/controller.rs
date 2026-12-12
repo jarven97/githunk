@@ -6,6 +6,7 @@ use crate::model::{
     PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetScene,
     PetSettings, PetSpecies, PetTouchZone, PetWeatherMode,
 };
+use crate::overlay::compute_pet_floating_geometry;
 use crate::runtime::{
     PetMotion, PetPointerReleaseOutcome, PetRuntimeState, SPEECH_BUBBLE_DURATION,
 };
@@ -15,6 +16,8 @@ pub enum PetControllerEvent {
     SettingsChanged(PetSettings),
     OpenGrowthCard,
     OpenSettings,
+    /// The pointer entered or left the pet while it lives in a floating window.
+    FloatingPointerOverChanged(bool),
 }
 
 /// Self-ticking Entity owning the pet's runtime physics & animation loop.
@@ -34,6 +37,9 @@ pub struct PetController {
     ticker_interval: Option<Duration>,
     last_tick_at: Option<Instant>,
     last_roam_sync_at: Option<Instant>,
+    floating_pointer_px: Option<(f32, f32)>,
+    floating_pointer_over: bool,
+    window_visible: bool,
 }
 
 impl EventEmitter<PetControllerEvent> for PetController {}
@@ -55,6 +61,98 @@ impl PetController {
             ticker_interval: None,
             last_tick_at: None,
             last_roam_sync_at: None,
+            floating_pointer_px: None,
+            floating_pointer_over: false,
+            window_visible: true,
+        }
+    }
+
+    pub fn is_window_visible(&self) -> bool {
+        self.window_visible
+    }
+
+    pub fn effective_tick_interval(&self) -> Option<Duration> {
+        if !self.window_visible {
+            return None;
+        }
+        self.runtime.desired_tick_interval(self.settings.species)
+    }
+
+    pub fn set_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.window_visible == visible {
+            return;
+        }
+        self.window_visible = visible;
+        if !visible {
+            self.ticker_task = None;
+            self.ticker_interval = None;
+            self.last_tick_at = None;
+            if !self.runtime.is_pointer_tracking() {
+                self.clear_floating_pointer(cx);
+            }
+            return;
+        }
+        self.last_tick_at = Some(Instant::now());
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn floating_pointer_over(&self) -> bool {
+        self.floating_pointer_over
+    }
+
+    /// Records the pointer position in main-window coordinates so the floating
+    /// pet window only captures the mouse while the pointer is over the pet.
+    pub fn update_floating_pointer(&mut self, cursor_main: (f32, f32), cx: &mut Context<Self>) {
+        self.floating_pointer_px = Some(cursor_main);
+        self.refresh_floating_pointer_over(cx);
+    }
+
+    pub fn clear_floating_pointer(&mut self, cx: &mut Context<Self>) {
+        self.floating_pointer_px = None;
+        self.refresh_floating_pointer_over(cx);
+    }
+
+    /// Re-evaluates hover after the pet moved under a stationary pointer.
+    pub fn refresh_floating_pointer_over(&mut self, cx: &mut Context<Self>) {
+        let over = self.runtime.is_pointer_tracking()
+            || self.floating_pointer_px.is_some_and(|(x, y)| {
+                let g = compute_pet_floating_geometry(
+                    &self.runtime,
+                    self.window_size_px,
+                    self.rem_scale,
+                );
+                x >= g.pet_main_x
+                    && x < g.pet_main_x + g.pet_w
+                    && y >= g.pet_main_y
+                    && y < g.pet_main_y + g.pet_h
+            });
+        if over != self.floating_pointer_over {
+            self.floating_pointer_over = over;
+            cx.emit(PetControllerEvent::FloatingPointerOverChanged(over));
+            if !self.runtime.is_pointer_tracking() {
+                self.handle_hover_change(over, cx);
+            }
+        }
+    }
+
+    pub fn sync_viewport(
+        &mut self,
+        window_size_px: (f32, f32),
+        rem_scale: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let size_changed = (self.window_size_px.0 - window_size_px.0).abs() > 0.5
+            || (self.window_size_px.1 - window_size_px.1).abs() > 0.5;
+        let rem_changed = (self.rem_scale - rem_scale).abs() > 0.001;
+        if !size_changed && !rem_changed {
+            return;
+        }
+        self.window_size_px = window_size_px;
+        self.rem_scale = rem_scale;
+        if self.settings.species.is_visible() && self.runtime.habitat == PetHabitatMode::FreeRoam {
+            self.refresh_floating_pointer_over(cx);
+            cx.notify();
         }
     }
 
@@ -120,6 +218,8 @@ impl PetController {
         let prev_motion = self.runtime.motion;
         let prev_busy = self.runtime.is_busy;
         let prev_label = self.runtime.busy_label.clone();
+        let prev_window_size = self.window_size_px;
+        let prev_rem_scale = self.rem_scale;
         let mut cursor_chase_cancelled = false;
 
         self.window_size_px = window_size_px;
@@ -137,15 +237,23 @@ impl PetController {
         self.runtime
             .sync_weather_mode(self.settings.weather_mode, now);
 
-        let species = self.settings.species;
-        if self.runtime.desired_tick_interval(species).is_some() {
+        if self.effective_tick_interval().is_some() {
             self.ensure_ticker(cx);
         }
+
+        let roam_visible =
+            self.settings.species.is_visible() && self.runtime.habitat == PetHabitatMode::FreeRoam;
+        let window_size_changed = ((prev_window_size.0 - window_size_px.0).abs() > 0.5
+            || (prev_window_size.1 - window_size_px.1).abs() > 0.5)
+            && roam_visible;
+        let rem_scale_changed = (prev_rem_scale - rem_scale).abs() > 0.001 && roam_visible;
 
         if prev_motion != self.runtime.motion
             || prev_busy != self.runtime.is_busy
             || prev_label != self.runtime.busy_label
             || cursor_chase_cancelled
+            || window_size_changed
+            || rem_scale_changed
         {
             cx.notify();
         }
@@ -155,7 +263,7 @@ impl PetController {
         if cfg!(test) {
             return;
         }
-        let Some(desired) = self.runtime.desired_tick_interval(self.settings.species) else {
+        let Some(desired) = self.effective_tick_interval() else {
             self.ticker_task = None;
             self.ticker_interval = None;
             self.last_tick_at = None;
@@ -166,7 +274,9 @@ impl PetController {
         // an interaction now needs 33ms active ticks, cancel the slow sleep right
         // away so animations start immediately without a 1-second stutter.
         if self.ticker_task.is_some()
-            && self.ticker_interval.is_some_and(|current| current <= desired)
+            && self
+                .ticker_interval
+                .is_some_and(|current| current <= desired)
         {
             return;
         }
@@ -176,7 +286,7 @@ impl PetController {
             loop {
                 let next_sleep = ctrl
                     .update(cx, |this, _| {
-                        let next = this.runtime.desired_tick_interval(this.settings.species);
+                        let next = this.effective_tick_interval();
                         this.ticker_interval = next;
                         next
                     })
@@ -193,8 +303,7 @@ impl PetController {
                 cx.background_executor().timer(sleep_dur).await;
                 let keep_going = ctrl
                     .update(cx, |this, cx| {
-                        let species = this.settings.species;
-                        if this.runtime.desired_tick_interval(species).is_none() {
+                        if this.effective_tick_interval().is_none() {
                             this.ticker_task = None;
                             this.ticker_interval = None;
                             this.last_tick_at = None;
@@ -250,7 +359,7 @@ impl PetController {
                         if should_notify {
                             cx.notify();
                         }
-                        if this.runtime.desired_tick_interval(species).is_none() {
+                        if this.effective_tick_interval().is_none() {
                             this.ticker_task = None;
                             this.ticker_interval = None;
                             this.last_tick_at = None;
