@@ -170,6 +170,7 @@ impl Render for PetStatusBarView {
             &ctrl.runtime,
             &ctrl.labels,
             &ctrl.interaction_labels,
+            &ctrl.companion_labels,
             callbacks,
             window,
             cx,
@@ -198,6 +199,7 @@ pub fn render_status_bar_pet_slot(
     runtime: &PetRuntimeState,
     labels: &PetLabels,
     ilabels: &PetInteractionLabels,
+    clabels: &PetCompanionLabels,
     callbacks: StatusBarPetCallbacks,
     window: &Window,
     cx: &App,
@@ -285,15 +287,10 @@ pub fn render_status_bar_pet_slot(
         PetRepoAlertState::Normal => None,
         PetRepoAlertState::Conflict => Some(format!(
             "{}: {}",
-            PetCompanionLabels::default().alert_conflict_prefix,
-            runtime.workspace.conflict_count
+            clabels.alert_conflict_prefix, runtime.workspace.conflict_count
         )),
-        PetRepoAlertState::Rebasing => {
-            Some(PetCompanionLabels::default().alert_rebasing.to_string())
-        }
-        PetRepoAlertState::Bisecting => {
-            Some(PetCompanionLabels::default().alert_bisecting.to_string())
-        }
+        PetRepoAlertState::Rebasing => Some(clabels.alert_rebasing.to_string()),
+        PetRepoAlertState::Bisecting => Some(clabels.alert_bisecting.to_string()),
     };
     let tooltip_text = if let Some(busy_msg) = runtime.busy_label.as_deref() {
         format!("{nickname} · Lv.{} · {busy_msg}", growth.level)

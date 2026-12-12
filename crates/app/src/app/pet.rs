@@ -1,7 +1,8 @@
 use chrono::Local;
 use githunk_pet::{
-    PetAccessory, PetActivityScope, PetActivitySummary, PetGitEvent, PetHabitatMode, PetLabels,
-    PetSpecies, PetWanderZone, compute_pet_growth,
+    PetAccessory, PetActivityScope, PetActivitySummary, PetCompanionLabels, PetGitEvent,
+    PetHabitatMode, PetLabels, PetRepoAlertState, PetSpecies, PetWanderZone, PetWorkspaceContext,
+    compute_pet_growth,
 };
 
 use super::*;
@@ -14,6 +15,7 @@ pub(crate) struct PetRuntimeSyncKey {
     is_busy: bool,
     busy_label: Option<String>,
     modal_open: bool,
+    workspace: PetWorkspaceContext,
 }
 
 impl GitHunk {
@@ -122,6 +124,78 @@ impl GitHunk {
             chase_stop: t!("pet.chase.stop").to_string().into(),
             event_stash: t!("pet.event.stash").to_string().into(),
             event_tag: t!("pet.event.tag").to_string().into(),
+        }
+    }
+
+    pub(crate) fn pet_companion_labels() -> PetCompanionLabels {
+        PetCompanionLabels {
+            event_conflict_resolved: t!("pet.event.conflict_resolved").to_string().into(),
+            event_rebase_success: t!("pet.event.rebase_success").to_string().into(),
+            event_operation_aborted: t!("pet.event.operation_aborted").to_string().into(),
+            event_cherry_pick: t!("pet.event.cherry_pick").to_string().into(),
+            event_revert: t!("pet.event.revert").to_string().into(),
+            event_bisect_marked: t!("pet.event.bisect_marked").to_string().into(),
+            event_bisect_found: t!("pet.event.bisect_found").to_string().into(),
+            event_stash_popped: t!("pet.event.stash_popped").to_string().into(),
+            event_worktree_switched: t!("pet.event.worktree_switched").to_string().into(),
+            event_submodule_entered: t!("pet.event.submodule_entered").to_string().into(),
+            event_hard_reset: t!("pet.event.hard_reset").to_string().into(),
+            event_repo_opened: t!("pet.event.repo_opened").to_string().into(),
+            event_review_all_viewed: t!("pet.event.review_all_viewed").to_string().into(),
+            event_review_approved: t!("pet.event.review_approved").to_string().into(),
+            event_review_changes_requested: t!("pet.event.review_changes_requested")
+                .to_string()
+                .into(),
+            event_review_commented: t!("pet.event.review_commented").to_string().into(),
+            event_terminal_done: t!("pet.event.terminal_done").to_string().into(),
+            commit_feat: t!("pet.commit.feat").to_string().into(),
+            commit_fix: t!("pet.commit.fix").to_string().into(),
+            commit_refactor: t!("pet.commit.refactor").to_string().into(),
+            commit_docs: t!("pet.commit.docs").to_string().into(),
+            commit_chore: t!("pet.commit.chore").to_string().into(),
+            dirty_backlog_reminder: t!("pet.dirty_backlog_reminder").to_string().into(),
+            workspace_clean: t!("pet.workspace_clean").to_string().into(),
+            alert_conflict_prefix: t!("pet.alert.conflict_prefix").to_string().into(),
+            alert_rebasing: t!("pet.alert.rebasing").to_string().into(),
+            alert_bisecting: t!("pet.alert.bisecting").to_string().into(),
+            menu_focus: t!("pet.menu.focus").to_string().into(),
+            action_focus_25: t!("pet.action.focus_25").to_string().into(),
+            action_focus_50: t!("pet.action.focus_50").to_string().into(),
+            action_focus_pause: t!("pet.action.focus_pause").to_string().into(),
+            action_focus_resume: t!("pet.action.focus_resume").to_string().into(),
+            action_focus_stop: t!("pet.action.focus_stop").to_string().into(),
+            action_quiet_mode: t!("pet.action.quiet_mode").to_string().into(),
+            action_open_atlas: t!("pet.action.open_atlas").to_string().into(),
+            focus_running_prefix: t!("pet.focus.running_prefix").to_string().into(),
+            focus_paused_prefix: t!("pet.focus.paused_prefix").to_string().into(),
+            focus_done_bubble: t!("pet.focus.done_bubble").to_string().into(),
+            focus_break_btn: t!("pet.focus.break_btn").to_string().into(),
+            bond_acquaintance: t!("pet.bond.acquaintance").to_string().into(),
+            bond_familiar: t!("pet.bond.familiar").to_string().into(),
+            bond_synced: t!("pet.bond.synced").to_string().into(),
+            bond_soulmate: t!("pet.bond.soulmate").to_string().into(),
+            journal_commits: t!("pet.journal.commits").to_string().into(),
+            journal_reviewed: t!("pet.journal.reviewed").to_string().into(),
+            journal_focus_mins: t!("pet.journal.focus_mins").to_string().into(),
+            atlas_title: t!("pet.atlas.title").to_string().into(),
+            atlas_unlocked: t!("pet.atlas.unlocked").to_string().into(),
+            atlas_locked: t!("pet.atlas.locked").to_string().into(),
+            achievement_first_commit: t!("pet.achievement.first_commit").to_string().into(),
+            achievement_early_bird: t!("pet.achievement.early_bird").to_string().into(),
+            achievement_night_owl: t!("pet.achievement.night_owl").to_string().into(),
+            achievement_streak_7: t!("pet.achievement.streak_7").to_string().into(),
+            achievement_streak_30: t!("pet.achievement.streak_30").to_string().into(),
+            achievement_multi_repo: t!("pet.achievement.multi_repo").to_string().into(),
+            achievement_code_cleaner: t!("pet.achievement.code_cleaner").to_string().into(),
+            achievement_legend_rank: t!("pet.achievement.legend_rank").to_string().into(),
+            achievement_focus_companion: t!("pet.achievement.focus_companion").to_string().into(),
+            achievement_bond_synced: t!("pet.achievement.bond_synced").to_string().into(),
+            achievement_conflict_solver: t!("pet.achievement.conflict_solver").to_string().into(),
+            achievement_review_mentor: t!("pet.achievement.review_mentor").to_string().into(),
+            greeting_morning: t!("pet.greeting.morning").to_string().into(),
+            greeting_afternoon: t!("pet.greeting.afternoon").to_string().into(),
+            greeting_late_night: t!("pet.greeting.late_night").to_string().into(),
+            toy_rally_message: t!("pet.toy_rally").to_string().into(),
         }
     }
 
@@ -406,6 +480,43 @@ impl GitHunk {
             || self.pending_push_rejected.is_some()
             || self.pending_remote_branch_prompt.is_some();
 
+        let (review_viewed, review_total) = self
+            .review_context(cx)
+            .map(|ctx| self.review_progress(&ctx, cx))
+            .unwrap_or((0, 0));
+
+        let workspace = self
+            .active_tab()
+            .map(|tab| {
+                let repo = tab.read(cx);
+                let repo_name = repo.repo_name();
+                let changes = repo.changes();
+                let dirty_count = changes.len();
+                let conflict_count = changes.iter().filter(|c| c.is_conflict()).count();
+                let alert_state = if let Some(snap) = repo.snapshot.as_ref() {
+                    if conflict_count > 0 || snap.merge_head.is_some() {
+                        PetRepoAlertState::Conflict
+                    } else if snap.rebase_in_progress {
+                        PetRepoAlertState::Rebasing
+                    } else if snap.bisect_in_progress {
+                        PetRepoAlertState::Bisecting
+                    } else {
+                        PetRepoAlertState::Normal
+                    }
+                } else {
+                    PetRepoAlertState::Normal
+                };
+                PetWorkspaceContext {
+                    repo_name,
+                    alert_state,
+                    conflict_count,
+                    dirty_count,
+                    review_viewed,
+                    review_total,
+                }
+            })
+            .unwrap_or_default();
+
         let sync_key = PetRuntimeSyncKey {
             win_w_bits: win_size.0.to_bits(),
             win_h_bits: win_size.1.to_bits(),
@@ -413,6 +524,7 @@ impl GitHunk {
             is_busy,
             busy_label: busy_label.clone(),
             modal_open,
+            workspace: workspace.clone(),
         };
         if self.last_pet_runtime_sync.as_ref() == Some(&sync_key) {
             return;
@@ -425,6 +537,7 @@ impl GitHunk {
         cx.defer(move |cx| {
             controller.update(cx, |ctrl, cx| {
                 ctrl.sync_window_and_busy(win_size, rem_scale, is_busy, busy_label, modal_open, cx);
+                ctrl.sync_workspace_context(workspace, cx);
             });
         });
     }
@@ -433,6 +546,38 @@ impl GitHunk {
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.trigger_git_event(event, cx);
         });
+    }
+
+    pub(crate) fn notify_pet_typing_pulse(&mut self, cx: &mut Context<Self>) {
+        self.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.notify_typing_pulse(cx);
+        });
+    }
+
+    pub(crate) fn pet_commit_success(&mut self, summary: &str, cx: &mut Context<Self>) {
+        let today_str = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        self.settings_form
+            .settings
+            .pet
+            .journal
+            .record_commit(&today_str);
+        self.save_settings();
+        self.sync_pet_controller_settings(cx);
+        let first_line = summary.lines().next().unwrap_or("").to_owned();
+        self.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.trigger_commit_with_summary(&first_line, cx);
+        });
+    }
+
+    pub(crate) fn pet_file_reviewed(&mut self, cx: &mut Context<Self>) {
+        let today_str = Local::now().date_naive().format("%Y-%m-%d").to_string();
+        self.settings_form
+            .settings
+            .pet
+            .journal
+            .record_file_reviewed(&today_str);
+        self.save_settings();
+        self.sync_pet_controller_settings(cx);
     }
 
     pub(crate) fn set_pet_habitat(&mut self, habitat: PetHabitatMode, cx: &mut Context<Self>) {

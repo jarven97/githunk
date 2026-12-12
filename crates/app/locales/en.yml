@@ -163,6 +163,71 @@ pet.preview.celebrate: Celebrate
 pet.preview.sleep: Sleep
 pet.preview.rain: Rainy
 pet.preview.hint: Hover, rub head, or click to pet
+pet.event.conflict_resolved: All conflicts resolved!
+pet.event.rebase_success: Clean rebase!
+pet.event.operation_aborted: Whew, safely aborted!
+pet.event.cherry_pick: Picked that commit cleanly!
+pet.event.revert: Cleanly reverted!
+pet.event.bisect_marked: Noted in bisect log~
+pet.event.bisect_found: Found the culprit commit!
+pet.event.stash_popped: Unpacked from stash!
+pet.event.worktree_switched: New worktree, ready!
+pet.event.submodule_entered: Exploring submodule~
+pet.event.hard_reset: Whoa! Clean slate reset!
+pet.event.repo_opened: Welcome back to the repo!
+pet.event.review_all_viewed: All files reviewed!
+pet.event.review_approved: LGTM! Approved!
+pet.event.review_changes_requested: Review notes saved!
+pet.event.review_commented: Left review feedback!
+pet.event.terminal_done: Terminal command finished
+pet.commit.feat: Shiny new feature!
+pet.commit.fix: Squashed another bug!
+pet.commit.refactor: Cleaner code feels great!
+pet.commit.docs: Docs matter too!
+pet.commit.chore: Tidy repo, happy pet!
+pet.dirty_backlog_reminder: Lots of changes queued — ready to commit?
+pet.workspace_clean: Squeaky clean working tree!
+pet.alert.conflict_prefix: Conflicts
+pet.alert.rebasing: Rebasing
+pet.alert.bisecting: Bisecting
+pet.menu.focus: Focus session
+pet.action.focus_25: Start focus (25m)
+pet.action.focus_50: Start focus (50m)
+pet.action.focus_pause: Pause focus
+pet.action.focus_resume: Resume focus
+pet.action.focus_stop: End focus
+pet.action.quiet_mode: Quiet mode
+pet.action.open_atlas: Achievement atlas
+pet.focus.running_prefix: Focusing
+pet.focus.paused_prefix: Focus paused
+pet.focus.done_bubble: Focus complete — take a short break!
+pet.focus.break_btn: 5m rest
+pet.bond.acquaintance: Acquaintance
+pet.bond.familiar: Familiar
+pet.bond.synced: Synced
+pet.bond.soulmate: Soulmate
+pet.journal.commits: commits
+pet.journal.reviewed: reviewed
+pet.journal.focus_mins: focus
+pet.atlas.title: Achievements & Rewards
+pet.atlas.unlocked: Unlocked
+pet.atlas.locked: In progress
+pet.achievement.first_commit: First Commit
+pet.achievement.early_bird: Early Bird
+pet.achievement.night_owl: Night Owl
+pet.achievement.streak_7: 7-Day Streak
+pet.achievement.streak_30: 30-Day Streak
+pet.achievement.multi_repo: Multi-Repo Explorer
+pet.achievement.code_cleaner: Code Cleaner
+pet.achievement.legend_rank: Legend Partner
+pet.achievement.focus_companion: Focus Companion
+pet.achievement.bond_synced: Synced Bond
+pet.achievement.conflict_solver: Conflict Solver
+pet.achievement.review_mentor: Review Mentor
+pet.greeting.morning: Good morning! Ready to ship?
+pet.greeting.afternoon: Afternoon check-in — stretch a little!
+pet.greeting.late_night: Late night coding — rest your eyes soon!
+pet.toy_rally: Nice volley!
 settings.language: Language
 settings.language.description: Choose the language used by GitHunk.
 settings.language.auto: Auto

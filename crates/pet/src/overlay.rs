@@ -617,6 +617,7 @@ impl Render for PetRoamOverlayView {
             &ctrl.runtime,
             &ctrl.labels,
             &ctrl.interaction_labels,
+            &ctrl.companion_labels,
             None,
             callbacks,
             window,
@@ -1018,8 +1019,9 @@ pub fn render_pet_roam_overlay(
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
+    let clabels = PetCompanionLabels::default();
     render_pet_roam_overlay_with_toy(
-        settings, growth, runtime, labels, ilabels, None, callbacks, window, cx,
+        settings, growth, runtime, labels, ilabels, &clabels, None, callbacks, window, cx,
     )
 }
 
@@ -1030,6 +1032,7 @@ pub fn render_pet_roam_overlay_with_toy(
     runtime: &PetRuntimeState,
     labels: &PetLabels,
     ilabels: &PetInteractionLabels,
+    clabels: &PetCompanionLabels,
     toy_rel_offset: Option<(f32, f32)>,
     callbacks: PetRoamOverlayCallbacks,
     window: &Window,
@@ -1058,7 +1061,7 @@ pub fn render_pet_roam_overlay_with_toy(
         growth.level,
         &mood_text,
         labels,
-        &PetCompanionLabels::default(),
+        clabels,
         growth,
         runtime,
     );

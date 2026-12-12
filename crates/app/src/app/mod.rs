@@ -55,10 +55,9 @@ use githunk_git_core::{
     load_commit_pair_files, load_commit_patch, load_history_at_head_with_visibility,
     load_history_page_with_visibility, load_history_with_visibility,
     load_working_tree_snapshot_with_options, merge_branch, pull, pull_branch, pull_with_mode, push,
-    push_branch,
-    remove_remote, remove_worktree, rename_branch, reset_commit, revert_commit, rewrite,
-    set_upstream, spawn_watcher, stage_file, stash_apply, stash_drop, stash_pop, stash_push,
-    unstage_file, update_submodule,
+    push_branch, remove_remote, remove_worktree, rename_branch, reset_commit, revert_commit,
+    rewrite, set_upstream, spawn_watcher, stage_file, stash_apply, stash_drop, stash_pop,
+    stash_push, unstage_file, update_submodule,
 };
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};
@@ -74,12 +73,11 @@ use githunk_review_model::{layout_graph_with_head_and_colors, layout_graph_with_
 
 use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CodeCursorDown,
-    CodeCursorUp, CommitActive, ConflictRedo, ConflictUndo, DiffSelectNextMatch,
-    FocusBranchSearch, FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch,
-    OpenActivity, OpenCommandPalette, OpenRepository, PreviousCommitSearchMatch,
-    PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset, app_log,
-    custom_commands, i18n, open_in, settings, shell_environment, state, tray,
-    ui,
+    CodeCursorUp, CommitActive, ConflictRedo, ConflictUndo, DiffSelectNextMatch, FocusBranchSearch,
+    FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch, OpenActivity,
+    OpenCommandPalette, OpenRepository, PreviousCommitSearchMatch, PreviousDiffSearchMatch,
+    Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset, app_log, custom_commands, i18n,
+    open_in, settings, shell_environment, state, tray, ui,
 };
 
 #[cfg(test)]
@@ -796,6 +794,7 @@ impl SearchInputState {
                     (tab.id, tab.active_worktree.clone())
                 };
                 if app.search_inputs.commit_input_scope == Some((id, active_worktree.clone())) {
+                    let user_typed = message != app.search_inputs.commit_input_last_synced_message;
                     let target_tab = app.repository_tabs().find(|tab| tab.read(cx).id == id);
                     if let Some(tab) = target_tab {
                         app.search_inputs.commit_input_last_synced_message = message.clone();
@@ -808,6 +807,9 @@ impl SearchInputState {
                                 }
                             }
                         });
+                    }
+                    if user_typed {
+                        app.notify_pet_typing_pulse(cx);
                     }
                 }
             }
@@ -1362,13 +1364,7 @@ pub(crate) fn layout_history_graph_with_colors(
         )
     });
     if wip_parents.is_empty() {
-        layout_graph_with_head_and_colors(
-            commits,
-            history.head,
-            !complete,
-            false,
-            pinned_colors,
-        )
+        layout_graph_with_head_and_colors(commits, history.head, !complete, false, pinned_colors)
     } else {
         layout_graph_with_wip_and_colors(
             commits,
@@ -1589,6 +1585,7 @@ impl GitHunk {
                 Self::pet_labels(),
             );
             ctrl.interaction_labels = Self::pet_interaction_labels();
+            ctrl.companion_labels = Self::pet_companion_labels();
             ctrl
         });
         let pet_status_bar_view =

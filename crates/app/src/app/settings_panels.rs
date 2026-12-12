@@ -211,9 +211,11 @@ impl GitHunk {
         }
         let pet_labels = Self::pet_labels();
         let pet_interaction_labels = Self::pet_interaction_labels();
+        let pet_companion_labels = Self::pet_companion_labels();
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.set_labels(pet_labels, cx);
             ctrl.set_interaction_labels(pet_interaction_labels, cx);
+            ctrl.set_companion_labels(pet_companion_labels, cx);
         });
         self.save_settings();
         cx.notify();
