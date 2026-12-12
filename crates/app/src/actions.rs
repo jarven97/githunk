@@ -20,6 +20,8 @@ gpui_kit::actions!(
         PreviousDiffSearchMatch,
         CloseDiffSearch,
         DiffSelectNextMatch,
+        CodeCursorUp,
+        CodeCursorDown,
         ZoomIn,
         ZoomOut,
         ZoomReset,

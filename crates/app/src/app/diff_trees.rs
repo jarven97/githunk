@@ -1016,6 +1016,14 @@ impl GitHunk {
         }
     }
 
+    fn subscribe_diff_state(&self, state: &Entity<DiffState>, cx: &mut Context<Self>) {
+        cx.observe(state, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(state, |app, _, event: &DiffEvent, cx| {
+            app.handle_diff_event(event, cx);
+        })
+        .detach();
+    }
+
     pub(crate) fn diff_state_for_target(
         &mut self,
         tab: &Entity<RepoTab>,
@@ -1032,7 +1040,7 @@ impl GitHunk {
         }
         let mode = self.file_tree_diff.diff_mode;
         let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        self.subscribe_diff_state(&state, cx);
         self.file_tree_diff.diff_states.put(key, state.clone());
         state
     }
@@ -1054,7 +1062,7 @@ impl GitHunk {
         }
         let mode = self.file_tree_diff.diff_mode;
         let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        self.subscribe_diff_state(&state, cx);
         self.file_tree_diff
             .comparison_diff_states
             .put(key, state.clone());
@@ -1462,16 +1470,19 @@ impl GitHunk {
         &mut self,
         side: ui::ConflictSide,
         line: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(path) = self.active_conflict_path(cx) else {
             return;
         };
         let diff_side = match side {
-            ui::ConflictSide::Current => gpui_kit::component::diff::DiffSide::Original,
-            ui::ConflictSide::Incoming => gpui_kit::component::diff::DiffSide::Modified,
+            ui::ConflictSide::Current => DiffSide::Original,
+            ui::ConflictSide::Incoming => DiffSide::Modified,
         };
-        let pos = gpui_kit::component::diff::DiffLinePosition::new(path, diff_side, line);
+        let pos = DiffLinePosition::new(path, diff_side, line);
+        self.set_code_cursor(pos.clone(), cx);
+        self.file_tree_diff.conflict_focus_handle.focus(window, cx);
         self.search_inputs
             .diff_search
             .record_clicked_position(pos, DiffMode::Split);
@@ -1728,17 +1739,35 @@ impl GitHunk {
 
     pub(crate) fn toggle_blame_line(
         &mut self,
-        pos: gpui_kit::component::diff::DiffLinePosition,
+        pos: DiffLinePosition,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.file_tree_diff.diff_blame_enabled {
             return;
         }
+        self.set_code_cursor(pos.clone(), cx);
+        self.file_tree_diff.blame_focus_handle.focus(window, cx);
         if self.file_tree_diff.blame_expanded_line.as_ref() == Some(&pos) {
             self.file_tree_diff.blame_expanded_line = None;
         } else {
             self.file_tree_diff.blame_expanded_line = Some(pos);
         }
+        cx.notify();
+    }
+
+    pub(crate) fn click_blame_code_line(
+        &mut self,
+        pos: DiffLinePosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.file_tree_diff.diff_blame_enabled {
+            return;
+        }
+        self.set_code_cursor(pos.clone(), cx);
+        self.file_tree_diff.blame_focus_handle.focus(window, cx);
+        self.file_tree_diff.blame_expanded_line = Some(pos);
         cx.notify();
     }
 
@@ -1901,6 +1930,16 @@ impl GitHunk {
                 None => {}
             }
         }
+        let current_path = self.active_code_file_path(cx);
+        let cursor_line = self
+            .active_code_cursor(cx)
+            .filter(|pos| {
+                current_path
+                    .as_deref()
+                    .is_some_and(|path| pos.path().as_str() == path)
+            })
+            .map(|pos| pos.line());
+        let focus_handle = self.file_tree_diff.blame_focus_handle.clone();
         let app_weak = cx.weak_entity();
         ui::BlameViewLayer {
             enabled,
@@ -1908,6 +1947,8 @@ impl GitHunk {
             error,
             file_blame,
             expanded_line: self.file_tree_diff.blame_expanded_line.clone(),
+            cursor_line,
+            focus_handle: Some(focus_handle),
             rev_override: self.file_tree_diff.blame_rev_override.clone(),
             can_go_back: !self.file_tree_diff.blame_rev_stack.is_empty(),
             scroll_handle: self.file_tree_diff.blame_scroll.clone(),
@@ -1919,11 +1960,18 @@ impl GitHunk {
             }),
             on_toggle_line: std::rc::Rc::new({
                 let app = app_weak.clone();
-                move |pos, _, cx| {
-                    app.update(cx, |app, cx| app.toggle_blame_line(pos, cx))
+                move |pos, window, cx| {
+                    app.update(cx, |app, cx| app.toggle_blame_line(pos, window, cx))
                         .ok();
                 }
             }),
+            on_click_code_line: Some(std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |pos, window, cx| {
+                    app.update(cx, |app, cx| app.click_blame_code_line(pos, window, cx))
+                        .ok();
+                }
+            })),
             on_close_detail: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |_, cx| {
@@ -2409,20 +2457,204 @@ impl GitHunk {
             .record_pointer_position(pos.position().clone(), pos.offset());
     }
 
+    pub(crate) fn active_code_file_path(&self, cx: &App) -> Option<String> {
+        let tab = self.active_tab()?.read(cx);
+        match tab.center_view() {
+            CenterView::FilePreview => tab.file_preview_path().map(|p| p.display().to_string()),
+            CenterView::Diff => tab
+                .active_diff_target()
+                .map(|target| target.path().display().to_string()),
+            CenterView::Graph => None,
+        }
+    }
+
+    pub(crate) fn active_code_cursor(&self, cx: &App) -> Option<DiffLinePosition> {
+        let tab = self.active_tab()?.read(cx);
+        let path = self.active_code_file_path(cx)?;
+        self.file_tree_diff
+            .code_cursors
+            .peek(&(tab.id, tab.active_worktree.clone(), path))
+            .cloned()
+    }
+
+    pub(crate) fn set_code_cursor(&mut self, pos: DiffLinePosition, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let (id, worktree) = {
+            let tab = tab.read(cx);
+            (tab.id, tab.active_worktree.clone())
+        };
+        let key = (id, worktree, pos.path().to_string());
+        if self.file_tree_diff.code_cursors.peek(&key) == Some(&pos) {
+            return;
+        }
+        self.file_tree_diff.code_cursors.put(key, pos);
+        cx.notify();
+    }
+
+    pub(crate) fn handle_diff_event(&mut self, event: &DiffEvent, cx: &mut Context<Self>) {
+        match event {
+            DiffEvent::SelectionChanged(Some(range)) | DiffEvent::SelectionEnded(range) => {
+                let pos =
+                    DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
+                self.set_code_cursor(pos, cx);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn step_code_cursor(
+        &mut self,
+        delta: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.file_tree_diff.diff_blame_enabled
+            && self.file_tree_diff.blame_focus_handle.is_focused(window)
+        {
+            let Some(key) = self.active_blame_key(cx) else {
+                return false;
+            };
+            let Some(BlameCacheEntry::Loaded(file_blame)) =
+                self.file_tree_diff.blame_cache.peek(&key).cloned()
+            else {
+                return false;
+            };
+            let line_count = file_blame.lines.len();
+            if line_count == 0 {
+                return false;
+            }
+            let Some(path) = self.active_code_file_path(cx) else {
+                return false;
+            };
+            let current_line = self
+                .active_code_cursor(cx)
+                .filter(|pos| pos.path().as_str() == path)
+                .or_else(|| self.file_tree_diff.blame_expanded_line.clone())
+                .map(|pos| pos.line());
+            let next_line = match current_line {
+                Some(line) => {
+                    let ix = line.saturating_sub(1).min(line_count - 1);
+                    ix.saturating_add_signed(delta).min(line_count - 1) + 1
+                }
+                None if delta >= 0 => 1,
+                None => line_count,
+            };
+            let next_pos = DiffLinePosition::new(path, DiffSide::Modified, next_line);
+            self.set_code_cursor(next_pos.clone(), cx);
+            self.file_tree_diff.blame_expanded_line = Some(next_pos);
+            self.file_tree_diff
+                .blame_scroll
+                .scroll_to_item(next_line - 1, ScrollStrategy::Nearest);
+            cx.notify();
+            return true;
+        }
+
+        if self.is_showing_structured_conflict(cx)
+            && self.file_tree_diff.conflict_focus_handle.is_focused(window)
+        {
+            if let Some(editor) = self.file_tree_diff.conflict_result_textarea.as_ref()
+                && editor.read(cx).focus_handle(cx).is_focused(window)
+            {
+                return false;
+            }
+            let Some(path) = self.active_conflict_path(cx) else {
+                return false;
+            };
+            let Some(model) = self.file_tree_diff.conflict_model.as_ref() else {
+                return false;
+            };
+            let current = self
+                .active_code_cursor(cx)
+                .filter(|pos| pos.path().as_str() == path);
+            let side = match current.as_ref().map(DiffLinePosition::side) {
+                Some(DiffSide::Original) | None => ui::ConflictSide::Current,
+                Some(DiffSide::Modified) => ui::ConflictSide::Incoming,
+            };
+            let lines = ui::conflict_side_line_numbers(
+                model,
+                side,
+                self.file_tree_diff.conflict_show_base,
+            );
+            let Some(next_line) = step_sorted_line_numbers(
+                &lines,
+                current.as_ref().map(DiffLinePosition::line),
+                delta,
+            ) else {
+                return false;
+            };
+            let target_row = ui::conflict_row_index_for_line(
+                model,
+                side,
+                self.file_tree_diff.conflict_show_base,
+                next_line,
+            );
+            let diff_side = match side {
+                ui::ConflictSide::Current => DiffSide::Original,
+                ui::ConflictSide::Incoming => DiffSide::Modified,
+            };
+            let next_pos = DiffLinePosition::new(path, diff_side, next_line);
+            self.set_code_cursor(next_pos, cx);
+            if let Some(row) = target_row {
+                let scroll = match side {
+                    ui::ConflictSide::Current => &self.file_tree_diff.conflict_current_scroll.vertical,
+                    ui::ConflictSide::Incoming => {
+                        &self.file_tree_diff.conflict_incoming_scroll.vertical
+                    }
+                };
+                scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+            }
+            cx.notify();
+            return true;
+        }
+
+        let Some(diff_state) = self.active_diff_state(cx) else {
+            return false;
+        };
+        if !diff_state.read(cx).focus_handle(cx).is_focused(window) {
+            return false;
+        }
+        let current = self.active_code_cursor(cx);
+        let patch = self.active_diff_patch(cx);
+        let next_pos = {
+            let state = diff_state.read(cx);
+            next_diff_cursor_position(state, current.as_ref(), patch.as_deref().map(String::as_str), delta)
+        };
+        let Some(next_pos) = next_pos else {
+            return false;
+        };
+        self.set_code_cursor(next_pos.clone(), cx);
+        diff_state.update(cx, |state, cx| {
+            state.set_selected_lines(None, cx);
+            state.scroll_to_line(next_pos, cx);
+        });
+        cx.notify();
+        true
+    }
+
     pub(crate) fn record_diff_line_click(
         &mut self,
-        pos: &gpui_kit::component::diff::DiffLinePosition,
+        pos: &DiffLinePosition,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.set_code_cursor(pos.clone(), cx);
         let mode = self
             .active_diff_state(cx)
-            .map(|s| s.read(cx).mode())
+            .map(|s| {
+                if !self.file_tree_diff.diff_blame_enabled {
+                    s.update(cx, |state, cx| state.set_selected_lines(None, cx));
+                    s.read(cx).focus_handle(cx).focus(window, cx);
+                }
+                s.read(cx).mode()
+            })
             .unwrap_or(self.file_tree_diff.diff_mode);
         self.search_inputs
             .diff_search
             .record_clicked_position(pos.clone(), mode);
         if self.file_tree_diff.diff_blame_enabled {
-            self.toggle_blame_line(pos.clone(), cx);
+            self.toggle_blame_line(pos.clone(), window, cx);
         }
     }
 
@@ -4462,6 +4694,193 @@ pub(crate) fn apply_extra_language_override(file: DiffFile) -> DiffFile {
         }
         None => file,
     }
+}
+
+pub(crate) fn step_sorted_line_numbers(
+    lines: &[usize],
+    current: Option<usize>,
+    delta: isize,
+) -> Option<usize> {
+    if lines.is_empty() {
+        return None;
+    }
+    let next_ix = match current.and_then(|line| lines.iter().position(|&candidate| candidate == line))
+    {
+        Some(ix) => ix.saturating_add_signed(delta).min(lines.len() - 1),
+        None if delta >= 0 => 0,
+        None => lines.len() - 1,
+    };
+    Some(lines[next_ix])
+}
+
+#[derive(Clone, Copy)]
+struct ParsedPatchLine {
+    old_line: Option<usize>,
+    new_line: Option<usize>,
+}
+
+fn parse_hunk_starts(header: &str) -> Option<(usize, usize)> {
+    let rest = header.strip_prefix("@@ -")?;
+    let end = rest.find(" @@")?;
+    let (old_part, new_part) = rest[..end].split_once(" +")?;
+    let old_start = old_part.split(',').next()?.parse::<usize>().ok()?;
+    let new_start = new_part.split(',').next()?.parse::<usize>().ok()?;
+    Some((old_start, new_start))
+}
+
+fn parse_patch_lines_for_file(patch: &str, target_path: &str) -> Vec<ParsedPatchLine> {
+    let mut section_matches = true;
+    let mut saw_diff_header = false;
+    let mut parsed = Vec::new();
+    let mut old_line: Option<usize> = None;
+    let mut new_line: Option<usize> = None;
+
+    for raw_line in patch.lines() {
+        if let Some(rest) = raw_line.strip_prefix("diff --git ") {
+            saw_diff_header = true;
+            let normalized = rest.split(" b/").nth(1).unwrap_or(rest);
+            section_matches = normalized == target_path;
+            old_line = None;
+            new_line = None;
+            continue;
+        }
+        if saw_diff_header && !section_matches {
+            continue;
+        }
+        if let Some((o, n)) = parse_hunk_starts(raw_line) {
+            old_line = Some(o);
+            new_line = Some(n);
+            continue;
+        }
+        let (Some(old), Some(new)) = (old_line, new_line) else {
+            continue;
+        };
+        if let Some(first) = raw_line.as_bytes().first().copied() {
+            match first {
+                b' ' => {
+                    parsed.push(ParsedPatchLine {
+                        old_line: Some(old.max(1)),
+                        new_line: Some(new.max(1)),
+                    });
+                    old_line = Some(old + 1);
+                    new_line = Some(new + 1);
+                }
+                b'-' => {
+                    parsed.push(ParsedPatchLine {
+                        old_line: Some(old.max(1)),
+                        new_line: None,
+                    });
+                    old_line = Some(old + 1);
+                }
+                b'+' => {
+                    parsed.push(ParsedPatchLine {
+                        old_line: None,
+                        new_line: Some(new.max(1)),
+                    });
+                    new_line = Some(new + 1);
+                }
+                _ => {}
+            }
+        }
+    }
+    parsed
+}
+
+pub(crate) fn next_diff_cursor_position(
+    state: &DiffState,
+    current: Option<&DiffLinePosition>,
+    patch: Option<&str>,
+    delta: isize,
+) -> Option<DiffLinePosition> {
+    let files = state.files();
+    if files.is_empty() {
+        return None;
+    }
+    let file = current
+        .and_then(|pos| files.iter().find(|f| f.path() == pos.path()))
+        .unwrap_or(&files[0]);
+    let path = file.path().clone();
+    let parsed_lines = patch
+        .map(|raw| parse_patch_lines_for_file(raw, path.as_str()))
+        .unwrap_or_default();
+
+    let single_column = matches!(
+        file.status(),
+        gpui_kit::component::diff::DiffFileStatus::Unchanged
+            | gpui_kit::component::diff::DiffFileStatus::Conflicted
+    );
+    let ordered: Vec<DiffLinePosition> = if state.mode() == DiffMode::Split && !single_column {
+        let modified_lines: Vec<DiffLinePosition> = file
+            .source_lines()
+            .filter(|(pos, _)| pos.side() == DiffSide::Modified)
+            .map(|(pos, _)| pos)
+            .collect();
+        let target_side = match current.map(DiffLinePosition::side) {
+            Some(side) => side,
+            None if !modified_lines.is_empty() => DiffSide::Modified,
+            None => DiffSide::Original,
+        };
+        if target_side == DiffSide::Modified {
+            modified_lines
+        } else if !parsed_lines.is_empty() {
+            let mut seen = HashSet::new();
+            parsed_lines
+                .iter()
+                .filter_map(|line| {
+                    let old_no = line.old_line?;
+                    if !seen.insert(old_no) {
+                        return None;
+                    }
+                    let pos = DiffLinePosition::new(path.clone(), DiffSide::Original, old_no);
+                    state.has_line(&pos).then_some(pos)
+                })
+                .collect()
+        } else {
+            let max_line = current
+                .map(DiffLinePosition::line)
+                .unwrap_or(1)
+                .max(modified_lines.last().map(DiffLinePosition::line).unwrap_or(0))
+                .saturating_add(64);
+            (1..=max_line)
+                .filter_map(|line| {
+                    let pos = DiffLinePosition::new(path.clone(), DiffSide::Original, line);
+                    state.has_line(&pos).then_some(pos)
+                })
+                .collect()
+        }
+    } else {
+        file.source_lines().map(|(pos, _)| pos).collect()
+    };
+
+    if ordered.is_empty() {
+        return None;
+    }
+
+    let current_ix = current
+        .filter(|pos| pos.path() == &path)
+        .and_then(|pos| {
+            ordered.iter().position(|candidate| candidate == pos).or_else(|| {
+                if state.mode() != DiffMode::Split && pos.side() == DiffSide::Original {
+                    let mapped_new = parsed_lines.iter().find_map(|entry| {
+                        (entry.old_line == Some(pos.line())).then_some(entry.new_line).flatten()
+                    });
+                    mapped_new.and_then(|new_no| {
+                        ordered.iter().position(|candidate| {
+                            candidate.side() == DiffSide::Modified && candidate.line() == new_no
+                        })
+                    })
+                } else {
+                    None
+                }
+            })
+        });
+
+    let next_ix = match current_ix {
+        Some(ix) => ix.saturating_add_signed(delta).min(ordered.len() - 1),
+        None if delta >= 0 => 0,
+        None => ordered.len() - 1,
+    };
+    Some(ordered[next_ix].clone())
 }
 
 const VUE_INJECTIONS_QUERY: &str = r#"

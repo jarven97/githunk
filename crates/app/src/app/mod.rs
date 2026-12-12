@@ -23,7 +23,10 @@ use gpui_kit::component::button::{
     Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _, DropdownButton,
 };
 use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
-use gpui_kit::component::diff::{DiffFile, DiffMode, DiffState};
+use gpui_kit::component::diff::{
+    DiffDecoration, DiffEvent, DiffFile, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+    DiffState,
+};
 use gpui_kit::component::input::{EditorState, InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
@@ -66,16 +69,18 @@ use crate::state::repo_tab::{
 use githunk_review_model::layout_graph_with_head_and_colors;
 
 use crate::{
-    ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CommitActive,
-    DiffSelectNextMatch, FocusBranchSearch, FocusCommitSearch, NextCommitSearchMatch,
-    NextDiffSearchMatch,
-    OpenActivity, OpenCommandPalette, OpenRepository, PreviousCommitSearchMatch,
-    PreviousDiffSearchMatch, Refresh, ZoomIn, ZoomOut, ZoomReset, app_log, custom_commands, i18n,
-    open_in, recent_repositories, settings, shell_environment, state, tray, ui,
+    ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CodeCursorDown,
+    CodeCursorUp, CommitActive, DiffSelectNextMatch, FocusBranchSearch, FocusCommitSearch,
+    NextCommitSearchMatch, NextDiffSearchMatch, OpenActivity, OpenCommandPalette, OpenRepository,
+    PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh, ZoomIn, ZoomOut, ZoomReset,
+    app_log, custom_commands, i18n, open_in, recent_repositories, settings, shell_environment,
+    state, tray, ui,
 };
 
 #[cfg(test)]
-pub(crate) use diff_trees::combine_change_diffs;
+pub(crate) use diff_trees::{
+    combine_change_diffs, next_diff_cursor_position, step_sorted_line_numbers,
+};
 #[cfg(test)]
 pub(crate) use git_ops::custom_command_result_is_stale;
 pub(crate) use githunk_git_core::{stage_all_changes, unstage_all_changes};
@@ -292,6 +297,9 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) comparison_file_tree: Entity<TreeState>,
     pub(crate) repo_file_tree: Entity<TreeState>,
     pub(crate) diff_states: LruCache<(u64, PathBuf, ActiveDiff), Entity<DiffState>>,
+    pub(crate) code_cursors: LruCache<(u64, PathBuf, String), DiffLinePosition>,
+    pub(crate) blame_focus_handle: FocusHandle,
+    pub(crate) conflict_focus_handle: FocusHandle,
     pub(crate) diff_mode: DiffMode,
     pub(crate) conflict_view_mode: settings::ConflictViewMode,
     pub(crate) conflict_show_base: bool,
@@ -553,6 +561,10 @@ impl FileTreeDiffState {
             cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(DiffMode::Unified));
         cx.observe(&file_preview_diff_state, |_, _, cx| cx.notify())
             .detach();
+        cx.subscribe(&file_preview_diff_state, |app, _, event: &DiffEvent, cx| {
+            app.handle_diff_event(event, cx);
+        })
+        .detach();
         let wt_pane_stack = cx.new(|_| ui::AccordionPaneStackState::default());
         cx.observe(&wt_pane_stack, |_, _, cx| cx.notify()).detach();
         let cd_pane_stack = cx.new(|_| ui::AccordionPaneStackState::default());
@@ -565,6 +577,9 @@ impl FileTreeDiffState {
             comparison_file_tree,
             repo_file_tree,
             diff_states: bounded_cache(DIFF_STATE_CACHE_CAPACITY),
+            code_cursors: bounded_cache(64),
+            blame_focus_handle: cx.focus_handle(),
+            conflict_focus_handle: cx.focus_handle(),
             diff_mode,
             conflict_view_mode: settings.conflict_view_mode,
             conflict_show_base: settings.conflict_show_base,
@@ -1276,6 +1291,10 @@ impl GitHunk {
             KeyBinding::new("escape", CloseDiffSearch, Some("DiffSearch")),
             KeyBinding::new("escape", ClearSidebarSearch, Some("SidebarSearch")),
             KeyBinding::new("escape", CloseDiff, Some("GitHunk")),
+            KeyBinding::new("up", CodeCursorUp, Some("Diff")),
+            KeyBinding::new("down", CodeCursorDown, Some("Diff")),
+            KeyBinding::new("up", CodeCursorUp, Some("CodeCursorView")),
+            KeyBinding::new("down", CodeCursorDown, Some("CodeCursorView")),
         ]);
         #[cfg(target_os = "macos")]
         cx.bind_keys([

@@ -27,6 +27,7 @@ use githunk_git_core::{
 };
 
 mod bottom_panel;
+mod code_cursor;
 mod command_palette;
 mod commit_graph;
 mod diff_and_commit;

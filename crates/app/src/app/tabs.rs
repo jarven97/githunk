@@ -1209,6 +1209,9 @@ impl GitHunk {
         retain_cached(&mut self.file_tree_diff.diff_states, |(id, _, _)| {
             *id != tab_id
         });
+        retain_cached(&mut self.file_tree_diff.code_cursors, |(id, _, _)| {
+            *id != tab_id
+        });
         retain_cached(
             &mut self.file_tree_diff.comparison_diff_states,
             |(id, _, _, _)| *id != tab_id,
@@ -1368,6 +1371,9 @@ impl GitHunk {
                 .map(|tab| tab.read(cx).id)
                 .collect::<HashSet<_>>();
             retain_cached(&mut self.file_tree_diff.diff_states, |(id, _, _)| {
+                open_tab_ids.contains(id)
+            });
+            retain_cached(&mut self.file_tree_diff.code_cursors, |(id, _, _)| {
                 open_tab_ids.contains(id)
             });
             retain_cached(
