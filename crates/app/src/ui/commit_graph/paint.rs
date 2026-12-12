@@ -608,47 +608,50 @@ pub(super) fn paint_history(
                         ),
                     )
                 });
-                if let Some((wip, placement)) = wip_rail_placement
-                    && placement.edge.is_none()
-                    && lane_in_interior(wip.lane)
-                    && lane_in_interior(wip.head_lane)
-                {
-                    let wip_lane_color = lane_color(wip.color, &lane_palette);
-                    paint_wip_connector_line(
-                        window,
-                        bounds,
-                        wip,
-                        lane_x(wip.lane),
-                        lane_x(wip.head_lane),
-                        wip_lane_color,
-                        offset_y,
-                        row_height,
-                        wip_offset,
-                        graph_metrics,
-                        scale_factor,
-                        clamp_min_x,
-                        clamp_max_x,
-                    );
-                }
-                if let Some((wip, placement)) = wip_rail_placement
-                    && let Some(merge_parent) = wip.merge_parent
-                {
-                    let merge_color = lane_color(merge_parent.color, &lane_palette);
-                    paint_wip_merge_parent_connector(
-                        window,
-                        bounds,
-                        placement.x,
-                        clamped_lane_x(merge_parent.lane),
-                        merge_parent,
-                        merge_color,
-                        offset_y,
-                        row_height,
-                        wip_offset,
-                        graph_metrics,
-                        scale_factor,
-                        clamp_min_x,
-                        clamp_max_x,
-                    );
+                let layout_has_wip_row = layout.wip_row.is_some();
+                if !layout_has_wip_row {
+                    if let Some((wip, placement)) = wip_rail_placement
+                        && placement.edge.is_none()
+                        && lane_in_interior(wip.lane)
+                        && lane_in_interior(wip.head_lane)
+                    {
+                        let wip_lane_color = lane_color(wip.color, &lane_palette);
+                        paint_wip_connector_line(
+                            window,
+                            bounds,
+                            wip,
+                            lane_x(wip.lane),
+                            lane_x(wip.head_lane),
+                            wip_lane_color,
+                            offset_y,
+                            row_height,
+                            wip_offset,
+                            graph_metrics,
+                            scale_factor,
+                            clamp_min_x,
+                            clamp_max_x,
+                        );
+                    }
+                    if let Some((wip, placement)) = wip_rail_placement
+                        && let Some(merge_parent) = wip.merge_parent
+                    {
+                        let merge_color = lane_color(merge_parent.color, &lane_palette);
+                        paint_wip_merge_parent_connector(
+                            window,
+                            bounds,
+                            placement.x,
+                            clamped_lane_x(merge_parent.lane),
+                            merge_parent,
+                            merge_color,
+                            offset_y,
+                            row_height,
+                            wip_offset,
+                            graph_metrics,
+                            scale_factor,
+                            clamp_min_x,
+                            clamp_max_x,
+                        );
+                    }
                 }
                 if let Some(visible_lanes) =
                     visible_lane_range(layout.lane_count, lane_origin, lane_step, graph_viewport)
@@ -673,18 +676,40 @@ pub(super) fn paint_history(
                             );
                         }
                     };
+                    if paint_wip_row.is_some()
+                        && let Some(wip_graph_row) = layout.wip_row.as_ref()
+                    {
+                        let wip_bounds = history_row_bounds(bounds, 0, row_height, offset_y);
+                        let (_, wip_center, wip_bottom) =
+                            graph_row_geometry(wip_bounds, graph_metrics, scale_factor);
+                        for &lane in &wip_graph_row.outgoing_lanes {
+                            if lane == wip_graph_row.lane && lane_in_interior(lane) {
+                                runs.push(
+                                    &mut out,
+                                    0,
+                                    lane,
+                                    lane_x(lane),
+                                    lane_color(
+                                        layout.outgoing_lane_color(wip_graph_row, lane),
+                                        &lane_palette,
+                                    ),
+                                    wip_center,
+                                    wip_bottom,
+                                    wip_graph_row.dashed_outgoing_lanes().contains(&lane),
+                                );
+                            }
+                        }
+                        runs.end_row(0, &mut out);
+                    }
                     let lane_range = (min_lane as LaneIndex)..=(max_lane as LaneIndex);
                     layout.for_each_visible_through_lanes_with_colors(
                         first_row..last_row,
                         lane_range,
                         |index, through_lanes| {
                             let row = &layout.rows[index];
-                            let row_bounds = history_row_bounds(
-                                bounds,
-                                index + wip_offset,
-                                row_height,
-                                offset_y,
-                            );
+                            let visual_row = index + wip_offset;
+                            let row_bounds =
+                                history_row_bounds(bounds, visual_row, row_height, offset_y);
                             let (top, center, bottom) =
                                 graph_row_geometry(row_bounds, graph_metrics, scale_factor);
                             let opacity = visuals(index).opacity;
@@ -694,7 +719,7 @@ pub(super) fn paint_history(
                                 if lane_in_interior(lane) {
                                     runs.push(
                                         &mut out,
-                                        index,
+                                        visual_row,
                                         lane,
                                         lane_x(lane),
                                         palette_color(usize::from(color)),
@@ -708,7 +733,7 @@ pub(super) fn paint_history(
                                 if lane == row.lane && lane_in_interior(lane) {
                                     runs.push(
                                         &mut out,
-                                        index,
+                                        visual_row,
                                         lane,
                                         lane_x(lane),
                                         palette_color(layout.incoming_lane_color(row, lane)),
@@ -722,7 +747,7 @@ pub(super) fn paint_history(
                                 if lane == row.lane && lane_in_interior(lane) {
                                     runs.push(
                                         &mut out,
-                                        index,
+                                        visual_row,
                                         lane,
                                         lane_x(lane),
                                         palette_color(layout.outgoing_lane_color(row, lane)),
@@ -732,7 +757,7 @@ pub(super) fn paint_history(
                                     );
                                 }
                             }
-                            runs.end_row(index, &mut out);
+                            runs.end_row(visual_row, &mut out);
                         },
                     );
                     runs.finish(&mut out);
@@ -742,6 +767,67 @@ pub(super) fn paint_history(
                 let vis_right = clamp_max_x;
                 let mut edge_curves_normal = CurveBuffers::new(lane_palette.len());
                 let mut edge_curves_dimmed = CurveBuffers::new(lane_palette.len());
+                if paint_wip_row.is_some()
+                    && let Some(wip_graph_row) = layout.wip_row.as_ref()
+                {
+                    let wip_bounds = history_row_bounds(bounds, 0, row_height, offset_y);
+                    let (_, wip_center_y, wip_bottom_y) =
+                        graph_row_geometry(wip_bounds, graph_metrics, scale_factor);
+                    let wip_clamped = !lane_in_interior(wip_graph_row.lane);
+                    let wip_from_x = clamped_lane_x(wip_graph_row.lane);
+                    for &lane in &wip_graph_row.outgoing_lanes {
+                        if lane == wip_graph_row.lane {
+                            continue;
+                        }
+                        let color = layout.outgoing_lane_color(wip_graph_row, lane);
+                        let dashed = wip_graph_row.dashed_outgoing_lanes().contains(&lane);
+                        let from = point(wip_from_x, wip_center_y);
+                        let to = point(clamped_lane_x(lane), wip_bottom_y);
+                        let touches_edge = wip_clamped || !lane_in_interior(lane);
+                        let curves = if touches_edge {
+                            &mut edge_curves_normal
+                        } else {
+                            &mut curves_normal
+                        };
+                        match plan_bend_draw(from, to, graph_metrics, false, vis_left, vis_right) {
+                            BendDraw::Skip => {}
+                            BendDraw::HorizontalBridge { left, right, y } => {
+                                let bridge_color = lane_color(color, &lane_palette);
+                                if dashed {
+                                    paint_dashed_horizontal_line(
+                                        window,
+                                        left,
+                                        right,
+                                        y,
+                                        bridge_color,
+                                        line_width,
+                                        graph_metrics.dash,
+                                    );
+                                } else {
+                                    paint_horizontal_line(
+                                        window,
+                                        left,
+                                        right,
+                                        y,
+                                        bridge_color,
+                                        line_width,
+                                    );
+                                }
+                            }
+                            BendDraw::ClippedPath { from, bend, to } => {
+                                push_planned_bend(
+                                    curves,
+                                    color,
+                                    from,
+                                    bend,
+                                    to,
+                                    graph_metrics,
+                                    dashed,
+                                );
+                            }
+                        }
+                    }
+                }
                 for index in first_row..last_row {
                     let row = &layout.rows[index];
                     let row_bounds =
@@ -1005,7 +1091,8 @@ pub(super) fn paint_history(
                     |color| lane_color(color, &lane_palette).opacity(0.28),
                     window,
                 );
-                if let Some((wip, placement)) = wip_rail_placement
+                if !layout_has_wip_row
+                    && let Some((wip, placement)) = wip_rail_placement
                     && (placement.edge.is_some() || !lane_in_interior(wip.head_lane))
                 {
                     let wip_lane_color = lane_color(wip.color, &lane_palette);

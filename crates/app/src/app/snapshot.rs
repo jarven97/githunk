@@ -551,6 +551,7 @@ impl GitHunk {
             false,
             None,
             scan_other_worktrees,
+            true,
             false,
         );
     }
@@ -574,6 +575,7 @@ impl GitHunk {
             Some(scope),
             scan_other_worktrees,
             false,
+            false,
         );
     }
 
@@ -583,7 +585,7 @@ impl GitHunk {
         if tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
             self.load_repo_files(tab.clone(), cx);
         }
-        self.refresh_tab_with_options(tab, cx, true, false, true, None, true, true);
+        self.refresh_tab_with_options(tab, cx, true, false, true, None, true, true, true);
     }
 
     /// Top-right toolbar refresh button & `Cmd+R`: syncs remote tracking
@@ -695,6 +697,7 @@ impl GitHunk {
                         None,
                         true,
                         true,
+                        true,
                     );
                 }
                 cx.notify();
@@ -722,6 +725,7 @@ impl GitHunk {
             false,
             None,
             scan_other_worktrees,
+            true,
             false,
         );
     }
@@ -743,6 +747,7 @@ impl GitHunk {
             force_history_reload,
             None,
             scan_other_worktrees,
+            true,
             false,
         );
     }
@@ -758,6 +763,7 @@ impl GitHunk {
         scope: Option<githunk_git_core::WatchScope>,
         scan_other_worktrees: bool,
         show_progress: bool,
+        enforce_min_spin: bool,
     ) {
         let (id, path, parent_stack, generation, previous_snapshot) = tab.update(cx, |tab, _| {
             if invalidate_generation {
@@ -853,7 +859,7 @@ impl GitHunk {
             else {
                 return;
             };
-            let remaining_spin = if show_progress {
+            let remaining_spin = if enforce_min_spin {
                 MIN_REFRESH_SPIN.checked_sub(started.elapsed())
             } else {
                 None

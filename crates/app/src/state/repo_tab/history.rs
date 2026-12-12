@@ -284,7 +284,13 @@ impl RepoTab {
         {
             if !next_branch.is_empty() && next_branch != "HEAD" {
                 let head_ref = format!("HEAD -> {next_branch}");
-                if let Some(existing) = commit.refs.iter_mut().find(|r| r.as_str() == next_branch) {
+                let full_local_ref = format!("refs/heads/{next_branch}");
+                commit.refs.retain(|r| r != "HEAD");
+                if let Some(existing) = commit
+                    .refs
+                    .iter_mut()
+                    .find(|r| r.as_str() == next_branch || r.as_str() == full_local_ref)
+                {
                     *existing = head_ref;
                 } else if !commit.refs.iter().any(|r| r == &head_ref) {
                     commit.refs.insert(0, head_ref);
@@ -300,26 +306,55 @@ impl RepoTab {
     }
 
     /// Recomputes graph layout immediately for small histories or flags an
-    /// async background relayout for huge histories (>2k commits). Since lane
-    /// assignment is purely topological (independent of `HEAD`), toggling
-    /// working-tree dirtiness never requires relayout.
+    /// async background relayout for huge histories (>2k commits) whenever
+    /// working-tree dirtiness, `MERGE_HEAD`, or `HEAD` (while dirty) changes.
     pub(crate) fn sync_or_defer_graph_layout_wip_reservation(&mut self) {
-        self.review_mut().wip_relayout_pending = false;
+        const SYNC_WIP_RELAYOUT_MAX_COMMITS: usize = 2_000;
+        let reserve_wip_lane = !self.changes().is_empty() || self.merge_head().is_some();
+        let merge_head = self.merge_head();
+        let Some(history) = self.review().history.clone() else {
+            self.review_mut().wip_relayout_pending = false;
+            return;
+        };
+        if history.commits.len() > SYNC_WIP_RELAYOUT_MAX_COMMITS {
+            self.review_mut().wip_relayout_pending = true;
+            return;
+        }
+        let pinned_colors = (!self.review().base_commit_colors.is_empty())
+            .then(|| self.review().base_commit_colors.clone());
+        let layout = crate::app::layout_history_graph_with_colors(
+            &history,
+            history.is_complete(),
+            reserve_wip_lane,
+            merge_head,
+            pinned_colors.as_deref(),
+        );
+        let review = self.review_mut();
+        review.wip_relayout_pending = false;
+        review.graph_layout = Some(Arc::new(layout));
+        review.branch_owners_cache.clear();
     }
 
+    #[allow(clippy::type_complexity)]
     pub(crate) fn take_pending_wip_relayout(
         &mut self,
-    ) -> Option<(Arc<CommitHistory>, bool, Option<Arc<HashMap<[u8; 20], usize>>>)> {
+    ) -> Option<(
+        Arc<CommitHistory>,
+        bool,
+        Option<[u8; 20]>,
+        Option<Arc<HashMap<[u8; 20], usize>>>,
+    )> {
         if !self.review().wip_relayout_pending {
             return None;
         }
         let reserve_wip_lane = !self.changes().is_empty() || self.merge_head().is_some();
+        let merge_head = self.merge_head();
         let review = self.review_mut();
         review.wip_relayout_pending = false;
         let history = review.history.clone()?;
         let pinned_colors =
             (!review.base_commit_colors.is_empty()).then_some(review.base_commit_colors.clone());
-        Some((history, reserve_wip_lane, pinned_colors))
+        Some((history, reserve_wip_lane, merge_head, pinned_colors))
     }
 
     pub(crate) fn apply_async_graph_layout(

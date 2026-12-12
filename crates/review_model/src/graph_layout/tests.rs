@@ -619,3 +619,106 @@ fn deep_head_beyond_200_rows_still_reserves_clean_lane_zero_for_wip_connector() 
         );
     });
 }
+
+#[test]
+fn wip_commit_goes_straight_up_when_head_is_unobstructed() {
+    let commits = vec![
+        (oid(1), vec![oid(3)], refs(&["other"])),
+        (oid(2), vec![oid(3)], refs(&["HEAD -> main"])),
+        (oid(3), vec![], refs(&[])),
+    ];
+    let head = [oid(2)];
+    let layout = layout_graph_with_wip_and_colors(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        false,
+        Some(&head),
+        None,
+    );
+
+    let wip = layout.wip_row.as_ref().expect("wip_row must be present");
+    assert_eq!(wip.lane, 0);
+    assert_eq!(wip.outgoing_lanes.as_slice(), &[0]);
+    assert_eq!(wip.dashed_outgoing_lanes(), &[0]);
+
+    // Unrelated commit above HEAD must not occupy lane 0 and carries dashed lane 0 through.
+    assert_ne!(layout.rows[0].lane, 0);
+    assert!(layout.rows[0].dashed_lanes().contains(&0));
+
+    // HEAD sits directly on lane 0 with a straight dashed incoming edge and solid outgoing edge.
+    assert_eq!(layout.rows[1].lane, 0);
+    assert!(layout.rows[1].incoming_lanes.contains(&0));
+    assert!(layout.rows[1].dashed_incoming_lanes().contains(&0));
+    assert!(
+        layout.rows[1].dashed_outgoing_lanes().is_empty(),
+        "line below HEAD must transition back to solid"
+    );
+}
+
+#[test]
+fn wip_commit_goes_straight_up_even_when_head_has_child_above() {
+    // Commit 1 is a child of HEAD (commit 2), sitting above HEAD in the graph.
+    let commits = vec![
+        (oid(1), vec![oid(2)], refs(&["feature"])),
+        (oid(2), vec![oid(3)], refs(&["HEAD -> main"])),
+        (oid(3), vec![], refs(&[])),
+    ];
+    let head = [oid(2)];
+    let layout = layout_graph_with_wip_and_colors(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        false,
+        Some(&head),
+        None,
+    );
+
+    let wip = layout.wip_row.as_ref().expect("wip_row must be present");
+    assert_eq!(wip.lane, 0);
+    assert_eq!(layout.rows[1].lane, 0, "HEAD inherits lane 0 directly from WIP");
+    assert_ne!(
+        layout.rows[0].lane, 0,
+        "child commit above HEAD moves off lane 0 so WIP stays straight"
+    );
+    assert!(layout.rows[1].dashed_incoming_lanes().contains(&0));
+    assert!(
+        !layout.rows[1]
+            .dashed_incoming_lanes()
+            .contains(&layout.rows[0].lane),
+        "solid child branch entering HEAD must remain solid"
+    );
+}
+
+#[test]
+fn wip_commit_with_merge_head_marks_both_parent_edges_dashed() {
+    let commits = vec![
+        (oid(1), vec![oid(3)], refs(&["incoming"])),
+        (oid(2), vec![oid(3)], refs(&["HEAD -> main"])),
+        (oid(3), vec![], refs(&[])),
+    ];
+    let wip_parents = [oid(2), oid(1)];
+    let layout = layout_graph_with_wip_and_colors(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        false,
+        Some(&wip_parents),
+        None,
+    );
+
+    let wip = layout.wip_row.as_ref().expect("wip_row must be present");
+    assert_eq!(wip.lane, 0);
+    assert_eq!(wip.outgoing_lanes.len(), 2);
+    assert_eq!(wip.dashed_outgoing_lanes().len(), 2);
+    // Both MERGE_HEAD (row 0) and HEAD (row 1) receive dashed incoming edges that stop there.
+    assert!(
+        layout.rows[0]
+            .dashed_incoming_lanes()
+            .contains(&layout.rows[0].lane)
+    );
+    assert!(layout.rows[0].dashed_outgoing_lanes().is_empty());
+    assert_eq!(layout.rows[1].lane, 0);
+    assert!(layout.rows[1].dashed_incoming_lanes().contains(&0));
+    assert!(layout.rows[1].dashed_outgoing_lanes().is_empty());
+}

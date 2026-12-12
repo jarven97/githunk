@@ -1493,6 +1493,7 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
     let main_oid = [1u8; 20];
     let feature_oid = [2u8; 20];
     let mut snap = snapshot("/tmp/repo", "a.rs");
+    snap.changes.clear();
     snap.branch = "main".to_owned();
     snap.head = Some(main_oid);
     snap.refs_fingerprint = 42;

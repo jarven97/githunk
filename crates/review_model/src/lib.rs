@@ -8,5 +8,6 @@ pub use diff_row::{DiffRow, LineKind};
 pub use graph_layout::{
     GraphLayout, GraphRow, LaneIndex, LaneList, head_has_stash_above, layout_graph,
     layout_graph_partial, layout_graph_with_head, layout_graph_with_head_and_colors,
+    layout_graph_with_wip_and_colors,
 };
 pub use session::{ContentHash, ReviewSession};

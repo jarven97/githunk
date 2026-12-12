@@ -1822,3 +1822,71 @@ fn push_to_remote_branch_and_track_pushes_and_sets_upstream() {
 
     let _ = std::fs::remove_dir_all(&remote);
 }
+
+#[test]
+fn submodule_checkout_branch_from_detached_head_attaches_head_and_clears_detached_ref() {
+    let parent = TestRepo::new(true);
+    let sub_origin = TestRepo::new(true);
+    let cli = GitCli::default();
+
+    let sub_url = sub_origin.0.to_str().unwrap();
+    cli.run(
+        &parent.0,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            sub_url,
+            "vendor/lib",
+        ],
+    )
+    .unwrap();
+    let sub_dir = parent.0.join("vendor/lib");
+    let sub_ctx = RepoContext::open(&sub_dir).unwrap();
+
+    // Put the submodule in detached HEAD at the exact commit pointed to by `main`
+    // (same state `git switch --recurse-submodules` or `git submodule update` leaves).
+    let head_sha = String::from_utf8(
+        cli.output(&sub_dir, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    checkout_commit(&cli, &sub_ctx, &head_sha).unwrap();
+
+    let detached_snap = crate::load_snapshot(&sub_dir, &cli).unwrap();
+    assert_eq!(detached_snap.branch, "HEAD");
+    let detached_history = crate::load_history(&sub_ctx, &cli).unwrap();
+    assert!(
+        detached_history.commits[0]
+            .refs
+            .iter()
+            .any(|r| r == "HEAD"),
+        "detached submodule HEAD must carry standalone HEAD ref"
+    );
+
+    // Switching the submodule to `main` attaches HEAD and clears standalone `HEAD`.
+    checkout_branch(&cli, &sub_ctx, "main").unwrap();
+    let attached_snap = crate::load_snapshot(&sub_dir, &cli).unwrap();
+    assert_eq!(attached_snap.branch, "main");
+    let attached_history = crate::load_history(&sub_ctx, &cli).unwrap();
+    assert!(
+        attached_history.commits[0]
+            .refs
+            .iter()
+            .any(|r| r == "HEAD -> main"),
+        "attached submodule must report HEAD -> main, got {:?}",
+        attached_history.commits[0].refs
+    );
+    assert!(
+        !attached_history.commits[0]
+            .refs
+            .iter()
+            .any(|r| r == "HEAD"),
+        "attached submodule must not keep standalone HEAD ref, got {:?}",
+        attached_history.commits[0].refs
+    );
+}
