@@ -23,7 +23,7 @@ use gpui_kit::component::button::{
 };
 use gpui_kit::component::combobox::{Combobox, ComboboxEvent, ComboboxState};
 use gpui_kit::component::diff::{DiffFile, DiffMode, DiffState};
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{EditorState, InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::searchable_list::{SearchableListItem, SearchableVec};
 use gpui_kit::component::toolbar::Toolbar;
@@ -294,8 +294,10 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) conflict_show_base: bool,
     pub(crate) conflict_model_key: Option<(u64, PathBuf, PathBuf, u64)>,
     pub(crate) conflict_model: Option<ui::ThreeWayConflictModel>,
-    pub(crate) conflict_result_textarea: Option<Entity<TextareaState>>,
+    pub(crate) conflict_result_textarea: Option<Entity<EditorState>>,
     pub(crate) conflict_result_last_synced: String,
+    pub(crate) conflict_current_scroll: ScrollHandle,
+    pub(crate) conflict_incoming_scroll: ScrollHandle,
     pub(crate) conflict_advance_after_resolve: bool,
     pub(crate) _conflict_result_subscription: Option<Subscription>,
     pub(crate) diff_split_ratio: f32,
@@ -567,6 +569,8 @@ impl FileTreeDiffState {
             conflict_model: None,
             conflict_result_textarea: None,
             conflict_result_last_synced: String::new(),
+            conflict_current_scroll: ScrollHandle::new(),
+            conflict_incoming_scroll: ScrollHandle::new(),
             conflict_advance_after_resolve: false,
             _conflict_result_subscription: None,
             diff_split_ratio: settings

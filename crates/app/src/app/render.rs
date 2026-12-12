@@ -961,6 +961,8 @@ impl GitHunk {
                         remaining_conflicted_files,
                         model: self.file_tree_diff.conflict_model.clone(),
                         result_textarea,
+                        current_scroll: self.file_tree_diff.conflict_current_scroll.clone(),
+                        incoming_scroll: self.file_tree_diff.conflict_incoming_scroll.clone(),
                         on_set_mode: std::rc::Rc::new({
                             let app = app_weak.clone();
                             move |mode, _, cx| {

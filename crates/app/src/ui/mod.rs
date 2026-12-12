@@ -56,7 +56,7 @@ pub(crate) use commit_menu::CommitMenuHost;
 pub(crate) use conflict_editor::{
     ConflictActionCallback, ConflictHunkChoice, ConflictHunkChoiceCallback,
     ConflictHunkSideCallback, ConflictSide, ConflictWorkspaceCallbacks, ConflictWorkspaceProps,
-    ThreeWayConflictModel, render_conflict_workspace,
+    ThreeWayConflictModel, detect_conflict_language, render_conflict_workspace,
 };
 pub(crate) use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
