@@ -115,6 +115,36 @@ impl Render for ChangedFilesSectionView {
     }
 }
 
+/// Cached RepoLog / Reflog / AppLog body isolated from unrelated workspace updates.
+pub(crate) struct LogPanelBodyView {
+    app: WeakEntity<GitHunk>,
+    last_key: Option<u64>,
+}
+
+impl LogPanelBodyView {
+    pub(crate) fn new(app: WeakEntity<GitHunk>) -> Self {
+        Self {
+            app,
+            last_key: None,
+        }
+    }
+
+    pub(crate) fn sync(&mut self, key: u64, cx: &mut Context<Self>) {
+        if self.last_key != Some(key) {
+            self.last_key = Some(key);
+            cx.notify();
+        }
+    }
+}
+
+impl Render for LogPanelBodyView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let app = self.app.clone();
+        app.update(cx, |app, cx| app.render_log_panel_list_body(cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
 fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<ui::FileTreeLabels> {
     use std::cell::RefCell;
     type FileTreeLabelsCacheEntry = (String, usize, usize, std::rc::Rc<ui::FileTreeLabels>);
@@ -2983,6 +3013,264 @@ impl GitHunk {
         }
     }
 
+    fn log_panel_list_cache_key(
+        &self,
+        active_tab: BottomPanelTab,
+        repo_log_directories: &[PathBuf],
+        cx: &App,
+    ) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        std::mem::discriminant(&active_tab).hash(&mut h);
+        self.active_tab().is_some().hash(&mut h);
+        let bp = &self.bottom_panel;
+        match active_tab {
+            BottomPanelTab::RepoLog => {
+                repo_log_directories.hash(&mut h);
+                bp.log_panel_errors_only.hash(&mut h);
+                bp.log_panel_expanded_entry.hash(&mut h);
+                if let Some(cache) = bp.log_panel_cache.as_ref() {
+                    1u8.hash(&mut h);
+                    cache.revision.hash(&mut h);
+                    cache.has_any_entries.hash(&mut h);
+                    cache.filtered.len().hash(&mut h);
+                    (Arc::as_ptr(&cache.filtered) as usize).hash(&mut h);
+                } else {
+                    0u8.hash(&mut h);
+                }
+            }
+            BottomPanelTab::Reflog => {
+                bp.reflog_loading.hash(&mut h);
+                bp.reflog_error.hash(&mut h);
+                bp.reflog_entries.len().hash(&mut h);
+                (bp.reflog_entries.as_ptr() as usize).hash(&mut h);
+                bp.reflog_loaded_scope.hash(&mut h);
+            }
+            BottomPanelTab::AppLog => {
+                std::mem::discriminant(&bp.app_log_filter).hash(&mut h);
+                if let Some(cache) = bp.app_log_cache.as_ref() {
+                    1u8.hash(&mut h);
+                    cache.revision.hash(&mut h);
+                    cache.has_any_entries.hash(&mut h);
+                    cache.filtered.len().hash(&mut h);
+                    (Arc::as_ptr(&cache.filtered) as usize).hash(&mut h);
+                } else {
+                    0u8.hash(&mut h);
+                }
+            }
+            BottomPanelTab::Terminal => {}
+        }
+        let theme = cx.theme();
+        std::mem::discriminant(&theme.mode).hash(&mut h);
+        theme.colors.primary.h.to_bits().hash(&mut h);
+        theme.colors.primary.l.to_bits().hash(&mut h);
+        theme.colors.background.l.to_bits().hash(&mut h);
+        theme.colors.sidebar.l.to_bits().hash(&mut h);
+        crate::i18n::current().hash(&mut h);
+        current_ui_zoom(cx).to_bits().hash(&mut h);
+        h.finish()
+    }
+
+    fn build_log_panel_callbacks(app_weak: WeakEntity<GitHunk>) -> ui::LogPanelCallbacks {
+        ui::LogPanelCallbacks {
+            on_select_tab: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |next, window, cx| {
+                    app.update(cx, |app, cx| app.set_bottom_panel_tab(next, window, cx))
+                        .ok();
+                }
+            }),
+            on_toggle_minimize: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |window, cx| {
+                    app.update(cx, |app, cx| app.toggle_log_panel_minimized(window, cx))
+                        .ok();
+                }
+            }),
+            on_close: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |window, cx| {
+                    app.update(cx, |app, cx| app.set_log_panel_open(false, window, cx))
+                        .ok();
+                }
+            }),
+            on_new_terminal: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |window, cx| {
+                    app.update(cx, |app, cx| app.add_terminal_session(window, cx))
+                        .ok();
+                }
+            }),
+            on_select_terminal: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |index, window, cx| {
+                    app.update(cx, |app, cx| app.select_terminal_session(index, window, cx))
+                        .ok();
+                }
+            }),
+            on_close_terminal: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |index, window, cx| {
+                    app.update(cx, |app, cx| app.close_terminal_session(index, window, cx))
+                        .ok();
+                }
+            }),
+            on_terminal_drag_indicator: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |indicator, cx| {
+                    app.update(cx, |app, cx| {
+                        app.set_terminal_tab_drag_indicator(indicator, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_terminal_drag_auto_scroll: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cursor, bounds, cx| {
+                    app.update(cx, |app, cx| {
+                        app.update_terminal_tab_drag_auto_scroll(cursor, bounds, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_terminal_drop: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |dragged_id, target_id, cx| {
+                    app.update(cx, |app, cx| {
+                        app.drop_terminal_session(dragged_id, target_id, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_terminal_drop_indicator: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |dragged_id, cx| {
+                    app.update(cx, |app, cx| {
+                        app.drop_terminal_session_at_indicator(dragged_id, cx)
+                    })
+                    .ok();
+                }
+            }),
+            on_set_repo_log_errors_only: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |errors_only, cx| {
+                    app.update(cx, |app, cx| {
+                        app.bottom_panel.log_panel_errors_only = errors_only;
+                        app.ensure_repo_log_loaded(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_toggle_repo_log_entry: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |entry_id, cx| {
+                    app.update(cx, |app, cx| {
+                        if app.bottom_panel.log_panel_expanded_entry == Some(entry_id) {
+                            app.bottom_panel.log_panel_expanded_entry = None;
+                        } else {
+                            app.bottom_panel.log_panel_expanded_entry = Some(entry_id);
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_clear_repo_log: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| {
+                        app.bottom_panel.log_panel_expanded_entry = None;
+                        app.bottom_panel.log_panel_cache = None;
+                        app.ensure_repo_log_loaded(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_refresh_reflog: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |cx| {
+                    app.update(cx, |app, cx| app.ensure_reflog_loaded(true, cx))
+                        .ok();
+                }
+            }),
+            on_reflog_action: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |oid, action, cx| {
+                    app.update(cx, |app, cx| app.recover_reflog_entry(oid, action, cx))
+                        .ok();
+                }
+            }),
+            on_set_app_log_filter: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |filter, cx| {
+                    app.update(cx, |app, cx| {
+                        app.bottom_panel.app_log_filter = filter;
+                        app.ensure_app_log_loaded(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
+            on_clear_app_log: std::rc::Rc::new(move |cx| {
+                crate::app_log::clear();
+                app_weak
+                    .update(cx, |app, cx| {
+                        app.bottom_panel.app_log_last_revision = crate::app_log::revision();
+                        app.bottom_panel.app_log_cache = None;
+                        app.ensure_app_log_loaded(cx);
+                        cx.notify();
+                    })
+                    .ok();
+            }),
+        }
+    }
+
+    pub(crate) fn render_log_panel_list_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let active_tab = self.bottom_panel.bottom_panel_tab;
+        let repo_tab = self.active_tab();
+        let repo_log_directories = if active_tab == BottomPanelTab::RepoLog {
+            self.active_tab_log_directories(cx)
+        } else {
+            Vec::new()
+        };
+        let terminal_tabs_scroll = self.bottom_panel.terminal_tabs_scroll.clone();
+        let repo_log_scroll = self.bottom_panel.log_panel_scroll.clone();
+        let reflog_scroll = self.bottom_panel.reflog_scroll.clone();
+        let app_log_scroll = self.bottom_panel.app_log_scroll.clone();
+        let callbacks = Self::build_log_panel_callbacks(cx.weak_entity());
+        ui::render_log_panel_list_body(
+            ui::LogPanelProps {
+                active_tab,
+                minimized: false,
+                repo_tab,
+                terminal: None,
+                terminal_tabs: Vec::new(),
+                active_terminal_index: 0,
+                terminal_tabs_scroll,
+                terminal_tab_drag_indicator: None,
+                repo_log_directories,
+                repo_log_errors_only: self.bottom_panel.log_panel_errors_only,
+                repo_log_expanded_entry: self.bottom_panel.log_panel_expanded_entry,
+                repo_log_scroll,
+                repo_log_last_revision: &mut self.bottom_panel.log_panel_last_revision,
+                repo_log_cache: &mut self.bottom_panel.log_panel_cache,
+                reflog_entries: &self.bottom_panel.reflog_entries,
+                reflog_loading: self.bottom_panel.reflog_loading,
+                reflog_error: self.bottom_panel.reflog_error.as_deref(),
+                reflog_scroll,
+                app_log_filter: self.bottom_panel.app_log_filter,
+                app_log_scroll,
+                app_log_last_revision: &mut self.bottom_panel.app_log_last_revision,
+                app_log_cache: &mut self.bottom_panel.app_log_cache,
+                cached_list_body: None,
+            },
+            callbacks,
+            cx,
+        )
+    }
+
     pub(crate) fn render_workspace_log_panel(
         &mut self,
         _window: &mut Window,
@@ -3011,12 +3299,22 @@ impl GitHunk {
         } else {
             Vec::new()
         };
+        let cached_list_body = if !minimized && active_tab != BottomPanelTab::Terminal {
+            self.bottom_panel.log_body_view.clone().map(|view| {
+                let key = self.log_panel_list_cache_key(active_tab, &repo_log_directories, cx);
+                view.update(cx, |view, cx| view.sync(key, cx));
+                view.cached(gpui_kit::StyleRefinement::default().size_full())
+                    .into_any_element()
+            })
+        } else {
+            None
+        };
         let terminal_tabs_scroll = self.bottom_panel.terminal_tabs_scroll.clone();
         let terminal_tab_drag_indicator = self.bottom_panel.terminal_tab_drag_indicator;
         let repo_log_scroll = self.bottom_panel.log_panel_scroll.clone();
         let reflog_scroll = self.bottom_panel.reflog_scroll.clone();
         let app_log_scroll = self.bottom_panel.app_log_scroll.clone();
-        let app_weak = cx.weak_entity();
+        let callbacks = Self::build_log_panel_callbacks(cx.weak_entity());
         ui::render_log_panel(
             ui::LogPanelProps {
                 active_tab,
@@ -3041,160 +3339,9 @@ impl GitHunk {
                 app_log_scroll,
                 app_log_last_revision: &mut self.bottom_panel.app_log_last_revision,
                 app_log_cache: &mut self.bottom_panel.app_log_cache,
+                cached_list_body,
             },
-            ui::LogPanelCallbacks {
-                on_select_tab: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |next, window, cx| {
-                        app.update(cx, |app, cx| app.set_bottom_panel_tab(next, window, cx))
-                            .ok();
-                    }
-                }),
-                on_toggle_minimize: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |window, cx| {
-                        app.update(cx, |app, cx| app.toggle_log_panel_minimized(window, cx))
-                            .ok();
-                    }
-                }),
-                on_close: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |window, cx| {
-                        app.update(cx, |app, cx| app.set_log_panel_open(false, window, cx))
-                            .ok();
-                    }
-                }),
-                on_new_terminal: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |window, cx| {
-                        app.update(cx, |app, cx| app.add_terminal_session(window, cx))
-                            .ok();
-                    }
-                }),
-                on_select_terminal: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |index, window, cx| {
-                        app.update(cx, |app, cx| app.select_terminal_session(index, window, cx))
-                            .ok();
-                    }
-                }),
-                on_close_terminal: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |index, window, cx| {
-                        app.update(cx, |app, cx| app.close_terminal_session(index, window, cx))
-                            .ok();
-                    }
-                }),
-                on_terminal_drag_indicator: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |indicator, cx| {
-                        app.update(cx, |app, cx| {
-                            app.set_terminal_tab_drag_indicator(indicator, cx)
-                        })
-                        .ok();
-                    }
-                }),
-                on_terminal_drag_auto_scroll: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cursor, bounds, cx| {
-                        app.update(cx, |app, cx| {
-                            app.update_terminal_tab_drag_auto_scroll(cursor, bounds, cx)
-                        })
-                        .ok();
-                    }
-                }),
-                on_terminal_drop: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |dragged_id, target_id, cx| {
-                        app.update(cx, |app, cx| {
-                            app.drop_terminal_session(dragged_id, target_id, cx)
-                        })
-                        .ok();
-                    }
-                }),
-                on_terminal_drop_indicator: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |dragged_id, cx| {
-                        app.update(cx, |app, cx| {
-                            app.drop_terminal_session_at_indicator(dragged_id, cx)
-                        })
-                        .ok();
-                    }
-                }),
-                on_set_repo_log_errors_only: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |errors_only, cx| {
-                        app.update(cx, |app, cx| {
-                            app.bottom_panel.log_panel_errors_only = errors_only;
-                            app.ensure_repo_log_loaded(cx);
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                }),
-                on_toggle_repo_log_entry: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |entry_id, cx| {
-                        app.update(cx, |app, cx| {
-                            if app.bottom_panel.log_panel_expanded_entry == Some(entry_id) {
-                                app.bottom_panel.log_panel_expanded_entry = None;
-                            } else {
-                                app.bottom_panel.log_panel_expanded_entry = Some(entry_id);
-                            }
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                }),
-                on_clear_repo_log: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |_, cx| {
-                        app.update(cx, |app, cx| {
-                            app.bottom_panel.log_panel_expanded_entry = None;
-                            app.bottom_panel.log_panel_cache = None;
-                            app.ensure_repo_log_loaded(cx);
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                }),
-                on_refresh_reflog: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |cx| {
-                        app.update(cx, |app, cx| app.ensure_reflog_loaded(true, cx))
-                            .ok();
-                    }
-                }),
-                on_reflog_action: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |oid, action, cx| {
-                        app.update(cx, |app, cx| app.recover_reflog_entry(oid, action, cx))
-                            .ok();
-                    }
-                }),
-                on_set_app_log_filter: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |filter, cx| {
-                        app.update(cx, |app, cx| {
-                            app.bottom_panel.app_log_filter = filter;
-                            app.ensure_app_log_loaded(cx);
-                            cx.notify();
-                        })
-                        .ok();
-                    }
-                }),
-                on_clear_app_log: std::rc::Rc::new(move |cx| {
-                    crate::app_log::clear();
-                    app_weak
-                        .update(cx, |app, cx| {
-                            app.bottom_panel.app_log_last_revision = crate::app_log::revision();
-                            app.bottom_panel.app_log_cache = None;
-                            app.ensure_app_log_loaded(cx);
-                            cx.notify();
-                        })
-                        .ok();
-                }),
-            },
+            callbacks,
             cx,
         )
         .into_any_element()

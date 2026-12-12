@@ -94,7 +94,7 @@ pub(crate) use image_viewer::{
 pub(crate) use log_panel::{
     AppLogCache, AppLogFilter, LogPanelCallbacks, LogPanelProps, ReflogRecoveryAction,
     RepoLogCache, TerminalTabItem, build_app_log_cache, build_repo_log_cache,
-    render as render_log_panel,
+    render as render_log_panel, render_list_body as render_log_panel_list_body,
 };
 pub(crate) use pane_stack::{
     AccordionPane, AccordionPaneStackState, collapsible_section_header, render_accordion_pane_stack,

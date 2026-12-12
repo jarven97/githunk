@@ -112,6 +112,7 @@ pub(crate) struct LogPanelProps<'a> {
     pub(crate) app_log_scroll: UniformListScrollHandle,
     pub(crate) app_log_last_revision: &'a mut u64,
     pub(crate) app_log_cache: &'a mut Option<AppLogCache>,
+    pub(crate) cached_list_body: Option<AnyElement>,
 }
 
 pub(crate) struct LogPanelCallbacks {
@@ -701,11 +702,9 @@ pub(crate) fn render(
     let colors = cx.theme().colors;
     let active_tab = props.active_tab;
     let minimized = props.minimized;
-    let repo_tab = props.repo_tab;
-    let on_select_tab = callbacks.on_select_tab;
-    let on_toggle_minimize = callbacks.on_toggle_minimize;
-    let on_close = callbacks.on_close;
-    let has_repo = repo_tab.is_some();
+    let on_select_tab = callbacks.on_select_tab.clone();
+    let on_toggle_minimize = callbacks.on_toggle_minimize.clone();
+    let on_close = callbacks.on_close.clone();
 
     let tab_bar = TabBar::new("bottom-panel-tabs")
         .segmented()
@@ -818,38 +817,10 @@ pub(crate) fn render(
                 callbacks.on_terminal_drop_indicator,
                 colors,
             ),
-            BottomPanelTab::RepoLog => render_repo_log_view(
-                repo_tab.as_ref(),
-                props.repo_log_directories,
-                props.repo_log_errors_only,
-                props.repo_log_expanded_entry,
-                &props.repo_log_scroll,
-                props.repo_log_last_revision,
-                props.repo_log_cache,
-                colors,
-                callbacks.on_set_repo_log_errors_only,
-                callbacks.on_toggle_repo_log_entry,
-                callbacks.on_clear_repo_log,
-            ),
-            BottomPanelTab::Reflog => render_reflog_view(
-                has_repo,
-                props.reflog_entries,
-                props.reflog_loading,
-                props.reflog_error,
-                props.reflog_scroll,
-                callbacks.on_refresh_reflog,
-                callbacks.on_reflog_action,
-                colors,
-            ),
-            BottomPanelTab::AppLog => render_app_log_view(
-                props.app_log_filter,
-                &props.app_log_scroll,
-                props.app_log_last_revision,
-                props.app_log_cache,
-                colors,
-                callbacks.on_set_app_log_filter,
-                callbacks.on_clear_app_log,
-            ),
+            _ => match props.cached_list_body {
+                Some(cached) => cached,
+                None => render_list_body(props, callbacks, cx),
+            },
         };
         div()
             .id("log-panel-body")
@@ -875,6 +846,50 @@ pub(crate) fn render(
         .bg(colors.background)
         .child(header)
         .children(panel_body)
+}
+
+pub(crate) fn render_list_body(
+    props: LogPanelProps<'_>,
+    callbacks: LogPanelCallbacks,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let has_repo = props.repo_tab.is_some();
+    match props.active_tab {
+        BottomPanelTab::RepoLog => render_repo_log_view(
+            props.repo_tab.as_ref(),
+            props.repo_log_directories,
+            props.repo_log_errors_only,
+            props.repo_log_expanded_entry,
+            &props.repo_log_scroll,
+            props.repo_log_last_revision,
+            props.repo_log_cache,
+            colors,
+            callbacks.on_set_repo_log_errors_only,
+            callbacks.on_toggle_repo_log_entry,
+            callbacks.on_clear_repo_log,
+        ),
+        BottomPanelTab::Reflog => render_reflog_view(
+            has_repo,
+            props.reflog_entries,
+            props.reflog_loading,
+            props.reflog_error,
+            props.reflog_scroll,
+            callbacks.on_refresh_reflog,
+            callbacks.on_reflog_action,
+            colors,
+        ),
+        BottomPanelTab::AppLog => render_app_log_view(
+            props.app_log_filter,
+            &props.app_log_scroll,
+            props.app_log_last_revision,
+            props.app_log_cache,
+            colors,
+            callbacks.on_set_app_log_filter,
+            callbacks.on_clear_app_log,
+        ),
+        BottomPanelTab::Terminal => div().size_full().into_any_element(),
+    }
 }
 
 use app_log_view::*;

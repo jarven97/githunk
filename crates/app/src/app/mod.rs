@@ -963,6 +963,7 @@ pub(crate) struct BottomPanelState {
     pub(crate) reflog_error: Option<String>,
     pub(crate) reflog_loaded_scope: Option<(u64, PathBuf, u64)>,
     pub(crate) reflog_scroll: ScrollHandle,
+    pub(crate) log_body_view: Option<Entity<render::LogPanelBodyView>>,
 }
 
 impl Default for BottomPanelState {
@@ -997,6 +998,7 @@ impl Default for BottomPanelState {
             reflog_error: None,
             reflog_loaded_scope: None,
             reflog_scroll: ScrollHandle::new(),
+            log_body_view: None,
         }
     }
 }
@@ -1499,10 +1501,13 @@ impl GitHunk {
             window,
             cx,
         );
+        let log_app_weak = cx.weak_entity();
+        let log_body_view = cx.new(|_| render::LogPanelBodyView::new(log_app_weak));
         let bottom_panel = BottomPanelState {
             log_panel_open: false,
             log_panel_minimized: false,
             bottom_panel_tab: dock_settings.bottom_tab,
+            log_body_view: Some(log_body_view),
             ..BottomPanelState::default()
         };
         let (activity_cache_dir, reviews_dir) = if cfg!(test) {
