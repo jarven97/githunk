@@ -106,7 +106,7 @@ fn create_main_window(
         cx.primary_display()
             .map(|display| display.visible_bounds().size),
     );
-    let options = WindowOptions {
+    let mut options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
             initial_size,
@@ -115,6 +115,10 @@ fn create_main_window(
         window_min_size: Some(size(px(960.), px(640.))),
         ..TitleBar::window_options()
     };
+    #[cfg(target_os = "macos")]
+    if let Some(titlebar) = &mut options.titlebar {
+        titlebar.traffic_light_position = Some(point(px(12.0), px(13.0)));
+    }
     let mut startup = startup;
     let mut app_view = None;
     let handle = cx

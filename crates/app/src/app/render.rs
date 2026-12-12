@@ -3088,9 +3088,11 @@ impl Render for GitHunk {
             .pr_1()
             .child(
                 Button::new("titlebar-add-repository")
-                    .icon(Icon::new(AssetIconName::LayoutDashboard))
+                    .icon(Icon::new(AssetIconName::LayoutDashboard).size_4())
                     .custom(tab_button_variant)
-                    .px_2()
+                    .self_end()
+                    .h_9()
+                    .w_9()
                     .rounded_t_md()
                     .when(hub_selected, |btn| {
                         btn.bg(colors.accent).text_color(colors.accent_foreground)
@@ -3102,7 +3104,7 @@ impl Render for GitHunk {
                     .accessibility_label(t!("hub.tab").to_string())
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_hub(cx))),
             )
-            .child(div().h_3p5().w_px().ml_1().flex_shrink_0().bg(colors.border));
+            .child(div().h_4().w_px().ml_1().flex_shrink_0().bg(colors.border));
         let selected_open_in_app = open_in::resolve_selected_app_nonblocking(
             self.settings_form.settings.open_in_app.as_deref(),
         );
@@ -3130,7 +3132,7 @@ impl Render for GitHunk {
                             .inset_0()
                             .flex()
                             .flex_row()
-                            .items_center()
+                            .items_end()
                     .gap_1()
                     .overflow_x_scroll()
                     .lock_scroll_axis()
@@ -3173,7 +3175,8 @@ impl Render for GitHunk {
                     .children({
                         let total_tabs = scrollable_tabs.len();
                         let tab_drag_indicator = self.tab_state.tab_drag_indicator;
-                        let tab_max_w = rems(15.).to_pixels(window.rem_size());
+                        let tab_min_w = rems(8.).to_pixels(window.rem_size());
+                        let tab_max_w = rems(16.).to_pixels(window.rem_size());
                         let open_in_app_id = selected_open_in_app.id;
                         let open_in_app_label = open_in::display_label(&selected_open_in_app);
                         let menu_app = cx.weak_entity();
@@ -3279,7 +3282,7 @@ impl Render for GitHunk {
                                     .flex_shrink_0()
                                     .items_center()
                                     .gap_1()
-                                    .h(rems(1.375))
+                                    .h_6()
                                     .px_2()
                                     .rounded_md()
                                     .bg(accent)
@@ -3439,6 +3442,8 @@ impl Render for GitHunk {
                                     .flex()
                                     .flex_row()
                                     .flex_shrink_0()
+                                    .h_9()
+                                    .min_w(tab_min_w)
                                     .max_w(tab_max_w)
                                     .items_center()
                                     .rounded_t_md()
@@ -3711,6 +3716,10 @@ impl Render for GitHunk {
                                         Button::new((element_kind, key))
                                             .label(name.clone())
                                             .custom(tab_button_variant)
+                                            .large()
+                                            .h_full()
+                                            .when(only_hub_tab, |button| button.px_3())
+                                            .when(!only_hub_tab, |button| button.pl_3().pr_1())
                                             .flex_1()
                                             .min_w_0()
                                             .when_some(path, |button, path| {
@@ -3753,7 +3762,8 @@ impl Render for GitHunk {
                                                     Button::new(("close-app-tab", key))
                                                         .icon(Icon::new(AssetIconName::X))
                                                         .custom(tab_button_variant)
-                                                        .p_0()
+                                                        .small()
+                                                        .mr_1p5()
                                                         .flex_shrink_0()
                                                         .accessibility_label(
                                                             t!("titlebar.close_tab", name = name)
@@ -3795,6 +3805,7 @@ impl Render for GitHunk {
                                         .flex()
                                         .flex_row()
                                         .flex_shrink_0()
+                                        .h_9()
                                         .items_center()
                                         .relative()
                                         .gap_1()
@@ -3948,6 +3959,7 @@ impl Render for GitHunk {
             }))
             .child(
                 TitleBar::new()
+                    .h_10()
                     .when(cfg!(target_os = "macos") && window.is_fullscreen(), |bar| {
                         bar.pl_0()
                     })
