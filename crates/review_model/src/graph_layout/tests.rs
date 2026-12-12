@@ -366,17 +366,17 @@ fn checkpointed_through_lanes_match_across_stride_boundaries() {
         bytes[..8].copy_from_slice(&(id as u64).to_be_bytes());
         bytes
     };
-    // 160 commits crossing multiple 64-row checkpoint boundaries, with 8
+    // 600 commits crossing multiple 256-row checkpoint boundaries, with 8
     // parallel branches and periodic merges / forks.
-    for index in 0..152 {
+    for index in 0..592 {
         let mut parents = vec![make_oid(index + 8)];
-        if index % 17 == 0 && index + 9 < 160 {
+        if index % 17 == 0 && index + 9 < 600 {
             parents.push(make_oid(index + 9));
         }
         commits.push((make_oid(index), parents, Vec::new()));
     }
-    for index in 152..160 {
-        let parents = if index + 1 < 160 {
+    for index in 592..600 {
+        let parents = if index + 1 < 600 {
             vec![make_oid(index + 1)]
         } else {
             Vec::new()
@@ -406,7 +406,7 @@ fn checkpointed_through_lanes_match_across_stride_boundaries() {
         }
     }
 
-    for start in [0, 63, 64, 65, 127, 128, 130] {
+    for start in [0, 255, 256, 257, 511, 512, 520] {
         let range = start..(start + 25).min(layout.rows.len());
         let lane_range = 2..=5;
         let mut visited = Vec::new();

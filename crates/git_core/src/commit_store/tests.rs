@@ -834,13 +834,35 @@ fn supports_structured_graph_filters() {
 #[test]
 fn commit_info_layout_is_compact() {
     assert_eq!(std::mem::size_of::<CompactTimestamp>(), 32);
+    assert_eq!(std::mem::size_of::<CompactSubject>(), 16);
     assert_eq!(std::mem::size_of::<CompactBody>(), 8);
     assert_eq!(std::mem::size_of::<CommitRefs>(), 8);
+    // 168 bytes under workspace feature unification (`smallvec/union`, parents = 48B),
+    // 176 bytes when testing `githunk-git-core` standalone (parents = 56B).
+    let max_size = 120 + std::mem::size_of::<SmallVec<[[u8; 20]; 2]>>();
     assert!(
-        std::mem::size_of::<CommitInfo>() <= 168,
-        "CommitInfo grew unexpectedly to {} bytes",
+        std::mem::size_of::<CommitInfo>() <= max_size,
+        "CommitInfo grew unexpectedly to {} bytes (max {max_size})",
         std::mem::size_of::<CommitInfo>()
     );
+}
+
+#[test]
+fn history_parser_packs_subjects_into_shared_arena_and_preserves_utf8() {
+    let mut output = log_record('a', Some('c'), "修复 graph 中文标题 🚀", "HEAD -> main");
+    output.push_str(&log_record('b', Some('a'), "", ""));
+    output.push_str(&log_record('c', None, "feat: third commit", ""));
+    let parsed = parse_in_chunks(&[output.as_bytes()]).expect("parse subjects");
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(parsed[0].subject, "修复 graph 中文标题 🚀");
+    assert_eq!(parsed[1].subject, "");
+    assert_eq!(parsed[2].subject, "feat: third commit");
+    assert_eq!(parsed[0].subject.arena_ptr(), parsed[2].subject.arena_ptr());
+    assert_eq!(
+        parsed[1].subject.arena_ptr(),
+        CompactSubject::default().arena_ptr()
+    );
+    assert_eq!(parsed[1].subject.arena_capacity(), 0);
 }
 
 #[test]

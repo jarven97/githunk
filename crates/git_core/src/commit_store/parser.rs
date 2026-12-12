@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use smallvec::SmallVec;
 
-use super::{CommitInfo, CommitRefs, CompactBody, CompactTimestamp};
+use super::{CommitInfo, CommitRefs, CompactBody, CompactSubject, CompactTimestamp};
 use crate::error::HistoryError;
 use crate::status::{ChangeKind, FileChange};
 
@@ -103,19 +103,57 @@ pub(super) struct HistoryParser {
     pending: Vec<u8>,
     commits: Vec<CommitInfo>,
     authors: HashSet<Arc<str>>,
+    subject_buf: String,
+    subject_chunk_start: usize,
     error: Option<HistoryError>,
 }
 
-impl HistoryParser {
-    fn intern_author(&mut self, value: &str) -> Arc<str> {
-        if let Some(existing) = self.authors.get(value) {
-            return Arc::clone(existing);
-        }
-        let interned: Arc<str> = Arc::from(value);
-        self.authors.insert(Arc::clone(&interned));
-        interned
+fn intern_author(authors: &mut HashSet<Arc<str>>, value: &str) -> Arc<str> {
+    if let Some(existing) = authors.get(value) {
+        return Arc::clone(existing);
     }
+    let interned: Arc<str> = Arc::from(value);
+    authors.insert(Arc::clone(&interned));
+    interned
+}
 
+fn seal_subject_chunk(commits: &mut [CommitInfo], chunk_start: usize, subject_buf: &mut String) {
+    if chunk_start >= commits.len() || subject_buf.is_empty() {
+        subject_buf.clear();
+        return;
+    }
+    let mut buf = std::mem::take(subject_buf);
+    buf.shrink_to_fit();
+    let arena = Arc::new(buf);
+    for commit in &mut commits[chunk_start..] {
+        if commit.subject.has_slice() {
+            commit.subject.set_arena(Arc::clone(&arena));
+        }
+    }
+}
+
+fn push_subject_to_arena(
+    commits: &mut [CommitInfo],
+    chunk_start: &mut usize,
+    subject_buf: &mut String,
+    subject: &str,
+) -> CompactSubject {
+    if subject.is_empty() {
+        return CompactSubject::default();
+    }
+    if subject_buf.len().saturating_add(subject.len()) > u32::MAX as usize {
+        if subject.len() > u32::MAX as usize {
+            return CompactSubject::from(subject);
+        }
+        seal_subject_chunk(commits, *chunk_start, subject_buf);
+        *chunk_start = commits.len();
+    }
+    let start = subject_buf.len() as u32;
+    subject_buf.push_str(subject);
+    CompactSubject::from_arena(CompactSubject::empty_arena(), start, subject.len() as u32)
+}
+
+impl HistoryParser {
     pub(super) fn push(&mut self, chunk: &[u8]) {
         if self.error.is_some() {
             return;
@@ -130,8 +168,18 @@ impl HistoryParser {
                 if text.trim().is_empty() {
                     Ok(None)
                 } else {
-                    parse_commit_with_interner(&text, &mut |value| self.intern_author(value))
-                        .map(Some)
+                    let authors = &mut self.authors;
+                    let commits = &mut self.commits;
+                    let chunk_start = &mut self.subject_chunk_start;
+                    let subject_buf = &mut self.subject_buf;
+                    parse_commit_with_interner(
+                        &text,
+                        &mut |value| intern_author(authors, value),
+                        &mut |value| {
+                            push_subject_to_arena(commits, chunk_start, subject_buf, value)
+                        },
+                    )
+                    .map(Some)
                 }
             };
             match parsed {
@@ -161,9 +209,22 @@ impl HistoryParser {
         let pending = std::mem::take(&mut self.pending);
         let text = String::from_utf8_lossy(&pending);
         if !text.trim().is_empty() {
-            let commit = parse_commit_with_interner(&text, &mut |value| self.intern_author(value))?;
+            let authors = &mut self.authors;
+            let commits = &mut self.commits;
+            let chunk_start = &mut self.subject_chunk_start;
+            let subject_buf = &mut self.subject_buf;
+            let commit = parse_commit_with_interner(
+                &text,
+                &mut |value| intern_author(authors, value),
+                &mut |value| push_subject_to_arena(commits, chunk_start, subject_buf, value),
+            )?;
             self.commits.push(commit);
         }
+        seal_subject_chunk(
+            &mut self.commits,
+            self.subject_chunk_start,
+            &mut self.subject_buf,
+        );
         Ok(self.commits)
     }
 }
@@ -287,12 +348,15 @@ pub(crate) fn parse_commit_files(output: &[u8]) -> Result<Vec<FileChange>, Histo
 
 #[cfg(test)]
 pub(super) fn parse_commit(record: &str) -> Result<CommitInfo, HistoryError> {
-    parse_commit_with_interner(record, &mut |value| Arc::from(value))
+    parse_commit_with_interner(record, &mut |value| Arc::from(value), &mut |value| {
+        CompactSubject::from(value)
+    })
 }
 
 pub(super) fn parse_commit_with_interner(
     record: &str,
     intern: &mut impl FnMut(&str) -> Arc<str>,
+    push_subject: &mut impl FnMut(&str) -> CompactSubject,
 ) -> Result<CommitInfo, HistoryError> {
     let record = record
         .trim_start_matches(['\r', '\n'])
@@ -309,7 +373,7 @@ pub(super) fn parse_commit_with_interner(
     let author_name = intern(fields.next().ok_or(HistoryError::InvalidRecord)?);
     let author_email = intern(fields.next().ok_or(HistoryError::InvalidRecord)?);
     let authored_at = CompactTimestamp::from(fields.next().ok_or(HistoryError::InvalidRecord)?);
-    let subject = Box::<str>::from(fields.next().ok_or(HistoryError::InvalidRecord)?);
+    let subject = push_subject(fields.next().ok_or(HistoryError::InvalidRecord)?);
     let seventh = fields.next().ok_or(HistoryError::InvalidRecord)?;
     let (body, refs_raw) = match fields.next() {
         Some(eighth) => {

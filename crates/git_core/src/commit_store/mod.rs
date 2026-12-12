@@ -3,7 +3,7 @@ mod parser;
 mod visibility;
 
 pub use crate::error::HistoryError;
-pub use compact::{CommitRefs, CompactBody, CompactTimestamp};
+pub use compact::{CommitRefs, CompactBody, CompactSubject, CompactTimestamp};
 pub use parser::oid_hex;
 pub use visibility::{HistoryVisibility, VisibilityTarget};
 
@@ -35,7 +35,7 @@ pub struct CommitInfo {
     pub author_name: Arc<str>,
     pub author_email: Arc<str>,
     pub authored_at: CompactTimestamp,
-    pub subject: Box<str>,
+    pub subject: CompactSubject,
     pub body: CompactBody,
     pub refs: CommitRefs,
 }

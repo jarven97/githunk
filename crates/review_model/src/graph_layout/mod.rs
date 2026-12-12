@@ -4,7 +4,7 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use smallvec::SmallVec;
 
 const GRAPH_COLOR_COUNT: usize = 8;
-const THROUGH_CHECKPOINT_STRIDE: usize = 64;
+const THROUGH_CHECKPOINT_STRIDE: usize = 256;
 /// The decoration `git log --all` reports for the stash reference.
 const STASH_REF: &str = "refs/stash";
 

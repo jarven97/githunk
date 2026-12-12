@@ -774,12 +774,8 @@ impl GitHunk {
                                 let layout_ms = layout_started.elapsed().as_millis();
                                 let authors =
                                     Arc::new(state::repo_tab::compute_commit_authors(&history));
-                                let commit_index: HashMap<[u8; 20], usize> = history
-                                    .commits
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(idx, c)| (c.oid, idx))
-                                    .collect();
+                                let commit_index =
+                                    state::repo_tab::CompactOidIndex::build(&history.commits);
                                 Ok::<_, githunk_git_core::HistoryError>((
                                     history,
                                     layout,
@@ -954,12 +950,8 @@ impl GitHunk {
                             let layout_ms = layout_started.elapsed().as_millis();
                             let authors =
                                 Arc::new(state::repo_tab::compute_commit_authors(&history));
-                            let commit_index: HashMap<[u8; 20], usize> = history
-                                .commits
-                                .iter()
-                                .enumerate()
-                                .map(|(idx, c)| (c.oid, idx))
-                                .collect();
+                            let commit_index =
+                                state::repo_tab::CompactOidIndex::build(&history.commits);
                             Ok::<_, githunk_git_core::HistoryError>((
                                 history,
                                 layout,
