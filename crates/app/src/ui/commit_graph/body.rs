@@ -1372,6 +1372,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                     cx,
                 )
             })
+            .occlude(true)
             .into_any_element()
     }
 }

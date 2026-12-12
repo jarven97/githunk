@@ -2593,7 +2593,10 @@ impl GitHunk {
             let force_tab = tab.clone();
             let force_target = branch_target.clone();
 
-            window.open_dialog(cx, move |dialog, _window, cx| {
+            let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+            let dialog_id_for_pull = dialog_id.clone();
+            let opened_id = window.open_dialog(cx, move |dialog, _window, cx| {
+                let dialog_id_for_pull = dialog_id_for_pull.clone();
                 let colors = cx.theme().colors;
                 let pull_app = pull_app.clone();
                 let pull_tab = pull_tab.clone();
@@ -2616,8 +2619,13 @@ impl GitHunk {
                                 let pull_app = pull_app.clone();
                                 let pull_tab = pull_tab.clone();
                                 let pull_target = pull_target.clone();
+                                let dialog_id_for_pull = dialog_id_for_pull.clone();
                                 move |_, window, cx| {
-                                    window.close_dialog(cx);
+                                    if let Some(id) = dialog_id_for_pull.get() {
+                                        window.close_dialog_by_id(id, cx);
+                                    } else {
+                                        window.close_dialog(cx);
+                                    }
                                     pull_app
                                         .update(cx, |app, cx| {
                                             app.run_pull_after_push_rejected(
@@ -2661,6 +2669,7 @@ impl GitHunk {
                             .is_ok()
                     })
             });
+            dialog_id.set(Some(opened_id));
         });
     }
 
@@ -3648,7 +3657,10 @@ impl GitHunk {
             let switch_remote = remote_branch.clone();
             let switch_local = local_branch.clone();
 
-            window.open_dialog(cx, move |dialog, _window, cx| {
+            let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+            let dialog_id_for_switch = dialog_id.clone();
+            let opened_id = window.open_dialog(cx, move |dialog, _window, cx| {
+                let dialog_id_for_switch = dialog_id_for_switch.clone();
                 let colors = cx.theme().colors;
                 let reset_app = reset_app.clone();
                 let reset_tab = reset_tab.clone();
@@ -3674,8 +3686,13 @@ impl GitHunk {
                                 let switch_tab = switch_tab.clone();
                                 let switch_remote = switch_remote.clone();
                                 let switch_local = switch_local.clone();
+                                let dialog_id_for_switch = dialog_id_for_switch.clone();
                                 move |_, window, cx| {
-                                    window.close_dialog(cx);
+                                    if let Some(id) = dialog_id_for_switch.get() {
+                                        window.close_dialog_by_id(id, cx);
+                                    } else {
+                                        window.close_dialog(cx);
+                                    }
                                     switch_app
                                         .update(cx, |app, cx| {
                                             app.execute_remote_branch_checkout(
@@ -3726,6 +3743,7 @@ impl GitHunk {
                             .unwrap_or(false)
                     })
             });
+            dialog_id.set(Some(opened_id));
         });
     }
 

@@ -1047,8 +1047,8 @@ impl GitHunk {
     }
 
     fn subscribe_diff_state(&self, state: &Entity<DiffState>, cx: &mut Context<Self>) {
-        cx.subscribe(state, |app, _, event: &DiffEvent, cx| {
-            app.handle_diff_event(event, cx);
+        cx.subscribe(state, |app, state, event: &DiffEvent, cx| {
+            app.handle_diff_event(&state, event, cx);
         })
         .detach();
     }
@@ -2834,7 +2834,12 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn handle_diff_event(&mut self, event: &DiffEvent, cx: &mut Context<Self>) {
+    pub(crate) fn handle_diff_event(
+        &mut self,
+        state: &Entity<DiffState>,
+        event: &DiffEvent,
+        cx: &mut Context<Self>,
+    ) {
         match event {
             DiffEvent::SelectionStarted(_) => {
                 self.file_tree_diff.diff_line_drag_active = true;
@@ -2852,6 +2857,27 @@ impl GitHunk {
                     DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
                 self.set_code_cursor(pos, cx);
                 self.file_tree_diff.diff_line_drag_active = false;
+            }
+            DiffEvent::Scrolled => {
+                if self
+                    .peek_active_diff_state(cx)
+                    .is_some_and(|active| active == *state)
+                {
+                    let side = self.search_inputs.diff_search.active_side;
+                    let diff = state.read(cx);
+                    let top = diff.top_visible_line(side).or_else(|| {
+                        let fallback = match side {
+                            DiffSide::Original => DiffSide::Modified,
+                            DiffSide::Modified => DiffSide::Original,
+                        };
+                        diff.top_visible_line(fallback)
+                    });
+                    if let Some(pos) = top {
+                        self.search_inputs
+                            .diff_search
+                            .record_viewport_top_line(pos.line());
+                    }
+                }
             }
             _ => {}
         }

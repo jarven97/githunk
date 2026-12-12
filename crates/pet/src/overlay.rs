@@ -559,6 +559,7 @@ pub fn render_pet_roam_overlay_with_toy(
                 }),
             )
         })
+        .occlude(true)
         .child(div().w_full().h_full().child(sprite))
         .when_some(bubble_text, |el, msg| {
             let place_below = top_px < 72.0;

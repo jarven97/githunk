@@ -1643,7 +1643,10 @@ pub(crate) fn open_markdown_preview_dialog(
 
     let md_shared: SharedString = markdown.clone().into();
     let dialog_title = crate::t!("review.preview_title", name = title).to_string();
-    window.open_dialog(cx, move |dialog, _window, cx| {
+    let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+    let dialog_id_for_close = dialog_id.clone();
+    let opened_id = window.open_dialog(cx, move |dialog, _window, cx| {
+        let dialog_id_for_close = dialog_id_for_close.clone();
         let colors = cx.theme().colors;
         let md_for_copy = markdown.clone();
         let md_for_export = markdown.clone();
@@ -1702,12 +1705,17 @@ pub(crate) fn open_markdown_preview_dialog(
                         Button::new("review-preview-close")
                             .label(crate::t!("common.dismiss").to_string())
                             .primary()
-                            .on_click(|_, window, cx| {
-                                window.close_dialog(cx);
+                            .on_click(move |_, window, cx| {
+                                if let Some(id) = dialog_id_for_close.get() {
+                                    window.close_dialog_by_id(id, cx);
+                                } else {
+                                    window.close_dialog(cx);
+                                }
                             }),
                     ),
             )
     });
+    dialog_id.set(Some(opened_id));
 }
 
 pub(crate) fn default_export_directory() -> PathBuf {

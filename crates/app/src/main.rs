@@ -99,7 +99,7 @@ fn default_window_size(visible: Option<gpui_kit::Size<Pixels>>) -> gpui_kit::Siz
 fn create_main_window(
     startup: Option<StartupConfig>,
     cx: &mut App,
-) -> (WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>) {
+) -> Task<Result<(WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>)>> {
     let initial_size = default_window_size(
         cx.primary_display()
             .map(|display| display.visible_bounds().size),
@@ -118,49 +118,59 @@ fn create_main_window(
         titlebar.traffic_light_position = Some(point(px(12.0), px(13.0)));
     }
     let mut startup = startup;
-    let mut app_view = None;
-    let handle = cx
-        .open_window(options, |window, cx| {
-            let startup = startup.take().unwrap_or_else(StartupConfig::load);
-            let app = cx.new(|cx| GitHunk::new_with_startup_config(startup, window, cx));
-            let (pet_controller, pet_overlay) = {
-                let app_ref = app.read(cx);
-                (
-                    app_ref.pet_controller.clone(),
-                    app_ref.pet_roam_overlay_view.clone(),
-                )
-            };
-            let app_for_drop = app.downgrade();
-            let drop_target = drag_drop::install_with_pet_overlay(
-                app.clone(),
-                pet_controller,
-                pet_overlay,
-                window,
-                cx,
-                move |paths, cx| {
-                    if let Some(app) = app_for_drop.upgrade() {
-                        app.update(cx, |app, cx| app.open_repositories(paths.to_vec(), cx));
-                    }
-                },
-            );
-            app_view = Some(app);
-            let root = cx.new(|cx| gpui_kit::base::Root::new(drop_target, window, cx));
-            window.activate_window();
-            root
-        })
-        .expect("failed to open GitHunk window");
-    let app = app_view.expect("GitHunk window content was created");
-    cx.set_global(MainWindowState {
-        window: Some(handle),
-        app: Some(app.clone()),
+    let app_view = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let app_view_for_build = app_view.clone();
+    let window_task = cx.open_window(options, move |window, cx| {
+        let startup = startup.take().unwrap_or_else(StartupConfig::load);
+        let app = cx.new(|cx| GitHunk::new_with_startup_config(startup, window, cx));
+        let (pet_controller, pet_overlay) = {
+            let app_ref = app.read(cx);
+            (
+                app_ref.pet_controller.clone(),
+                app_ref.pet_roam_overlay_view.clone(),
+            )
+        };
+        let app_for_drop = app.downgrade();
+        let drop_target = drag_drop::install_with_pet_overlay(
+            app.clone(),
+            pet_controller,
+            pet_overlay,
+            window,
+            cx,
+            move |paths, cx| {
+                if let Some(app) = app_for_drop.upgrade() {
+                    app.update(cx, |app, cx| app.open_repositories(paths.to_vec(), cx));
+                }
+            },
+        );
+        *app_view_for_build.borrow_mut() = Some(app);
+        let root = cx.new(|cx| gpui_kit::base::Root::new(drop_target, window, cx));
+        window.activate_window();
+        root
     });
-    (handle, app)
+    cx.spawn(async move |cx| {
+        let handle = window_task.await?;
+        let app = app_view
+            .borrow_mut()
+            .take()
+            .expect("GitHunk window content was created");
+        cx.update(|cx| {
+            cx.set_global(MainWindowState {
+                window: Some(handle),
+                app: Some(app.clone()),
+            });
+        });
+        Ok((handle, app))
+    })
 }
 
-/// Returns the live main window (bringing it to the foreground) or creates a
-/// new one if all windows were closed, ensuring tray and Dock actions always
-/// have a window to operate on.
-fn ensure_main_window(cx: &mut App) -> (WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>) {
+/// Ensures the live main window exists (bringing it to the foreground or
+/// creating a new one if all windows were closed) and runs `on_ready` once it
+/// is available, keeping tray and Dock actions functional.
+fn with_main_window(
+    cx: &mut App,
+    on_ready: impl FnOnce(WindowHandle<gpui_kit::base::Root>, Entity<GitHunk>, &mut App) + 'static,
+) {
     let existing = cx.try_global::<MainWindowState>().and_then(|state| {
         let handle = state.window?;
         let app = state.app.clone()?;
@@ -173,17 +183,31 @@ fn ensure_main_window(cx: &mut App) -> (WindowHandle<gpui_kit::base::Root>, Enti
     cx.activate(true);
     if let Some((handle, app)) = existing {
         let _ = handle.update(cx, |_, window, _| window.activate_window());
-        return (handle, app);
+        on_ready(handle, app, cx);
+        return;
     }
-    let (handle, app) = create_main_window(None, cx);
-    app.update(cx, |app, cx| app.start_session(cx));
-    (handle, app)
+    let open_task = create_main_window(None, cx);
+    cx.spawn(async move |cx| match open_task.await {
+        Ok((handle, app)) => {
+            cx.update(|cx| {
+                app.update(cx, |app, cx| app.start_session(cx));
+                on_ready(handle, app, cx);
+            });
+        }
+        Err(error) => log::error!("failed to open GitHunk window: {error}"),
+    })
+    .detach();
+}
+
+fn ensure_main_window(cx: &mut App) {
+    with_main_window(cx, |_, _, _| {});
 }
 
 fn open_repository_picker_in_main_window(cx: &mut App) {
-    let (handle, app) = ensure_main_window(cx);
-    let _ = handle.update(cx, |_, window, cx| {
-        app.update(cx, |app, cx| app.open_picker(window, cx));
+    with_main_window(cx, |handle, app, cx| {
+        let _ = handle.update(cx, |_, window, cx| {
+            app.update(cx, |app, cx| app.open_picker(window, cx));
+        });
     });
 }
 
@@ -191,26 +215,30 @@ fn open_paths_in_main_window(paths: Vec<PathBuf>, cx: &mut App) {
     if paths.is_empty() {
         return;
     }
-    let (_, app) = ensure_main_window(cx);
-    app.update(cx, |app, cx| app.open_repositories(paths, cx));
+    with_main_window(cx, move |_, app, cx| {
+        app.update(cx, |app, cx| app.open_repositories(paths, cx));
+    });
 }
 
 fn open_settings_in_main_window(cx: &mut App) {
-    let (_, app) = ensure_main_window(cx);
-    app.update(cx, |app, cx| app.open_settings(cx));
+    with_main_window(cx, |_, app, cx| {
+        app.update(cx, |app, cx| app.open_settings(cx));
+    });
 }
 
 fn open_command_palette_in_main_window(cx: &mut App) {
-    let (handle, app) = ensure_main_window(cx);
-    let _ = handle.update(cx, |_, window, cx| {
-        app.update(cx, |app, cx| app.open_command_palette(window, cx));
+    with_main_window(cx, |handle, app, cx| {
+        let _ = handle.update(cx, |_, window, cx| {
+            app.update(cx, |app, cx| app.open_command_palette(window, cx));
+        });
     });
 }
 
 fn refresh_in_main_window(cx: &mut App) {
-    let (handle, _) = ensure_main_window(cx);
-    let _ = handle.update(cx, |_, window, cx| {
-        window.dispatch_action(Box::new(Refresh), cx);
+    with_main_window(cx, |handle, _, cx| {
+        let _ = handle.update(cx, |_, window, cx| {
+            window.dispatch_action(Box::new(Refresh), cx);
+        });
     });
 }
 
@@ -316,20 +344,26 @@ fn main() {
         githunk_updater::init(cx, githunk_updater::default_check_path());
         githunk_updater::set_open_window_handler(cx, update_view::open_first);
 
-        let (_, app) = create_main_window(Some(startup_config), cx);
-        githunk_updater::schedule_automatic_check(cx);
-        app_log::timed(
-            "app",
-            "startup",
-            format!("locale={}, theme={:?}", i18n::current(), startup_theme),
-            app_started,
-        );
-        app.update(cx, |app, cx| {
-            app.start_session(cx);
-            if !cli_paths.is_empty() {
-                app.open_repositories(cli_paths, cx);
-            }
-        });
+        let open_task = create_main_window(Some(startup_config), cx);
+        cx.spawn(async move |cx| {
+            let (_, app) = open_task.await.expect("failed to open GitHunk window");
+            cx.update(|cx| {
+                githunk_updater::schedule_automatic_check(cx);
+                app_log::timed(
+                    "app",
+                    "startup",
+                    format!("locale={}, theme={:?}", i18n::current(), startup_theme),
+                    app_started,
+                );
+                app.update(cx, |app, cx| {
+                    app.start_session(cx);
+                    if !cli_paths.is_empty() {
+                        app.open_repositories(cli_paths, cx);
+                    }
+                });
+            });
+        })
+        .detach();
     });
 }
 

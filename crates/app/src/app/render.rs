@@ -1313,7 +1313,11 @@ impl GitHunk {
             } else {
                 (Vec::new(), Vec::new(), Vec::new(), false)
             };
-        if showing_text_source && blame_enabled && let Some(cursor) = self.active_code_cursor(cx) {
+        if showing_text_source
+            && blame_enabled
+            && let Some(cursor) = self.active_code_cursor(cx)
+            && let Some(active_line_bg) = cx.theme().highlight_theme.style.editor_active_line
+        {
             decorations.insert(
                 0,
                 DiffDecoration::new(DiffLineRange::new(
@@ -1322,7 +1326,7 @@ impl GitHunk {
                     cursor.line(),
                     cursor.line(),
                 ))
-                .with_background(colors.primary.opacity(0.16)),
+                .with_background(active_line_bg),
             );
         }
         let selected_range = if showing_text_source {
@@ -2089,7 +2093,9 @@ impl GitHunk {
             } else {
                 self.prepare_code_search(&diff_state, active_patch, colors, cx)
             };
-        if let Some(cursor) = self.active_code_cursor(cx) {
+        if let Some(cursor) = self.active_code_cursor(cx)
+            && let Some(active_line_bg) = cx.theme().highlight_theme.style.editor_active_line
+        {
             decorations.insert(
                 0,
                 DiffDecoration::new(DiffLineRange::new(
@@ -2098,7 +2104,7 @@ impl GitHunk {
                     cursor.line(),
                     cursor.line(),
                 ))
-                .with_background(colors.primary.opacity(0.16)),
+                .with_background(active_line_bg),
             );
         }
         let selected_range = self.active_code_selection_range(cx);
@@ -5521,7 +5527,8 @@ impl GitHunk {
                                                         }),
                                                     );
                                                 menu
-                                            });
+                                            })
+                                            .occlude(true);
                                         let group_has_pending_target = pending_scroll_target
                                             .is_some_and(|target| {
                                                 entries.iter().any(|(_, id, _, _)| *id == target)
@@ -5847,6 +5854,7 @@ impl GitHunk {
                                         }
                                         menu
                                     })
+                                    .occlude(true)
                                     .child(
                                         Button::new((element_kind, key))
                                             .label(name.clone())

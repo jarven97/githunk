@@ -458,12 +458,18 @@ pub(crate) fn open(window: &mut Window, cx: &mut App) {
         }),
         ..Default::default()
     };
-    match gpui_kit::open_window(options, cx, |window, cx| {
+    let open_task = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| UpdateView::new(window, cx))
-    }) {
-        Ok((handle, _)) => cx.global_mut::<UpdateWindows>().0 = Some(handle),
+    });
+    cx.spawn(async move |cx| match open_task.await {
+        Ok((handle, _)) => {
+            cx.update(|cx| {
+                cx.global_mut::<UpdateWindows>().0 = Some(handle);
+            });
+        }
         Err(error) => log::error!("Could not open update window: {error}"),
-    }
+    })
+    .detach();
 }
 
 #[cfg(test)]
@@ -483,45 +489,33 @@ mod tests {
             );
             set_test_release(cx, "99.0.0-beta.1", "Release notes");
         });
-        let (handle, _) = cx.update(|cx| {
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(gpui_kit::Bounds::centered(
-                    None,
-                    size(px(520.), px(580.)),
-                    cx,
-                ))),
-                ..Default::default()
-            };
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| UpdateView::new(window, cx))
+        let handle: AnyWindowHandle = cx
+            .open_window(size(px(520.), px(580.)), |window, cx| {
+                UpdateView::new(window, cx)
             })
-            .unwrap()
-        });
-        handle
-            .update(cx, |_, window, cx| {
-                window.draw(cx).clear(cx);
-                assert!(window.try_find("update-start").is_some());
-                window.click("update-start", cx);
-            })
-            .unwrap();
+            .into();
+        cx.update_window(handle, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("update-start").is_some());
+            window.click("update-start", cx);
+        })
+        .unwrap();
         cx.run_until_parked();
         assert!(cx.update(|cx| updater::state(cx).is_awaiting_prerelease_confirmation()));
-        handle
-            .update(cx, |_, window, cx| {
-                window.draw(cx).clear(cx);
-                window.draw(cx).clear(cx);
-                assert!(window.try_find("update-cancel-pre").is_some());
-                window.click("update-cancel-pre", cx);
-            })
-            .unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("update-cancel-pre").is_some());
+            window.click("update-cancel-pre", cx);
+        })
+        .unwrap();
         cx.run_until_parked();
-        handle
-            .update(cx, |_, window, cx| {
-                window.draw(cx).clear(cx);
-                window.draw(cx).clear(cx);
-                assert!(window.try_find("update-cancel-pre").is_none());
-            })
-            .unwrap();
+        cx.update_window(handle, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("update-cancel-pre").is_none());
+        })
+        .unwrap();
         assert!(cx.update(|cx| updater::state(cx).job().is_none()));
     }
 
@@ -535,12 +529,7 @@ mod tests {
                 std::env::temp_dir().join("githunk-update-view-test.json"),
             );
         });
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| UpdateView::new(window, cx))
-            })
-            .unwrap()
-        });
+        let handle = cx.add_window(|window, cx| UpdateView::new(window, cx));
         handle.update(cx, |_, window, cx| open(window, cx)).unwrap();
         cx.run_until_parked();
         handle.update(cx, |_, window, cx| open(window, cx)).unwrap();
@@ -563,18 +552,14 @@ mod tests {
         if updater::is_configured() {
             return;
         }
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| UpdateView::new(window, cx))
-            })
-            .unwrap()
-        });
-        handle
-            .update(cx, |_, window, cx| {
-                window.draw(cx).clear(cx);
-                assert!(window.try_find("update-check-action").is_some());
-                assert!(window.try_find("update-start").is_none());
-            })
-            .unwrap();
+        let handle: AnyWindowHandle = cx
+            .add_window(|window, cx| UpdateView::new(window, cx))
+            .into();
+        cx.update_window(handle, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            assert!(window.try_find("update-check-action").is_some());
+            assert!(window.try_find("update-start").is_none());
+        })
+        .unwrap();
     }
 }
