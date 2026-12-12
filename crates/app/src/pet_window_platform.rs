@@ -126,6 +126,23 @@ mod imp {
     }
 
     #[allow(unsafe_code)]
+    pub(super) fn is_pet_window_visible(main_window: &Window, pet_window: &Window) -> bool {
+        let (Some(main_ns_window), Some(pet_ns_window)) = (
+            ns_window_from_gpui(main_window),
+            ns_window_from_gpui(pet_window),
+        ) else {
+            return false;
+        };
+
+        // SAFETY: Both `NSWindow` pointers are live GPUI windows on the main thread.
+        unsafe {
+            let visible: Bool = msg_send![pet_ns_window, isVisible];
+            let parent: *mut AnyObject = msg_send![pet_ns_window, parentWindow];
+            visible == Bool::YES && parent == main_ns_window
+        }
+    }
+
+    #[allow(unsafe_code)]
     pub(super) fn set_pet_window_visible(
         main_window: &Window,
         pet_window: &Window,
@@ -152,12 +169,28 @@ mod imp {
             }
             let main_level: NSInteger = msg_send![main_ns_window, level];
             let _: () = msg_send![pet_ns_window, setLevel: main_level];
-            let _: () = msg_send![
-                main_ns_window,
-                addChildWindow: pet_ns_window,
-                ordered: NSWindowOrderingMode::Above
-            ];
-            true
+            let current_parent: *mut AnyObject = msg_send![pet_ns_window, parentWindow];
+            if current_parent != main_ns_window {
+                if !current_parent.is_null() {
+                    let _: () = msg_send![current_parent, removeChildWindow: pet_ns_window];
+                }
+                let _: () = msg_send![
+                    main_ns_window,
+                    addChildWindow: pet_ns_window,
+                    ordered: NSWindowOrderingMode::Above
+                ];
+            }
+            let pet_visible: Bool = msg_send![pet_ns_window, isVisible];
+            if pet_visible != Bool::YES {
+                let main_win_num: NSInteger = msg_send![main_ns_window, windowNumber];
+                let _: () = msg_send![
+                    pet_ns_window,
+                    orderWindow: NSWindowOrderingMode::Above,
+                    relativeTo: main_win_num
+                ];
+            }
+            let final_visible: Bool = msg_send![pet_ns_window, isVisible];
+            final_visible == Bool::YES
         }
     }
 
@@ -333,6 +366,15 @@ mod imp {
     }
 
     #[allow(unsafe_code)]
+    pub(super) fn is_pet_window_visible(_main_window: &Window, pet_window: &Window) -> bool {
+        let Some(pet_hwnd) = hwnd_from_gpui(pet_window) else {
+            return false;
+        };
+        // SAFETY: `HWND` comes from a live GPUI window on the UI thread.
+        unsafe { IsWindowVisible(pet_hwnd) != 0 }
+    }
+
+    #[allow(unsafe_code)]
     pub(super) fn set_pet_window_visible(
         main_window: &Window,
         pet_window: &Window,
@@ -433,6 +475,10 @@ mod imp {
     ) {
     }
 
+    pub(super) fn is_pet_window_visible(_main_window: &Window, _pet_window: &Window) -> bool {
+        false
+    }
+
     pub(super) fn set_pet_window_visible(
         _main_window: &Window,
         _pet_window: &Window,
@@ -465,6 +511,10 @@ pub(crate) fn set_pet_window_frame_in_main(
     pet_size: (f32, f32),
 ) {
     imp::set_pet_window_frame_in_main(main_window, pet_window, local_origin, pet_size);
+}
+
+pub(crate) fn is_pet_window_visible(main_window: &Window, pet_window: &Window) -> bool {
+    imp::is_pet_window_visible(main_window, pet_window)
 }
 
 pub(crate) fn set_pet_window_visible(
