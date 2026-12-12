@@ -143,6 +143,14 @@ pub(crate) struct BlameContextMenuSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ConflictLineMenuTarget {
+    pub(crate) side: ConflictSide,
+    pub(crate) line_no: usize,
+    pub(crate) line_text: String,
+    pub(crate) hunk_index: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ConflictContextMenuSnapshot {
     pub(crate) path: String,
     pub(crate) line_no: usize,
@@ -891,15 +899,12 @@ impl GitHunk {
 
     pub(crate) fn prepare_conflict_context_menu(
         &mut self,
-        side: ConflictSide,
-        line_no: usize,
-        line_text: String,
-        hunk_index: Option<usize>,
+        target: ConflictLineMenuTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<ConflictContextMenuSnapshot> {
         let path = self.active_conflict_path(cx)?;
-        self.conflict_click_line(side, line_no, window, cx);
+        self.conflict_click_line(target.side, target.line_no, window, cx);
         let busy = self
             .active_tab()
             .is_some_and(|tab| tab.read(cx).busy.is_some());
@@ -910,10 +915,10 @@ impl GitHunk {
             .is_some_and(|m| m.resolved_conflicts() < m.total_conflicts());
         Some(ConflictContextMenuSnapshot {
             path: path.clone(),
-            line_no,
-            line_text,
-            line_ref: format_line_reference(&path, line_no, line_no),
-            hunk_index,
+            line_no: target.line_no,
+            line_text: target.line_text,
+            line_ref: format_line_reference(&path, target.line_no, target.line_no),
+            hunk_index: target.hunk_index,
             busy,
             has_unresolved,
         })
@@ -922,17 +927,12 @@ impl GitHunk {
     pub(crate) fn build_conflict_context_menu(
         &mut self,
         diff_state: gpui_kit::Entity<gpui_kit::component::diff::DiffState>,
-        side: ConflictSide,
-        line_no: usize,
-        line_text: String,
-        hunk_index: Option<usize>,
+        target: ConflictLineMenuTarget,
         menu: PopupMenu,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PopupMenu {
-        let Some(snap) =
-            self.prepare_conflict_context_menu(side, line_no, line_text, hunk_index, window, cx)
-        else {
+        let Some(snap) = self.prepare_conflict_context_menu(target, window, cx) else {
             return menu;
         };
         Self::populate_conflict_context_menu(cx.weak_entity(), diff_state, menu, &snap)
