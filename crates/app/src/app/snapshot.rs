@@ -543,7 +543,16 @@ impl GitHunk {
 
     pub(crate) fn refresh_tab(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) {
         let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
-        self.refresh_tab_with_options(tab, cx, true, false, false, None, scan_other_worktrees);
+        self.refresh_tab_with_options(
+            tab,
+            cx,
+            true,
+            false,
+            false,
+            None,
+            scan_other_worktrees,
+            false,
+        );
     }
 
     /// Incremental refresh driven by a watcher event or on-demand sidebar
@@ -564,6 +573,7 @@ impl GitHunk {
             false,
             Some(scope),
             scan_other_worktrees,
+            false,
         );
     }
 
@@ -573,7 +583,7 @@ impl GitHunk {
         if tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
             self.load_repo_files(tab.clone(), cx);
         }
-        self.refresh_tab_with_options(tab, cx, true, false, true, None, true);
+        self.refresh_tab_with_options(tab, cx, true, false, true, None, true, true);
     }
 
     /// Top-right toolbar refresh button & `Cmd+R`: syncs remote tracking
@@ -603,6 +613,7 @@ impl GitHunk {
 
         let operation_generation = tab.update(cx, |tab, cx| {
             tab.refreshing = true;
+            tab.manual_refreshing = true;
             tab.busy = Some(t!("commit.fetching").to_string());
             tab.error = None;
             tab.notice = None;
@@ -683,6 +694,7 @@ impl GitHunk {
                         true,
                         None,
                         true,
+                        true,
                     );
                 }
                 cx.notify();
@@ -702,7 +714,16 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) {
         let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
-        self.refresh_tab_with_options(tab, cx, true, true, false, None, scan_other_worktrees);
+        self.refresh_tab_with_options(
+            tab,
+            cx,
+            true,
+            true,
+            false,
+            None,
+            scan_other_worktrees,
+            false,
+        );
     }
 
     pub(crate) fn refresh_tab_inner(
@@ -722,6 +743,7 @@ impl GitHunk {
             force_history_reload,
             None,
             scan_other_worktrees,
+            false,
         );
     }
 
@@ -735,6 +757,7 @@ impl GitHunk {
         force_history_reload: bool,
         scope: Option<githunk_git_core::WatchScope>,
         scan_other_worktrees: bool,
+        show_progress: bool,
     ) {
         let (id, path, parent_stack, generation, previous_snapshot) = tab.update(cx, |tab, _| {
             if invalidate_generation {
@@ -751,6 +774,9 @@ impl GitHunk {
         tab.update(cx, |tab, cx| {
             tab.loading = tab.snapshot.is_none();
             tab.refreshing = true;
+            if show_progress {
+                tab.manual_refreshing = true;
+            }
             if !keep_messages {
                 tab.error = None;
             }
@@ -827,7 +853,11 @@ impl GitHunk {
             else {
                 return;
             };
-            let remaining_spin = MIN_REFRESH_SPIN.checked_sub(started.elapsed());
+            let remaining_spin = if show_progress {
+                MIN_REFRESH_SPIN.checked_sub(started.elapsed())
+            } else {
+                None
+            };
             app.update(cx, |app, cx| {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
@@ -846,6 +876,7 @@ impl GitHunk {
                     had_merge = tab.merge_head().is_some();
                     if remaining_spin.is_none() {
                         tab.refreshing = false;
+                        tab.manual_refreshing = false;
                     }
                     match result {
                         Ok(snapshot) => {
@@ -923,6 +954,7 @@ impl GitHunk {
                         current.update(cx, |tab, cx| {
                             if tab.generation == generation && tab.refreshing {
                                 tab.refreshing = false;
+                                tab.manual_refreshing = false;
                                 cx.notify();
                             }
                         });

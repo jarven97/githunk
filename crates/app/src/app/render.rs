@@ -3019,9 +3019,12 @@ impl Render for GitHunk {
                 )
             })
             .unwrap_or((false, None, false, false, false));
-        self.sync_titlebar_progress(busy || refreshing, cx);
-        let nprogress_active = self.titlebar_progress.active;
-        let nprogress_value = self.titlebar_progress.progress;
+        self.sync_all_titlebar_progress(cx);
+        let active_repo_tab_id = self.active_tab().map(|tab| tab.read(cx).id);
+        let (nprogress_active, nprogress_value) = active_repo_tab_id
+            .and_then(|id| self.titlebar_progress.get(&id))
+            .map(|state| (state.active, state.progress))
+            .unwrap_or((false, 0.0));
         let active = self.active_app_tab().map(|tab| tab.id);
         let repo_tab_count = self
             .tab_state
@@ -3823,15 +3826,20 @@ impl Render for GitHunk {
                                         .relative()
                                         .gap_1()
                                         .children(group_elements)
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .right_0()
-                                                .bottom_0()
-                                                .h(px(2.0))
-                                                .bg(accent),
-                                        )
+                                        .when(!nprogress_active, |group| {
+                                            group.child(
+                                                div()
+                                                    .debug_selector(|| {
+                                                        "tabbar-ws-group-underline".into()
+                                                    })
+                                                    .absolute()
+                                                    .left_0()
+                                                    .right_0()
+                                                    .bottom_0()
+                                                    .h(px(2.0))
+                                                    .bg(accent),
+                                            )
+                                        })
                                         .into_any_element(),
                                 );
                             }
@@ -3937,31 +3945,31 @@ impl Render for GitHunk {
             .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
             .child(
                 Button::new("titlebar-settings")
-                    .icon(Icon::new(AssetIconName::Settings))
                     .ghost()
+                    .size_8()
                     .p_0()
+                    .when(!nprogress_active, |btn| {
+                        btn.icon(Icon::new(AssetIconName::Settings))
+                    })
+                    .when(nprogress_active, |btn| {
+                        btn.child(
+                            div()
+                                .id("titlebar-nprogress-spinner")
+                                .debug_selector(|| "titlebar-nprogress-spinner".into())
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(
+                                    gpui_kit::component::spinner::Spinner::new()
+                                        .icon(Icon::new(AssetIconName::Settings))
+                                        .color(colors.primary),
+                                ),
+                        )
+                    })
                     .tooltip(t!("settings.title").to_string())
                     .accessibility_label(t!("settings.title").to_string())
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_settings(cx))),
-            )
-            .when(nprogress_active, |actions| {
-                actions
-                    .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
-                    .child(
-                        div()
-                            .id("titlebar-nprogress-spinner")
-                            .debug_selector(|| "titlebar-nprogress-spinner".into())
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .flex_shrink_0()
-                            .child(
-                                gpui_kit::component::spinner::Spinner::new()
-                                    .xsmall()
-                                    .color(colors.primary),
-                            ),
-                    )
-            });
+            );
 
         let titlebar = div()
             .debug_selector(|| "app-titlebar".into())
