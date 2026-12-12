@@ -612,6 +612,7 @@ pub(crate) struct ConflictWorkspaceCallbacks {
     pub(crate) on_click_line: ConflictLineClickCallback,
     pub(crate) on_select_word: ConflictWordSelectCallback,
     pub(crate) on_line_context_menu: Option<ConflictLineContextMenuCallback>,
+    pub(crate) on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
 }
 
 struct CachedSideHighlighter {
@@ -1242,6 +1243,7 @@ fn render_side_pane(
                 .overflow_hidden()
                 .child(crate::ui::diff_viewer::render_viewport_height_observer(
                     "conflict-side",
+                    callbacks.on_request_redraw.clone(),
                 ))
                 .child(
                     gpui_kit::canvas(
@@ -1263,7 +1265,8 @@ fn render_side_pane(
                         .on_scroll({
                             let horizontal_scroll = horizontal_scroll.clone();
                             let vertical_scroll = vertical_scroll.clone();
-                            move |event, window, _| {
+                            let on_request_redraw = callbacks.on_request_redraw.clone();
+                            move |event, window, cx| {
                                 let delta = event.delta.pixel_delta(px(16.0));
                                 if delta.x != px(0.0) {
                                     if delta.y == px(0.0) {
@@ -1281,7 +1284,11 @@ fn render_side_pane(
                                     if next_x != current.x {
                                         horizontal_scroll
                                             .set_offset(gpui_kit::point(next_x, current.y));
-                                        window.refresh();
+                                        if let Some(cb) = on_request_redraw.as_ref() {
+                                            cb(cx);
+                                        } else {
+                                            window.refresh();
+                                        }
                                     }
                                 }
                             }
@@ -2191,6 +2198,7 @@ mod tests {
                             on_click_line: Rc::new(|_, _, _, _| {}),
                             on_select_word: Rc::new(|_, _, _, _, _, _| {}),
                             on_line_context_menu: None,
+                            on_request_redraw: None,
                         },
                         colors,
                         cx,

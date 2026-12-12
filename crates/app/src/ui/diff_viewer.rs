@@ -80,7 +80,9 @@ fn record_viewport_metrics(
     key: &'static str,
     height: Pixels,
     row_height: Pixels,
+    on_change: Option<&Rc<dyn Fn(&mut App)>>,
     window: &mut Window,
+    cx: &mut App,
 ) {
     if height <= px(0.0) {
         return;
@@ -98,7 +100,11 @@ fn record_viewport_metrics(
         }
     });
     if changed {
-        window.refresh();
+        if let Some(cb) = on_change {
+            cb(cx);
+        } else {
+            window.refresh();
+        }
     }
 }
 
@@ -137,12 +143,22 @@ fn bottom_spacer_fractional_rows_for(key: &'static str, cx: &App) -> f32 {
 
 /// Non-interactive observer that tracks a container's viewport height for
 /// dynamic `viewport_height - row_height` bottom scroll space.
-pub(crate) fn render_viewport_height_observer(key: &'static str) -> AnyElement {
+pub(crate) fn render_viewport_height_observer(
+    key: &'static str,
+    on_change: Option<Rc<dyn Fn(&mut App)>>,
+) -> AnyElement {
     gpui_kit::canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
             let row_height = diff_row_height(window, cx);
-            record_viewport_metrics(key, bounds.size.height, row_height, window);
+            record_viewport_metrics(
+                key,
+                bounds.size.height,
+                row_height,
+                on_change.as_ref(),
+                window,
+                cx,
+            );
         },
     )
     .absolute()
@@ -257,12 +273,20 @@ pub(crate) fn render_bottom_spacer_border_mask(
     bounds_slot: BottomSpacerBounds,
     background: gpui_kit::Hsla,
     split_divider: Option<(f32, gpui_kit::Hsla)>,
+    on_change: Option<Rc<dyn Fn(&mut App)>>,
 ) -> AnyElement {
     gpui_kit::canvas(
         |_, _, _| {},
         move |clip_bounds, _, window, cx| {
             let row_height = diff_row_height(window, cx);
-            record_viewport_metrics(surface_key, clip_bounds.size.height, row_height, window);
+            record_viewport_metrics(
+                surface_key,
+                clip_bounds.size.height,
+                row_height,
+                on_change.as_ref(),
+                window,
+                cx,
+            );
             let Some(spacer) = bounds_slot.get() else {
                 return;
             };
@@ -568,6 +592,7 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_save_resolved: DiffSaveResolvedCallback,
     pub(crate) on_close: DiffClickCallback,
     pub(crate) image_view: ImageViewCallbacks,
+    pub(crate) on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
 }
 
 pub(crate) fn render_diff(
@@ -1067,7 +1092,12 @@ pub(crate) fn render_diff(
             div().into_any_element()
         }
     } else if showing_markdown_preview {
-        render_markdown_preview(markdown_before.as_ref(), markdown_preview.as_ref(), colors)
+        render_markdown_preview(
+            markdown_before.as_ref(),
+            markdown_preview.as_ref(),
+            callbacks.on_request_redraw.clone(),
+            colors,
+        )
     } else if showing_structured_conflict
         && let Some(layer) = conflict.as_ref()
         && let Some(model) = layer.model.as_ref()
@@ -1094,6 +1124,7 @@ pub(crate) fn render_diff(
                 on_click_line: layer.on_click_line.clone(),
                 on_select_word: layer.on_select_word.clone(),
                 on_line_context_menu: layer.on_line_context_menu.clone(),
+                on_request_redraw: callbacks.on_request_redraw.clone(),
             },
             colors,
             cx,
@@ -1106,6 +1137,7 @@ pub(crate) fn render_diff(
             &span_highlights,
             &decorations,
             search_overlays,
+            callbacks.on_request_redraw.clone(),
             colors,
             cx,
         )
@@ -1264,6 +1296,7 @@ pub(crate) fn render_diff(
                 spacer_bounds,
                 colors.background,
                 split_has_center_divider.then_some((split_ratio, colors.border)),
+                callbacks.on_request_redraw.clone(),
             ))
             .children(overview_strip)
             .child(selection_auto_scroll(mode == DiffMode::Split, split_ratio))
@@ -2627,6 +2660,7 @@ pub(crate) fn render_idea_blame_container(
     span_highlights: &[DiffSpanHighlight],
     _decorations: &[DiffDecoration],
     search_overlays: Vec<AnyElement>,
+    on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
@@ -2640,6 +2674,7 @@ pub(crate) fn render_idea_blame_container(
             review,
             span_highlights,
             search_overlays,
+            on_request_redraw,
             colors,
             cx,
         );
@@ -2858,6 +2893,7 @@ pub(crate) fn render_idea_blame_view(
     review: Option<&ReviewDiffLayer>,
     span_highlights: &[DiffSpanHighlight],
     search_overlays: Vec<AnyElement>,
+    on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
@@ -3021,7 +3057,7 @@ pub(crate) fn render_idea_blame_view(
                         .border_r_1()
                         .border_color(colors.border),
                 )
-                .child(render_viewport_height_observer("blame"))
+                .child(render_viewport_height_observer("blame", on_request_redraw))
                 .child(
                     gpui_kit::uniform_list(
                         "idea-blame-rows",
@@ -4716,6 +4752,7 @@ fn cached_markdown_diff_rows(
 fn render_markdown_preview(
     before: Option<&Arc<String>>,
     after: Option<&Arc<String>>,
+    on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
     colors: ThemeColor,
 ) -> AnyElement {
     let rows = cached_markdown_diff_rows(before, after);
@@ -4761,7 +4798,10 @@ fn render_markdown_preview(
         .flex()
         .flex_col()
         .bg(colors.background)
-        .child(render_viewport_height_observer("diff-markdown"))
+        .child(render_viewport_height_observer(
+            "diff-markdown",
+            on_request_redraw,
+        ))
         .child(if rows.is_empty() {
             div()
                 .flex_1()
@@ -5598,7 +5638,7 @@ mod tests {
                     ResourceFixture::Markdown => {
                         let before = super::Arc::new("# Old Title\n\nOld body".to_owned());
                         let after = super::Arc::new("# New Title\n\nNew body".to_owned());
-                        super::render_markdown_preview(Some(&before), Some(&after), colors)
+                        super::render_markdown_preview(Some(&before), Some(&after), None, colors)
                     }
                 };
                 div()
@@ -5744,6 +5784,7 @@ mod tests {
                                 on_drag_move: super::Rc::new(|_, _, _, _| {}),
                                 on_drag_end: super::Rc::new(|_, _| {}),
                             },
+                            on_request_redraw: None,
                         },
                         cx,
                     ))
@@ -5976,6 +6017,7 @@ mod tests {
                                 on_drag_move: super::Rc::new(|_, _, _, _| {}),
                                 on_drag_end: super::Rc::new(|_, _| {}),
                             },
+                            on_request_redraw: None,
                         },
                         cx,
                     ))

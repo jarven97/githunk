@@ -1298,6 +1298,7 @@ impl GitHunk {
                             }
                         }),
                         image_view: Self::image_view_callbacks(app_weak),
+                        on_request_redraw: None,
                     },
                     cx,
                 )
@@ -2115,10 +2116,21 @@ impl GitHunk {
                     }
                 }),
                 image_view: Self::image_view_callbacks(app_weak),
+                on_request_redraw: Some(self.diff_center_redraw_callback()),
             },
             cx,
         )
         .into_any_element()
+    }
+
+    fn diff_center_redraw_callback(&self) -> std::rc::Rc<dyn Fn(&mut App)> {
+        let view = self.file_tree_diff.diff_center_view.downgrade();
+        std::rc::Rc::new(move |cx: &mut App| {
+            let view = view.clone();
+            cx.defer(move |cx| {
+                view.update(cx, |_, cx| cx.notify()).ok();
+            });
+        })
     }
 
     fn review_diff_layer(&self, cx: &mut Context<Self>) -> Option<ui::ReviewDiffLayer> {
@@ -2550,11 +2562,13 @@ impl GitHunk {
 
         let merge_in_progress = tab.read(cx).merge_head().is_some();
         let commit_summary_input = self.search_inputs.commit_summary_input.clone();
+        let commit_summary_counter = self.search_inputs.commit_summary_counter_view.clone();
         let commit_input = self.search_inputs.commit_input.clone();
         let (commit_header, commit_body) = ui::commit_box::render_pane_parts(
             ui::CommitBoxProps {
                 tab_id: id,
                 commit_summary_input: &commit_summary_input,
+                commit_summary_counter: &commit_summary_counter,
                 commit_input: &commit_input,
                 can_commit,
                 no_verify,

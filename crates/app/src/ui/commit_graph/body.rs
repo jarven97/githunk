@@ -735,6 +735,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
         let paint_text_cache = self.text_cache.clone();
         let paint_visible_columns = visible_columns.clone();
         let rendered_viewport_width = f32::from(viewport.size.width);
+        let resize_view = cx.entity().downgrade();
         let history_canvas = div()
             .absolute()
             .inset_0()
@@ -743,12 +744,15 @@ impl gpui_kit::Render for CommitGraphBodyView {
             .test_support()
             .child(
                 canvas(
-                    move |bounds, window, _| {
+                    move |bounds, _, cx| {
                         let live_width = f32::from(bounds.size.width);
                         if rendered_viewport_width > 0.0
                             && (live_width - rendered_viewport_width).abs() > 0.5
                         {
-                            window.refresh();
+                            let view = resize_view.clone();
+                            cx.defer(move |cx| {
+                                view.update(cx, |_, cx| cx.notify()).ok();
+                            });
                         }
                     },
                     move |bounds, _, window, cx| {
