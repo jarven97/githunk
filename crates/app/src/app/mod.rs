@@ -98,7 +98,7 @@ pub(crate) use types::*;
 /// Default number of inactive repository tabs kept warm in memory alongside
 /// the active tab. Older idle repositories are parked to bound memory and
 /// file-descriptor usage and transparently reloaded when re-activated.
-pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 0;
+pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum HubSection {
