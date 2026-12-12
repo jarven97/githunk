@@ -34,6 +34,8 @@ pub struct PetRenderParams {
     pub opacity: f32,
     pub toy: Option<PetToy>,
     pub toy_rel_offset: Option<(f32, f32)>,
+    pub treat_progress: Option<f32>,
+    pub trick_progress: f32,
 }
 
 impl Default for PetRenderParams {
@@ -58,6 +60,8 @@ impl Default for PetRenderParams {
             opacity: 1.0,
             toy: None,
             toy_rel_offset: None,
+            treat_progress: None,
+            trick_progress: 0.0,
         }
     }
 }
@@ -489,6 +493,7 @@ pub fn paint_pet_scene(params: &PetRenderParams, bounds: Bounds<Pixels>, window:
         params.elapsed_secs,
         side,
         params.thunder_cowering,
+        params.trick_progress,
     );
 
     let ctx = DrawCtx::new(

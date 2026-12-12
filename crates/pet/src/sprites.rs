@@ -27,6 +27,8 @@ pub struct PetSpriteParams {
     pub opacity: f32,
     pub toy: Option<PetToy>,
     pub toy_rel_offset: Option<(f32, f32)>,
+    pub treat_progress: Option<f32>,
+    pub trick_progress: f32,
 }
 
 impl Default for PetSpriteParams {
@@ -51,6 +53,8 @@ impl Default for PetSpriteParams {
             opacity: 1.0,
             toy: None,
             toy_rel_offset: None,
+            treat_progress: None,
+            trick_progress: 0.0,
         }
     }
 }
@@ -120,6 +124,8 @@ pub fn render_pet_canvas(params: PetSpriteParams) -> AnyElement {
         opacity: params.opacity,
         toy: params.toy,
         toy_rel_offset: params.toy_rel_offset,
+        treat_progress: params.treat_progress,
+        trick_progress: params.trick_progress,
     });
 
     canvas(

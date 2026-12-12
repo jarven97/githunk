@@ -240,9 +240,18 @@ pub enum PetGitEvent {
     PullUpdated,
     MergeSuccess,
     BranchSwitched,
+    StashSaved,
+    TagCreated,
     MergeConflict,
     OperationFailed,
     LevelUpOrUnlock,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PetTouchZone {
+    Head,
+    Belly,
+    Tail,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -625,6 +634,83 @@ impl PetLabels {
             PetAccessory::Goggles => self.accessory_goggles.clone(),
             PetAccessory::Halo => self.accessory_halo.clone(),
             PetAccessory::Crown => self.accessory_crown.clone(),
+        }
+    }
+}
+
+/// Interaction & snack labels stored separately from [`PetLabels`] so callers can
+/// adopt localized v2.0 interaction strings incrementally.
+#[derive(Clone, Debug)]
+pub struct PetInteractionLabels {
+    pub action_feed_treat: SharedString,
+    pub action_do_trick: SharedString,
+    pub action_chase_cursor: SharedString,
+    pub feed_cat: SharedString,
+    pub feed_dog: SharedString,
+    pub feed_fox: SharedString,
+    pub feed_shiba: SharedString,
+    pub feed_dino: SharedString,
+    pub feed_full: SharedString,
+    pub trick_cat: SharedString,
+    pub trick_dog: SharedString,
+    pub trick_fox: SharedString,
+    pub trick_shiba: SharedString,
+    pub trick_dino: SharedString,
+    pub belly_tickle: SharedString,
+    pub tail_poke: SharedString,
+    pub chase_start: SharedString,
+    pub chase_stop: SharedString,
+    pub event_stash: SharedString,
+    pub event_tag: SharedString,
+}
+
+impl Default for PetInteractionLabels {
+    fn default() -> Self {
+        Self {
+            action_feed_treat: "Feed a treat".into(),
+            action_do_trick: "Do a trick".into(),
+            action_chase_cursor: "Chase cursor".into(),
+            feed_cat: "Nom nom~ dried fish!".into(),
+            feed_dog: "Crunch crunch~ bone treat!".into(),
+            feed_fox: "Sweet forest berry~".into(),
+            feed_shiba: "Yum! Happy shiba crunch~".into(),
+            feed_dino: "Chomp! Crunchy leaf snack~".into(),
+            feed_full: "So full~ happy tummy!".into(),
+            trick_cat: "Ta-da! 360° backflip!".into(),
+            trick_dog: "Reporting for duty! Woof!".into(),
+            trick_fox: "Tail whirl! Whoosh~".into(),
+            trick_shiba: "Confused shiba head tilt~".into(),
+            trick_dino: "Mini flame roar! Rawr~".into(),
+            belly_tickle: "Hehe, that tickles!".into(),
+            tail_poke: "Hey! Watch the tail!".into(),
+            chase_start: "Ooh, laser dot! Chase!".into(),
+            chase_stop: "Phew, taking a breather~".into(),
+            event_stash: "Tucked away safely in stash!".into(),
+            event_tag: "Shiny new tag stamped!".into(),
+        }
+    }
+}
+
+impl PetInteractionLabels {
+    pub fn feed_message(&self, species: PetSpecies) -> SharedString {
+        match species {
+            PetSpecies::Cat => self.feed_cat.clone(),
+            PetSpecies::Dog => self.feed_dog.clone(),
+            PetSpecies::Fox => self.feed_fox.clone(),
+            PetSpecies::Shiba => self.feed_shiba.clone(),
+            PetSpecies::Dino => self.feed_dino.clone(),
+            PetSpecies::None => self.feed_cat.clone(),
+        }
+    }
+
+    pub fn trick_message(&self, species: PetSpecies) -> SharedString {
+        match species {
+            PetSpecies::Cat => self.trick_cat.clone(),
+            PetSpecies::Dog => self.trick_dog.clone(),
+            PetSpecies::Fox => self.trick_fox.clone(),
+            PetSpecies::Shiba => self.trick_shiba.clone(),
+            PetSpecies::Dino => self.trick_dino.clone(),
+            PetSpecies::None => self.trick_cat.clone(),
         }
     }
 }

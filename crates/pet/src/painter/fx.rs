@@ -351,7 +351,85 @@ pub fn paint_front_fx_and_weather(
                 ctx.col(0x38BDF8, 1.0 - p * 0.35),
             );
         }
+        PetMotion::TummyFull => {
+            let bob = (params.elapsed_secs * 3.0).sin() * 0.025;
+            paint_sparkle(
+                ctx,
+                window,
+                0.22,
+                0.24 + bob,
+                0.038,
+                ctx.col(0xFDE047, 0.92),
+            );
+            paint_heart(
+                ctx,
+                window,
+                0.80,
+                0.22 - bob,
+                0.048,
+                ctx.col(0xFB7185, 0.88),
+            );
+        }
+        PetMotion::Trick => {
+            let tw = 0.042 + 0.015 * (params.elapsed_secs * 10.0).sin();
+            paint_sparkle(ctx, window, 0.16, 0.18, tw, ctx.col(0xFACC15, 0.98));
+            paint_sparkle(ctx, window, 0.84, 0.18, tw * 0.9, ctx.col(0x38BDF8, 0.95));
+            if params.species == PetSpecies::Dino && (0.25..=0.85).contains(&params.trick_progress)
+            {
+                let flame_t = ((params.trick_progress - 0.25) / 0.60).clamp(0.0, 1.0);
+                let fx = 0.66 + flame_t * 0.14;
+                let fy = 0.44 - (flame_t * 10.0).sin() * 0.02;
+                let outer_r = (0.055 + flame_t * 0.032) * (1.0 - flame_t * 0.25);
+                ctx.circle(window, fx, fy, outer_r, ctx.col(0xF97316, 0.90));
+                ctx.circle(
+                    window,
+                    fx - 0.01,
+                    fy,
+                    outer_r * 0.62,
+                    ctx.col(0xFACC15, 0.95),
+                );
+            }
+        }
+        PetMotion::BellyTickle => {
+            let p = (params.elapsed_secs * 2.2) % 1.0;
+            paint_heart(
+                ctx,
+                window,
+                0.20,
+                0.22 - p * 0.09,
+                0.048,
+                ctx.col(0xF472B6, 1.0 - p * 0.4),
+            );
+            paint_heart(
+                ctx,
+                window,
+                0.82,
+                0.18 - p * 0.11,
+                0.052,
+                ctx.col(0xFB7185, 1.0 - p * 0.4),
+            );
+        }
+        PetMotion::TailPoke if !rig.lod_mini => {
+            let shock = 0.5 + 0.5 * (params.elapsed_secs * 14.0).sin();
+            ctx.poly(
+                window,
+                &[(0.80, 0.08), (0.85, 0.08), (0.835, 0.22), (0.815, 0.22)],
+                ctx.col(0xF97316, 0.96),
+            );
+            ctx.circle(
+                window,
+                0.825,
+                0.265,
+                0.024 + shock * 0.004,
+                ctx.col(0xF97316, 0.96),
+            );
+        }
         _ => {}
+    }
+
+    // 2.5. Species-specific edible treat being munched
+    if let Some(progress) = params.treat_progress {
+        paint_treat(ctx, params.species, rig, progress, window);
     }
 
     // 3. Tossed species-themed toy helper (also used by standalone overlay canvas)
@@ -448,4 +526,198 @@ fn paint_standalone_toy_in_ctx(
         }
         PetSpecies::None => {}
     }
+}
+
+fn paint_treat(
+    ctx: &DrawCtx,
+    species: PetSpecies,
+    rig: &EvaluatedRig,
+    progress: f32,
+    window: &mut Window,
+) {
+    let p = progress.clamp(0.0, 1.0);
+    if p >= 0.96 || species == PetSpecies::None {
+        return;
+    }
+    let tx = rig.anchor_paw_hold.0.clamp(0.58, 0.78);
+    let drop_y = if p < 0.2 {
+        let drop_t = p / 0.2;
+        0.18 + (0.56 - 0.18) * drop_t * drop_t
+    } else {
+        0.56
+    };
+    let scale = if p < 0.2 {
+        0.95
+    } else {
+        (1.0 - (p - 0.2) / 0.80).clamp(0.22, 1.0)
+    };
+    let treat_ctx = ctx.with_transform((tx, drop_y), (scale, scale), -0.18, (0.0, 0.0));
+    let ink = treat_ctx.col(0x533423, 0.90);
+
+    match species {
+        PetSpecies::Cat => {
+            // Golden dried fish with tail fin
+            treat_ctx.poly(
+                window,
+                &[
+                    (tx + 0.05, drop_y),
+                    (tx + 0.11, drop_y - 0.045),
+                    (tx + 0.11, drop_y + 0.045),
+                ],
+                treat_ctx.col(0xF59E0B, 1.0),
+            );
+            treat_ctx.ellipse_path(
+                window,
+                tx - 0.01,
+                drop_y,
+                0.075,
+                0.042,
+                treat_ctx.grad(90.0, 0xFDE68A, 0xF59E0B, 1.0),
+                Some((0.014, ink)),
+            );
+            treat_ctx.circle(window, tx - 0.045, drop_y - 0.008, 0.009, ink);
+        }
+        PetSpecies::Dog | PetSpecies::Shiba => {
+            // Cream bone biscuit
+            let bone_fill = treat_ctx.grad(90.0, 0xFEF3C7, 0xFDE68A, 1.0);
+            treat_ctx.circle(window, tx - 0.055, drop_y - 0.022, 0.022, ink);
+            treat_ctx.circle(window, tx - 0.055, drop_y + 0.022, 0.022, ink);
+            treat_ctx.circle(window, tx + 0.055, drop_y - 0.022, 0.022, ink);
+            treat_ctx.circle(window, tx + 0.055, drop_y + 0.022, 0.022, ink);
+            treat_ctx.ellipse_path(
+                window,
+                tx,
+                drop_y,
+                0.06,
+                0.025,
+                bone_fill,
+                Some((0.012, ink)),
+            );
+            treat_ctx.circle(
+                window,
+                tx - 0.052,
+                drop_y - 0.020,
+                0.016,
+                treat_ctx.col(0xFEF3C7, 1.0),
+            );
+            treat_ctx.circle(
+                window,
+                tx - 0.052,
+                drop_y + 0.020,
+                0.016,
+                treat_ctx.col(0xFEF3C7, 1.0),
+            );
+            treat_ctx.circle(
+                window,
+                tx + 0.052,
+                drop_y - 0.020,
+                0.016,
+                treat_ctx.col(0xFEF3C7, 1.0),
+            );
+            treat_ctx.circle(
+                window,
+                tx + 0.052,
+                drop_y + 0.020,
+                0.016,
+                treat_ctx.col(0xFEF3C7, 1.0),
+            );
+        }
+        PetSpecies::Fox => {
+            // Sweet red forest berry + tiny green leaf
+            treat_ctx.ellipse_path(
+                window,
+                tx,
+                drop_y,
+                0.055,
+                0.052,
+                treat_ctx.grad(135.0, 0xFB7185, 0xE11D48, 1.0),
+                Some((0.014, ink)),
+            );
+            treat_ctx.ellipse_path(
+                window,
+                tx + 0.02,
+                drop_y - 0.052,
+                0.032,
+                0.016,
+                treat_ctx.grad(0.0, 0x4ADE80, 0x16A34A, 1.0),
+                None,
+            );
+            treat_ctx.circle(
+                window,
+                tx - 0.018,
+                drop_y - 0.018,
+                0.012,
+                treat_ctx.col(0xFFF1F2, 0.85),
+            );
+        }
+        PetSpecies::Dino => {
+            // Crisp green leaf snack
+            treat_ctx.ellipse_path(
+                window,
+                tx,
+                drop_y,
+                0.068,
+                0.042,
+                treat_ctx.grad(90.0, 0x86EFAC, 0x22C55E, 1.0),
+                Some((0.014, ink)),
+            );
+            treat_ctx.stroke_cubic(
+                window,
+                (tx - 0.045, drop_y),
+                &[(
+                    (tx - 0.01, drop_y - 0.008),
+                    (tx + 0.02, drop_y),
+                    (tx + 0.05, drop_y + 0.004),
+                )],
+                0.012,
+                treat_ctx.col(0x14532D, 0.72),
+            );
+        }
+        PetSpecies::None => {}
+    }
+
+    // Munch crumbs flying gently around mouth while chewing
+    if p >= 0.25 {
+        let crumb_phase = ((p - 0.25) * 4.5) % 1.0;
+        let alpha = (1.0 - crumb_phase) * 0.85;
+        ctx.circle(
+            window,
+            tx + 0.05 + crumb_phase * 0.05,
+            drop_y - 0.03 - crumb_phase * 0.05,
+            0.012,
+            ctx.col(0xFDE68A, alpha),
+        );
+        ctx.circle(
+            window,
+            tx + 0.03 + crumb_phase * 0.07,
+            drop_y + 0.02 + crumb_phase * 0.04,
+            0.010,
+            ctx.col(0xFDBA74, alpha),
+        );
+    }
+}
+
+/// Paints a soft pulsing crimson laser pointer dot for cursor-chase play.
+pub fn paint_laser_dot(
+    bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+    elapsed_secs: f32,
+    window: &mut Window,
+) {
+    let ctx = DrawCtx::new(bounds, false, 1.0, false);
+    let pulse = 0.5 + 0.5 * (elapsed_secs * 12.0).sin();
+    ctx.raw_circle(
+        window,
+        0.50,
+        0.50,
+        0.34 + pulse * 0.10,
+        ctx.col(0xEF4444, 0.30),
+    );
+    ctx.raw_circle(
+        window,
+        0.50,
+        0.50,
+        0.19 + pulse * 0.04,
+        ctx.col(0xF43F5E, 0.95),
+    );
+    ctx.raw_circle(window, 0.45, 0.45, 0.07, ctx.col(0xFFFFFF, 0.90));
 }

@@ -71,6 +71,7 @@ pub fn evaluate_rig(
     elapsed_secs: f32,
     canvas_side_px: f32,
     thunder_cowering: bool,
+    trick_progress: f32,
 ) -> EvaluatedRig {
     let lod_mini = canvas_side_px <= 30.0;
     let breath = physics.breath_phase.sin();
@@ -327,6 +328,129 @@ pub fn evaluate_rig(
             paw_r_offset = (0.03, -0.10 + wiggle * 0.02);
             tail_angle = tail_sin * 0.55;
             eyebrow_lift = 0.12;
+        }
+        PetMotion::Eating => {
+            let chew = (elapsed_secs * 16.0).sin();
+            let chew_pos = chew.max(0.0);
+            body_scale.0 *= 1.0 + chew_pos * 0.04;
+            body_scale.1 *= 1.0 - chew_pos * 0.03;
+            head_offset.1 += 0.025 + chew_pos * 0.022;
+            head_tilt += chew * 0.06;
+            eye_style = EyeStyle::HappyArc;
+            mouth_style = if chew > 0.0 {
+                MouthStyle::OpenHappy
+            } else {
+                MouthStyle::HappySmile
+            };
+            blush_intensity = 0.92;
+            paw_l_offset = (0.04, -0.08 + chew_pos * 0.02);
+            paw_r_offset = (-0.02, -0.09 + chew_pos * 0.02);
+            tail_angle = tail_sin * 0.45;
+        }
+        PetMotion::TummyFull => {
+            let sway = (elapsed_secs * 2.6).sin();
+            body_scale.0 *= 1.10;
+            body_scale.1 *= 0.92;
+            body_offset.1 += 0.03;
+            body_tilt += sway * 0.05;
+            head_tilt = 0.08 + sway * 0.04;
+            eye_style = EyeStyle::Sleepy;
+            mouth_style = MouthStyle::HappySmile;
+            blush_intensity = 0.98;
+            paw_l_offset = (0.02, 0.02);
+            paw_r_offset = (-0.02, 0.02);
+            tail_angle = tail_sin * 0.14;
+        }
+        PetMotion::Trick => {
+            let t = trick_progress.clamp(0.0, 1.0);
+            let smooth = t * t * (3.0 - 2.0 * t);
+            let arc = (t * std::f32::consts::PI).sin();
+            match species {
+                PetSpecies::Cat => {
+                    body_offset.1 -= arc * 0.16;
+                    body_tilt += std::f32::consts::TAU * smooth;
+                    eye_style = EyeStyle::Starry;
+                    mouth_style = MouthStyle::OpenHappy;
+                    paw_l_offset = (-0.04, -0.08);
+                    paw_r_offset = (0.04, -0.08);
+                    tail_angle = tail_sin * 0.50;
+                    cape_billow = 0.78;
+                }
+                PetSpecies::Dog => {
+                    body_offset.1 -= arc * 0.08;
+                    head_tilt = -0.10;
+                    eye_style = EyeStyle::HappyArc;
+                    mouth_style = MouthStyle::TongueOut;
+                    paw_r_offset = (-0.03, -0.18);
+                    paw_l_offset = (-0.02, 0.02);
+                    tail_angle = (t * std::f32::consts::TAU * 4.0).sin() * 0.62;
+                }
+                PetSpecies::Fox => {
+                    body_offset.1 -= arc * 0.18;
+                    body_tilt += (t * std::f32::consts::TAU).sin() * 0.14;
+                    eye_style = EyeStyle::Starry;
+                    mouth_style = MouthStyle::OpenHappy;
+                    paw_l_offset = (-0.05, -0.06);
+                    paw_r_offset = (0.05, -0.06);
+                    tail_angle = (t * std::f32::consts::TAU * 3.0).sin() * 0.72;
+                    cape_billow = 0.72;
+                }
+                PetSpecies::Shiba => {
+                    head_tilt = (t * std::f32::consts::TAU * 2.5).sin() * 0.36;
+                    ear_l_angle += (t * std::f32::consts::TAU * 2.5).cos() * 0.18;
+                    ear_r_angle -= (t * std::f32::consts::TAU * 2.5).cos() * 0.18;
+                    eye_style = EyeStyle::HappyArc;
+                    mouth_style = MouthStyle::OpenHappy;
+                    tail_angle = tail_sin * 0.55;
+                }
+                PetSpecies::Dino | PetSpecies::None => {
+                    if t < 0.25 {
+                        let crouch = t / 0.25;
+                        body_scale.0 *= 1.0 + crouch * 0.10;
+                        body_scale.1 *= 1.0 - crouch * 0.10;
+                        body_offset.1 += crouch * 0.04;
+                        eye_style = EyeStyle::Sparkle;
+                        mouth_style = MouthStyle::HappySmile;
+                    } else {
+                        body_offset.1 -= arc * 0.06;
+                        body_tilt = -0.14;
+                        head_tilt = -0.16;
+                        eye_style = EyeStyle::Starry;
+                        mouth_style = MouthStyle::OpenHappy;
+                        paw_l_offset = (-0.04, -0.10);
+                        paw_r_offset = (0.04, -0.10);
+                    }
+                    tail_angle = tail_sin * 0.45;
+                }
+            }
+            blush_intensity = 0.96;
+        }
+        PetMotion::BellyTickle => {
+            let giggle = (elapsed_secs * 18.0).sin();
+            body_tilt += giggle * 0.18;
+            head_tilt += -giggle * 0.14;
+            body_offset.1 -= giggle.abs() * 0.03;
+            eye_style = EyeStyle::HappyArc;
+            mouth_style = MouthStyle::OpenHappy;
+            blush_intensity = 1.0;
+            paw_l_offset = (-0.05, -0.06 + giggle * 0.03);
+            paw_r_offset = (0.05, -0.06 - giggle * 0.03);
+            foot_l_offset = (giggle * 0.04, -0.03);
+            foot_r_offset = (-giggle * 0.04, -0.03);
+            tail_angle = tail_sin * 0.55;
+        }
+        PetMotion::TailPoke => {
+            body_tilt = -0.18;
+            head_tilt = 0.12;
+            body_offset.1 -= 0.04;
+            ear_l_angle -= 0.35;
+            ear_r_angle -= 0.35;
+            eye_style = EyeStyle::Startled;
+            mouth_style = MouthStyle::SurprisedO;
+            eyebrow_lift = 0.28;
+            paw_l_offset = (-0.04, -0.08);
+            paw_r_offset = (0.04, -0.08);
+            tail_angle = -0.45;
         }
     }
 

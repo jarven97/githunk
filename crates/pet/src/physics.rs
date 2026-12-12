@@ -194,6 +194,48 @@ impl PetPhysicsState {
         self.head_nod.impulse(-3.5);
     }
 
+    pub fn trigger_trick_spin(&mut self) {
+        self.jump_vel = 2.6;
+        self.squash_x.impulse(-2.2);
+        self.squash_y.impulse(2.5);
+        self.pendulum_angle.impulse(4.5);
+        self.ear_l.impulse(5.0);
+        self.ear_r.impulse(5.0);
+    }
+
+    pub fn trigger_munch_nod(&mut self) {
+        self.head_nod.impulse(4.2);
+        self.squash_x.impulse(1.1);
+        self.squash_y.impulse(-1.0);
+    }
+
+    pub fn trigger_belly_wiggle(&mut self) {
+        self.jump_vel = 1.15;
+        self.head_tilt.impulse(3.2);
+        self.ear_l.impulse(-3.5);
+        self.ear_r.impulse(3.5);
+        self.squash_x.impulse(1.8);
+        self.squash_y.impulse(-1.6);
+    }
+
+    pub fn trigger_tail_startle(&mut self) {
+        self.jump_y = 0.08;
+        self.jump_vel = 1.65;
+        self.head_tilt.impulse(-4.5);
+        self.ear_l.impulse(-5.5);
+        self.ear_r.impulse(-5.5);
+        self.squash_x.value = 0.85;
+        self.squash_y.value = 1.20;
+    }
+
+    pub fn trigger_scroll_hop(&mut self, up: bool) {
+        let dir = if up { 1.0 } else { -1.0 };
+        self.jump_vel = self.jump_vel.max(0.85);
+        self.head_nod.impulse(dir * 3.0);
+        self.ear_l.impulse(2.8);
+        self.ear_r.impulse(-2.8);
+    }
+
     pub fn record_drag_cursor_x(&mut self, cursor_x: f32, dt_secs: f32) {
         if let Some(prev) = self.prev_drag_cursor_x {
             let vx = (cursor_x - prev) / dt_secs.max(0.008);

@@ -6,28 +6,34 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, Subscription, Window, canvas,
-    deferred, div, px,
+    AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, ScrollDelta, ScrollEvent,
+    Subscription, Window, canvas, deferred, div, px,
 };
 
 use crate::controller::PetController;
 use crate::model::{
-    PetGrowthSnapshot, PetHabitatMode, PetLabels, PetScene, PetSettings, PetSpecies, PetWeatherMode,
+    PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetScene, PetSettings,
+    PetSpecies, PetWeatherMode,
 };
-use crate::painter::fx::paint_standalone_toy;
+use crate::painter::fx::{paint_laser_dot, paint_standalone_toy};
 use crate::runtime::{
     BubbleHorizontalAlign, PetRuntimeState, ROAM_PET_BASE_H_PX, ROAM_PET_BASE_W_PX,
-    bubble_horizontal_align,
+    bubble_horizontal_align, detect_touch_zone,
 };
 use crate::sprites::{PetSpriteParams, render_pet_canvas};
 
 pub type PetOverlayMouseDownFn = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type PetOverlayActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type PetOverlayScrollFn = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 pub type PetOverlayWeatherFn = Rc<dyn Fn(PetWeatherMode, &mut Window, &mut App)>;
 pub type PetOverlaySceneFn = Rc<dyn Fn(PetScene, &mut Window, &mut App)>;
 
 pub struct PetRoamOverlayCallbacks {
     pub on_mouse_down: PetOverlayMouseDownFn,
+    pub on_scroll_tickle: PetOverlayScrollFn,
+    pub on_feed_treat: PetOverlayActionFn,
+    pub on_do_trick: PetOverlayActionFn,
+    pub on_toggle_cursor_chase: PetOverlayActionFn,
     pub on_dock: PetOverlayActionFn,
     pub on_toggle_wander: PetOverlayActionFn,
     pub on_set_weather: PetOverlayWeatherFn,
@@ -63,12 +69,59 @@ impl Render for PetRoamOverlayView {
         let callbacks = PetRoamOverlayCallbacks {
             on_mouse_down: Rc::new({
                 let c = controller_weak.clone();
-                move |event, _, cx| {
+                move |event, window, cx| {
+                    let viewport = window.viewport_size();
+                    let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+                    let rem_scale = f32::from(window.rem_size()) / 16.0;
+                    let mx = f32::from(event.position.x);
+                    let my = f32::from(event.position.y);
+                    let click_count = event.click_count;
                     c.update(cx, |this, cx| {
-                        this.handle_roam_mouse_down(
-                            (f32::from(event.position.x), f32::from(event.position.y)),
-                            cx,
+                        let pet_size = (
+                            (ROAM_PET_BASE_W_PX * rem_scale).round().max(1.0),
+                            (ROAM_PET_BASE_H_PX * rem_scale).round().max(1.0),
                         );
+                        let (left_px, top_px) = this.runtime.clamped_pixel_pos(win_size, pet_size);
+                        let rel_x = ((mx - left_px) / pet_size.0).clamp(0.0, 1.0);
+                        let rel_y = ((my - top_px) / pet_size.1).clamp(0.0, 1.0);
+                        let zone = detect_touch_zone(rel_x, rel_y, this.runtime.facing);
+                        this.handle_roam_mouse_down_with_meta((mx, my), click_count, zone, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_scroll_tickle: Rc::new({
+                let c = controller_weak.clone();
+                move |delta_y, _, cx| {
+                    c.update(cx, |this, cx| {
+                        this.handle_scroll_tickle(delta_y, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_feed_treat: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.feed_treat(cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_do_trick: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.do_trick(cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_toggle_cursor_chase: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.toggle_cursor_chase(cx);
                     })
                     .ok();
                 }
@@ -152,6 +205,7 @@ impl Render for PetRoamOverlayView {
             &ctrl.growth,
             &ctrl.runtime,
             &ctrl.labels,
+            &ctrl.interaction_labels,
             None,
             callbacks,
             window,
@@ -161,17 +215,19 @@ impl Render for PetRoamOverlayView {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_pet_roam_overlay(
     settings: &PetSettings,
     growth: &PetGrowthSnapshot,
     runtime: &PetRuntimeState,
     labels: &PetLabels,
+    ilabels: &PetInteractionLabels,
     callbacks: PetRoamOverlayCallbacks,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     render_pet_roam_overlay_with_toy(
-        settings, growth, runtime, labels, None, callbacks, window, cx,
+        settings, growth, runtime, labels, ilabels, None, callbacks, window, cx,
     )
 }
 
@@ -181,6 +237,7 @@ pub fn render_pet_roam_overlay_with_toy(
     growth: &PetGrowthSnapshot,
     runtime: &PetRuntimeState,
     labels: &PetLabels,
+    ilabels: &PetInteractionLabels,
     toy_rel_offset: Option<(f32, f32)>,
     callbacks: PetRoamOverlayCallbacks,
     window: &Window,
@@ -218,6 +275,10 @@ pub fn render_pet_roam_overlay_with_toy(
     let bubble_align = bubble_horizontal_align(left_px, win_size.0);
 
     let on_mouse_down = callbacks.on_mouse_down;
+    let on_scroll_tickle = callbacks.on_scroll_tickle;
+    let on_feed_treat = callbacks.on_feed_treat;
+    let on_do_trick = callbacks.on_do_trick;
+    let on_toggle_cursor_chase = callbacks.on_toggle_cursor_chase;
     let on_dock = callbacks.on_dock;
     let on_toggle_wander = callbacks.on_toggle_wander;
     let on_set_weather = callbacks.on_set_weather;
@@ -227,6 +288,10 @@ pub fn render_pet_roam_overlay_with_toy(
     let on_open_card = callbacks.on_open_card;
     let on_open_settings = callbacks.on_open_settings;
 
+    let label_feed_treat = ilabels.action_feed_treat.clone();
+    let label_do_trick = ilabels.action_do_trick.clone();
+    let label_chase_cursor = ilabels.action_chase_cursor.clone();
+    let cursor_chase_active = runtime.cursor_chase;
     let label_dock = labels.action_dock.clone();
     let label_toggle_wander = labels.action_toggle_wander.clone();
     let label_open_card = labels.action_open_card.clone();
@@ -267,6 +332,8 @@ pub fn render_pet_roam_overlay_with_toy(
         opacity: 1.0,
         toy: None,
         toy_rel_offset,
+        treat_progress: runtime.active_treat.map(|t| t.progress),
+        trick_progress: runtime.trick_progress,
     });
 
     let toy_element = runtime
@@ -322,7 +389,18 @@ pub fn render_pet_roam_overlay_with_toy(
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             on_mouse_down(event, window, cx);
         })
+        .on_scroll(move |event: &ScrollEvent, window, cx| {
+            let delta_y = match event.delta {
+                ScrollDelta::Lines(delta) => delta.y,
+                ScrollDelta::Pixels(delta) => f32::from(delta.y) / 24.0,
+            };
+            on_scroll_tickle(delta_y, window, cx);
+            cx.stop_propagation();
+        })
         .context_menu(move |menu, window, cx| {
+            let on_feed_treat = on_feed_treat.clone();
+            let on_do_trick = on_do_trick.clone();
+            let on_toggle_cursor_chase = on_toggle_cursor_chase.clone();
             let on_dock = on_dock.clone();
             let on_toggle_wander = on_toggle_wander.clone();
             let on_set_weather = on_set_weather.clone();
@@ -343,11 +421,29 @@ pub fn render_pet_roam_overlay_with_toy(
             let l_w_thunder = label_weather_thunder.clone();
             let l_w_snow = label_weather_snowy.clone();
 
-            menu.item(
+            menu.item(PopupMenuItem::new(label_feed_treat.clone()).on_click(
+                move |_, window, cx| {
+                    on_feed_treat(window, cx);
+                },
+            ))
+            .item(
+                PopupMenuItem::new(label_do_trick.clone()).on_click(move |_, window, cx| {
+                    on_do_trick(window, cx);
+                }),
+            )
+            .item(
                 PopupMenuItem::new(label_throw_toy.clone()).on_click(move |_, window, cx| {
                     on_throw_toy(window, cx);
                 }),
             )
+            .item(
+                PopupMenuItem::new(label_chase_cursor.clone())
+                    .checked(cursor_chase_active)
+                    .on_click(move |_, window, cx| {
+                        on_toggle_cursor_chase(window, cx);
+                    }),
+            )
+            .separator()
             .submenu(label_menu_scenes.clone(), window, cx, move |sub, _, _| {
                 let on_stroll_now = on_stroll_now.clone();
                 let s_beach = on_trigger_scene.clone();
@@ -478,8 +574,41 @@ pub fn render_pet_roam_overlay_with_toy(
             )
         });
 
-    if let Some(toy_el) = toy_element {
-        let layer = div().absolute().inset_0().child(toy_el).child(pet_hit_box);
+    let laser_element = if runtime.cursor_chase
+        && let Some((lx, ly)) = runtime.laser_dot_px
+    {
+        let dot_size = (14.0 * rem_scale).round();
+        let elapsed = runtime.elapsed_secs;
+        Some(
+            div()
+                .absolute()
+                .left(px(lx - dot_size * 0.5))
+                .top(px(ly - dot_size * 0.5))
+                .w(px(dot_size))
+                .h(px(dot_size))
+                .child(
+                    canvas(
+                        move |_, _, _| {},
+                        move |bounds, _, window, _| {
+                            paint_laser_dot(bounds, elapsed, window);
+                        },
+                    )
+                    .size_full(),
+                ),
+        )
+    } else {
+        None
+    };
+
+    if toy_element.is_some() || laser_element.is_some() {
+        let mut layer = div().absolute().inset_0();
+        if let Some(toy_el) = toy_element {
+            layer = layer.child(toy_el);
+        }
+        if let Some(laser_el) = laser_element {
+            layer = layer.child(laser_el);
+        }
+        layer = layer.child(pet_hit_box);
         Some(deferred(layer).with_priority(2).into_any_element())
     } else {
         Some(deferred(pet_hit_box).with_priority(2).into_any_element())
