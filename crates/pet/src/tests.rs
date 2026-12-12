@@ -1966,3 +1966,54 @@ fn is_visually_animating_respects_quiet_reduced_motion_and_stationary_chase() {
     rt.cursor_chase_moving = true;
     assert!(rt.is_visually_animating());
 }
+
+#[test]
+fn format_pet_tooltip_handles_normal_busy_alert_and_focus_states() {
+    let labels = PetLabels::english_defaults();
+    let clabels = PetCompanionLabels::default();
+    let growth = crate::PetGrowthSnapshot {
+        level: 3,
+        today_commits: 7,
+        ..Default::default()
+    };
+    let mut rt = PetRuntimeState::default();
+
+    let normal = crate::overlay::format_pet_tooltip(
+        "Mochi",
+        growth.level,
+        "On Fire",
+        &labels,
+        &clabels,
+        &growth,
+        &rt,
+    );
+    assert!(normal.contains("Mochi · Lv.3 · On Fire"));
+    assert!(normal.contains("7"));
+
+    rt.workspace.alert_state = PetRepoAlertState::Conflict;
+    rt.workspace.conflict_count = 2;
+    rt.focus.start(25);
+    let alert_and_focus = crate::overlay::format_pet_tooltip(
+        "Mochi",
+        growth.level,
+        "On Fire",
+        &labels,
+        &clabels,
+        &growth,
+        &rt,
+    );
+    assert!(alert_and_focus.contains("2"));
+    assert!(alert_and_focus.contains("25:00"));
+
+    rt.busy_label = Some("Fetching…".into());
+    let busy = crate::overlay::format_pet_tooltip(
+        "Mochi",
+        growth.level,
+        "On Fire",
+        &labels,
+        &clabels,
+        &growth,
+        &rt,
+    );
+    assert_eq!(busy, "Mochi · Lv.3 · Fetching…");
+}

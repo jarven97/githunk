@@ -39,6 +39,7 @@ pub struct PetGrowthCardCallbacks {
 pub struct PetGrowthCardView {
     controller: Entity<PetController>,
     atlas_open: bool,
+    cached_today: Option<(Instant, String)>,
     _subscription: Subscription,
 }
 
@@ -48,21 +49,40 @@ impl PetGrowthCardView {
         Self {
             controller,
             atlas_open: false,
+            cached_today: None,
             _subscription: subscription,
         }
+    }
+
+    fn today_str(&mut self, now: Instant) -> &str {
+        let stale = self
+            .cached_today
+            .as_ref()
+            .is_none_or(|(at, _)| now.saturating_duration_since(*at) >= Duration::from_secs(30));
+        if stale {
+            let formatted = chrono::Local::now().format("%Y-%m-%d").to_string();
+            self.cached_today = Some((now, formatted));
+        }
+        self.cached_today
+            .as_ref()
+            .map(|(_, s)| s.as_str())
+            .unwrap_or("")
     }
 }
 
 impl Render for PetGrowthCardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Instant::now();
+        let today_str = self.today_str(now).to_owned();
         let ctrl = self.controller.read(cx);
         let controller_weak = self.controller.downgrade();
         let view_weak = cx.weak_entity();
         let focus_status = ctrl.runtime.focus.status;
-        let today_str = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let achievements =
-            compute_achievement_progress(&ctrl.activity_summary, &ctrl.settings, &ctrl.growth);
-        let now = Instant::now();
+        let achievements = if self.atlas_open {
+            compute_achievement_progress(&ctrl.activity_summary, &ctrl.settings, &ctrl.growth)
+        } else {
+            Vec::new()
+        };
         let show_rainbow = ctrl.runtime.is_rainbow_active(now)
             && !ctrl.settings.quiet_mode
             && !ctrl.settings.reduced_motion;

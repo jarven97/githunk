@@ -1,43 +1,171 @@
-use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::component::ActiveTheme;
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, ScrollDelta, ScrollEvent,
-    Subscription, Window, div, px, relative,
+    AnyElement, App, Context, Entity, MouseButton, ScrollDelta, ScrollEvent, Subscription,
+    WeakEntity, Window, div, px, relative,
 };
 
 use crate::controller::PetController;
-use crate::model::{
-    PetCompanionLabels, PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels,
-    PetLabels, PetRepoAlertState, PetSettings, PetSpecies,
-};
-use crate::runtime::{PetFacing, PetRuntimeState};
+use crate::model::{PetFocusStatus, PetHabitatMode, PetSpecies};
+use crate::overlay::format_pet_tooltip;
+use crate::runtime::PetFacing;
 use crate::sprites::{PetSpriteParams, render_minimal_busy_indicator, render_pet_canvas};
 
-pub type StatusBarMouseDownFn = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
-pub type StatusBarActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
-pub type StatusBarScrollFn = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+/// Builds the StatusBar pet context menu lazily when the user right-clicks.
+pub fn build_status_bar_pet_context_menu(
+    menu: PopupMenu,
+    controller: WeakEntity<PetController>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let Some(ctrl_entity) = controller.upgrade() else {
+        return menu;
+    };
+    let (
+        label_feed_treat,
+        label_do_trick,
+        label_throw_toy,
+        label_menu_focus,
+        label_focus_25,
+        label_focus_50,
+        label_focus_pause,
+        label_focus_stop,
+        focus_active,
+        label_undock,
+        label_quiet_mode,
+        quiet_mode,
+        label_open_card,
+        label_open_settings,
+        label_hide,
+    ) = {
+        let ctrl = ctrl_entity.read(cx);
+        let focus_pause_label = if ctrl.runtime.focus.status == PetFocusStatus::Paused {
+            ctrl.companion_labels.action_focus_resume.clone()
+        } else {
+            ctrl.companion_labels.action_focus_pause.clone()
+        };
+        (
+            ctrl.interaction_labels.action_feed_treat.clone(),
+            ctrl.interaction_labels.action_do_trick.clone(),
+            ctrl.labels.action_throw_toy.clone(),
+            ctrl.companion_labels.menu_focus.clone(),
+            ctrl.companion_labels.action_focus_25.clone(),
+            ctrl.companion_labels.action_focus_50.clone(),
+            focus_pause_label,
+            ctrl.companion_labels.action_focus_stop.clone(),
+            ctrl.runtime.focus.is_active(),
+            ctrl.labels.action_undock.clone(),
+            ctrl.companion_labels.action_quiet_mode.clone(),
+            ctrl.settings.quiet_mode,
+            ctrl.labels.action_open_card.clone(),
+            ctrl.labels.action_open_settings.clone(),
+            ctrl.labels.action_hide.clone(),
+        )
+    };
 
-pub struct StatusBarPetCallbacks {
-    pub on_mouse_down: StatusBarMouseDownFn,
-    pub on_scroll_tickle: StatusBarScrollFn,
-    pub on_feed_treat: StatusBarActionFn,
-    pub on_do_trick: StatusBarActionFn,
-    pub on_undock: StatusBarActionFn,
-    pub on_throw_toy: StatusBarActionFn,
-    pub on_start_focus_25: StatusBarActionFn,
-    pub on_start_focus_50: StatusBarActionFn,
-    pub on_toggle_focus_pause: StatusBarActionFn,
-    pub on_stop_focus: StatusBarActionFn,
-    pub on_toggle_quiet_mode: StatusBarActionFn,
-    pub on_open_card: StatusBarActionFn,
-    pub on_open_settings: StatusBarActionFn,
-    pub on_hide: StatusBarActionFn,
-    pub on_bubble_click: StatusBarActionFn,
+    let c_feed = controller.clone();
+    let c_trick = controller.clone();
+    let c_toy = controller.clone();
+    let c_focus = controller.clone();
+    let c_undock = controller.clone();
+    let c_quiet = controller.clone();
+    let c_card = controller.clone();
+    let c_settings = controller.clone();
+    let c_hide = controller;
+
+    menu.item(
+        PopupMenuItem::new(label_feed_treat).on_click(move |_, _, cx| {
+            c_feed.update(cx, |this, cx| this.feed_treat(cx)).ok();
+        }),
+    )
+    .item(
+        PopupMenuItem::new(label_do_trick).on_click(move |_, _, cx| {
+            c_trick.update(cx, |this, cx| this.do_trick(cx)).ok();
+        }),
+    )
+    .item(
+        PopupMenuItem::new(label_throw_toy).on_click(move |_, _, cx| {
+            c_toy.update(cx, |this, cx| this.throw_toy(cx)).ok();
+        }),
+    )
+    .submenu(label_menu_focus, window, cx, move |sub, _, _| {
+        let c_f25 = c_focus.clone();
+        let c_f50 = c_focus.clone();
+        let c_fpause = c_focus.clone();
+        let c_fstop = c_focus.clone();
+        let sub = sub
+            .item(
+                PopupMenuItem::new(label_focus_25.clone()).on_click(move |_, _, cx| {
+                    c_f25
+                        .update(cx, |this, cx| this.start_focus_session(25, cx))
+                        .ok();
+                }),
+            )
+            .item(
+                PopupMenuItem::new(label_focus_50.clone()).on_click(move |_, _, cx| {
+                    c_f50
+                        .update(cx, |this, cx| this.start_focus_session(50, cx))
+                        .ok();
+                }),
+            );
+        if focus_active {
+            sub.separator()
+                .item(
+                    PopupMenuItem::new(label_focus_pause.clone()).on_click(move |_, _, cx| {
+                        c_fpause
+                            .update(cx, |this, cx| this.toggle_focus_pause(cx))
+                            .ok();
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new(label_focus_stop.clone()).on_click(move |_, _, cx| {
+                        c_fstop
+                            .update(cx, |this, cx| this.stop_focus_session(cx))
+                            .ok();
+                    }),
+                )
+        } else {
+            sub
+        }
+    })
+    .separator()
+    .item(PopupMenuItem::new(label_undock).on_click(move |_, _, cx| {
+        c_undock
+            .update(cx, |this, cx| {
+                this.set_habitat(PetHabitatMode::FreeRoam, cx)
+            })
+            .ok();
+    }))
+    .item(
+        PopupMenuItem::new(label_quiet_mode)
+            .checked(quiet_mode)
+            .on_click(move |_, _, cx| {
+                c_quiet
+                    .update(cx, |this, cx| this.toggle_quiet_mode(cx))
+                    .ok();
+            }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new(label_open_card).on_click(move |_, _, cx| {
+            c_card.update(cx, |this, cx| this.open_growth_card(cx)).ok();
+        }),
+    )
+    .item(
+        PopupMenuItem::new(label_open_settings).on_click(move |_, _, cx| {
+            c_settings
+                .update(cx, |this, cx| this.open_settings(cx))
+                .ok();
+        }),
+    )
+    .separator()
+    .item(PopupMenuItem::new(label_hide).on_click(move |_, _, cx| {
+        c_hide.update(cx, |this, cx| this.hide_pet(cx)).ok();
+    }))
 }
 
 /// Independent StatusBar pet view observing `PetController`, so high-frequency pet
@@ -82,188 +210,38 @@ impl Render for PetStatusBarView {
         }
         let ctrl = self.controller.read(cx);
         let controller_weak = self.controller.downgrade();
+        let on_hover_ctrl = controller_weak.clone();
 
-        let callbacks = StatusBarPetCallbacks {
-            on_mouse_down: Rc::new({
-                let c = controller_weak.clone();
-                move |event, _, cx| {
-                    let pos = (f32::from(event.position.x), f32::from(event.position.y));
-                    let click_count = event.click_count;
-                    c.update(cx, |this, cx| {
-                        this.handle_docked_mouse_down_with_clicks(pos, click_count, cx);
+        render_status_bar_pet_slot_for_controller(ctrl, controller_weak, window, cx)
+            .map(|slot| {
+                div()
+                    .id("status-bar-pet-hover-wrap")
+                    .on_hover(move |hovered, _, cx| {
+                        on_hover_ctrl
+                            .update(cx, |this, cx| {
+                                this.handle_hover_change(*hovered, cx);
+                            })
+                            .ok();
                     })
-                    .ok();
-                }
-            }),
-            on_scroll_tickle: Rc::new({
-                let c = controller_weak.clone();
-                move |delta_y, _, cx| {
-                    c.update(cx, |this, cx| {
-                        this.handle_scroll_tickle(delta_y, cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_feed_treat: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.feed_treat(cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_do_trick: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.do_trick(cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_undock: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.set_habitat(PetHabitatMode::FreeRoam, cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_throw_toy: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.throw_toy(cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_start_focus_25: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.start_focus_session(25, cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_start_focus_50: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.start_focus_session(50, cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_toggle_focus_pause: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.toggle_focus_pause(cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_stop_focus: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.stop_focus_session(cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_toggle_quiet_mode: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.toggle_quiet_mode(cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_open_card: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.open_growth_card(cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_open_settings: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.open_settings(cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_hide: Rc::new({
-                let c = controller_weak.clone();
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.hide_pet(cx);
-                    })
-                    .ok();
-                }
-            }),
-            on_bubble_click: Rc::new({
-                let c = controller_weak;
-                move |_, cx| {
-                    c.update(cx, |this, cx| {
-                        this.activate_bubble_action(cx);
-                    })
-                    .ok();
-                }
-            }),
-        };
-
-        let on_hover_ctrl = self.controller.downgrade();
-        render_status_bar_pet_slot(
-            &ctrl.settings,
-            &ctrl.growth,
-            &ctrl.runtime,
-            &ctrl.labels,
-            &ctrl.interaction_labels,
-            &ctrl.companion_labels,
-            callbacks,
-            window,
-            cx,
-        )
-        .map(|slot| {
-            div()
-                .id("status-bar-pet-hover-wrap")
-                .on_hover(move |hovered, _, cx| {
-                    on_hover_ctrl
-                        .update(cx, |this, cx| {
-                            this.handle_hover_change(*hovered, cx);
-                        })
-                        .ok();
-                })
-                .child(slot)
-                .into_any_element()
-        })
-        .unwrap_or_else(|| div().hidden().into_any_element())
+                    .child(slot)
+                    .into_any_element()
+            })
+            .unwrap_or_else(|| div().hidden().into_any_element())
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn render_status_bar_pet_slot(
-    settings: &PetSettings,
-    growth: &PetGrowthSnapshot,
-    runtime: &PetRuntimeState,
-    labels: &PetLabels,
-    ilabels: &PetInteractionLabels,
-    clabels: &PetCompanionLabels,
-    callbacks: StatusBarPetCallbacks,
+fn render_status_bar_pet_slot_for_controller(
+    ctrl: &PetController,
+    controller_weak: WeakEntity<PetController>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
+    let settings = &ctrl.settings;
+    let growth = &ctrl.growth;
+    let runtime = &ctrl.runtime;
+    let labels = &ctrl.labels;
+    let clabels = &ctrl.companion_labels;
+
     let theme = cx.theme();
     let colors = theme.colors;
     let is_dark = theme.is_dark();
@@ -341,48 +319,17 @@ pub fn render_status_bar_pet_slot(
     }
 
     let species_name = labels.species_name(settings.species);
-    let nickname = settings.display_nickname(species_name.as_ref()).to_string();
+    let nickname = settings.display_nickname(species_name.as_ref());
     let mood_text = labels.mood_name(growth.mood);
-    let alert_suffix = match runtime.workspace.alert_state {
-        PetRepoAlertState::Normal => None,
-        PetRepoAlertState::Conflict => Some(format!(
-            "{}: {}",
-            clabels.alert_conflict_prefix, runtime.workspace.conflict_count
-        )),
-        PetRepoAlertState::Rebasing => Some(clabels.alert_rebasing.to_string()),
-        PetRepoAlertState::Bisecting => Some(clabels.alert_bisecting.to_string()),
-    };
-    let focus_part = if runtime.focus.is_active() {
-        let prefix = match runtime.focus.status {
-            PetFocusStatus::Paused => &clabels.focus_paused_prefix,
-            _ => &clabels.focus_running_prefix,
-        };
-        Some(format!(
-            "{} {}",
-            prefix,
-            runtime.focus.formatted_remaining()
-        ))
-    } else {
-        None
-    };
-    let base_tooltip = if let Some(busy_msg) = runtime.busy_label.as_deref() {
-        format!("{nickname} · Lv.{} · {busy_msg}", growth.level)
-    } else if let Some(alert) = alert_suffix {
-        format!(
-            "{nickname} · Lv.{} · {alert} · {mood_text} · {}: {}",
-            growth.level, labels.today_commits_label, growth.today_commits
-        )
-    } else {
-        format!(
-            "{nickname} · Lv.{} · {mood_text} · {}: {}",
-            growth.level, labels.today_commits_label, growth.today_commits
-        )
-    };
-    let tooltip_text = if let Some(focus) = focus_part {
-        format!("{base_tooltip} · {focus}")
-    } else {
-        base_tooltip
-    };
+    let tooltip_text = format_pet_tooltip(
+        nickname,
+        growth.level,
+        &mood_text,
+        labels,
+        clabels,
+        growth,
+        runtime,
+    );
 
     let now = Instant::now();
     let bubble_text = runtime.active_speech_bubble(now).map(str::to_owned);
@@ -392,41 +339,10 @@ pub fn render_status_bar_pet_slot(
     let sprite_w = px((24.0 * rem_scale).round());
     let sprite_h = px((22.0 * rem_scale).round());
 
-    let on_mouse_down = callbacks.on_mouse_down;
-    let on_scroll_tickle = callbacks.on_scroll_tickle;
-    let on_feed_treat = callbacks.on_feed_treat;
-    let on_do_trick = callbacks.on_do_trick;
-    let on_undock = callbacks.on_undock;
-    let on_throw_toy = callbacks.on_throw_toy;
-    let on_start_focus_25 = callbacks.on_start_focus_25;
-    let on_start_focus_50 = callbacks.on_start_focus_50;
-    let on_toggle_focus_pause = callbacks.on_toggle_focus_pause;
-    let on_stop_focus = callbacks.on_stop_focus;
-    let on_toggle_quiet_mode = callbacks.on_toggle_quiet_mode;
-    let on_open_card = callbacks.on_open_card;
-    let on_open_settings = callbacks.on_open_settings;
-    let on_hide = callbacks.on_hide;
-    let on_bubble_click = callbacks.on_bubble_click;
-
-    let label_feed_treat = ilabels.action_feed_treat.clone();
-    let label_do_trick = ilabels.action_do_trick.clone();
-    let label_undock = labels.action_undock.clone();
-    let label_throw_toy = labels.action_throw_toy.clone();
-    let label_menu_focus = clabels.menu_focus.clone();
-    let label_focus_25 = clabels.action_focus_25.clone();
-    let label_focus_50 = clabels.action_focus_50.clone();
-    let label_focus_pause = if runtime.focus.status == PetFocusStatus::Paused {
-        clabels.action_focus_resume.clone()
-    } else {
-        clabels.action_focus_pause.clone()
-    };
-    let label_focus_stop = clabels.action_focus_stop.clone();
-    let focus_active = runtime.focus.is_active();
-    let label_quiet_mode = clabels.action_quiet_mode.clone();
-    let quiet_mode = settings.quiet_mode;
-    let label_open_card = labels.action_open_card.clone();
-    let label_open_settings = labels.action_open_settings.clone();
-    let label_hide = labels.action_hide.clone();
+    let c_down = controller_weak.clone();
+    let c_scroll = controller_weak.clone();
+    let c_menu = controller_weak.clone();
+    let c_bubble = controller_weak;
 
     let sprite = render_pet_canvas(PetSpriteParams {
         species: settings.species,
@@ -461,111 +377,29 @@ pub fn render_status_bar_pet_slot(
             .items_center()
             .justify_center()
             .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
-            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                on_mouse_down(event, window, cx);
+            .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+                let pos = (f32::from(event.position.x), f32::from(event.position.y));
+                let click_count = event.click_count;
+                c_down
+                    .update(cx, |this, cx| {
+                        this.handle_docked_mouse_down_with_clicks(pos, click_count, cx);
+                    })
+                    .ok();
             })
-            .on_scroll(move |event: &ScrollEvent, window, cx| {
+            .on_scroll(move |event: &ScrollEvent, _, cx| {
                 let delta_y = match event.delta {
                     ScrollDelta::Lines(delta) => delta.y,
                     ScrollDelta::Pixels(delta) => f32::from(delta.y) / 24.0,
                 };
-                on_scroll_tickle(delta_y, window, cx);
+                c_scroll
+                    .update(cx, |this, cx| {
+                        this.handle_scroll_tickle(delta_y, cx);
+                    })
+                    .ok();
                 cx.stop_propagation();
             })
             .context_menu(move |menu, window, cx| {
-                let on_feed_treat = on_feed_treat.clone();
-                let on_do_trick = on_do_trick.clone();
-                let on_undock = on_undock.clone();
-                let on_throw_toy = on_throw_toy.clone();
-                let on_start_focus_25 = on_start_focus_25.clone();
-                let on_start_focus_50 = on_start_focus_50.clone();
-                let on_toggle_focus_pause = on_toggle_focus_pause.clone();
-                let on_stop_focus = on_stop_focus.clone();
-                let on_toggle_quiet_mode = on_toggle_quiet_mode.clone();
-                let on_open_card = on_open_card.clone();
-                let on_open_settings = on_open_settings.clone();
-                let on_hide = on_hide.clone();
-                let l_f25 = label_focus_25.clone();
-                let l_f50 = label_focus_50.clone();
-                let l_fpause = label_focus_pause.clone();
-                let l_fstop = label_focus_stop.clone();
-                menu.item(PopupMenuItem::new(label_feed_treat.clone()).on_click(
-                    move |_, window, cx| {
-                        on_feed_treat(window, cx);
-                    },
-                ))
-                .item(
-                    PopupMenuItem::new(label_do_trick.clone()).on_click(move |_, window, cx| {
-                        on_do_trick(window, cx);
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new(label_throw_toy.clone()).on_click(move |_, window, cx| {
-                        on_throw_toy(window, cx);
-                    }),
-                )
-                .submenu(label_menu_focus.clone(), window, cx, move |sub, _, _| {
-                    let f25 = on_start_focus_25.clone();
-                    let f50 = on_start_focus_50.clone();
-                    let fpause = on_toggle_focus_pause.clone();
-                    let fstop = on_stop_focus.clone();
-                    let sub = sub
-                        .item(
-                            PopupMenuItem::new(l_f25.clone()).on_click(move |_, window, cx| {
-                                f25(window, cx);
-                            }),
-                        )
-                        .item(
-                            PopupMenuItem::new(l_f50.clone()).on_click(move |_, window, cx| {
-                                f50(window, cx);
-                            }),
-                        );
-                    if focus_active {
-                        sub.separator()
-                            .item(PopupMenuItem::new(l_fpause.clone()).on_click(
-                                move |_, window, cx| {
-                                    fpause(window, cx);
-                                },
-                            ))
-                            .item(PopupMenuItem::new(l_fstop.clone()).on_click(
-                                move |_, window, cx| {
-                                    fstop(window, cx);
-                                },
-                            ))
-                    } else {
-                        sub
-                    }
-                })
-                .separator()
-                .item(
-                    PopupMenuItem::new(label_undock.clone()).on_click(move |_, window, cx| {
-                        on_undock(window, cx);
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new(label_quiet_mode.clone())
-                        .checked(quiet_mode)
-                        .on_click(move |_, window, cx| {
-                            on_toggle_quiet_mode(window, cx);
-                        }),
-                )
-                .separator()
-                .item(
-                    PopupMenuItem::new(label_open_card.clone()).on_click(move |_, window, cx| {
-                        on_open_card(window, cx);
-                    }),
-                )
-                .item(PopupMenuItem::new(label_open_settings.clone()).on_click(
-                    move |_, window, cx| {
-                        on_open_settings(window, cx);
-                    },
-                ))
-                .separator()
-                .item(
-                    PopupMenuItem::new(label_hide.clone()).on_click(move |_, window, cx| {
-                        on_hide(window, cx);
-                    }),
-                )
+                build_status_bar_pet_context_menu(menu, c_menu.clone(), window, cx)
             })
             .occlude(true)
             .child(div().w(sprite_w).h(sprite_h).child(sprite))
@@ -611,12 +445,16 @@ pub fn render_status_bar_pet_slot(
                         .whitespace_nowrap()
                         .shadow_sm()
                         .when(has_bubble_action, |el| {
-                            let on_bubble_click = on_bubble_click.clone();
+                            let c_bubble = c_bubble.clone();
                             el.cursor_pointer().on_mouse_down(
                                 MouseButton::Left,
-                                move |_, window, cx| {
+                                move |_, _, cx| {
                                     cx.stop_propagation();
-                                    on_bubble_click(window, cx);
+                                    c_bubble
+                                        .update(cx, |this, cx| {
+                                            this.activate_bubble_action(cx);
+                                        })
+                                        .ok();
                                 },
                             )
                         })
