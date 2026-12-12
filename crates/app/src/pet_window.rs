@@ -6,16 +6,17 @@
 //! open inside the main window via [`PetContextMenuHost`] so menus and submenus
 //! are never clipped by the small floating pet window.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui_kit::base::POPUP_PRIORITY;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::{
-    Anchor, App, AppContext, Bounds, Context, DismissEvent, Entity, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Pixels, Point, Render, Styled, Subscription, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
-    WindowVisibility, anchored, deferred, div, point, px, size,
+    Anchor, App, AppContext, Bounds, Context, DismissEvent, Entity, EntityId, Focusable,
+    InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, Styled, Subscription,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions,
+    WindowVisibility, anchored, deferred, div, point, px, size, transparent_black,
 };
 
 use crate::pet_window_platform;
@@ -114,6 +115,12 @@ pub(crate) struct PetFloatingWindowManager {
     last_visible: bool,
     last_ignores_mouse: Option<bool>,
     sync_scheduled: bool,
+    /// Live `PopupMenu` entities open in the main window (context menus,
+    /// dropdowns, and the pet's own context menu). While any popup menu is
+    /// open, the native floating pet window hides and hands off rendering to
+    /// the in-window overlay (priority 2 < `POPUP_PRIORITY`) so menus are
+    /// never occluded by the child window's z-order.
+    active_popup_menus: HashMap<EntityId, (Subscription, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -161,6 +168,18 @@ impl PetFloatingWindowManager {
                 if closed_id == main_win_id {
                     let _ = weak_for_close.update(cx, |this, cx| this.close_pet_window(cx));
                 }
+            }));
+            let weak_for_popup = cx.entity().downgrade();
+            subscriptions.push(cx.observe_new::<PopupMenu>(move |_, window, cx| {
+                if let Some(window) = window
+                    && window.window_handle().window_id() != main_win_id
+                {
+                    return;
+                }
+                let menu = cx.entity();
+                let _ = weak_for_popup.update(cx, |this, cx| {
+                    this.register_popup_menu(menu, cx);
+                });
             }));
 
             let weak_self = cx.entity().downgrade();
@@ -217,11 +236,38 @@ impl PetFloatingWindowManager {
                 last_visible: false,
                 last_ignores_mouse: None,
                 sync_scheduled: false,
+                active_popup_menus: HashMap::new(),
                 _subscriptions: subscriptions,
             };
             manager.schedule_sync(cx);
             manager
         })
+    }
+
+    fn register_popup_menu(&mut self, menu: Entity<PopupMenu>, cx: &mut Context<Self>) {
+        let menu_id = menu.entity_id();
+        if self.active_popup_menus.contains_key(&menu_id) {
+            return;
+        }
+        let dismiss_sub = cx.subscribe(&menu, move |this, _, _: &DismissEvent, cx| {
+            this.unregister_popup_menu(menu_id, cx);
+        });
+        let release_sub = cx.observe_release(&menu, move |this, _, cx| {
+            this.unregister_popup_menu(menu_id, cx);
+        });
+        self.active_popup_menus
+            .insert(menu_id, (dismiss_sub, release_sub));
+        self.schedule_sync(cx);
+    }
+
+    fn unregister_popup_menu(&mut self, menu_id: EntityId, cx: &mut Context<Self>) {
+        if self.active_popup_menus.remove(&menu_id).is_some() {
+            self.schedule_sync(cx);
+        }
+    }
+
+    fn has_active_popup_menu(&self, cx: &App) -> bool {
+        self.context_menu_host.read(cx).is_open() || !self.active_popup_menus.is_empty()
     }
 
     fn schedule_sync(&mut self, cx: &mut Context<Self>) {
@@ -251,7 +297,7 @@ impl PetFloatingWindowManager {
             && self.main_window_open(cx)
     }
 
-    fn should_show_floating_window(&self, cx: &mut App) -> bool {
+    fn main_window_allows_pet(&self, cx: &mut App) -> bool {
         let ctrl = self.pet_controller.read(cx);
         if !ctrl.is_window_visible() || ctrl.modal_open {
             return false;
@@ -264,9 +310,14 @@ impl PetFloatingWindowManager {
         .unwrap_or(false)
     }
 
+    #[cfg(test)]
+    fn should_show_floating_window(&self, cx: &mut App) -> bool {
+        !self.has_active_popup_menu(cx) && self.main_window_allows_pet(cx)
+    }
+
     fn desired_ignores_mouse(&self, visible: bool, cx: &App) -> bool {
         !visible
-            || self.context_menu_host.read(cx).is_open()
+            || self.has_active_popup_menu(cx)
             || !self.pet_controller.read(cx).floating_pointer_over()
     }
 
@@ -394,7 +445,7 @@ impl PetFloatingWindowManager {
                     cx,
                 )
             });
-            cx.new(|cx| gpui_kit::base::Root::new(view, window, cx))
+            cx.new(|cx| Self::build_pet_root(view, window, cx))
         });
         cx.spawn(async move |this, cx| {
             let opened = open_task.await;
@@ -453,14 +504,28 @@ impl PetFloatingWindowManager {
         )
     }
 
+    /// Builds the floating pet window's `Root` with an explicit transparent
+    /// background so `gpui_component`'s `WindowState` root plugin cannot paint
+    /// an opaque theme background over the transparent popup window.
+    fn build_pet_root(
+        view: Entity<githunk_pet::PetFloatingWindowView>,
+        window: &mut Window,
+        cx: &mut Context<gpui_kit::base::Root>,
+    ) -> gpui_kit::base::Root {
+        gpui_kit::base::Root::new(view, window, cx).bg(transparent_black())
+    }
+
     fn sync_live_pet_window(&mut self, cx: &mut Context<Self>) {
         let Some(pet_win) = self.pet_window else {
             return;
         };
-        let should_show = self.should_show_floating_window(cx);
+        let popup_menu_open = self.has_active_popup_menu(cx);
+        let main_allows_pet = self.main_window_allows_pet(cx);
+        let should_show = !popup_menu_open && main_allows_pet;
         let ignores_mouse = self.desired_ignores_mouse(should_show, cx);
 
         if should_show {
+            self.set_overlay_floating(true, cx);
             let geom = self.current_geometry(cx);
             let key = Self::frame_key(&geom);
             let frame_changed = self.last_frame != Some(key);
@@ -520,6 +585,11 @@ impl PetFloatingWindowManager {
                     });
                 });
             }
+            // While a context/dropdown menu is open in the main window, hand
+            // off rendering to the in-window overlay (priority 2) so the pet
+            // stays visible right behind the `POPUP_PRIORITY` menu instead of
+            // sitting in a native child window above it.
+            self.set_overlay_floating(!(popup_menu_open && main_allows_pet), cx);
         }
     }
 
@@ -562,5 +632,135 @@ impl PetFloatingWindowManager {
             Self::remove_window(pet_win, cx);
         }
         self.set_overlay_floating(false, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::component::menu::PopupMenuItem;
+    use gpui_kit::{Fill, TestAppContext};
+
+    struct EmptyView;
+
+    impl Render for EmptyView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full()
+        }
+    }
+
+    fn make_test_controller(cx: &mut App) -> Entity<githunk_pet::PetController> {
+        let mut settings = githunk_pet::PetSettings::default();
+        settings.species = githunk_pet::PetSpecies::Cat;
+        settings.habitat = githunk_pet::PetHabitatMode::FreeRoam;
+        cx.new(|_| {
+            githunk_pet::PetController::new(
+                settings,
+                githunk_pet::PetGrowthSnapshot::default(),
+                githunk_pet::PetLabels::english_defaults(),
+            )
+        })
+    }
+
+    #[test]
+    fn floating_pet_root_overrides_theme_background_with_transparent_black() {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let root_bg = cx.add_window(|window, cx| {
+            let controller = make_test_controller(cx);
+            let view = cx.new(|cx| {
+                githunk_pet::PetFloatingWindowView::new(
+                    controller,
+                    Rc::new(|_, _| {}),
+                    Rc::new(|_, _, _| None),
+                    cx,
+                )
+            });
+            let mut root = PetFloatingWindowManager::build_pet_root(view, window, cx);
+            let bg = root.style().background.clone();
+            assert_eq!(bg, Some(Fill::Color(transparent_black().into())));
+            root
+        });
+        let _ = root_bg;
+    }
+
+    #[test]
+    fn floating_pet_hides_while_any_main_window_popup_menu_is_open() {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let main_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let (controller, overlay, host, manager) = cx.update(|cx| {
+            let controller = make_test_controller(cx);
+            let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+            let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+            let manager = PetFloatingWindowManager::install(
+                main_window,
+                controller.clone(),
+                overlay.clone(),
+                host.clone(),
+                cx,
+            );
+            (controller, overlay, host, manager)
+        });
+        cx.run_until_parked();
+
+        // Initially no menu is open: floating window is allowed to show.
+        cx.update(|cx| {
+            assert!(!manager.read(cx).has_active_popup_menu(cx));
+            assert!(manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
+        });
+
+        // Opening an arbitrary PopupMenu in the main window (e.g. a commit/file
+        // right-click context menu) must immediately suppress the floating window
+        // so the child window cannot occlude the menu.
+        let menu = cx
+            .update_window(main_window.into(), |_, window, cx| {
+                PopupMenu::build(window, cx, |menu, _, _| {
+                    menu.item(PopupMenuItem::new("Copy"))
+                })
+            })
+            .expect("build popup menu");
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert!(manager.read(cx).has_active_popup_menu(cx));
+            assert!(!manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
+            assert!(manager.read(cx).desired_ignores_mouse(true, cx));
+        });
+
+        // Dismissing the menu restores the floating window.
+        cx.update(|cx| {
+            menu.update(cx, |_, cx| cx.emit(DismissEvent));
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert!(!manager.read(cx).has_active_popup_menu(cx));
+            assert!(manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
+        });
+
+        // Opening the pet's own context menu via PetContextMenuHost also hides
+        // the floating window until dismissed.
+        cx.update_window(main_window.into(), |_, window, cx| {
+            host.update(cx, |host, cx| {
+                host.open_at(point(px(100.0), px(100.0)), Anchor::TopLeft, window, cx);
+            });
+        })
+        .expect("open pet context menu");
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            assert!(host.read(cx).is_open());
+            assert!(manager.read(cx).has_active_popup_menu(cx));
+            assert!(!manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
+        });
+        let _ = (controller, overlay);
     }
 }
