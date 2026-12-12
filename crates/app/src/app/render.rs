@@ -6524,7 +6524,7 @@ impl GitHunk {
                             let view = app.ensure_activity_view(window, cx);
                             view.update(cx, |view, cx| {
                                 view.select_dimension(dim, window, cx);
-                                view.refresh(false, cx);
+                                view.refresh_if_needed(cx);
                             });
                             cx.notify();
                         })

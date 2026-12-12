@@ -61,8 +61,8 @@ use crate::sidebar::{
 };
 use crate::types::{
     ActivityHost, ActivityLabels, ActivityLaunchTarget, ActivityPreferences,
-    DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS,
-    REPORT_COLUMN_MIN_WIDTHS,
+    ActivityRepoSnapshotInput, DEFAULT_REPORT_COLUMN_WIDTHS, REPORT_COLUMN_COUNT,
+    REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS,
 };
 
 pub struct ActivityView {
@@ -90,6 +90,8 @@ pub struct ActivityView {
     memory_cache: ActivityMemoryCache,
     scan_progress: ScanProgress,
     scan_generation: u64,
+    scan_dirty: bool,
+    last_repo_sources: Option<ActivityRepoSnapshotInput>,
     backfill_generation: u64,
 
     selected_date: Option<NaiveDate>,
@@ -292,6 +294,8 @@ impl ActivityView {
             memory_cache: ActivityMemoryCache::default(),
             scan_progress: ScanProgress::default(),
             scan_generation: 0,
+            scan_dirty: true,
+            last_repo_sources: None,
             backfill_generation: 0,
             selected_date: None,
             focused_cell: None,
@@ -418,11 +422,13 @@ impl ActivityView {
 
     pub fn invalidate_repo(&mut self, common_dir: &Path, cx: &mut Context<Self>) {
         self.memory_cache.invalidate_repo(common_dir);
+        self.scan_dirty = true;
         self.refresh(false, cx);
     }
 
     pub fn clear_caches(&mut self, cx: &mut Context<Self>) {
         self.memory_cache.clear();
+        self.scan_dirty = true;
         self.refresh(true, cx);
     }
 
@@ -439,25 +445,35 @@ impl ActivityView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sidebar_collapsed = false;
-        self.prefs.sidebar_collapsed = false;
-        self.persist_preferences(window, cx);
+        let dimension_changed = self.dimension != dim;
+        if self.sidebar_collapsed {
+            self.sidebar_collapsed = false;
+            self.prefs.sidebar_collapsed = false;
+            self.persist_preferences(window, cx);
+        }
         self.dimension = dim;
-        self.selected_date = None;
-        let placeholder = match dim {
-            ActivityDimension::Author => self.labels.search_authors.to_string(),
-            _ => self.labels.search_repos.to_string(),
-        };
-        self.sidebar_search_input.update(cx, |input, cx| {
-            input.set_placeholder(placeholder, window, cx);
-        });
+        if dimension_changed {
+            self.selected_date = None;
+            let placeholder = match dim {
+                ActivityDimension::Author => self.labels.search_authors.to_string(),
+                _ => self.labels.search_repos.to_string(),
+            };
+            self.sidebar_search_input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx);
+            });
+        }
         if dim == ActivityDimension::MonthlyReport {
             let bounds = self.time_range.resolve_bounds(Local::now().date_naive());
             if self.monthly_reviews_loaded_for != Some(bounds) {
                 self.load_monthly_reviews_async(cx);
             }
         }
-        self.recompute_aggregation(cx);
+        // Preserve `aggregation == None` while the initial scan is still running so
+        // `is_initial_loading()` renders the skeleton immediately, and avoid a
+        // redundant synchronous recompute when returning to the same warm dimension.
+        if !self.repos.is_empty() && (dimension_changed || self.aggregation.is_none()) {
+            self.recompute_aggregation_internal(false, cx);
+        }
         cx.notify();
     }
 
@@ -485,8 +501,10 @@ impl ActivityView {
                 self.monthly_reviews_loaded_for = None;
             }
         }
-        self.recompute_aggregation(cx);
-        self.refresh(false, cx);
+        if !self.repos.is_empty() {
+            self.recompute_aggregation_internal(false, cx);
+        }
+        self.refresh_if_needed(cx);
         if self.dimension == ActivityDimension::MonthlyReport {
             self.load_monthly_reviews_async(cx);
         }
@@ -498,6 +516,35 @@ impl ActivityView {
             self.memory_cache.clear();
         }
         self.start_scan(cx);
+    }
+
+    /// Trigger a scan only when never scanned, invalidated, or the repository source list changed.
+    /// Reuses warm in-memory data immediately when switching back from Hub without blocking.
+    pub fn refresh_if_needed(&mut self, cx: &mut Context<Self>) {
+        if self.scan_dirty || self.scan_generation == 0 {
+            self.refresh(false, cx);
+            return;
+        }
+        if matches!(
+            self.scan_progress.phase,
+            ScanPhase::ScanningHeaders | ScanPhase::ScanningLineStats
+        ) {
+            return;
+        }
+        let expected_gen = self.scan_generation;
+        let view_weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let _ = view_weak.update(cx, |view, cx| {
+                if view.scan_generation != expected_gen {
+                    return;
+                }
+                let sources = (view.host.repo_sources)(cx);
+                if view.last_repo_sources.as_ref() != Some(&sources) {
+                    view.start_scan(cx);
+                }
+            });
+        })
+        .detach();
     }
 
     #[cfg(test)]
@@ -582,6 +629,7 @@ impl ActivityView {
 
     fn start_scan(&mut self, cx: &mut Context<Self>) {
         self.scan_generation += 1;
+        self.scan_dirty = false;
         let scan_gen = self.scan_generation;
 
         let scope = self.prefs.branch_scope.clone();
@@ -608,6 +656,7 @@ impl ActivityView {
                 }
                 let cli = (view.host.git_cli)(cx);
                 let sources = (view.host.repo_sources)(cx);
+                view.last_repo_sources = Some(sources.clone());
                 view.scan_progress.total_repos =
                     sources.open_paths.len() + sources.recent_paths.len();
                 Some((cli, sources))
@@ -991,6 +1040,10 @@ impl ActivityView {
     }
 
     fn recompute_aggregation(&mut self, cx: &mut Context<Self>) {
+        self.recompute_aggregation_internal(true, cx);
+    }
+
+    fn recompute_aggregation_internal(&mut self, notify_pet: bool, cx: &mut Context<Self>) {
         let ready = self.ready_repos();
         let resolver = self.identity_resolver();
         self.me_canonical_ids = resolver.me_canonical_ids();
@@ -1068,7 +1121,7 @@ impl ActivityView {
             },
         );
 
-        if let Some(on_pet_summary) = &self.host.on_pet_activity_summary {
+        if notify_pet && let Some(on_pet_summary) = &self.host.on_pet_activity_summary {
             let pet_summary =
                 build_pet_activity_summary(&inputs, &resolver, self.prefs.date_basis, None);
             on_pet_summary(pet_summary, cx);
@@ -2868,30 +2921,10 @@ impl Render for ActivityView {
                                 v.set_sidebar_collapsed(true, window, cx);
                                 return;
                             }
-                            let was_collapsed = v.sidebar_collapsed;
-                            v.sidebar_collapsed = false;
-                            if was_collapsed {
-                                v.prefs.sidebar_collapsed = false;
+                            if v.sidebar_collapsed {
                                 v.prefs.sidebar_width = Some(f32::from(v.sidebar_expanded_width));
-                                v.persist_preferences(window, cx);
                             }
-                            v.dimension = dim;
-                            v.selected_date = None;
-                            let placeholder = match dim {
-                                ActivityDimension::Author => v.labels.search_authors.to_string(),
-                                _ => v.labels.search_repos.to_string(),
-                            };
-                            v.sidebar_search_input.update(cx, |input, cx| {
-                                input.set_placeholder(placeholder, window, cx);
-                            });
-                            if dim == ActivityDimension::MonthlyReport {
-                                let bounds = v.time_range.resolve_bounds(Local::now().date_naive());
-                                if v.monthly_reviews_loaded_for != Some(bounds) {
-                                    v.load_monthly_reviews_async(cx);
-                                }
-                            }
-                            v.recompute_aggregation(cx);
-                            cx.notify();
+                            v.select_dimension(dim, window, cx);
                         })
                         .ok();
                 }),
@@ -3093,4 +3126,131 @@ fn classify_time_range(start: NaiveDate, end: NaiveDate, today: NaiveDate) -> Ac
         return ActivityTimeRange::Year(start.year());
     }
     ActivityTimeRange::Custom { start, end }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::sync::Mutex;
+
+    fn test_host(
+        sources: Arc<Mutex<ActivityRepoSnapshotInput>>,
+        pref_saves: Rc<Cell<usize>>,
+    ) -> ActivityHost {
+        ActivityHost {
+            repo_sources: Rc::new(move |_| sources.lock().unwrap().clone()),
+            git_cli: Rc::new(|_| githunk_git_core::GitCli::default()),
+            on_open_hub: Rc::new(|_, _| {}),
+            on_open_repo: Rc::new(|_, _, _| {}),
+            on_reveal_commit: Rc::new(|_, _, _, _| {}),
+            on_open_review_target: Rc::new(|_, _, _, _| {}),
+            on_filter_author_in_repo: Rc::new(|_, _, _, _| {}),
+            on_open_alias_settings: Rc::new(|_, _| {}),
+            on_create_alias_group: Rc::new(|_, _, _, _| {}),
+            on_update_preferences: Rc::new(move |_, _, _| {
+                pref_saves.set(pref_saves.get() + 1);
+            }),
+            on_export_file: Rc::new(|_, _, _, _| {}),
+            on_preview_markdown: Rc::new(|_, _, _, _, _| {}),
+            on_notify_toast: Rc::new(|_, _, _| {}),
+            pet_controller: None,
+            on_pet_activity_summary: None,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn select_dimension_before_scan_preserves_loading_skeleton_and_avoids_double_scan(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let sources = Arc::new(Mutex::new(ActivityRepoSnapshotInput::default()));
+        let pref_saves = Rc::new(Cell::new(0));
+        let host = test_host(sources, pref_saves.clone());
+        let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-1");
+        let window = cx.add_window(|window, cx| {
+            ActivityView::new(
+                ActivityPreferences::default(),
+                temp_dir.join("cache"),
+                temp_dir.join("reviews"),
+                ActivityLabels::english_defaults(),
+                host,
+                window,
+                cx,
+            )
+        });
+
+        window
+            .update(cx, |view, window, cx| {
+                view.refresh(false, cx);
+                assert_eq!(view.scan_generation, 1);
+
+                view.select_dimension(ActivityDimension::Author, window, cx);
+                view.refresh_if_needed(cx);
+
+                assert_eq!(view.dimension(), ActivityDimension::Author);
+                assert!(view.aggregation().is_none());
+                assert!(view.is_initial_loading());
+                assert_eq!(view.scan_generation, 1);
+                assert_eq!(pref_saves.get(), 0);
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn refresh_if_needed_reuses_warm_cache_until_sources_change(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let sources_a = ActivityRepoSnapshotInput {
+            open_paths: vec![PathBuf::from("/tmp/repo-a")],
+            recent_paths: Vec::new(),
+        };
+        let sources = Arc::new(Mutex::new(sources_a.clone()));
+        let pref_saves = Rc::new(Cell::new(0));
+        let host = test_host(sources.clone(), pref_saves);
+        let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-2");
+        let window = cx.add_window(|window, cx| {
+            ActivityView::new(
+                ActivityPreferences::default(),
+                temp_dir.join("cache"),
+                temp_dir.join("reviews"),
+                ActivityLabels::english_defaults(),
+                host,
+                window,
+                cx,
+            )
+        });
+
+        window
+            .update(cx, |view, _window, cx| {
+                view.scan_generation = 1;
+                view.scan_dirty = false;
+                view.scan_progress.phase = ScanPhase::Ready;
+                view.last_repo_sources = Some(sources_a);
+                view.refresh_if_needed(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |view, _window, _cx| {
+                assert_eq!(view.scan_generation, 1);
+            })
+            .unwrap();
+
+        sources.lock().unwrap().open_paths.push(PathBuf::from("/tmp/repo-b"));
+        window
+            .update(cx, |view, _window, cx| {
+                view.refresh_if_needed(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |view, _window, _cx| {
+                assert_eq!(view.scan_generation, 2);
+            })
+            .unwrap();
+    }
 }

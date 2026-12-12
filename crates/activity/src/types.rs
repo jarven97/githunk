@@ -58,7 +58,7 @@ pub enum ActivityLaunchTarget {
     MonthlyReport { year: i32, month: u32 },
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActivityRepoSnapshotInput {
     pub open_paths: Vec<PathBuf>,
     pub recent_paths: Vec<PathBuf>,
