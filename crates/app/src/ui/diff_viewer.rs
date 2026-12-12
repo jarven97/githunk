@@ -1238,6 +1238,7 @@ pub(crate) fn render_diff(
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
             .border_0()
+            .horizontal_scrollbar_mode(gpui_kit::component::scroll::ScrollbarMode::Scrolling)
             .text_cursor(gpui_kit::CursorStyle::IBeam)
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
@@ -1443,6 +1444,7 @@ pub(crate) fn render_diff(
             use gpui_kit::component::menu::ContextMenuExt as _;
             surface
                 .context_menu(move |menu, window, cx| build_menu(menu, window, cx))
+                .occlude(true)
                 .into_any_element()
         } else {
             surface.into_any_element()
@@ -3466,6 +3468,7 @@ pub(crate) fn render_idea_blame_view(
                                                             cx,
                                                         )
                                                     })
+                                                    .occlude(true)
                                                     .into_any_element()
                                             } else {
                                                 code_cell.into_any_element()

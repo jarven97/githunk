@@ -310,6 +310,7 @@ pub(super) fn render_sidebar<V: Render>(
                     );
                     build_sidebar_context_menu(menu, &target, window, cx)
                 })
+                .occlude(true)
                 .child(crate::ui::collapsible_section_header(
                     ("sidebar-remote-pane-header", data.key.tab_id),
                     crate::t!("sidebar.remote").to_string(),

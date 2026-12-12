@@ -559,6 +559,7 @@ pub(crate) fn render(
                                     }),
                             )
                         })
+                        .occlude(true)
                         .child(column_header(
                             &visible_columns,
                             column_widths,

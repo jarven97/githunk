@@ -213,6 +213,7 @@ fn render_repo_row(
                         }),
                 )
         })
+        .occlude(true)
         .child(
             div()
                 .size(px(30.0))

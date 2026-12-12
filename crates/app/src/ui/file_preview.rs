@@ -180,6 +180,7 @@ pub(crate) fn render_file_preview(
                         use gpui_kit::component::menu::ContextMenuExt as _;
                         surface
                             .context_menu(move |menu, window, cx| build_menu(menu, window, cx))
+                            .occlude(true)
                             .into_any_element()
                     } else {
                         surface.into_any_element()

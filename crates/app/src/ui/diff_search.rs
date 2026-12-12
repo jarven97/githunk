@@ -314,6 +314,10 @@ impl DiffSearchState {
         }
     }
 
+    pub(crate) fn record_viewport_top_line(&mut self, top_line: usize) {
+        self.viewport_anchor_line = Some(top_line.saturating_add(VISIBLE_LINE_WINDOW_MARGIN));
+    }
+
     fn bump_highlights_revision(&mut self) {
         self.highlights_revision = self.highlights_revision.wrapping_add(1);
     }

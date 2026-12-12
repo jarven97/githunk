@@ -2039,6 +2039,7 @@ struct CommandPaletteView {
     last_query: SharedString,
     filtered: FilteredCommandPalette,
     on_execute: CommandPaletteExecuteCallback,
+    dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
     _state_observer: Subscription,
 }
 
@@ -2046,6 +2047,7 @@ impl CommandPaletteView {
     fn new(
         snapshot: CommandPaletteSnapshot,
         on_execute: CommandPaletteExecuteCallback,
+        dialog_id: Rc<Cell<Option<gpui_kit::component::dialog::DialogId>>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -2066,6 +2068,7 @@ impl CommandPaletteView {
             last_query: SharedString::default(),
             filtered,
             on_execute,
+            dialog_id,
             _state_observer,
         }
     }
@@ -2163,12 +2166,20 @@ impl Render for CommandPaletteView {
                         .ok();
                 })
                 .on_confirm(move |index, window, cx| {
-                    let action = view_for_confirm
-                        .read_with(cx, |view, _| view.filtered.action_at(index))
+                    let confirmed = view_for_confirm
+                        .read_with(cx, |view, _| {
+                            view.filtered
+                                .action_at(index)
+                                .map(|action| (action, view.dialog_id.get()))
+                        })
                         .ok()
                         .flatten();
-                    if let Some(action) = action {
-                        window.close_dialog(cx);
+                    if let Some((action, dialog_id)) = confirmed {
+                        if let Some(dialog_id) = dialog_id {
+                            window.close_dialog_by_id(dialog_id, cx);
+                        } else {
+                            window.close_dialog(cx);
+                        }
                         on_execute(action, window, cx);
                     }
                 }),
@@ -2189,13 +2200,15 @@ pub(crate) fn open_command_palette(
     on_close: CommandPaletteCloseCallback,
     window: &mut Window,
     cx: &mut App,
-) -> Entity<CommandState> {
-    let view = cx.new(|cx| CommandPaletteView::new(snapshot, on_execute, window, cx));
-    let state = view.read(cx).state.clone();
-    let state_for_focus = state.clone();
+) -> gpui_kit::component::dialog::DialogId {
+    let dialog_id = Rc::new(Cell::new(None));
+    let view = cx.new(|cx| {
+        CommandPaletteView::new(snapshot, on_execute, dialog_id.clone(), window, cx)
+    });
+    let state_for_focus = view.read(cx).state.clone();
     let initial_focus = Rc::new(Cell::new(true));
 
-    window.open_dialog(cx, move |dialog, window, cx| {
+    let opened_id = window.open_dialog(cx, move |dialog, window, cx| {
         if initial_focus.replace(false) {
             state_for_focus.focus_handle(cx).focus(window, cx);
         }
@@ -2210,6 +2223,7 @@ pub(crate) fn open_command_palette(
             .on_close(move |_, window, cx| on_close(window, cx))
             .child(view.clone())
     });
+    dialog_id.set(Some(opened_id));
 
-    state
+    opened_id
 }

@@ -121,7 +121,9 @@ pub(crate) fn open_workspace_dialog(
         window.defer(cx, move |window, cx| {
             focus_target.read(cx).focus_handle(cx).focus(window, cx);
         });
-        window.open_dialog(cx, move |dialog, _window, cx| {
+        let dialog_id = std::rc::Rc::new(std::cell::Cell::new(None));
+        let dialog_id_for_delete = dialog_id.clone();
+        let opened_id = window.open_dialog(cx, move |dialog, _window, cx| {
             let _ = &_keep_color_sub;
             let theme = cx.theme();
             let colors = theme.colors;
@@ -200,6 +202,7 @@ pub(crate) fn open_workspace_dialog(
 
             let mut footer = DialogFooter::new();
             if let Some(delete_cb) = on_delete {
+                let dialog_id_for_delete = dialog_id_for_delete.clone();
                 footer = footer.child(
                     Button::new("workspace-dialog-delete")
                         .danger()
@@ -207,7 +210,11 @@ pub(crate) fn open_workspace_dialog(
                         .label(crate::t!("workspace.delete").to_string())
                         .on_click(move |_, window, cx| {
                             delete_cb(cx);
-                            window.close_dialog(cx);
+                            if let Some(id) = dialog_id_for_delete.get() {
+                                window.close_dialog_by_id(id, cx);
+                            } else {
+                                window.close_dialog(cx);
+                            }
                         }),
                 );
             }
@@ -291,5 +298,6 @@ pub(crate) fn open_workspace_dialog(
                 .footer(footer)
                 .on_ok(move |event, window, cx| submit(event, window, cx))
         });
+        dialog_id.set(Some(opened_id));
     });
 }

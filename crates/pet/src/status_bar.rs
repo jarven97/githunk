@@ -398,6 +398,7 @@ pub fn render_status_bar_pet_slot(
                     }),
                 )
             })
+            .occlude(true)
             .child(div().w(sprite_w).h(sprite_h).child(sprite))
             .when_some(bubble_text, |el, msg| {
                 el.child(
