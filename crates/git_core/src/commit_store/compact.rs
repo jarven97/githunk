@@ -519,9 +519,7 @@ impl CompactAuthor {
     /// Shared singleton empty author so default/placeholder commits allocate nothing.
     pub fn empty() -> Self {
         static EMPTY: OnceLock<CompactAuthor> = OnceLock::new();
-        EMPTY
-            .get_or_init(|| Self::new("", ""))
-            .clone()
+        EMPTY.get_or_init(|| Self::new("", "")).clone()
     }
 }
 

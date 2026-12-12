@@ -908,3 +908,92 @@ fn commit_info_stays_compact_with_single_parent_and_thin_author_arc() {
         std::mem::size_of::<CommitInfo>()
     );
 }
+
+#[test]
+fn gix_history_decorates_annotated_tags_detached_head_and_iso8601_dates() {
+    let (temp, context, cli) = initialized_repo("gix-decorations");
+    cli.run_program(
+        &temp.0,
+        "env",
+        &[
+            "GIT_AUTHOR_DATE=2026-12-12T10:27:22+08:00",
+            "GIT_COMMITTER_DATE=2026-12-12T10:27:22+08:00",
+            "git",
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "release title\n\nbody line that stays omitted",
+        ],
+    )
+    .expect("create release commit");
+    let release_oid = tip(&cli, &temp, "HEAD");
+    cli.run(
+        &temp.0,
+        &["tag", "-a", "v1.0.0", "-m", "annotated release tag"],
+    )
+    .expect("create annotated tag");
+    cli.run(&temp.0, &["tag", "lightweight"])
+        .expect("create lightweight tag");
+
+    let attached = load_history(&context, &cli).expect("load attached history");
+    let release = attached
+        .commits
+        .iter()
+        .find(|commit| commit.oid == release_oid)
+        .expect("find release commit");
+    assert_eq!(release.authored_at, "2026-12-12T10:27:22+08:00");
+    assert_eq!(&*release.subject, "release title");
+    assert!(release.body.is_empty());
+    assert!(release.refs.iter().any(|r| r == "HEAD -> main"));
+    assert!(!release.refs.iter().any(|r| r == "main"));
+    assert!(release.refs.iter().any(|r| r == "tag: v1.0.0"));
+    assert!(release.refs.iter().any(|r| r == "tag: lightweight"));
+
+    // Fast first page skips remote-only commits and tags while keeping local HEAD.
+    let fast_page = load_history_first_page_fast(
+        &context,
+        &cli,
+        release_oid,
+        HISTORY_FIRST_PAGE_SIZE,
+        &HistoryVisibility::default(),
+    )
+    .expect("load fast first page");
+    assert_eq!(fast_page.commits[0].oid, release_oid);
+    assert!(
+        fast_page.commits[0]
+            .refs
+            .iter()
+            .any(|r| r == "HEAD -> main")
+    );
+
+    // Detached HEAD shows `HEAD` alongside the branch name.
+    cli.run(&temp.0, &["checkout", "-q", "--detach", "HEAD"])
+        .expect("detach HEAD");
+    let detached = load_history(&context, &cli).expect("load detached history");
+    let detached_release = detached
+        .commits
+        .iter()
+        .find(|commit| commit.oid == release_oid)
+        .expect("find detached release commit");
+    assert!(detached_release.refs.iter().any(|r| r == "HEAD"));
+    assert!(detached_release.refs.iter().any(|r| r == "main"));
+
+    // Single-ref loader works on tags as well as branches.
+    let tag_history = load_history_for(&context, &cli, Some("v1.0.0")).expect("load tag history");
+    assert_eq!(tag_history.commits.len(), 2);
+    assert_eq!(tag_history.commits[0].oid, release_oid);
+}
+
+#[test]
+fn gix_history_handles_unborn_empty_repo() {
+    let temp = TempRepo::new("gix-unborn");
+    let cli = GitCli::default();
+    cli.run(&temp.0, &["init", "-q", "-b", "main"])
+        .expect("init empty repo");
+    let context = RepoContext::open(&temp.0).expect("open empty repo");
+
+    let history = load_history(&context, &cli).expect("unborn repo should not fail");
+    assert!(history.head.is_none());
+    assert!(history.commits.is_empty());
+    assert!(!history.truncated);
+}
