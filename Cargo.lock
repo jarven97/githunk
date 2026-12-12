@@ -2547,6 +2547,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "githunk-pet"
+version = "0.0.1-beta.1"
+dependencies = [
+ "chrono",
+ "gpui-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "githunk-review-ledger"
 version = "0.0.1-beta.1"
 dependencies = [
