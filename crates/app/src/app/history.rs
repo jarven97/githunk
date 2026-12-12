@@ -455,16 +455,22 @@ impl GitHunk {
         }
     }
 
-    /// Double-clicking the commit graph header scrolls back to the top; when
-    /// the top is already in view, a second double-click jumps to the current
-    /// checked-out branch (`HEAD`) commit.
+    /// Double-clicking the commit graph header scrolls back to the top (and
+    /// resets the graph lanes back to the leftmost edge); when already at the
+    /// top-left, a second double-click jumps to the current checked-out branch
+    /// (`HEAD`) commit.
     pub(crate) fn handle_commit_graph_header_double_click(&mut self, cx: &mut Context<Self>) {
         let current_offset_y =
             f32::from((-self.graph_ui.commit_graph_scroll.offset().y).max(px(0.0)));
-        if current_offset_y > 0.5 {
+        let current_offset_x =
+            f32::from((-self.graph_ui.commit_graph_horizontal_scroll.offset().x).max(px(0.0)));
+        if current_offset_y > 0.5 || current_offset_x > 0.5 {
             self.graph_ui.pending_reveal = None;
             self.graph_ui
                 .commit_graph_scroll
+                .set_offset(point(px(0.0), px(0.0)));
+            self.graph_ui
+                .commit_graph_horizontal_scroll
                 .set_offset(point(px(0.0), px(0.0)));
             self.graph_ui.commit_graph_offset_y = 0.0;
             cx.notify();
