@@ -493,6 +493,7 @@ pub fn paint_pet_scene(params: &PetRenderParams, bounds: Bounds<Pixels>, window:
         params.elapsed_secs,
         side,
         params.thunder_cowering,
+        params.treat_progress,
         params.trick_progress,
     );
 

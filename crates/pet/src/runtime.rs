@@ -34,8 +34,8 @@ pub const TAIL_POKE_DURATION: Duration = Duration::from_millis(1_100);
 pub const CURSOR_CHASE_MAX_DURATION: Duration = Duration::from_secs(30);
 pub const FEED_COMBO_WINDOW: Duration = Duration::from_secs(25);
 
-pub const ACTIVE_TICK_INTERVAL: Duration = Duration::from_millis(33);
-pub const AMBIENT_FX_TICK_INTERVAL: Duration = Duration::from_millis(80);
+pub const ACTIVE_TICK_INTERVAL: Duration = Duration::from_millis(16);
+pub const AMBIENT_FX_TICK_INTERVAL: Duration = Duration::from_millis(33);
 pub const IDLE_TICK_INTERVAL: Duration = Duration::from_millis(1_000);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -1314,12 +1314,12 @@ impl PetRuntimeState {
 
         let mut pos_changed = false;
 
-        // Active treat drop + eating progress
+        // Active treat drop + eating progress (wall-clock anchored for jitter-free curves)
         if let Some(mut treat) = self.active_treat {
             if now >= treat.expires_at {
                 self.active_treat = None;
                 self.physics.trigger_pet_squish();
-                self.physics.trigger_jump(0.75);
+                self.physics.trigger_jump(0.55);
             } else {
                 let total = EATING_DURATION.as_secs_f32().max(0.01);
                 let remaining = treat
@@ -1327,24 +1327,23 @@ impl PetRuntimeState {
                     .saturating_duration_since(now)
                     .as_secs_f32();
                 treat.progress = (1.0 - remaining / total).clamp(0.0, 1.0);
-                let milestones = [0.25f32, 0.55, 0.80];
-                if let Some(&threshold) = milestones.get(treat.next_munch_stage as usize)
-                    && treat.progress >= threshold
-                {
-                    treat.next_munch_stage = treat.next_munch_stage.saturating_add(1);
+                // Single gentle catch-bounce when the treat lands in the paws
+                if treat.next_munch_stage == 0 && treat.progress >= 0.22 {
+                    treat.next_munch_stage = 1;
                     self.physics.trigger_munch_nod();
                 }
                 self.active_treat = Some(treat);
             }
         }
 
-        // Advance species trick progress while Trick transient is active
-        if self
-            .transient_motion
-            .is_some_and(|(m, until)| m == PetMotion::Trick && now < until)
+        // Advance species trick progress from wall-clock remaining duration so the
+        // curve always spans 0.0..=1.0 smoothly without dt drift or early cutoff.
+        if let Some((PetMotion::Trick, until)) = self.transient_motion
+            && now < until
         {
-            self.trick_progress =
-                (self.trick_progress + dt / TRICK_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+            let total = TRICK_DURATION.as_secs_f32().max(0.01);
+            let remaining = until.saturating_duration_since(now).as_secs_f32();
+            self.trick_progress = (1.0 - remaining / total).clamp(0.0, 1.0);
         } else {
             self.trick_progress = 0.0;
         }

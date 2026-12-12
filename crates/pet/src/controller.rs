@@ -284,6 +284,8 @@ impl PetController {
         self.ticker_interval = Some(desired);
         self.last_tick_at = Some(Instant::now());
         self.ticker_task = Some(cx.spawn(async move |ctrl, cx| {
+            let mut next_deadline = Instant::now();
+            let mut prev_interval: Option<Duration> = None;
             loop {
                 let next_sleep = ctrl
                     .update(cx, |this, _| {
@@ -301,7 +303,19 @@ impl PetController {
                     });
                     break;
                 };
-                cx.background_executor().timer(sleep_dur).await;
+                let now_before_sleep = Instant::now();
+                if prev_interval != Some(sleep_dur)
+                    || now_before_sleep >= next_deadline + sleep_dur
+                {
+                    next_deadline = now_before_sleep + sleep_dur;
+                } else {
+                    next_deadline += sleep_dur;
+                }
+                prev_interval = Some(sleep_dur);
+                let wait = next_deadline.saturating_duration_since(now_before_sleep);
+                if !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                }
                 let keep_going = ctrl
                     .update(cx, |this, cx| {
                         if this.effective_tick_interval().is_none() {

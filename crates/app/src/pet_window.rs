@@ -217,7 +217,9 @@ impl PetFloatingWindowManager {
         cx.new(|cx| {
             let mut subscriptions = vec![
                 cx.observe(&pet_controller, |this: &mut Self, _, cx| {
-                    this.schedule_sync(cx);
+                    if this.needs_sync_from_controller(cx) {
+                        this.schedule_sync(cx);
+                    }
                 }),
                 cx.observe(&context_menu_host, |this: &mut Self, _, cx| {
                     this.schedule_sync(cx);
@@ -463,6 +465,32 @@ impl PetFloatingWindowManager {
         !visible
             || self.has_active_popup_menu(cx)
             || !self.pet_controller.read(cx).floating_pointer_over()
+    }
+
+    /// Returns `true` only when a controller notification actually changes the
+    /// floating window's lifecycle, visibility, geometry, or mouse passthrough.
+    /// Stationary animations (Eating, Trick, Petted, weather, micro-actions)
+    /// skip redundant async window-sync tasks and AppKit queries entirely.
+    fn needs_sync_from_controller(&self, cx: &App) -> bool {
+        if !self.should_have_floating_window(cx) {
+            return self.pet_window.is_some();
+        }
+        if self.pet_window.is_none() {
+            return !self.opening && !self.unsupported;
+        }
+        if !self.last_visible {
+            return true;
+        }
+        let ctrl = self.pet_controller.read(cx);
+        if ctrl.modal_open || !ctrl.is_window_visible() {
+            return true;
+        }
+        let key = Self::frame_key(&self.current_geometry(cx));
+        if self.last_frame != Some(key) {
+            return true;
+        }
+        let ignores_mouse = self.desired_ignores_mouse(true, cx);
+        self.last_ignores_mouse != Some(ignores_mouse)
     }
 
     fn current_geometry(&self, cx: &App) -> githunk_pet::PetFloatingGeometry {
@@ -1241,6 +1269,84 @@ mod tests {
         cx.update(|cx| {
             controller.update(cx, |ctrl, _| ctrl.modal_open = false);
             assert!(manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
+        });
+    }
+
+    #[test]
+    fn stationary_pet_animation_ticks_skip_redundant_floating_window_sync() {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let main_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let fake_pet_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let (controller, overlay, _host, manager) = cx.update(|cx| {
+            let controller = make_test_controller(cx);
+            let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+            let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+            let manager = PetFloatingWindowManager::install(
+                main_window,
+                controller.clone(),
+                overlay.clone(),
+                host.clone(),
+                cx,
+            );
+            (controller, overlay, host, manager)
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            let key = PetFloatingWindowManager::frame_key(&manager.read(cx).current_geometry(cx));
+            let ignores_mouse = manager.read(cx).desired_ignores_mouse(true, cx);
+            manager.update(cx, |this, _| {
+                this.pet_window = Some(fake_pet_window);
+                this.last_visible = true;
+                this.last_frame = Some(key);
+                this.last_ignores_mouse = Some(ignores_mouse);
+            });
+        });
+
+        // Stationary animations (e.g. Eating / Trick) notify the controller
+        // at 60fps without moving the pet; manager must skip scheduling syncs.
+        cx.update(|cx| {
+            controller.update(cx, |ctrl, cx| ctrl.feed_treat(cx));
+        });
+        cx.read(|cx| {
+            assert!(
+                !manager.read(cx).sync_scheduled,
+                "stationary feed_treat tick must not schedule redundant native window sync"
+            );
+        });
+
+        cx.update(|cx| {
+            controller.update(cx, |ctrl, cx| ctrl.do_trick(cx));
+        });
+        cx.read(|cx| {
+            assert!(
+                !manager.read(cx).sync_scheduled,
+                "stationary do_trick tick must not schedule redundant native window sync"
+            );
+        });
+
+        // Moving the pet to a new pixel coordinate DOES schedule a sync.
+        cx.update(|cx| {
+            controller.update(cx, |ctrl, cx| {
+                ctrl.runtime.pos_norm = (0.15, 0.25);
+                cx.notify();
+            });
+        });
+        cx.read(|cx| {
+            assert!(
+                manager.read(cx).sync_scheduled,
+                "position change must schedule a floating window frame sync"
+            );
+            let _ = overlay.read(cx);
         });
     }
 }

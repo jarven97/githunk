@@ -195,18 +195,18 @@ impl PetPhysicsState {
     }
 
     pub fn trigger_trick_spin(&mut self) {
-        self.jump_vel = 2.6;
-        self.squash_x.impulse(-2.2);
-        self.squash_y.impulse(2.5);
-        self.pendulum_angle.impulse(4.5);
-        self.ear_l.impulse(5.0);
-        self.ear_r.impulse(5.0);
+        // Keep the physics impulse gentle so it complements (rather than fights)
+        // the keyframed species trick curve in `evaluate_rig`.
+        self.squash_x.impulse(1.2);
+        self.squash_y.impulse(-1.2);
+        self.ear_l.impulse(2.8);
+        self.ear_r.impulse(2.8);
     }
 
     pub fn trigger_munch_nod(&mut self) {
-        self.head_nod.impulse(4.2);
-        self.squash_x.impulse(1.1);
-        self.squash_y.impulse(-1.0);
+        self.head_nod.impulse(1.8);
+        self.squash_x.impulse(0.75);
+        self.squash_y.impulse(-0.70);
     }
 
     pub fn trigger_belly_wiggle(&mut self) {
