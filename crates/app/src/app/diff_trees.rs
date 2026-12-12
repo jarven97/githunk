@@ -1075,9 +1075,25 @@ impl GitHunk {
         } else {
             gpui_kit::component::diff::DiffInlineUnit::Word
         });
+        let highlight_theme = cx.theme().highlight_theme.clone();
         state.update(cx, |state, cx| {
             if let Some(files) = files {
                 state.set_files(files, cx);
+            }
+            let has_vue = state
+                .files()
+                .iter()
+                .any(|file| extra_language_for_path(file.path().as_str()) == Some("vue"));
+            if has_vue {
+                let theme = highlight_theme.clone();
+                state.set_syntax_highlighter(
+                    move |language, text| {
+                        highlight_source_with_injections(language, text, theme.as_ref())
+                    },
+                    cx,
+                );
+            } else {
+                state.clear_syntax_highlighter(cx);
             }
             if state.mode() != mode {
                 state.set_mode(mode, cx);
@@ -4579,9 +4595,87 @@ pub(crate) fn register_extra_languages() {
     });
 }
 
+/// Highlights `text` with full Tree-sitter language injections enabled.
+///
+/// `gpui-component`'s default Diff highlighter calls `SyntaxHighlighter::capture_names`,
+/// which intentionally disables `injections_query` before parsing, leaving Vue SFC
+/// `<script lang="ts">` and `<style lang="scss">` blocks unhighlighted. Calling
+/// `SyntaxHighlighter::styles` keeps injections active so embedded TypeScript,
+/// JavaScript, SCSS, and CSS blocks receive full syntax highlighting.
+pub(crate) fn highlight_source_with_injections(
+    language: &str,
+    text: &str,
+    theme: &gpui_kit::component::highlighter::HighlightTheme,
+) -> Vec<(std::ops::Range<usize>, gpui_kit::HighlightStyle)> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if language == "vue" || language == "scss" {
+        register_extra_languages();
+    }
+    let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(language);
+    let rope = gpui_kit::component::Rope::from_str(text);
+    hl.update(None, &rope, None);
+    hl.styles(&(0..text.len()), theme)
+        .into_iter()
+        .filter(|(range, style)| {
+            range.start < range.end
+                && range.end <= text.len()
+                && text.is_char_boundary(range.start)
+                && text.is_char_boundary(range.end)
+                && (style.color.is_some()
+                    || style.font_weight.is_some()
+                    || style.font_style.is_some()
+                    || style.background_color.is_some())
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod extra_language_tests {
-    use super::{extra_language_for_path, register_extra_languages};
+    use super::{extra_language_for_path, highlight_source_with_injections, register_extra_languages};
+
+    #[test]
+    fn vue_diff_highlighter_highlights_script_ts_and_style_scss_injections() {
+        let sfc = concat!(
+            "<template>\n",
+            "  <div v-if=\"ok\">{{ count }}</div>\n",
+            "</template>\n",
+            "<script setup lang=\"ts\">\n",
+            "interface Item { id: string }\n",
+            "const count: number = 42;\n",
+            "</script>\n",
+            "<style scoped lang=\"scss\">\n",
+            "$primary: #ff6600;\n",
+            ".box { color: $primary; }\n",
+            "</style>\n",
+        );
+        let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
+        let spans = highlight_source_with_injections("vue", sfc, &theme);
+
+        let script_start = sfc.find("interface Item").expect("script content");
+        let script_end = sfc.find("</script>").expect("script close");
+        let style_start = sfc.find("$primary:").expect("style content");
+        let style_end = sfc.find("</style>").expect("style close");
+
+        let script_colored = spans
+            .iter()
+            .filter(|(r, s)| r.start >= script_start && r.end <= script_end && s.color.is_some())
+            .count();
+        let style_colored = spans
+            .iter()
+            .filter(|(r, s)| r.start >= style_start && r.end <= style_end && s.color.is_some())
+            .count();
+
+        assert!(
+            script_colored >= 3,
+            "expected TypeScript highlights inside <script setup lang=\"ts\">, got {script_colored}"
+        );
+        assert!(
+            style_colored >= 2,
+            "expected SCSS highlights inside <style scoped lang=\"scss\">, got {style_colored}"
+        );
+    }
 
     #[test]
     fn registers_vue_and_scss_grammars_with_valid_queries() {
