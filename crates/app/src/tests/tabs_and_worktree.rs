@@ -1560,7 +1560,9 @@ fn persisted_tab_path_keeps_parent_repository_when_viewing_submodule() {
 }
 
 #[gpui_kit::test]
-fn toolbar_busy_indicator_renders_during_branch_switch(cx: &mut gpui_kit::TestAppContext) {
+fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     let repo = test_repo();
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -1573,11 +1575,17 @@ fn toolbar_busy_indicator_renders_during_branch_switch(cx: &mut gpui_kit::TestAp
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
+    assert!(cx.debug_bounds("toolbar-busy-indicator").is_none());
     assert!(
-        cx.debug_bounds("toolbar-busy-indicator").is_none(),
-        "busy indicator should be hidden while repository tab is idle"
+        cx.debug_bounds("titlebar-nprogress-bar").is_none(),
+        "titlebar progress bar should be hidden while idle"
+    );
+    assert!(
+        cx.debug_bounds("titlebar-nprogress-spinner").is_none(),
+        "titlebar spinner should be hidden while idle"
     );
 
+    // 1. Branch switch (tab.busy) triggers bottom progress bar + far-right spinner, without toolbar pill.
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active repository tab");
         tab.update(cx, |tab, cx| {
@@ -1588,8 +1596,108 @@ fn toolbar_busy_indicator_renders_during_branch_switch(cx: &mut gpui_kit::TestAp
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
+    assert!(cx.debug_bounds("toolbar-busy-indicator").is_none());
+    let titlebar = cx
+        .debug_bounds("app-titlebar")
+        .expect("app titlebar bounds");
+    let bar = cx
+        .debug_bounds("titlebar-nprogress-bar")
+        .expect("nprogress bar must render at bottom of titlebar");
+    let spinner = cx
+        .debug_bounds("titlebar-nprogress-spinner")
+        .expect("nprogress spinner must render at far right of titlebar");
+    let settings = cx.update(|window, _| window.find("titlebar-settings").bounds());
     assert!(
-        cx.debug_bounds("toolbar-busy-indicator").is_some(),
-        "busy indicator must render immediately in toolbar while switching branch"
+        (f32::from(bar.bottom()) - f32::from(titlebar.bottom())).abs() <= 1.0,
+        "nprogress bar should sit at titlebar bottom: bar={bar:?}, titlebar={titlebar:?}"
     );
+    assert!(
+        spinner.left() >= settings.right(),
+        "nprogress spinner should sit after settings at the far right: spinner={spinner:?}, settings={settings:?}"
+    );
+
+    // 2. Completing operation hides the nprogress bar & spinner after finish hold.
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active repository tab");
+        tab.update(cx, |tab, cx| {
+            tab.busy = None;
+            cx.notify();
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+    assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
+
+    // 3. Refreshing, Pull, and Push also activate the same titlebar nprogress UI.
+    for (op, busy_label, refreshing) in [
+        (None, None, true),
+        (
+            Some(crate::state::repo_tab::ActiveToolbarOperation::Pull),
+            Some("Pulling…"),
+            false,
+        ),
+        (
+            Some(crate::state::repo_tab::ActiveToolbarOperation::Push),
+            Some("Pushing…"),
+            false,
+        ),
+    ] {
+        app.update(cx, |app, cx| {
+            let tab = app.active_tab().expect("active repository tab");
+            tab.update(cx, |tab, cx| {
+                tab.active_toolbar_op = op;
+                tab.busy = busy_label.map(str::to_owned);
+                tab.refreshing = refreshing;
+                cx.notify();
+            });
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+        assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_some());
+
+        app.update(cx, |app, cx| {
+            let tab = app.active_tab().expect("active repository tab");
+            tab.update(cx, |tab, cx| {
+                tab.active_toolbar_op = None;
+                tab.busy = None;
+                tab.refreshing = false;
+                cx.notify();
+            });
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+        assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
+    }
+}
+
+#[gpui_kit::test]
+fn settings_page_opens_cleanly_without_group_box_outlines(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    app.update(cx, |app, cx| {
+        app.open_repository(repo.path.clone(), cx);
+        app.open_settings(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    assert!(cx.debug_bounds("settings-page").is_some());
+    assert!(cx.update(|window, _| window.try_find("settings-theme-system").is_some()));
+    assert!(cx.update(|window, _| window.try_find("settings-theme-dracula").is_some()));
 }

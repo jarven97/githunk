@@ -995,8 +995,17 @@ pub(crate) struct PendingRemoteBranchPrompt {
     pub(crate) kind: RemoteBranchPromptKind,
 }
 
+#[derive(Default)]
+pub(crate) struct TitlebarProgressState {
+    pub(crate) active: bool,
+    pub(crate) progress: f32,
+    pub(crate) finishing: bool,
+    pub(crate) generation: u64,
+}
+
 pub(crate) struct GitHunk {
     pub(crate) tab_state: TabState,
+    pub(crate) titlebar_progress: TitlebarProgressState,
     pub(crate) graph_ui: CommitGraphUiState,
     pub(crate) file_tree_diff: FileTreeDiffState,
     pub(crate) search_inputs: SearchInputState,
@@ -1370,6 +1379,7 @@ impl GitHunk {
         };
         Self {
             tab_state: TabState::new_with(recent_repositories, workspaces),
+            titlebar_progress: TitlebarProgressState::default(),
             graph_ui,
             file_tree_diff,
             search_inputs,
@@ -1394,6 +1404,68 @@ impl GitHunk {
             pending_push_rejected: None,
             pending_remote_branch_prompt: None,
             git_slots: GitTaskSlots::default(),
+        }
+    }
+
+    pub(crate) fn sync_titlebar_progress(&mut self, should_be_active: bool, cx: &mut Context<Self>) {
+        if should_be_active {
+            if !self.titlebar_progress.active || self.titlebar_progress.finishing {
+                self.titlebar_progress.active = true;
+                self.titlebar_progress.finishing = false;
+                if self.titlebar_progress.progress < 0.08 || self.titlebar_progress.progress >= 1.0
+                {
+                    self.titlebar_progress.progress = 0.08;
+                }
+                self.titlebar_progress.generation += 1;
+                let generation = self.titlebar_progress.generation;
+                cx.spawn(async move |app, cx| {
+                    loop {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(80))
+                            .await;
+                        let keep_going = app
+                            .update(cx, |app, cx| {
+                                if app.titlebar_progress.generation != generation
+                                    || !app.titlebar_progress.active
+                                    || app.titlebar_progress.finishing
+                                {
+                                    return false;
+                                }
+                                let current = app.titlebar_progress.progress;
+                                let next = current + (0.92 - current) * 0.12;
+                                app.titlebar_progress.progress = next.min(0.92);
+                                cx.notify();
+                                true
+                            })
+                            .unwrap_or(false);
+                        if !keep_going {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+        } else if self.titlebar_progress.active && !self.titlebar_progress.finishing {
+            self.titlebar_progress.finishing = true;
+            self.titlebar_progress.progress = 1.0;
+            self.titlebar_progress.generation += 1;
+            let generation = self.titlebar_progress.generation;
+            cx.spawn(async move |app, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(160))
+                    .await;
+                let _ = app.update(cx, |app, cx| {
+                    if app.titlebar_progress.generation == generation
+                        && app.titlebar_progress.finishing
+                    {
+                        app.titlebar_progress.active = false;
+                        app.titlebar_progress.finishing = false;
+                        app.titlebar_progress.progress = 0.0;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
     }
 }

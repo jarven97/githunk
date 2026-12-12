@@ -3006,6 +3006,9 @@ impl Render for GitHunk {
                 )
             })
             .unwrap_or((false, None, false, false, false));
+        self.sync_titlebar_progress(busy || refreshing, cx);
+        let nprogress_active = self.titlebar_progress.active;
+        let nprogress_value = self.titlebar_progress.progress;
         let active = self.active_app_tab().map(|tab| tab.id);
         let repo_tab_count = self
             .tab_state
@@ -3916,10 +3919,29 @@ impl Render for GitHunk {
                     .tooltip(t!("settings.title").to_string())
                     .accessibility_label(t!("settings.title").to_string())
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_settings(cx))),
-            );
+            )
+            .when(nprogress_active, |actions| {
+                actions
+                    .child(div().h_3p5().w_px().flex_shrink_0().bg(colors.border))
+                    .child(
+                        div()
+                            .id("titlebar-nprogress-spinner")
+                            .debug_selector(|| "titlebar-nprogress-spinner".into())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(
+                                gpui_kit::component::spinner::Spinner::new()
+                                    .xsmall()
+                                    .color(colors.primary),
+                            ),
+                    )
+            });
 
         let titlebar = div()
             .debug_selector(|| "app-titlebar".into())
+            .relative()
             .flex_shrink_0()
             .on_drop(cx.listener(|app, dragged: &AppTabId, _, cx| {
                 app.drop_app_tab_at_indicator(*dragged, cx);
@@ -3931,7 +3953,26 @@ impl Render for GitHunk {
                     })
                     .child(tab_bar)
                     .child(titlebar_actions),
-            );
+            )
+            .when(nprogress_active, |bar| {
+                bar.child(
+                    div()
+                        .id("titlebar-nprogress-bar")
+                        .debug_selector(|| "titlebar-nprogress-bar".into())
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(2.0))
+                        .bg(colors.primary.opacity(0.14))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(nprogress_value.clamp(0.0, 1.0)))
+                                .bg(colors.primary),
+                        ),
+                )
+            });
         let pill_divider = || {
             div()
                 .h_3p5()
@@ -3992,32 +4033,6 @@ impl Render for GitHunk {
                         .child(self.render_toolbar_breadcrumb(window, cx)),
                 )
             })
-            .when_some(busy_message.clone(), |toolbar, message| {
-                toolbar.content(
-                    div()
-                        .id("toolbar-busy-indicator")
-                        .debug_selector(|| "toolbar-busy-indicator".into())
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .gap_1p5()
-                        .px_2()
-                        .py_0p5()
-                        .rounded_sm()
-                        .bg(colors.primary.opacity(0.12))
-                        .border_1()
-                        .border_color(colors.primary.opacity(0.28))
-                        .text_xs()
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(colors.primary)
-                        .child(
-                            gpui_kit::component::spinner::Spinner::new()
-                                .xsmall()
-                                .color(colors.primary),
-                        )
-                        .child(div().max_w(px(220.0)).truncate().child(message)),
-                )
-            })
             .content(div().flex_1().min_w_2())
             .content(
                 pill_group()
@@ -4064,16 +4079,7 @@ impl Render for GitHunk {
                                     .ghost()
                                     .px_2()
                                     .rounded_sm()
-                                    .when(!pulling, |button| {
-                                        button.icon(
-                                            Icon::new(AssetIconName::ArrowDownToLine).size_3p5(),
-                                        )
-                                    })
-                                    .when(pulling, |button| {
-                                        button.loading(true).loading_icon(
-                                            Icon::new(AssetIconName::RefreshCw).size_3p5(),
-                                        )
-                                    })
+                                    .icon(Icon::new(AssetIconName::ArrowDownToLine).size_3p5())
                                     .label(default_pull.toolbar_label())
                                     .tooltip(pull_tooltip)
                                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
@@ -4121,14 +4127,7 @@ impl Render for GitHunk {
                             .ghost()
                             .px_2()
                             .rounded_sm()
-                            .when(!pushing, |button| {
-                                button.icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
-                            })
-                            .when(pushing, |button| {
-                                button
-                                    .loading(true)
-                                    .loading_icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
-                            })
+                            .icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
                             .label(t!("toolbar.push").to_string())
                             .tooltip(push_tooltip)
                             .disabled(busy || !has_active_tab)
@@ -4225,17 +4224,10 @@ impl Render for GitHunk {
                                 .w_6()
                                 .p_0()
                                 .rounded_sm()
-                                .when(!refreshing, |button| {
-                                    button.icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
-                                })
-                                .when(refreshing, |button| {
-                                    button.loading(true).loading_icon(
-                                        Icon::new(AssetIconName::RefreshCw).size_3p5(),
-                                    )
-                                })
+                                .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
                                 .tooltip(t!("common.refresh").to_string())
                                 .accessibility_label(t!("common.refresh").to_string())
-                                .disabled(busy || !has_active_tab)
+                                .disabled(busy || refreshing || !has_active_tab)
                                 .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                     if let Some(tab) = app.active_tab() {
                                         app.refresh_tab_with_fetch(tab, cx);
