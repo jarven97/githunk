@@ -500,7 +500,7 @@ impl GitHunk {
                     },
                 );
                 let app_weak = cx.weak_entity();
-                let sidebar_host = Self::sidebar_host(app_weak.clone());
+                let sidebar_host = self.sidebar_host.clone();
                 let body_host = ui::CommitGraphBodyHost {
                     is_resizing: std::rc::Rc::new({
                         let app = app_weak.clone();
@@ -2556,25 +2556,51 @@ impl GitHunk {
         }
     }
 
+    fn repo_switcher_fingerprint(&self, cx: &App) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        crate::i18n::current().hash(&mut hasher);
+        self.tab_state.workspaces.should_group().hash(&mut hasher);
+        for ws in self.tab_state.workspaces.workspaces() {
+            ws.id.hash(&mut hasher);
+            ws.name.hash(&mut hasher);
+            ws.repositories.hash(&mut hasher);
+        }
+        for tab in self.repository_tabs() {
+            Self::persisted_tab_path_fast(tab.read(cx)).hash(&mut hasher);
+        }
+        self.tab_state.recent_repositories.paths().hash(&mut hasher);
+        hasher.finish()
+    }
+
     pub(crate) fn repo_switcher_state(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
         current_root: &Path,
     ) -> Entity<RepoSwitcherComboboxState> {
-        let items = self.repo_switcher_candidates(cx);
-        let desired = if items.iter().any(|item| item.path == current_root) {
-            vec![current_root.to_path_buf()]
-        } else {
-            Vec::new()
-        };
+        let fingerprint = self.repo_switcher_fingerprint(cx);
         if let Some(state) = self.search_inputs.repo_switcher_combobox.clone() {
-            if self.search_inputs.repo_switcher_items != items {
-                state.update(cx, |state, state_cx| {
-                    state.set_items(SearchableVec::new(items.clone()), window, state_cx)
-                });
-                self.search_inputs.repo_switcher_items = items;
+            if self.search_inputs.repo_switcher_fingerprint != Some(fingerprint) {
+                let items = self.repo_switcher_candidates(cx);
+                if self.search_inputs.repo_switcher_items != items {
+                    state.update(cx, |state, state_cx| {
+                        state.set_items(SearchableVec::new(items.clone()), window, state_cx)
+                    });
+                    self.search_inputs.repo_switcher_items = items;
+                }
+                self.search_inputs.repo_switcher_fingerprint = Some(fingerprint);
             }
+            let desired = if self
+                .search_inputs
+                .repo_switcher_items
+                .iter()
+                .any(|item| item.path == current_root)
+            {
+                vec![current_root.to_path_buf()]
+            } else {
+                Vec::new()
+            };
             if state.read(cx).selected_values() != desired {
                 state.update(cx, |state, state_cx| {
                     state.set_selected_values(&desired, window, state_cx)
@@ -2582,6 +2608,13 @@ impl GitHunk {
             }
             return state;
         }
+        let items = self.repo_switcher_candidates(cx);
+        let desired = if items.iter().any(|item| item.path == current_root) {
+            vec![current_root.to_path_buf()]
+        } else {
+            Vec::new()
+        };
+        self.search_inputs.repo_switcher_fingerprint = Some(fingerprint);
 
         let indices = desired
             .first()
@@ -2839,7 +2872,7 @@ impl Render for GitHunk {
         self.sync_commit_search_input(window, cx);
         self.sync_sidebar_search_input(window, cx);
         self.sync_review_summary(window, cx);
-        let sidebar_host = Self::sidebar_host(cx.weak_entity());
+        let sidebar_host = self.sidebar_host.clone();
         ui::sidebar::sync(
             &self.sidebar_view,
             ui::sidebar::SidebarSyncProps {
@@ -2873,26 +2906,16 @@ impl Render for GitHunk {
             })
             .unwrap_or((false, None, false, false, false));
         let active = self.active_app_tab().map(|tab| tab.id);
-        let repository_names = self
-            .tab_state
-            .tabs
-            .iter()
-            .filter_map(|tab| {
-                tab.repository
-                    .as_ref()
-                    .map(|repository| repository.read(cx).repo_name())
-            })
-            .collect::<Vec<_>>();
-        let duplicate_repository_names = repository_names
-            .iter()
-            .filter(|name| {
-                repository_names
-                    .iter()
-                    .filter(|candidate| *candidate == *name)
-                    .count()
-                    > 1
-            })
-            .cloned()
+        let mut name_counts: HashMap<String, usize> =
+            HashMap::with_capacity(self.tab_state.tabs.len());
+        for tab in &self.tab_state.tabs {
+            if let Some(repository) = &tab.repository {
+                *name_counts.entry(repository.read(cx).repo_name()).or_insert(0) += 1;
+            }
+        }
+        let duplicate_repository_names = name_counts
+            .into_iter()
+            .filter_map(|(name, count)| (count > 1).then_some(name))
             .collect::<HashSet<_>>();
         let tab_names: Vec<_> = self
             .tab_state
@@ -4660,7 +4683,7 @@ impl Render for GitHunk {
                 let sidebar_view = self.sidebar_view.clone();
                 let dock = self.workspace_dock.clone();
                 let app_weak = cx.weak_entity();
-                let rail_host = Self::sidebar_host(app_weak.clone());
+                let rail_host = self.sidebar_host.clone();
                 let active_panel = self.active_sidebar_panel;
                 let show_repo_files =
                     !sidebar_collapsed && active_panel == settings::SidebarPanel::FileTree;

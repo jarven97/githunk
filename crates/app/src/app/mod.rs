@@ -663,6 +663,7 @@ pub(crate) struct SearchInputState {
     pub(crate) repo_switcher_combobox: Option<Entity<RepoSwitcherComboboxState>>,
     pub(crate) repo_switcher_subscription: Option<Subscription>,
     pub(crate) repo_switcher_items: Vec<RepoSwitcherItem>,
+    pub(crate) repo_switcher_fingerprint: Option<u64>,
     pub(crate) _commit_summary_subscription: Subscription,
     pub(crate) _commit_subscription: Subscription,
     pub(crate) _commit_search_subscription: Subscription,
@@ -808,6 +809,7 @@ impl SearchInputState {
             repo_switcher_combobox: None,
             repo_switcher_subscription: None,
             repo_switcher_items: Vec::new(),
+            repo_switcher_fingerprint: None,
             _commit_summary_subscription,
             _commit_subscription,
             _commit_search_subscription,
@@ -988,6 +990,7 @@ pub(crate) struct GitHunk {
     pub(crate) settings_form: SettingsFormState,
     pub(crate) cli: GitCli,
     pub(crate) sidebar_view: Entity<ui::sidebar::SidebarView>,
+    pub(crate) sidebar_host: ui::sidebar::SidebarHost,
     pub(crate) workspace_dock: ui::WorkspaceDock,
     pub(crate) sidebar_expanded_width: Pixels,
     pub(crate) active_sidebar_panel: settings::SidebarPanel,
@@ -1260,6 +1263,7 @@ impl GitHunk {
             .map(px)
             .unwrap_or_else(|| rems(ui::LOG_PANEL_DEFAULT_HEIGHT).to_pixels(rem_size));
         let app_weak = cx.weak_entity();
+        let sidebar_host = Self::sidebar_host(app_weak.clone());
         let workspace_dock = ui::WorkspaceDock::new(
             sidebar_view.clone(),
             ui::WorkspaceDockInitialLayout {
@@ -1353,6 +1357,7 @@ impl GitHunk {
             settings_form,
             cli: GitCli::default(),
             sidebar_view,
+            sidebar_host,
             workspace_dock,
             sidebar_expanded_width,
             active_sidebar_panel: dock_settings.sidebar_panel,
