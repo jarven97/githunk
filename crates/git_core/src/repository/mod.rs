@@ -14,7 +14,7 @@ use refs::{
     branch_name, compute_snapshot_refs_fingerprint, parse_oid_hex, remotes, sidebar_fingerprint,
     sidebar_refs, stashes,
 };
-use worktrees::{submodules, worktrees, worktrees_with_options};
+use worktrees::{submodules, worktrees_with_options};
 
 use crate::cli_runner::GitCli;
 use crate::context::RepoContext;
@@ -288,8 +288,16 @@ pub fn load_snapshot_with_parents(
 /// calls is picked up by the file watcher, while re-reading them here would
 /// make every open pay for a second full reference walk.
 pub fn load_working_tree_snapshot(
+    snapshot: RepoSnapshot,
+    cli: &GitCli,
+) -> Result<RepoSnapshot, SnapshotError> {
+    load_working_tree_snapshot_with_options(snapshot, cli, true)
+}
+
+pub fn load_working_tree_snapshot_with_options(
     mut snapshot: RepoSnapshot,
     cli: &GitCli,
+    scan_other_worktrees: bool,
 ) -> Result<RepoSnapshot, SnapshotError> {
     let work_dir = snapshot.context.work_dir.clone();
     let repo = crate::open_repo_cached(&work_dir)?;
@@ -309,8 +317,16 @@ pub fn load_working_tree_snapshot(
         });
         let submodule_list = scope.spawn(|| submodules(&work_dir));
         let worktree_dir = work_dir.clone();
-        let worktree_list =
-            scope.spawn(move || worktrees(&worktree_dir, cli, branch_tips, branch_upstreams));
+        let worktree_list = scope.spawn(move || {
+            worktrees_with_options(
+                &worktree_dir,
+                cli,
+                branch_tips,
+                branch_upstreams,
+                scan_other_worktrees,
+                None,
+            )
+        });
         let stash_list = stashes(&repo, cli, &work_dir);
         let changes = match status.join() {
             Ok(result) => result?,

@@ -333,14 +333,16 @@ impl RepoTab {
     }
 
     pub(crate) fn finish_history_load(&mut self) {
+        let prev_display = self.graph_wip_display();
         let had_transition = {
             let review = self.review_mut();
             review.history_loading = false;
             review.history_generation += 1;
+            review.wip_relayout_display_hold = None;
             review.pending_wip_transition.take().is_some()
         };
         if had_transition {
-            self.sync_or_defer_graph_layout_wip_reservation();
+            self.sync_or_defer_graph_layout_wip_reservation_with_hold(prev_display);
         }
     }
 
@@ -504,19 +506,29 @@ impl RepoTab {
         true
     }
 
-    /// Recomputes graph layout immediately for small histories or flags an
-    /// async background relayout for huge histories (>2k commits) whenever
-    /// working-tree dirtiness, `MERGE_HEAD`, or `HEAD` (while dirty) changes.
-    pub(crate) fn sync_or_defer_graph_layout_wip_reservation(&mut self) {
-        const SYNC_WIP_RELAYOUT_MAX_COMMITS: usize = 2_000;
+    /// Recomputes graph layout immediately for histories up to the initial
+    /// window (<=3k commits, ~4ms) or flags an async background relayout for
+    /// huge expanded histories (>3k commits) whenever working-tree dirtiness,
+    /// `MERGE_HEAD`, or `HEAD` (while dirty) changes.
+    pub(crate) fn sync_or_defer_graph_layout_wip_reservation_with_hold(
+        &mut self,
+        prev_display: (usize, Option<[u8; 20]>),
+    ) {
+        const SYNC_WIP_RELAYOUT_MAX_COMMITS: usize = 3_000;
         let reserve_wip_lane = !self.changes().is_empty() || self.merge_head().is_some();
         let merge_head = self.merge_head();
         let Some(history) = self.review().history.clone() else {
-            self.review_mut().wip_relayout_pending = false;
+            let review = self.review_mut();
+            review.wip_relayout_pending = false;
+            review.wip_relayout_display_hold = None;
             return;
         };
         if history.commits.len() > SYNC_WIP_RELAYOUT_MAX_COMMITS {
-            self.review_mut().wip_relayout_pending = true;
+            let review = self.review_mut();
+            review.wip_relayout_pending = true;
+            if review.wip_relayout_display_hold.is_none() {
+                review.wip_relayout_display_hold = Some(prev_display);
+            }
             return;
         }
         let pinned_colors = (!self.review().base_commit_colors.is_empty())
@@ -530,6 +542,7 @@ impl RepoTab {
         );
         let review = self.review_mut();
         review.wip_relayout_pending = false;
+        review.wip_relayout_display_hold = None;
         review.graph_layout = Some(Arc::new(layout));
         review.branch_owners_cache.clear();
     }
@@ -550,7 +563,10 @@ impl RepoTab {
         let merge_head = self.merge_head();
         let review = self.review_mut();
         review.wip_relayout_pending = false;
-        let history = review.history.clone()?;
+        let Some(history) = review.history.clone() else {
+            review.wip_relayout_display_hold = None;
+            return None;
+        };
         let pinned_colors =
             (!review.base_commit_colors.is_empty()).then_some(review.base_commit_colors.clone());
         Some((history, reserve_wip_lane, merge_head, pinned_colors))
@@ -570,6 +586,7 @@ impl RepoTab {
             return false;
         }
         let review = self.review_mut();
+        review.wip_relayout_display_hold = None;
         review.graph_layout = Some(Arc::new(layout));
         review.branch_owners_cache.clear();
         true
@@ -696,6 +713,7 @@ impl RepoTab {
         };
         review.branch_owners_cache.clear();
         review.wip_relayout_pending = false;
+        review.wip_relayout_display_hold = None;
         review.comparison_pair = review.comparison_for_selection();
         if review.comparison_pair.is_some() {
             review.comparison_worktree_oid = None;

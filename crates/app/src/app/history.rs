@@ -674,7 +674,8 @@ impl GitHunk {
             let snapshot = tab.snapshot.as_ref()?;
             let context = snapshot.context.clone();
             let head = snapshot.head;
-            let merge_head = snapshot.merge_head;
+            let (wip_count, wip_merge_head) = tab.graph_wip_display();
+            let merge_head = wip_merge_head.or(snapshot.merge_head);
             let has_existing_history = tab.history().is_some();
             let visibility_changed = tab.is_visibility_change_pending();
             let use_fast_first_page = !has_existing_history || visibility_changed;
@@ -694,7 +695,7 @@ impl GitHunk {
                 history_generation,
                 visibility,
                 target_limit,
-                !tab.changes().is_empty() || merge_head.is_some(),
+                wip_count > 0 || merge_head.is_some(),
                 use_fast_first_page,
                 pinned_colors,
             ))
@@ -840,10 +841,15 @@ impl GitHunk {
                                     commit_index,
                                     None,
                                 );
+                                let (current_wip_count, current_merge_head) =
+                                    tab.graph_wip_display();
                                 let current_has_wip =
-                                    !tab.changes().is_empty() || tab.merge_head().is_some();
-                                if current_has_wip != has_wip || tab.merge_head() != merge_head {
-                                    tab.sync_or_defer_graph_layout_wip_reservation();
+                                    current_wip_count > 0 || current_merge_head.is_some();
+                                if current_has_wip != has_wip || current_merge_head != merge_head {
+                                    tab.sync_or_defer_graph_layout_wip_reservation_with_hold((
+                                        usize::from(has_wip),
+                                        merge_head,
+                                    ));
                                 }
                             }
                             Ok((history, layout, authors, commit_index, layout_ms)) => {
@@ -866,10 +872,15 @@ impl GitHunk {
                                     authors,
                                     commit_index,
                                 );
+                                let (current_wip_count, current_merge_head) =
+                                    tab.graph_wip_display();
                                 let current_has_wip =
-                                    !tab.changes().is_empty() || tab.merge_head().is_some();
-                                if current_has_wip != has_wip || tab.merge_head() != merge_head {
-                                    tab.sync_or_defer_graph_layout_wip_reservation();
+                                    current_wip_count > 0 || current_merge_head.is_some();
+                                if current_has_wip != has_wip || current_merge_head != merge_head {
+                                    tab.sync_or_defer_graph_layout_wip_reservation_with_hold((
+                                        usize::from(has_wip),
+                                        merge_head,
+                                    ));
                                 }
                             }
                             Err(error) => {
@@ -1008,10 +1019,14 @@ impl GitHunk {
                                 commit_index,
                                 target_limit,
                             );
+                            let (current_wip_count, current_merge_head) = tab.graph_wip_display();
                             let current_has_wip =
-                                !tab.changes().is_empty() || tab.merge_head().is_some();
-                            if current_has_wip != has_wip || tab.merge_head() != merge_head {
-                                tab.sync_or_defer_graph_layout_wip_reservation();
+                                current_wip_count > 0 || current_merge_head.is_some();
+                            if current_has_wip != has_wip || current_merge_head != merge_head {
+                                tab.sync_or_defer_graph_layout_wip_reservation_with_hold((
+                                    usize::from(has_wip),
+                                    merge_head,
+                                ));
                             }
                         }
                         Err(error) => {

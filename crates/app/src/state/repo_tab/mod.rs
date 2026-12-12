@@ -41,6 +41,10 @@ pub(crate) struct RepoTab {
     pub(crate) manual_refreshing: bool,
     /// True between the head-only bootstrap snapshot and the working-tree scan.
     working_tree_loading: bool,
+    /// Last known `(change_count, merge_head)` captured when the tab was parked
+    /// so unparking renders the WIP row immediately without waiting for the
+    /// asynchronous working-tree scan.
+    parked_wip_hint: Option<(usize, Option<[u8; 20]>)>,
     /// True between the head-only bootstrap snapshot and `git for-each-ref refs/heads`.
     local_refs_loading: bool,
     /// True between the head-only bootstrap snapshot and `git for-each-ref refs/remotes refs/tags`.
@@ -170,6 +174,10 @@ struct WorktreeReview {
     commit_index_by_oid: OnceLock<CompactOidIndex>,
     branch_owners_cache: BranchOwnersCache,
     wip_relayout_pending: bool,
+    /// Holds the previous WIP display `(change_count, merge_head)` while an
+    /// asynchronous WIP lane relayout is in flight for huge (>3k) histories so
+    /// the WIP node never flashes on a fallback side lane before snapping.
+    wip_relayout_display_hold: Option<(usize, Option<[u8; 20]>)>,
     /// Coordinates WIP row visibility across a commit, stash save, or stash pop
     /// until the refreshed history arrives so the graph does not jump by a row.
     pending_wip_transition: Option<PendingWipTransition>,
@@ -238,6 +246,7 @@ impl Default for WorktreeReview {
             commit_index_by_oid: OnceLock::new(),
             branch_owners_cache: BranchOwnersCache::default(),
             wip_relayout_pending: false,
+            wip_relayout_display_hold: None,
             pending_wip_transition: None,
             repo_files: Arc::from([]),
             repo_files_loaded: false,
@@ -314,6 +323,7 @@ impl WorktreeReview {
             self.commit_search_match_index = 0;
             self.commit_author_matches = Arc::default();
             self.wip_relayout_pending = false;
+            self.wip_relayout_display_hold = None;
             self.pending_wip_transition = None;
         }
     }
@@ -589,6 +599,7 @@ impl RepoTab {
             refreshing: false,
             manual_refreshing: false,
             working_tree_loading: false,
+            parked_wip_hint: None,
             local_refs_loading: false,
             remote_refs_loading: false,
             last_git_stamp: None,
@@ -687,6 +698,10 @@ impl RepoTab {
     }
 
     pub(crate) fn park(&mut self) {
+        let wip_count = self.changes().len();
+        let wip_merge_head = self.merge_head();
+        self.parked_wip_hint = (wip_count > 0 || wip_merge_head.is_some())
+            .then_some((wip_count, wip_merge_head));
         self.snapshot = None;
         self.ref_metadata_cache = OnceLock::new();
         self.snapshot_cache.clear();
@@ -902,6 +917,7 @@ impl RepoTab {
         self.parent_stack = parent_stack;
         self.snapshot = self.snapshot_cache.pop(&self.active_worktree);
         self.ref_metadata_cache = OnceLock::new();
+        self.parked_wip_hint = None;
         self.loading = self.snapshot.is_none();
         self.refreshing = false;
         self.manual_refreshing = false;
@@ -1044,11 +1060,24 @@ impl RepoTab {
     }
 
     pub(crate) fn finish_working_tree_load(&mut self) {
+        let prev_display = self.graph_wip_display();
+        let had_hint = self.parked_wip_hint.take().is_some();
         self.working_tree_loading = false;
         self.sidebar_revision += 1;
+        if had_hint {
+            self.sync_or_defer_graph_layout_wip_reservation_with_hold(prev_display);
+        }
     }
 
     pub(crate) fn graph_wip_display(&self) -> (usize, Option<[u8; 20]>) {
+        if self.working_tree_loading
+            && let Some(hint) = self.parked_wip_hint
+        {
+            return hint;
+        }
+        if let Some(held) = self.review().wip_relayout_display_hold {
+            return held;
+        }
         let count = self.changes().len();
         let merge_head = self.merge_head();
         if !self.review().history_loaded {
@@ -1067,6 +1096,8 @@ impl RepoTab {
     }
 
     pub(crate) fn apply_snapshot(&mut self, mut snapshot: RepoSnapshot) {
+        let prev_display = self.graph_wip_display();
+        let had_parked_hint = self.parked_wip_hint.take().is_some();
         let prev_change_count = self.changes().len();
         let had_changes = prev_change_count > 0;
         let had_merge_head = self.merge_head();
@@ -1252,12 +1283,22 @@ impl RepoTab {
             // refreshes until the matching history load completes.
         } else {
             let cleared_transition = self.review_mut().pending_wip_transition.take().is_some();
+            let prev_had_wip = if had_parked_hint {
+                prev_display.0 > 0 || prev_display.1.is_some()
+            } else {
+                had_changes || had_merge_head.is_some()
+            };
+            let prev_effective_merge_head = if had_parked_hint {
+                prev_display.1
+            } else {
+                had_merge_head
+            };
             if cleared_transition
-                || had_changes != !self.changes().is_empty()
-                || had_merge_head != self.merge_head()
+                || prev_had_wip != has_wip
+                || prev_effective_merge_head != self.merge_head()
                 || (repointed_in_place && has_wip && prev_head != next_head)
             {
-                self.sync_or_defer_graph_layout_wip_reservation();
+                self.sync_or_defer_graph_layout_wip_reservation_with_hold(prev_display);
             }
         }
     }
