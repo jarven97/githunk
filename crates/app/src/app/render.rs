@@ -3168,7 +3168,38 @@ impl Render for GitHunk {
                         }
 
                         let pending_scroll_target = self.tab_state.pending_tab_bar_scroll.take();
-                        let mut pending_scroll_index: Option<usize> = None;
+                        let tab_bar_scroll_for_reveal = self.tab_state.tab_bar_scroll.clone();
+                        let make_reveal_probe = move || {
+                            let scroll = tab_bar_scroll_for_reveal.clone();
+                            gpui_kit::canvas(
+                                |_, _, _| (),
+                                move |tab_bounds, _, window, _| {
+                                    let viewport = gpui_kit::base::ScrollbarHandle::viewport_bounds(&scroll);
+                                    if viewport.size.width <= px(0.0) || tab_bounds.size.width <= px(0.0) {
+                                        return;
+                                    }
+                                    let pad = px(8.0);
+                                    let delta = if tab_bounds.left() < viewport.left() {
+                                        viewport.left() - tab_bounds.left() + pad
+                                    } else if tab_bounds.right() > viewport.right() {
+                                        viewport.right() - tab_bounds.right() - pad
+                                    } else {
+                                        return;
+                                    };
+                                    let content = gpui_kit::base::ScrollbarHandle::content_size(&scroll);
+                                    let max_offset = (content.width - viewport.size.width).max(px(0.0));
+                                    let current_x = scroll.offset().x.clamp(-max_offset, px(0.0));
+                                    let next_x = (current_x + delta).clamp(-max_offset, px(0.0));
+                                    if (next_x - current_x).abs() > px(0.5) {
+                                        scroll.set_offset(gpui_kit::point(next_x, px(0.0)));
+                                        window.refresh();
+                                    }
+                                },
+                            )
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                        };
                         let mut rendered_elements: Vec<AnyElement> = Vec::new();
                         for (group_ws, entries) in ordered_entries {
                             let group_accent = group_ws.as_ref().map(|ws| ws.color.accent(is_dark));
@@ -3305,18 +3336,21 @@ impl Render for GitHunk {
                                 let group_has_pending_target = pending_scroll_target
                                     .is_some_and(|target| entries.iter().any(|(_, id, _, _)| *id == target));
                                 if collapsed {
-                                    if group_has_pending_target {
-                                        pending_scroll_index = Some(rendered_elements.len());
-                                    }
-                                    rendered_elements.push(pill.into_any_element());
+                                    let pill_el = if group_has_pending_target {
+                                        div()
+                                            .relative()
+                                            .flex_shrink_0()
+                                            .child(pill)
+                                            .child(make_reveal_probe())
+                                            .into_any_element()
+                                    } else {
+                                        pill.into_any_element()
+                                    };
+                                    rendered_elements.push(pill_el);
                                     continue;
                                 }
                                 group_elements.push(pill.into_any_element());
-                            } else {
-                                // ungrouped
                             }
-                            let group_has_pending_target = pending_scroll_target
-                                .is_some_and(|target| entries.iter().any(|(_, id, _, _)| *id == target));
                             for (index, id, name, path) in entries {
                                 let selected = active == Some(id);
                                 let key = id.key();
@@ -3686,19 +3720,23 @@ impl Render for GitHunk {
                                                 ),
                                         )
                                     });
-                                if group_ws.is_some() {
-                                    group_elements.push(tab_el.into_any_element());
+                                let tab_el = if pending_scroll_target == Some(id) {
+                                    div()
+                                        .relative()
+                                        .flex_shrink_0()
+                                        .child(tab_el)
+                                        .child(make_reveal_probe())
+                                        .into_any_element()
                                 } else {
-                                    if pending_scroll_target == Some(id) {
-                                        pending_scroll_index = Some(rendered_elements.len());
-                                    }
-                                    rendered_elements.push(tab_el.into_any_element());
+                                    tab_el.into_any_element()
+                                };
+                                if group_ws.is_some() {
+                                    group_elements.push(tab_el);
+                                } else {
+                                    rendered_elements.push(tab_el);
                                 }
                             }
                             if let Some(accent) = group_accent {
-                                if group_has_pending_target {
-                                    pending_scroll_index = Some(rendered_elements.len());
-                                }
                                 rendered_elements.push(
                                     div()
                                         .flex()
@@ -3720,9 +3758,6 @@ impl Render for GitHunk {
                                         .into_any_element(),
                                 );
                             }
-                        }
-                        if let Some(scroll_ix) = pending_scroll_index {
-                            self.tab_state.tab_bar_scroll.scroll_to_item(scroll_ix);
                         }
                         rendered_elements
                     })
