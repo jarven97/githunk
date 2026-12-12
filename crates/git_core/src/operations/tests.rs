@@ -2786,3 +2786,133 @@ fn gix_load_commit_template_reads_configured_file_and_strips_comments() {
     );
 }
 
+#[test]
+fn pull_with_mode_fetches_only_current_upstream_branch_and_supports_renamed_upstream() {
+    let cli = GitCli::default();
+    let bare = TestRepo::new(false);
+    std::fs::remove_dir_all(&bare.0).unwrap();
+    std::fs::create_dir_all(&bare.0).unwrap();
+    cli.run(&bare.0, &["init", "--bare", "-q"]).unwrap();
+
+    // Seed upstream repo with `main`, `other`, and `remote-feat`.
+    let seed = TestRepo::new(true);
+    let default_branch = String::from_utf8_lossy(
+        &cli.output(&seed.0, &["symbolic-ref", "--short", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .trim()
+    .to_owned();
+    cli.run(
+        &seed.0,
+        &["remote", "add", "origin", bare.0.to_str().unwrap()],
+    )
+    .unwrap();
+    cli.run(&seed.0, &["push", "-u", "origin", &default_branch])
+        .unwrap();
+    cli.run(&seed.0, &["checkout", "-b", "other"]).unwrap();
+    std::fs::write(seed.0.join("other.txt"), "other-1\n").unwrap();
+    cli.run(&seed.0, &["add", "other.txt"]).unwrap();
+    cli.run(&seed.0, &["commit", "-qm", "other 1"]).unwrap();
+    cli.run(&seed.0, &["push", "-u", "origin", "other"])
+        .unwrap();
+
+    cli.run(&seed.0, &["checkout", "-b", "remote-feat", &default_branch])
+        .unwrap();
+    std::fs::write(seed.0.join("feat.txt"), "feat-1\n").unwrap();
+    cli.run(&seed.0, &["add", "feat.txt"]).unwrap();
+    cli.run(&seed.0, &["commit", "-qm", "feat 1"]).unwrap();
+    cli.run(&seed.0, &["push", "-u", "origin", "remote-feat"])
+        .unwrap();
+
+    // Clone into local working repo.
+    let local = TestRepo::new(false);
+    let _ = std::fs::remove_dir_all(&local.0);
+    cli.run(
+        local.0.parent().unwrap(),
+        &[
+            "clone",
+            "-q",
+            bare.0.to_str().unwrap(),
+            local.0.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    cli.run(&local.0, &["config", "user.name", "Test"]).unwrap();
+    cli.run(&local.0, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    let local_ctx = context(&local);
+
+    let other_ref = "refs/remotes/origin/other";
+    let initial_other_oid = resolve_ref_hex(&local_ctx, other_ref).unwrap();
+
+    // Advance BOTH `default_branch` and `other` on remote.
+    cli.run(&seed.0, &["checkout", &default_branch]).unwrap();
+    std::fs::write(seed.0.join("main.txt"), "main-2\n").unwrap();
+    cli.run(&seed.0, &["add", "main.txt"]).unwrap();
+    cli.run(&seed.0, &["commit", "-qm", "main 2"]).unwrap();
+    cli.run(&seed.0, &["push", "origin", &default_branch])
+        .unwrap();
+    let expected_main_oid = resolve_head_hex(&context(&seed)).unwrap();
+
+    cli.run(&seed.0, &["checkout", "other"]).unwrap();
+    std::fs::write(seed.0.join("other.txt"), "other-2\n").unwrap();
+    cli.run(&seed.0, &["add", "other.txt"]).unwrap();
+    cli.run(&seed.0, &["commit", "-qm", "other 2"]).unwrap();
+    cli.run(&seed.0, &["push", "origin", "other"]).unwrap();
+    let remote_other_oid = resolve_head_hex(&context(&seed)).unwrap();
+    assert_ne!(initial_other_oid, remote_other_oid);
+
+    // Pull on default_branch: must update local + origin/<default_branch>, NOT origin/other.
+    pull_with_mode(&cli, &local_ctx, PullMode::FastForwardIfPossible).unwrap();
+    assert_eq!(
+        resolve_head_hex(&local_ctx).as_deref(),
+        Some(expected_main_oid.as_str())
+    );
+    assert_eq!(
+        resolve_ref_hex(&local_ctx, &format!("refs/remotes/origin/{default_branch}")).as_deref(),
+        Some(expected_main_oid.as_str())
+    );
+    assert_eq!(
+        resolve_ref_hex(&local_ctx, other_ref).as_deref(),
+        Some(initial_other_oid.as_str()),
+        "pull on current branch must not fetch unrelated remote branches"
+    );
+
+    // Renamed upstream: local `local-feat` tracks `origin/remote-feat`.
+    cli.run(
+        &local.0,
+        &[
+            "checkout",
+            "-b",
+            "local-feat",
+            "--track",
+            "origin/remote-feat",
+        ],
+    )
+    .unwrap();
+    cli.run(&seed.0, &["checkout", "remote-feat"]).unwrap();
+    std::fs::write(seed.0.join("feat.txt"), "feat-2\n").unwrap();
+    cli.run(&seed.0, &["add", "feat.txt"]).unwrap();
+    cli.run(&seed.0, &["commit", "-qm", "feat 2"]).unwrap();
+    cli.run(&seed.0, &["push", "origin", "remote-feat"])
+        .unwrap();
+    let expected_feat_oid = resolve_head_hex(&context(&seed)).unwrap();
+
+    pull_with_mode(&cli, &local_ctx, PullMode::FastForwardOnly).unwrap();
+    assert_eq!(
+        resolve_head_hex(&local_ctx).as_deref(),
+        Some(expected_feat_oid.as_str())
+    );
+    assert_eq!(
+        resolve_ref_hex(&local_ctx, "refs/remotes/origin/remote-feat").as_deref(),
+        Some(expected_feat_oid.as_str())
+    );
+    assert_eq!(
+        resolve_ref_hex(&local_ctx, other_ref).as_deref(),
+        Some(initial_other_oid.as_str()),
+        "renamed-upstream pull must still skip unrelated remote branches"
+    );
+}
+
+
