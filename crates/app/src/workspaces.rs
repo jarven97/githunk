@@ -836,8 +836,8 @@ mod tests {
     fn unified_store_round_trips_tabs_active_id_and_cascades_repo_removal() {
         let file =
             std::env::temp_dir().join(format!("githunk-unified-ws-{}.json", std::process::id()));
-        let repo_a = PathBuf::from("/repos/alpha");
-        let repo_b = PathBuf::from("/repos/beta");
+        let repo_a = std::env::temp_dir().join("githunk-unified-repo-a");
+        let repo_b = std::env::temp_dir().join("githunk-unified-repo-b");
         let mut store = WorkspaceStore::default();
         let id_a = store.record_repository(&repo_a, Some("repo-a"));
         let id_b = store.record_repository(&repo_b, Some("repo-b"));

@@ -1312,6 +1312,8 @@ fn run_push_rejected_dialog_suppresses_log_panel_and_pull_button_triggers_pull(
         &base_dir,
         &[
             "clone",
+            "-b",
+            "main",
             remote_dir.to_str().unwrap(),
             peer_dir.to_str().unwrap(),
         ],
