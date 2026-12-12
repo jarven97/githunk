@@ -1115,18 +1115,18 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let succeeded = current.update(cx, |tab, cx| {
+                let (succeeded, refresh_after_stale_success) = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
                     {
-                        return false;
+                        return (false, result.is_ok() && tab.active_worktree == worktree);
                     }
                     let op = if amend { "amend-commit" } else { "commit" };
                     match result {
                         Ok(()) => {
                             app_log::timed("git", op, worktree.display().to_string(), started);
                             if !tab.finish_operation(operation_generation) {
-                                return false;
+                                return (false, true);
                             }
                             if let Some(entry) = undo_entry {
                                 tab.push_undo_entry(entry);
@@ -1138,7 +1138,7 @@ impl GitHunk {
                                 t!("commit.created").to_string()
                             });
                             cx.notify();
-                            true
+                            (true, false)
                         }
                         Err(error) => {
                             app_log::timed_level(
@@ -1149,11 +1149,11 @@ impl GitHunk {
                                 started,
                             );
                             if !tab.finish_operation(operation_generation) {
-                                return false;
+                                return (false, false);
                             }
                             tab.error = Some(error.to_string());
                             cx.notify();
-                            false
+                            (false, false)
                         }
                     }
                 });
@@ -1173,6 +1173,8 @@ impl GitHunk {
                     } else {
                         app.refresh_tab(current, cx);
                     }
+                } else if refresh_after_stale_success {
+                    app.refresh_tab(current, cx);
                 } else {
                     app.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);
                 }

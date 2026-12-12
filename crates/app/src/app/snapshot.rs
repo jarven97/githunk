@@ -967,11 +967,6 @@ impl GitHunk {
         }
         let started = Instant::now();
         let refresh_path = path.clone();
-        let gate_dir = tab
-            .read(cx)
-            .common_dir
-            .clone()
-            .unwrap_or_else(|| path.clone());
         let cancel = self.tab_cancel_token(id);
         let cli = self.cli.clone();
         let refresh_slot = self
@@ -983,7 +978,7 @@ impl GitHunk {
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
             const MIN_REFRESH_SPIN: Duration = Duration::from_millis(350);
-            let Some(Some(result)) = run_git_latest(
+            let Some(maybe_result) = run_git_latest(
                 cx,
                 githunk_executor::GitExecutorPool::RepoLoad,
                 &refresh_slot,
@@ -991,8 +986,23 @@ impl GitHunk {
                     if cancel.is_cancelled() {
                         return None;
                     }
-                    Some(
-                        githunk_executor::MutationGate::global().with_read(&gate_dir, || {
+                    // Always gate on the active repository's own `common_dir` rather
+                    // than `tab.common_dir`: submodules have an independent git dir
+                    // under `.git/modules/...` and must not block on a parent repo
+                    // mutation (such as a long-running `git commit` hook).
+                    let has_live_snapshot = previous_snapshot
+                        .as_ref()
+                        .is_some_and(|prev| prev.context.work_dir == path);
+                    let gate_dir = if let Some(prev) = previous_snapshot.as_ref()
+                        && prev.context.work_dir == path
+                    {
+                        prev.context.common_dir.clone()
+                    } else {
+                        githunk_git_core::RepoContext::open(&path)
+                            .map(|ctx| ctx.common_dir)
+                            .unwrap_or_else(|_| path.clone())
+                    };
+                    let run_refresh = || {
                             let mut effective_scope = scope;
                             if let (Some(probe), Some(prev)) =
                                 (auto_refresh_probe, previous_snapshot.as_ref())
@@ -1051,17 +1061,44 @@ impl GitHunk {
                                 githunk_git_core::git_index_and_metadata_stamp(&snapshot.context);
                             let meta_stamp =
                                 githunk_git_core::git_metadata_stamp(&snapshot.context);
-                            Ok(RefreshSnapshotOutcome::Snapshot {
-                                snapshot: Box::new(snapshot),
-                                git_stamp,
-                                meta_stamp,
-                            })
-                        }),
-                    )
+                        Ok(RefreshSnapshotOutcome::Snapshot {
+                            snapshot: Box::new(snapshot),
+                            git_stamp,
+                            meta_stamp,
+                        })
+                    };
+                    if has_live_snapshot && !invalidate_generation && !show_progress {
+                        // Avoid parking a RepoLoad worker thread behind a long-running
+                        // write (e.g. pre-commit hooks) during silent watcher/background
+                        // probes when we already have a snapshot on screen; explicit
+                        // refreshes (after branch switch, commit, or manual refresh)
+                        // wait on `with_read` so they are never silently dropped.
+                        githunk_executor::MutationGate::global()
+                            .try_with_read(&gate_dir, run_refresh)
+                    } else {
+                        Some(
+                            githunk_executor::MutationGate::global()
+                                .with_read(&gate_dir, run_refresh),
+                        )
+                    }
                 },
             )
             .await
             else {
+                return;
+            };
+            let Some(result) = maybe_result else {
+                app.update(cx, |app, cx| {
+                    if let Some(current) = app.repository_tab(id, cx) {
+                        current.update(cx, |tab, cx| {
+                            if tab.generation == generation {
+                                tab.refreshing = false;
+                                tab.manual_refreshing = false;
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
                 return;
             };
             let remaining_spin = if enforce_min_spin {
