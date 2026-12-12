@@ -1,3 +1,29 @@
+const BADGE_ROW_EXTRA_PX: f32 = 25.0;
+
+pub(super) fn single_commit_pane_height(rem: f32, has_badges: bool) -> f32 {
+    let base = (rem * 9.75).round();
+    if has_badges {
+        base + BADGE_ROW_EXTRA_PX
+    } else {
+        base
+    }
+}
+
+pub(super) fn two_commit_pane_height(rem: f32, base_badges: bool, target_badges: bool) -> f32 {
+    let base = (rem * 18.75).round();
+    let badge_extra = (base_badges as u8 + target_badges as u8) as f32 * BADGE_ROW_EXTRA_PX;
+    base + badge_extra
+}
+
+pub(super) fn worktree_comparison_pane_height(rem: f32, base_badges: bool) -> f32 {
+    let base = (rem * 14.35).round();
+    if base_badges {
+        base + BADGE_ROW_EXTRA_PX
+    } else {
+        base
+    }
+}
+
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
 
@@ -121,7 +147,7 @@ pub(super) fn render_comparison_panes(
             ))
             .into_any_element()
     } else if let Some(commit) =
-        base_commit.filter(|_| matches!(target, Some(Comparison::Worktree { .. })))
+        base_commit.as_ref().filter(|_| matches!(target, Some(Comparison::Worktree { .. })))
     {
         div()
             .id("commit-comparison-cards-scroll")
@@ -158,7 +184,19 @@ pub(super) fn render_comparison_panes(
         callbacks.on_close.clone(),
         colors,
     );
-    let max_cards_height = if pair.is_some() { 336.0 } else { 248.0 };
+    let commit_has_badges = |commit: &CommitInfo| {
+        !build_ref_slot_badges(&commit.refs, &ref_metadata).is_empty()
+            || commit_owner_badges(tab_state, commit.oid, &ref_metadata).is_some()
+    };
+    let rem = f32::from(cx.theme().font_size);
+    let max_cards_height = if pair.is_some() {
+        let base_badges = base_commit.as_ref().is_some_and(commit_has_badges);
+        let target_badges = target_commit.as_ref().is_some_and(commit_has_badges);
+        two_commit_pane_height(rem, base_badges, target_badges)
+    } else {
+        let base_badges = base_commit.as_ref().is_some_and(commit_has_badges);
+        worktree_comparison_pane_height(rem, base_badges)
+    };
 
     vec![
         AccordionPane {
@@ -522,4 +560,42 @@ pub(super) fn commit_card(
         )
         .when_some(ref_badges_row, |card, badges_row| card.child(badges_row))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commit_detail_pane_heights_scale_tightly_at_default_14px_font() {
+        let single_no_badges = single_commit_pane_height(14.0, false);
+        let single_with_badges = single_commit_pane_height(14.0, true);
+        assert!(
+            (130.0..=142.0).contains(&single_no_badges),
+            "single commit pane without badges should be compact at 14px, got {single_no_badges}"
+        );
+        assert!(
+            (155.0..=168.0).contains(&single_with_badges),
+            "single commit pane with badges should fit tightly at 14px, got {single_with_badges}"
+        );
+
+        let two_no_badges = two_commit_pane_height(14.0, false, false);
+        let two_one_badge = two_commit_pane_height(14.0, true, false);
+        let two_both_badges = two_commit_pane_height(14.0, true, true);
+        assert!(
+            (255.0..=272.0).contains(&two_no_badges),
+            "two-commit pane without badges should not have trailing gap at 14px, got {two_no_badges}"
+        );
+        assert!(two_one_badge > two_no_badges);
+        assert!(two_both_badges > two_one_badge);
+        assert!(two_both_badges < 325.0);
+
+        let wt_no_badges = worktree_comparison_pane_height(14.0, false);
+        let wt_with_badges = worktree_comparison_pane_height(14.0, true);
+        assert!(
+            (195.0..=210.0).contains(&wt_no_badges),
+            "worktree comparison pane without badges should be tight at 14px, got {wt_no_badges}"
+        );
+        assert!(wt_with_badges > wt_no_badges);
+    }
 }
