@@ -2287,3 +2287,84 @@ fn huge_history_holds_previous_wip_display_until_async_relayout_lands() {
     assert_eq!(tab.graph_wip_display(), (1, None));
     assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
 }
+
+#[test]
+fn reset_soft_or_mixed_suppresses_wip_row_until_refreshed_history_arrives() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-reset-wip"));
+    let parent_oid = [0x10; 20];
+    let tip_oid = [0x20; 20];
+
+    let mut clean = snapshot("/repo-reset-wip", "a.rs");
+    clean.head = Some(tip_oid);
+    clean.refs_fingerprint = 30;
+    clean.changes.clear();
+    tab.apply_snapshot(clean);
+
+    let history = CommitHistory {
+        commits: vec![
+            githunk_git_core::CommitInfo {
+                oid: tip_oid,
+                parents: [parent_oid].into_iter().collect(),
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-11T00:01:00Z".into(),
+                subject: "second".into(),
+                body: Default::default(),
+                refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+            },
+            githunk_git_core::CommitInfo {
+                oid: parent_oid,
+                parents: Default::default(),
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-11T00:00:00Z".into(),
+                subject: "initial".into(),
+                body: Default::default(),
+                refs: Default::default(),
+            },
+        ],
+        head: Some(tip_oid),
+        truncated: false,
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, false, None, None);
+    tab.apply_history(history, layout);
+    assert_eq!(tab.graph_wip_display(), (0, None));
+    assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 0);
+
+    // `git reset --soft/--mixed HEAD~1` (or Undo Commit): HEAD moves back to
+    // `parent_oid` and working tree becomes dirty while `tip_oid` is still in
+    // the stale history.
+    let mut after_reset = snapshot("/repo-reset-wip", "a.rs");
+    after_reset.head = Some(parent_oid);
+    after_reset.refs_fingerprint = 31;
+    tab.apply_snapshot(after_reset);
+
+    assert!(tab.history_needs_load());
+    assert_eq!(
+        tab.graph_wip_display(),
+        (0, None),
+        "must suppress premature WIP row above the soon-to-be-removed tip commit"
+    );
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_none()));
+
+    // Once refreshed history arrives without `tip_oid`, WIP appears atomically.
+    let next_history = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid: parent_oid,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-11T00:00:00Z".into(),
+            subject: "initial".into(),
+            body: Default::default(),
+            refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+        }],
+        head: Some(parent_oid),
+        truncated: false,
+    };
+    let next_layout =
+        crate::app::layout_history_graph_with_colors(&next_history, true, true, None, None);
+    tab.apply_history(next_history, next_layout);
+    assert_eq!(tab.graph_wip_display(), (1, None));
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
+}
