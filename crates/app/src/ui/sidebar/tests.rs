@@ -369,6 +369,7 @@ fn destructive_git_actions_require_confirmation() {
     );
     assert!(SidebarGitAction::RemoveWorktree(PathBuf::from("/repo")).is_dangerous());
     assert!(SidebarGitAction::RemoveSubmodule(PathBuf::from("vendor/lib")).is_dangerous());
+    assert!(SidebarGitAction::DiscardSubmoduleChanges(PathBuf::from("vendor/lib")).is_dangerous());
     assert!(!SidebarGitAction::InitSubmodule(PathBuf::from("vendor/lib")).is_dangerous());
     assert!(!SidebarGitAction::UpdateSubmodule(PathBuf::from("vendor/lib")).is_dangerous());
     assert!(!SidebarGitAction::CheckoutBranch("main".into()).is_dangerous());

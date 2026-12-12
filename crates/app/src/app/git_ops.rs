@@ -3729,6 +3729,9 @@ impl GitHunk {
                 SidebarGitAction::CommitSubmodule { path, message } => {
                     githunk_git_core::commit_submodule(cli, context, &path, &message)
                 }
+                SidebarGitAction::DiscardSubmoduleChanges(path) => {
+                    githunk_git_core::discard_submodule_changes(cli, context, &path)
+                }
                 SidebarGitAction::RemoveSubmodule(path) => {
                     githunk_git_core::remove_submodule(cli, context, &path)
                 }
