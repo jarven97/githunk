@@ -96,9 +96,18 @@ pub(crate) use settings_panels::is_conflict_error_message;
 pub(crate) use types::*;
 
 /// Default number of inactive repository tabs kept warm in memory alongside
-/// the active tab. Older idle repositories are parked to bound memory and
-/// file-descriptor usage and transparently reloaded when re-activated.
-pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 3;
+/// the active tab. Because deactivated warm tabs trim reloadable caches and
+/// expire after `WARM_INACTIVE_REPO_IDLE_TTL`, keeping 5 warm tabs bounds
+/// memory while preserving instant switching across active projects.
+pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 5;
+
+/// Inactive warm repository tabs untouched for this duration are parked
+/// automatically to reclaim snapshots, histories, and `gix` packfile handles.
+pub(crate) const WARM_INACTIVE_REPO_IDLE_TTL: Duration = Duration::from_secs(15 * 60);
+
+/// Sweep cadence for checking whether any warm inactive tab has exceeded
+/// `WARM_INACTIVE_REPO_IDLE_TTL`.
+const IDLE_PARK_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum HubSection {
@@ -1658,6 +1667,7 @@ impl GitHunk {
             git_slots: GitTaskSlots::default(),
         };
         app.restart_auto_refresh_timer(cx);
+        app.start_idle_repo_park_timer(cx);
         app
     }
 

@@ -1154,8 +1154,10 @@ impl GitHunk {
                 if let Some(tab) = self.active_tab() {
                     self.tab_state.tab_activation_seq += 1;
                     let seq = self.tab_state.tab_activation_seq;
+                    let now = Instant::now();
                     let (tab_id, worktree, path) = tab.update(cx, |tab, _| {
                         tab.last_active_seq = seq;
+                        tab.last_active_at = now;
                         (
                             tab.id,
                             tab.active_worktree.clone(),
@@ -1186,14 +1188,21 @@ impl GitHunk {
         self.graph_ui
             .commit_graph_scroll
             .set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(0.0)));
-        // When switching from one repository tab to another, trim reloadable
-        // caches on the deactivated tab so warm inactive tabs stay lean while
-        // keeping their snapshot, initial-window history, and UI state intact.
-        if let Some(prev) = previous_repo_tab
-            && let Some(next) = self.active_tab()
-            && prev != next
-        {
-            prev.update(cx, |tab, _| tab.trim_inactive());
+        // Stamp deactivation time on the tab we just left so its idle TTL
+        // counts from when the user switched away; when switching to another
+        // repository tab, also trim reloadable caches so warm tabs stay lean.
+        if let Some(prev) = previous_repo_tab {
+            let switching_to_other_repo = self.active_tab().is_some_and(|next| next != prev);
+            let left_prev = self.active_tab().as_ref() != Some(&prev);
+            if left_prev {
+                let now = Instant::now();
+                prev.update(cx, |tab, _| {
+                    tab.last_active_at = now;
+                    if switching_to_other_repo {
+                        tab.trim_inactive();
+                    }
+                });
+            }
         }
         // A tab restored from the previous session or parked while inactive has
         // no snapshot yet: transparently reload its repository now that it is on screen.
@@ -1394,6 +1403,59 @@ impl GitHunk {
         for (tab_id, _) in inactive_warm.into_iter().skip(budget) {
             self.park_repository_tab(tab_id, cx);
         }
+    }
+
+    /// Parks warm inactive repository tabs that have been untouched for at
+    /// least `WARM_INACTIVE_REPO_IDLE_TTL`, returning how many were parked.
+    pub(crate) fn park_idle_inactive_repositories(
+        &mut self,
+        now: Instant,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let active_repo_id = self.active_tab().map(|tab| tab.read(cx).id);
+        let expired: Vec<u64> = self
+            .repository_tabs()
+            .filter_map(|tab| {
+                let state = tab.read(cx);
+                if Some(state.id) == active_repo_id || state.snapshot.is_none() {
+                    return None;
+                }
+                (now.saturating_duration_since(state.last_active_at)
+                    >= WARM_INACTIVE_REPO_IDLE_TTL)
+                    .then_some(state.id)
+            })
+            .collect();
+        let mut parked = 0;
+        for tab_id in expired {
+            if self.park_repository_tab(tab_id, cx) {
+                parked += 1;
+            }
+        }
+        parked
+    }
+
+    pub(crate) fn start_idle_repo_park_timer(&self, cx: &mut Context<Self>) {
+        if cfg!(test) {
+            return;
+        }
+        let app = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(IDLE_PARK_SWEEP_INTERVAL)
+                    .await;
+                let keep_running = app
+                    .update(cx, |app, cx| {
+                        app.park_idle_inactive_repositories(Instant::now(), cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
