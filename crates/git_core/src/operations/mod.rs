@@ -1086,24 +1086,68 @@ pub fn fetch_all(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
     )
 }
 
+/// Resolves the current checked-out branch's configured upstream `(remote, remote_branch)`
+/// in-process via `gix` config. Returns `None` for detached HEAD, branches without
+/// tracking config, or local-only tracking (`remote = .`).
+fn current_branch_upstream_remote_and_branch(context: &RepoContext) -> Option<(String, String)> {
+    let repo = crate::open_repo_cached(&context.work_dir).ok()?;
+    let head_name = repo.head_name().ok().flatten()?;
+    let local_branch = head_name
+        .as_bstr()
+        .strip_prefix(b"refs/heads/")
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())?;
+    let config = repo.config_snapshot();
+    let remote = config
+        .string_by("branch", Some(local_branch.into()), "remote")
+        .and_then(|value| std::str::from_utf8(value.as_ref()).ok().map(str::to_owned))?;
+    let remote = remote.trim();
+    if remote.is_empty() || remote == "." || validate_remote_name(remote).is_err() {
+        return None;
+    }
+    let merge = config
+        .string_by("branch", Some(local_branch.into()), "merge")
+        .and_then(|value| std::str::from_utf8(value.as_ref()).ok().map(str::to_owned))?;
+    let remote_branch = merge.trim().strip_prefix("refs/heads/")?;
+    if validate_branch_name(remote_branch).is_err() {
+        return None;
+    }
+    Some((remote.to_owned(), remote_branch.to_owned()))
+}
+
 /// Runs a remote fetch or pull according to `mode`, matching GitKraken's
 /// Pull dropdown options.
+///
+/// For the three `pull` modes (`FastForwardIfPossible`, `FastForwardOnly`,
+/// `Rebase`), when the current branch has an upstream remote branch configured,
+/// passes `-- <remote> <remote_branch>` so Git fetches only the tracked branch
+/// instead of every ref under `remote.<name>.fetch` (while still updating the
+/// matching `refs/remotes/<remote>/<remote_branch>` tracking ref).
 pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Result<(), CliError> {
-    let old_head = if mode != PullMode::FetchAll && repo_has_submodules(context) {
+    if mode == PullMode::FetchAll {
+        return cli.run(
+            &context.work_dir,
+            &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
+        );
+    }
+    let old_head = if repo_has_submodules(context) {
         head_oid_hex(context)
     } else {
         None
     };
-    let args: &[&str] = match mode {
-        PullMode::FetchAll => &["fetch", "--all", "--prune", "--no-prune-tags", "--progress"],
-        PullMode::FastForwardIfPossible => &["pull", "--ff", "--progress"],
-        PullMode::FastForwardOnly => &["pull", "--ff-only", "--progress"],
-        PullMode::Rebase => &["pull", "--rebase", "--progress"],
+    let mode_flag = match mode {
+        PullMode::FetchAll => unreachable!(),
+        PullMode::FastForwardIfPossible => "--ff",
+        PullMode::FastForwardOnly => "--ff-only",
+        PullMode::Rebase => "--rebase",
     };
-    if mode == PullMode::FetchAll {
-        cli.run(&context.work_dir, args)?;
+    if let Some((remote, remote_branch)) = current_branch_upstream_remote_and_branch(context) {
+        run_merge_ort_command(
+            cli,
+            context,
+            &["pull", mode_flag, "--progress", "--", &remote, &remote_branch],
+        )?;
     } else {
-        run_merge_ort_command(cli, context, args)?;
+        run_merge_ort_command(cli, context, &["pull", mode_flag, "--progress"])?;
     }
     update_submodules_after_pull(cli, context, old_head.as_deref());
     Ok(())
