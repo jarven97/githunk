@@ -140,8 +140,22 @@ impl SidebarView {
         self.cache.select(id, cx);
         if close_flyout {
             self.rail_group = None;
+            self.sync_cache_visibility(cx);
         }
         cx.notify();
+    }
+
+    pub(super) fn sync_cache_visibility(&mut self, cx: &App) {
+        let (Some(tab), Some(key)) = (&self.tab, &self.key) else {
+            return;
+        };
+        let needed = needed_groups_for(
+            key,
+            self.local_branches_collapsed,
+            self.remote_branches_collapsed,
+            self.rail_group,
+        );
+        self.cache.sync(tab.read(cx), key, needed);
     }
 }
 
@@ -196,10 +210,12 @@ pub(crate) fn sync(view: &Entity<SidebarView>, props: SidebarSyncProps<'_>, cx: 
                 view.rail_group = None;
             }
             view.tab = tab;
-            if let (Some(tab), Some(key)) = (&view.tab, &key) {
-                view.cache.sync(tab.read(cx), key);
-            }
             view.key = key;
+            if view.tab.is_none() || view.key.is_none() {
+                view.cache = SidebarCache::new();
+            } else {
+                view.sync_cache_visibility(cx);
+            }
             cx.notify();
         } else if search_input_changed {
             cx.notify();

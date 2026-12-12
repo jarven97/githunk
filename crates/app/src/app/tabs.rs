@@ -1302,18 +1302,27 @@ impl GitHunk {
         let Some(tab) = self.repository_tab(tab_id, cx) else {
             return false;
         };
-        let worktree_path = {
+        let (worktree_path, common_dir) = {
             let state = tab.read(cx);
             if !state.can_park() {
                 return false;
             }
-            state.active_worktree.clone()
+            (
+                state.active_worktree.clone(),
+                state.common_dir.clone().or_else(|| {
+                    state
+                        .snapshot
+                        .as_ref()
+                        .map(|s| s.context.common_dir.clone())
+                }),
+            )
         };
         self.cancel_tab_token(tab_id);
         tab.update(cx, |tab, cx| {
             tab.park();
             cx.notify();
         });
+        githunk_git_core::evict_cached_repo(&worktree_path, common_dir.as_deref());
         if let Some(snapshot) = self.tab_state.deferred_working_tree.remove(&tab_id) {
             self.tab_state
                 .pending_repositories
@@ -1365,10 +1374,32 @@ impl GitHunk {
         }
         let return_tab = self.tab_state.tool_return_tabs.get(&closed.id).copied();
         if let Some(ref repository) = closed.repository {
-            let (tab_id, closed_path) = {
+            let (tab_id, closed_path, closed_common_dir) = {
                 let tab = repository.read(cx);
-                (tab.id, tab.active_worktree.clone())
+                (
+                    tab.id,
+                    tab.active_worktree.clone(),
+                    tab.common_dir
+                        .clone()
+                        .or_else(|| tab.snapshot.as_ref().map(|s| s.context.common_dir.clone())),
+                )
             };
+            let shared_common_dir = closed_common_dir.as_ref().is_some_and(|cd| {
+                self.repository_tabs().any(|tab| {
+                    let state = tab.read(cx);
+                    state.common_dir.as_ref() == Some(cd)
+                        || state
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| &s.context.common_dir == cd)
+                })
+            });
+            githunk_git_core::evict_cached_repo(
+                &closed_path,
+                (!shared_common_dir)
+                    .then_some(closed_common_dir.as_deref())
+                    .flatten(),
+            );
             app_log::info("repo", "close-tab", closed_path.display().to_string());
             self.cancel_tab_token(tab_id);
             // A tab that is closed before its working-tree scan started would

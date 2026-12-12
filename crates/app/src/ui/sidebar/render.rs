@@ -194,7 +194,7 @@ pub(super) fn render_sidebar<V: Render>(
                         .child(crate::t!("sidebar.search_no_results").to_string()),
                 )
                 .into_any_element()
-        } else if group_cache.visible_entries.is_empty() {
+        } else if group_cache.visible_indices.is_empty() {
             div()
                 .flex()
                 .flex_col()
@@ -219,7 +219,8 @@ pub(super) fn render_sidebar<V: Render>(
                 .child(render_entries(
                     data.key,
                     target_group,
-                    group_cache.visible_entries.clone(),
+                    group_cache.entries.clone(),
+                    group_cache.visible_indices.clone(),
                     group_cache.visible_sizes.clone(),
                     group_cache.scroll_handle.clone(),
                     data.selected_id.clone(),
@@ -243,6 +244,7 @@ pub(super) fn render_sidebar<V: Render>(
         let on_toggle_local: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
             toggle_local_view.update(cx, |view, cx| {
                 view.local_branches_collapsed = !view.local_branches_collapsed;
+                view.sync_cache_visibility(cx);
                 cx.notify();
             });
         });
@@ -250,6 +252,7 @@ pub(super) fn render_sidebar<V: Render>(
         let on_toggle_remote: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
             toggle_remote_view.update(cx, |view, cx| {
                 view.remote_branches_collapsed = !view.remote_branches_collapsed;
+                view.sync_cache_visibility(cx);
                 cx.notify();
             });
         });
@@ -425,6 +428,7 @@ pub(super) fn render_entries<V: Render>(
     key: &SidebarKey,
     group: SidebarGroup,
     entries: Rc<Vec<SidebarEntry>>,
+    visible_indices: Rc<Vec<usize>>,
     sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
     scroll_handle: VirtualListScrollHandle,
     selected_id: Option<ElementId>,
@@ -467,11 +471,12 @@ pub(super) fn render_entries<V: Render>(
                 )),
                 sizes,
                 move |_, range, window, cx| {
-                    entries
+                    visible_indices
                         .get(range)
-                        .map(|entries| {
-                            entries
+                        .map(|indices| {
+                            indices
                                 .iter()
+                                .filter_map(|&index| entries.get(index))
                                 .map(|entry| {
                                     render_entry(
                                         entry.clone(),
@@ -1410,11 +1415,11 @@ pub(super) fn render_entry<V: Render>(
         crate::t!(
             "sidebar.group_action",
             action = action,
-            title = entry.accessibility_label
+            title = entry.accessibility_label()
         )
         .to_string()
     } else {
-        entry.accessibility_label.to_string()
+        entry.accessibility_label().to_string()
     };
     let accessibility_label = if entry.target.is_some() {
         crate::t!("sidebar_menu.context_action", name = accessibility_label).to_string()
@@ -1472,6 +1477,7 @@ pub(super) fn render_entry<V: Render>(
                     .update(cx, |view, cx| {
                         if view.rail_group.is_some() {
                             view.rail_group = None;
+                            view.sync_cache_visibility(cx);
                             cx.notify();
                         }
                     })
@@ -1487,6 +1493,7 @@ pub(super) fn render_entry<V: Render>(
                     .update(cx, |view, cx| {
                         if view.rail_group.is_some() {
                             view.rail_group = None;
+                            view.sync_cache_visibility(cx);
                             cx.notify();
                         }
                     })
@@ -1592,8 +1599,10 @@ pub(super) fn render_entry<V: Render>(
         })
         .when(!compact, |this| {
             let selected_or_active = selected || entry.active;
-            let full_search_text = (!search_query.is_empty() && entry.search_text != entry.label)
-                .then_some(entry.search_text.as_ref());
+            let entry_search = entry.search_text();
+            let full_search_text = (!search_query.is_empty()
+                && entry_search != entry.label.as_ref())
+            .then_some(entry_search);
             let label = highlighted_sidebar_text(
                 &entry.label,
                 full_search_text,
@@ -1922,8 +1931,8 @@ pub(crate) fn render_collapsed(
             None,
             cx,
         );
-        let header = if (search_active && cached.visible_entries.is_empty())
-            || cached.entries.is_empty()
+        let header = if (search_active && cached.visible_indices.is_empty())
+            || cached.leaf_count == 0
         {
             header.into_any_element()
         } else {
@@ -1963,6 +1972,7 @@ pub(crate) fn render_collapsed(
                             } else {
                                 return;
                             }
+                            view.sync_cache_visibility(cx);
                             cx.notify();
                         });
                     })
@@ -1970,7 +1980,8 @@ pub(crate) fn render_collapsed(
                         let rem_size = window.rem_size();
                         let (
                             flyout_key,
-                            visible_entries,
+                            entries,
+                            visible_indices,
                             visible_sizes,
                             flyout_count,
                             scroll_handle,
@@ -1987,7 +1998,8 @@ pub(crate) fn render_collapsed(
                             };
                             (
                                 flyout_key,
-                                cached.visible_entries.clone(),
+                                cached.entries.clone(),
+                                cached.visible_indices.clone(),
                                 cached.visible_sizes.clone(),
                                 flyout_count,
                                 cached.scroll_handle.clone(),
@@ -2039,7 +2051,8 @@ pub(crate) fn render_collapsed(
                             .child(render_entries(
                                 &flyout_key,
                                 group,
-                                visible_entries,
+                                entries,
+                                visible_indices,
                                 visible_sizes,
                                 scroll_handle,
                                 selected_id,

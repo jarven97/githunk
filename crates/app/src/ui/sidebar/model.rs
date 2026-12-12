@@ -116,8 +116,8 @@ pub(super) struct SidebarEntry {
     pub(super) id: ElementId,
     pub(super) group: SidebarGroup,
     pub(super) label: SharedString,
-    pub(super) search_text: SharedString,
-    pub(super) accessibility_label: SharedString,
+    pub(super) search_text: Option<SharedString>,
+    pub(super) accessibility_label: Option<SharedString>,
     pub(super) tooltip: Option<SharedString>,
     pub(super) suffix: Option<SharedString>,
     pub(super) worktree_meta: Option<WorktreeEntryMeta>,
@@ -128,6 +128,18 @@ pub(super) struct SidebarEntry {
     pub(super) remote_host: Option<String>,
     pub(super) action: EntryAction,
     pub(super) target: Option<SidebarTarget>,
+}
+
+impl SidebarEntry {
+    pub(super) fn search_text(&self) -> &str {
+        self.search_text.as_deref().unwrap_or(self.label.as_ref())
+    }
+
+    pub(super) fn accessibility_label(&self) -> &str {
+        self.accessibility_label
+            .as_deref()
+            .unwrap_or_else(|| self.search_text())
+    }
 }
 
 #[derive(Clone, Debug)]

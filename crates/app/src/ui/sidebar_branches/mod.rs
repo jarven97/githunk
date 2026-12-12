@@ -269,15 +269,15 @@ pub(super) fn remote_rows(
     rows
 }
 
-pub(super) fn visible_rows<'a, T>(
-    rows: &'a [T],
+pub(super) fn visible_row_indices<T>(
+    rows: &[T],
     collapsed: &std::collections::HashSet<SidebarFolderId>,
     folder: impl Fn(&T) -> Option<&SidebarFolderId>,
     depth: impl Fn(&T) -> usize,
-) -> Vec<&'a T> {
+) -> Vec<usize> {
     let mut collapsed_depths = Vec::new();
     let mut visible = Vec::new();
-    for row in rows {
+    for (index, row) in rows.iter().enumerate() {
         while collapsed_depths
             .last()
             .is_some_and(|collapsed_depth| *collapsed_depth >= depth(row))
@@ -290,9 +290,22 @@ pub(super) fn visible_rows<'a, T>(
         if folder(row).is_some_and(|folder| collapsed.contains(folder)) {
             collapsed_depths.push(depth(row));
         }
-        visible.push(row);
+        visible.push(index);
     }
     visible
+}
+
+#[cfg(test)]
+pub(super) fn visible_rows<'a, T>(
+    rows: &'a [T],
+    collapsed: &std::collections::HashSet<SidebarFolderId>,
+    folder: impl Fn(&T) -> Option<&SidebarFolderId>,
+    depth: impl Fn(&T) -> usize,
+) -> Vec<&'a T> {
+    visible_row_indices(rows, collapsed, folder, depth)
+        .into_iter()
+        .map(|index| &rows[index])
+        .collect()
 }
 
 #[cfg(test)]
