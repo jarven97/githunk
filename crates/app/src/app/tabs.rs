@@ -172,7 +172,7 @@ impl GitHunk {
             }
         });
         if let Some(active) = self.tab_state.active_tab {
-            self.tab_state.tab_bar_scroll.scroll_to_item(active);
+            self.tab_state.pending_tab_bar_scroll = self.tab_state.tabs.get(active).map(|t| t.id);
         }
         self.sync_recent_repositories(cx);
         cx.notify();
@@ -1132,7 +1132,7 @@ impl GitHunk {
         self.reset_blame_view();
         self.tab_state.active_tab = Some(index);
         self.graph_ui.pending_reveal = None;
-        self.tab_state.tab_bar_scroll.scroll_to_item(index);
+        self.tab_state.pending_tab_bar_scroll = Some(self.tab_state.tabs[index].id);
         match self.tab_state.tabs[index].id {
             AppTabId::Repository(_) => {
                 if let Some(tab) = self.active_tab() {

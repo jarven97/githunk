@@ -3167,6 +3167,8 @@ impl Render for GitHunk {
                             ordered_entries.push((None, scrollable_tabs));
                         }
 
+                        let pending_scroll_target = self.tab_state.pending_tab_bar_scroll.take();
+                        let mut pending_scroll_index: Option<usize> = None;
                         let mut rendered_elements: Vec<AnyElement> = Vec::new();
                         for (group_ws, entries) in ordered_entries {
                             let group_accent = group_ws.as_ref().map(|ws| ws.color.accent(is_dark));
@@ -3300,12 +3302,21 @@ impl Render for GitHunk {
                                             );
                                         menu
                                     });
+                                let group_has_pending_target = pending_scroll_target
+                                    .is_some_and(|target| entries.iter().any(|(_, id, _, _)| *id == target));
                                 if collapsed {
+                                    if group_has_pending_target {
+                                        pending_scroll_index = Some(rendered_elements.len());
+                                    }
                                     rendered_elements.push(pill.into_any_element());
                                     continue;
                                 }
                                 group_elements.push(pill.into_any_element());
+                            } else {
+                                // ungrouped
                             }
+                            let group_has_pending_target = pending_scroll_target
+                                .is_some_and(|target| entries.iter().any(|(_, id, _, _)| *id == target));
                             for (index, id, name, path) in entries {
                                 let selected = active == Some(id);
                                 let key = id.key();
@@ -3678,10 +3689,16 @@ impl Render for GitHunk {
                                 if group_ws.is_some() {
                                     group_elements.push(tab_el.into_any_element());
                                 } else {
+                                    if pending_scroll_target == Some(id) {
+                                        pending_scroll_index = Some(rendered_elements.len());
+                                    }
                                     rendered_elements.push(tab_el.into_any_element());
                                 }
                             }
                             if let Some(accent) = group_accent {
+                                if group_has_pending_target {
+                                    pending_scroll_index = Some(rendered_elements.len());
+                                }
                                 rendered_elements.push(
                                     div()
                                         .flex()
@@ -3703,6 +3720,9 @@ impl Render for GitHunk {
                                         .into_any_element(),
                                 );
                             }
+                        }
+                        if let Some(scroll_ix) = pending_scroll_index {
+                            self.tab_state.tab_bar_scroll.scroll_to_item(scroll_ix);
                         }
                         rendered_elements
                     })
