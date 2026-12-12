@@ -89,7 +89,8 @@ pub use blame::{BlameLine, FileBlame, load_file_blame, parse_line_porcelain};
 pub use file_history::{FileHistoryEntry, load_file_history, load_line_history};
 pub use hunk_patch::{
     ParsedPatch, PartialPatchMode, PatchHunk, PatchLine, PatchLineKind, PatchSelectionSide,
-    build_hunk_patch, build_line_selection_patch, parse_single_file_patch,
+    build_hunk_patch, build_line_selection_patch, has_line_selection_changes,
+    parse_single_file_patch,
 };
 pub use path_safety::{resolve_worktree_open_target, resolve_worktree_path};
 pub use reflog::{ReflogEntry, load_reflog};
