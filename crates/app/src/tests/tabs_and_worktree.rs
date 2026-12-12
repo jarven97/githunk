@@ -2256,3 +2256,146 @@ fn auto_refresh_tick_skips_when_disabled_or_busy_and_refreshes_external_changes(
         assert!(!tab.manual_refreshing);
     });
 }
+
+#[gpui_kit::test]
+fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let now = std::time::Instant::now();
+
+    // 1. Feed treat once -> Eating; 3 feeds -> TummyFull.
+    app.read_with(cx, |app, cx| {
+        let ilabels = &app.pet_controller.read(cx).interaction_labels;
+        assert!(!ilabels.action_feed_treat.is_empty());
+        assert!(!ilabels.action_do_trick.is_empty());
+        assert!(!ilabels.action_chase_cursor.is_empty());
+    });
+
+    app.update(cx, |app, cx| {
+        app.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.feed_treat(cx);
+        });
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, cx| {
+        let ctrl = app.pet_controller.read(cx);
+        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Eating);
+        assert!(ctrl.runtime.active_treat.is_some());
+        let expected_msg = ctrl.interaction_labels.feed_message(ctrl.settings.species);
+        assert_eq!(
+            ctrl.runtime.active_speech_bubble(now),
+            Some(expected_msg.as_ref())
+        );
+    });
+
+    app.update(cx, |app, cx| {
+        app.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.feed_treat(cx);
+            ctrl.feed_treat(cx);
+        });
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, cx| {
+        let ctrl = app.pet_controller.read(cx);
+        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::TummyFull);
+        assert_eq!(
+            ctrl.runtime.active_speech_bubble(now),
+            Some(ctrl.interaction_labels.feed_full.as_ref())
+        );
+    });
+
+    // 2. Double-click triggers species trick.
+    app.update(cx, |app, cx| {
+        app.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.handle_docked_mouse_down_with_clicks((100.0, 100.0), 2, cx);
+        });
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, cx| {
+        let ctrl = app.pet_controller.read(cx);
+        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Trick);
+        let expected_trick = ctrl.interaction_labels.trick_message(ctrl.settings.species);
+        assert_eq!(
+            ctrl.runtime.active_speech_bubble(now),
+            Some(expected_trick.as_ref())
+        );
+    });
+
+    // 3. Belly tickle and tail poke zone petting.
+    app.update(cx, |app, cx| {
+        app.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.handle_zone_click(githunk_pet::PetTouchZone::Belly, cx);
+        });
+    });
+    app.read_with(cx, |app, cx| {
+        let ctrl = app.pet_controller.read(cx);
+        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::BellyTickle);
+        assert_eq!(
+            ctrl.runtime.active_speech_bubble(now),
+            Some(ctrl.interaction_labels.belly_tickle.as_ref())
+        );
+    });
+
+    let facing_before = cx.read(|cx| app.read(cx).pet_controller.read(cx).runtime.facing);
+    app.update(cx, |app, cx| {
+        app.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.handle_zone_click(githunk_pet::PetTouchZone::Tail, cx);
+        });
+    });
+    app.read_with(cx, |app, cx| {
+        let ctrl = app.pet_controller.read(cx);
+        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::TailPoke);
+        assert_ne!(ctrl.runtime.facing, facing_before);
+    });
+
+    // 4. Cursor chase toggles on in FreeRoam and auto-cancels when command palette opens.
+    app.update(cx, |app, cx| {
+        app.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.set_habitat(githunk_pet::PetHabitatMode::FreeRoam, cx);
+            ctrl.toggle_cursor_chase(cx);
+        });
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.read(|cx| app.read(cx).pet_controller.read(cx).runtime.cursor_chase));
+
+    app.update(cx, |app, cx| {
+        app.command_palette_open = true;
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        !cx.read(|cx| app.read(cx).pet_controller.read(cx).runtime.cursor_chase),
+        "opening modal must auto-cancel cursor chase"
+    );
+    app.update(cx, |app, cx| {
+        app.command_palette_open = false;
+        cx.notify();
+    });
+
+    // 5. Git StashSaved and TagCreated events trigger Celebrate + localized bubble.
+    app.update(cx, |app, cx| {
+        app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
+    });
+    app.read_with(cx, |app, cx| {
+        let ctrl = app.pet_controller.read(cx);
+        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Celebrate);
+        assert_eq!(
+            ctrl.runtime.active_speech_bubble(now),
+            Some(ctrl.interaction_labels.event_stash.as_ref())
+        );
+    });
+
+    app.update(cx, |app, cx| {
+        app.pet_git_event(githunk_pet::PetGitEvent::TagCreated, cx);
+    });
+    app.read_with(cx, |app, cx| {
+        let ctrl = app.pet_controller.read(cx);
+        assert_eq!(ctrl.runtime.motion, githunk_pet::PetMotion::Celebrate);
+        assert_eq!(
+            ctrl.runtime.active_speech_bubble(now),
+            Some(ctrl.interaction_labels.event_tag.as_ref())
+        );
+    });
+}

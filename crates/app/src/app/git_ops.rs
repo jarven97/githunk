@@ -847,6 +847,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
             });
@@ -958,6 +959,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
             });
@@ -1270,6 +1272,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
             });
@@ -1359,6 +1362,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
             });
@@ -1441,6 +1445,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
             });
@@ -1866,6 +1871,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
                 cx.notify();
@@ -1923,6 +1929,7 @@ impl GitHunk {
         let started = Instant::now();
         let log_action = format!("{action:?}");
         let log_oid = githunk_git_core::oid_hex(&oid);
+        let is_create_tag = matches!(&action, CommitHistoryAction::CreateTag { .. });
         let is_pull_action = matches!(&action, CommitHistoryAction::Pull);
         let is_remote_history_op = matches!(
             &action,
@@ -2238,6 +2245,9 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    if is_create_tag {
+                        app.pet_git_event(githunk_pet::PetGitEvent::TagCreated, cx);
+                    }
                     if is_remote_history_op {
                         app.refresh_tab_inner(current, cx, true, false, true);
                     } else {
@@ -3106,6 +3116,10 @@ impl GitHunk {
                         app.pet_git_event(githunk_pet::PetGitEvent::MergeSuccess, cx);
                     } else if log_detail.starts_with("checkout") {
                         app.pet_git_event(githunk_pet::PetGitEvent::BranchSwitched, cx);
+                    } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Stash))
+                        || log_detail.starts_with("stash push")
+                    {
+                        app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     }
                     if matches!(
                         toolbar_op,
@@ -3278,6 +3292,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 } else if failed {
                     app.refresh_tab_after_failure(current, cx);
@@ -3659,6 +3674,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
                 cx.notify();
@@ -3993,6 +4009,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
+                    app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
                     app.refresh_tab(current, cx);
                 }
                 cx.notify();

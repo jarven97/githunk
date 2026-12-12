@@ -87,6 +87,31 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn pet_interaction_labels() -> githunk_pet::PetInteractionLabels {
+        githunk_pet::PetInteractionLabels {
+            action_feed_treat: t!("pet.action.feed_treat").to_string().into(),
+            action_do_trick: t!("pet.action.do_trick").to_string().into(),
+            action_chase_cursor: t!("pet.action.chase_cursor").to_string().into(),
+            feed_cat: t!("pet.feed.cat").to_string().into(),
+            feed_dog: t!("pet.feed.dog").to_string().into(),
+            feed_fox: t!("pet.feed.fox").to_string().into(),
+            feed_shiba: t!("pet.feed.shiba").to_string().into(),
+            feed_dino: t!("pet.feed.dino").to_string().into(),
+            feed_full: t!("pet.feed.full").to_string().into(),
+            trick_cat: t!("pet.trick.cat").to_string().into(),
+            trick_dog: t!("pet.trick.dog").to_string().into(),
+            trick_fox: t!("pet.trick.fox").to_string().into(),
+            trick_shiba: t!("pet.trick.shiba").to_string().into(),
+            trick_dino: t!("pet.trick.dino").to_string().into(),
+            belly_tickle: t!("pet.touch.belly_tickle").to_string().into(),
+            tail_poke: t!("pet.touch.tail_poke").to_string().into(),
+            chase_start: t!("pet.chase.start").to_string().into(),
+            chase_stop: t!("pet.chase.stop").to_string().into(),
+            event_stash: t!("pet.event.stash").to_string().into(),
+            event_tag: t!("pet.event.tag").to_string().into(),
+        }
+    }
+
     pub(crate) fn sync_pet_controller_settings(&self, cx: &mut Context<Self>) {
         let next = self.settings_form.settings.pet.clone();
         self.pet_controller.update(cx, |ctrl, cx| {

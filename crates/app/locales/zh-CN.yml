@@ -134,6 +134,26 @@ pet.event.branch_switch: 切换分支，开启新征程！
 pet.event.conflict: 哎呀，遇到合并冲突啦！
 pet.event.level_up: 升级进化啦！
 pet.event.unlock: 解锁新奖励啦！
+pet.event.stash: 变更已经妥妥收进贮藏啦！
+pet.event.tag: 亮闪闪的新标签打好啦！
+pet.action.feed_treat: 喂小零食
+pet.action.do_trick: 表演才艺
+pet.action.chase_cursor: 追光标玩耍
+pet.feed.cat: 吧唧吧唧～小鱼干真香！
+pet.feed.dog: 咔嚓咔嚓～骨头饼干太好吃啦！
+pet.feed.fox: 酸酸甜甜的森林浆果～
+pet.feed.shiba: 真香！柴犬满足咀嚼中～
+pet.feed.dino: 嗷呜！脆嫩小树叶真带劲～
+pet.feed.full: 吃撑啦～摸摸圆滚滚的小肚子！
+pet.trick.cat: 锵锵！猫咪 360° 后空翻！
+pet.trick.dog: 立正敬礼！汪！
+pet.trick.fox: 蓬松大尾巴旋风跳跃～
+pet.trick.shiba: 柴犬招牌歪头杀～
+pet.trick.dino: 迷你小火苗咆哮！嗷呜～
+pet.touch.belly_tickle: 嘿嘿，肚皮好痒呀！
+pet.touch.tail_poke: 呀！别偷偷戳我尾巴！
+pet.chase.start: 哇，小红点！冲呀！
+pet.chase.stop: 呼～休息一下不追啦！
 pet.preview.idle: 待机
 pet.preview.busy: 忙碌
 pet.preview.celebrate: 庆祝
