@@ -1,33 +1,56 @@
 use std::path::PathBuf;
 
-use githunk_git_core::{CommitInfo, GitCli, RepoContext, load_history};
+use githunk_git_core::{
+    CommitInfo, CompactTimestamp, GitCli, RepoContext, load_history, load_history_page,
+};
 use githunk_review_model::{GraphRow, layout_graph};
 
 fn main() {
     let path = PathBuf::from(std::env::args().nth(1).expect("repository path"));
     let mode = std::env::args().nth(2).unwrap_or_else(|| "layout".into());
+    let limit = std::env::args()
+        .nth(3)
+        .and_then(|arg| arg.parse::<usize>().ok());
     let cli = GitCli::default();
     let context = RepoContext::open(&path).unwrap();
-    let history = load_history(&context, &cli).unwrap();
+    let history = match limit {
+        Some(limit) => load_history_page(&context, &cli, limit).unwrap(),
+        None => load_history(&context, &cli).unwrap(),
+    };
 
-    println!("commits: {}", history.commits.len());
+    println!(
+        "commits: {} (truncated={})",
+        history.commits.len(),
+        history.truncated
+    );
     println!("size_of CommitInfo: {}", std::mem::size_of::<CommitInfo>());
     println!("size_of GraphRow: {}", std::mem::size_of::<GraphRow>());
-    let strings: usize = history
+    let struct_bytes = history.commits.len() * std::mem::size_of::<CommitInfo>();
+    let heap_bytes: usize = history
         .commits
         .iter()
         .map(|commit| {
-            commit.subject.len()
-                + commit.author_name.len()
-                + commit.author_email.len()
-                + commit.authored_at.len()
-                + commit.refs.iter().map(|r| r.len() + 24).sum::<usize>()
-                + 3 * 24
+            let timestamp_heap = match &commit.authored_at {
+                CompactTimestamp::Inline { .. } => 0,
+                CompactTimestamp::Heap(value) => value.len(),
+            };
+            let body_heap = if commit.body.is_empty() {
+                0
+            } else {
+                24 + commit.body.len()
+            };
+            let refs_heap = if commit.refs.is_empty() {
+                0
+            } else {
+                24 + commit.refs.iter().map(|r| r.len() + 24).sum::<usize>()
+            };
+            commit.subject.len() + timestamp_heap + body_heap + refs_heap
         })
         .sum();
     println!(
-        "history heap approx: {:.1} MiB",
-        strings as f64 / (1024.0 * 1024.0)
+        "commit vec: {:.1} MiB, variable heap approx: {:.1} MiB",
+        struct_bytes as f64 / (1024.0 * 1024.0),
+        heap_bytes as f64 / (1024.0 * 1024.0)
     );
 
     if mode == "history" {
