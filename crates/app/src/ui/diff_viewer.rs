@@ -329,6 +329,7 @@ pub(crate) struct DiffViewerProps {
     pub(crate) search_open: bool,
     pub(crate) span_highlights: Vec<DiffSpanHighlight>,
     pub(crate) decorations: Vec<DiffDecoration>,
+    pub(crate) selected_range: Option<DiffLineRange>,
     pub(crate) search_overlays: Vec<AnyElement>,
     pub(crate) image_view: ImageViewState,
     pub(crate) review: Option<ReviewDiffLayer>,
@@ -478,9 +479,33 @@ pub(crate) type DiffClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App
 pub(crate) type DiffPatchCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
 pub(crate) type DiffSubmoduleCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub(crate) type DiffTextHoverCallback = Rc<dyn Fn(&DiffTextPosition, &mut Window, &mut App)>;
+pub(crate) type DiffLineHoverCallback =
+    Rc<dyn Fn(Option<&DiffLinePosition>, &mut Window, &mut App)>;
 pub(crate) type DiffLineClickCallback = Rc<dyn Fn(&DiffLinePosition, &mut Window, &mut App)>;
+pub(crate) type DiffCodeMouseDownCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+pub(crate) type DiffCodeMouseUpCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type DiffCodeHoverExitCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type DiffSaveResolvedCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
 pub(crate) type DiffSelectHunkCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+#[derive(Clone)]
+pub(crate) struct CodePointerCallbacks {
+    pub(crate) on_line_hover: DiffLineHoverCallback,
+    pub(crate) on_hover_exit: DiffCodeHoverExitCallback,
+    pub(crate) on_mouse_down: DiffCodeMouseDownCallback,
+    pub(crate) on_mouse_up: DiffCodeMouseUpCallback,
+}
+
+impl Default for CodePointerCallbacks {
+    fn default() -> Self {
+        Self {
+            on_line_hover: Rc::new(|_, _, _| {}),
+            on_hover_exit: Rc::new(|_, _| {}),
+            on_mouse_down: Rc::new(|_, _, _| {}),
+            on_mouse_up: Rc::new(|_, _| {}),
+        }
+    }
+}
 
 pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_set_mode: DiffModeCallback,
@@ -491,6 +516,7 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_toggle_search: DiffClickCallback,
     pub(crate) on_text_hover: DiffTextHoverCallback,
     pub(crate) on_line_click: DiffLineClickCallback,
+    pub(crate) pointer: CodePointerCallbacks,
     pub(crate) on_copy_patch: DiffPatchCallback,
     pub(crate) on_enter_submodule: DiffSubmoduleCallback,
     pub(crate) on_toggle_viewed: DiffClickCallback,
@@ -537,6 +563,7 @@ pub(crate) fn render_diff(
         search_open,
         span_highlights,
         mut decorations,
+        selected_range,
         search_overlays,
         image_view,
         review,
@@ -947,6 +974,7 @@ pub(crate) fn render_diff(
         let show_file_headers = diff_state.read(cx).files().len() > 1;
         let on_text_hover = callbacks.on_text_hover.clone();
         let on_line_click = callbacks.on_line_click.clone();
+        let pointer = callbacks.pointer.clone();
         let overview_strip = overview_patch
             .as_deref()
             .or(patch.as_deref())
@@ -1029,7 +1057,13 @@ pub(crate) fn render_diff(
                 },
             );
         }
+        let on_line_hover = pointer.on_line_hover.clone();
+        let on_hover_exit = pointer.on_hover_exit.clone();
+        let on_mouse_down = pointer.on_mouse_down.clone();
+        let on_mouse_up = pointer.on_mouse_up.clone();
+        let on_mouse_up_out = pointer.on_mouse_up.clone();
         div()
+            .id("diff-code-surface")
             .relative()
             .flex()
             .flex_col()
@@ -1037,6 +1071,20 @@ pub(crate) fn render_diff(
             .min_w_0()
             .min_h_0()
             .h_full()
+            .on_hover(move |hovered, window, cx| {
+                if !*hovered {
+                    on_hover_exit(window, cx);
+                }
+            })
+            .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                on_mouse_down(event.modifiers.shift, window, cx);
+            })
+            .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                on_mouse_up(window, cx);
+            })
+            .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                on_mouse_up_out(window, cx);
+            })
             .when(split_added_left_filler, |container| {
                 container.child(
                     div()
@@ -1060,6 +1108,9 @@ pub(crate) fn render_diff(
                         if let Some(pos) = pos {
                             on_text_hover(pos, window, cx);
                         }
+                    })
+                    .on_line_hover(move |pos, window, cx| {
+                        on_line_hover(pos, window, cx);
                     })
                     .on_line_click(move |pos, _, window, cx| {
                         on_line_click(pos, window, cx);
@@ -1267,7 +1318,7 @@ pub(crate) fn render_diff(
                             let history_toggle =
                                 file_history.as_ref().map(|h| (h.open, h.on_toggle.clone()));
                             let selection_history = (!showing_blame_view)
-                                .then(|| diff_state.read(cx).selected_lines())
+                                .then(|| selected_range.clone().or_else(|| diff_state.read(cx).selected_lines()))
                                 .flatten()
                                 .and_then(|range| {
                                     let lo = range.start().min(range.end());
@@ -1705,6 +1756,7 @@ pub(crate) fn render_diff(
                         change_is_staged,
                         busy,
                         &diff_state,
+                        selected_range.as_ref(),
                         &callbacks.on_select_hunk,
                         &callbacks.on_stage_patch,
                         &callbacks.on_unstage_patch,
@@ -1740,6 +1792,7 @@ fn render_hunk_action_bar(
     change_is_staged: bool,
     busy: bool,
     diff_state: &Entity<DiffState>,
+    selected_range_override: Option<&DiffLineRange>,
     on_select_hunk: &DiffSelectHunkCallback,
     on_stage_patch: &DiffPatchCallback,
     on_unstage_patch: &DiffPatchCallback,
@@ -1788,7 +1841,9 @@ fn render_hunk_action_bar(
     let prev_pos = jump_to_hunk(prev_ix);
     let next_pos = jump_to_hunk(next_ix);
 
-    let selected_range = diff_state.read(cx).selected_lines();
+    let selected_range = selected_range_override
+        .cloned()
+        .or_else(|| diff_state.read(cx).selected_lines());
     let line_selection = selected_range.and_then(|range| {
         let side = match range.side() {
             DiffSide::Original => githunk_git_core::PatchSelectionSide::Original,
@@ -3408,6 +3463,25 @@ fn render_review_gutter_popover(
         .into_any_element()
 }
 
+pub(crate) fn review_view_popover_header_label(
+    pos: &DiffLinePosition,
+    comments: &[ReviewAnnotationData],
+) -> String {
+    if let Some(first) = comments.first() {
+        let first_lo = first.line.min(first.end_line).max(1);
+        let first_hi = first.line.max(first.end_line).max(first_lo);
+        let all_same_range = comments.iter().all(|item| {
+            let lo = item.line.min(item.end_line).max(1);
+            let hi = item.line.max(item.end_line).max(lo);
+            lo == first_lo && hi == first_hi
+        });
+        if all_same_range {
+            return crate::app::format_line_range_label(first_lo, first_hi);
+        }
+    }
+    format!("L{}", pos.line())
+}
+
 fn render_review_view_popover_body(
     pos: &DiffLinePosition,
     comments: &[ReviewAnnotationData],
@@ -3418,6 +3492,7 @@ fn render_review_view_popover_body(
     let on_toggle_popover = layer.on_toggle_popover.clone();
     let pos_for_add = pos.clone();
     let pos_for_close = pos.clone();
+    let header_range = review_view_popover_header_label(pos, comments);
 
     div()
         .debug_selector(|| "review-popover-content".into())
@@ -3433,10 +3508,11 @@ fn render_review_view_popover_body(
                 .gap_2()
                 .child(
                     div()
+                        .debug_selector(|| "review-popover-header-range".into())
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
-                        .child(format!("L{}", pos.line())),
+                        .child(header_range),
                 )
                 .child(
                     div()
@@ -3624,6 +3700,7 @@ fn render_review_compose_popover_body(
                 .gap_2()
                 .child(
                     div()
+                        .debug_selector(|| "review-popover-compose-target".into())
                         .text_xs()
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .text_color(colors.foreground)
@@ -5436,6 +5513,7 @@ mod tests {
                             search_open: false,
                             span_highlights: Vec::new(),
                             decorations: Vec::new(),
+                            selected_range: None,
                             search_overlays: Vec::new(),
                             image_view: super::ImageViewState::default(),
                             review: None,
@@ -5462,6 +5540,7 @@ mod tests {
                             on_toggle_search: super::Rc::new(|_, _, _| {}),
                             on_text_hover: super::Rc::new(|_, _, _| {}),
                             on_line_click: super::Rc::new(|_, _, _| {}),
+                            pointer: super::CodePointerCallbacks::default(),
                             on_copy_patch: super::Rc::new(|_, _, _| {}),
                             on_enter_submodule: super::Rc::new(|_, _, _| {}),
                             on_toggle_viewed: super::Rc::new(|_, _, _| {}),
@@ -5672,6 +5751,7 @@ mod tests {
                             search_open: true,
                             span_highlights: Vec::new(),
                             decorations: Vec::new(),
+                            selected_range: None,
                             search_overlays: vec![mock_search_overlay],
                             image_view: super::ImageViewState::default(),
                             review: None,
@@ -5688,6 +5768,7 @@ mod tests {
                             on_toggle_search: super::Rc::new(|_, _, _| {}),
                             on_text_hover: super::Rc::new(|_, _, _| {}),
                             on_line_click: super::Rc::new(|_, _, _| {}),
+                            pointer: super::CodePointerCallbacks::default(),
                             on_copy_patch: super::Rc::new(|_, _, _| {}),
                             on_enter_submodule: super::Rc::new(|_, _, _| {}),
                             on_toggle_viewed: super::Rc::new(|_, _, _| {}),

@@ -585,6 +585,38 @@ impl GitHunk {
         )
     }
 
+    fn code_pointer_callbacks(
+        app_weak: gpui_kit::WeakEntity<Self>,
+    ) -> ui::CodePointerCallbacks {
+        ui::CodePointerCallbacks {
+            on_line_hover: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |pos, _, cx| {
+                    let pos = pos.cloned();
+                    app.update(cx, |app, _| app.record_diff_line_hover(pos.as_ref()))
+                        .ok();
+                }
+            }),
+            on_hover_exit: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, _| app.clear_hovered_code_line()).ok();
+                }
+            }),
+            on_mouse_down: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |shift, _, cx| {
+                    app.update(cx, |app, _| app.begin_code_text_drag(shift)).ok();
+                }
+            }),
+            on_mouse_up: std::rc::Rc::new(move |_, cx| {
+                app_weak
+                    .update(cx, |app, cx| app.end_code_text_drag(cx))
+                    .ok();
+            }),
+        }
+    }
+
     pub(crate) fn render_workspace_center(
         &mut self,
         window: &mut Window,
@@ -1006,6 +1038,7 @@ impl GitHunk {
                         .with_background(colors.primary.opacity(0.09)),
                     );
                 }
+                let selected_range = self.active_code_selection_range(cx);
                 let conflict_result_textarea = (is_worktree && change_is_conflict)
                     .then(|| self.ensure_conflict_result_textarea(window, cx));
                 let image_view = self.file_tree_diff.image_view.clone();
@@ -1144,6 +1177,7 @@ impl GitHunk {
                         search_open,
                         span_highlights,
                         decorations,
+                        selected_range,
                         search_overlays,
                         image_view,
                         review: self.review_diff_layer(cx),
@@ -1214,6 +1248,7 @@ impl GitHunk {
                                 .ok();
                             }
                         }),
+                        pointer: Self::code_pointer_callbacks(app_weak.clone()),
                         on_copy_patch: std::rc::Rc::new(move |patch, _, cx| {
                             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(patch));
                         }),
@@ -1338,6 +1373,11 @@ impl GitHunk {
                         .with_background(colors.primary.opacity(0.09)),
                     );
                 }
+                let selected_range = if showing_text_source {
+                    self.active_code_selection_range(cx)
+                } else {
+                    None
+                };
                 let image_view = self.file_tree_diff.image_view.clone();
                 let app_weak = cx.weak_entity();
                 ui::render_file_preview(
@@ -1350,6 +1390,7 @@ impl GitHunk {
                         search_open,
                         span_highlights,
                         decorations,
+                        selected_range,
                         search_overlays,
                         image_view: &image_view,
                         blame: Some(self.blame_view_layer(cx)),
@@ -1386,6 +1427,7 @@ impl GitHunk {
                                 .ok();
                             }
                         }),
+                        pointer: Self::code_pointer_callbacks(app_weak.clone()),
                         on_copy_path: std::rc::Rc::new({
                             let app = app_weak.clone();
                             move |path, _, cx| {

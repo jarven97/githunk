@@ -6,15 +6,17 @@ use githunk_git_core::{RepoFilePreview, RepoFilePreviewContent};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffLinePosition, DiffSpanHighlight, DiffState, DiffTextPosition,
+    Diff, DiffDecoration, DiffLinePosition, DiffLineRange, DiffSpanHighlight, DiffState,
+    DiffTextPosition,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, MouseButton, Window, div};
 
+use crate::ui::diff_viewer::CodePointerCallbacks;
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_single_image_view};
 
 pub(crate) struct FilePreviewProps<'a> {
@@ -26,6 +28,7 @@ pub(crate) struct FilePreviewProps<'a> {
     pub(crate) search_open: bool,
     pub(crate) span_highlights: Vec<DiffSpanHighlight>,
     pub(crate) decorations: Vec<DiffDecoration>,
+    pub(crate) selected_range: Option<DiffLineRange>,
     pub(crate) search_overlays: Vec<AnyElement>,
     pub(crate) image_view: &'a ImageViewState,
     pub(crate) blame: Option<crate::ui::diff_viewer::BlameViewLayer>,
@@ -42,6 +45,7 @@ pub(crate) struct FilePreviewCallbacks {
     pub(crate) on_toggle_search: PreviewClickCallback,
     pub(crate) on_text_hover: PreviewTextHoverCallback,
     pub(crate) on_line_click: PreviewLineClickCallback,
+    pub(crate) pointer: CodePointerCallbacks,
     pub(crate) on_copy_path: PreviewPathCallback,
     pub(crate) on_open_default: PreviewPathCallback,
     pub(crate) on_close: PreviewClickCallback,
@@ -153,6 +157,12 @@ pub(crate) fn render_file_preview(
                 } else {
                     let on_text_hover = callbacks.on_text_hover.clone();
                     let on_line_click = callbacks.on_line_click.clone();
+                    let pointer = callbacks.pointer.clone();
+                    let on_line_hover = pointer.on_line_hover.clone();
+                    let on_hover_exit = pointer.on_hover_exit.clone();
+                    let on_mouse_down = pointer.on_mouse_down.clone();
+                    let on_mouse_up = pointer.on_mouse_up.clone();
+                    let on_mouse_up_out = pointer.on_mouse_up.clone();
                     let mut diff_el = Diff::new(&props.diff_state)
                         .size_full()
                         .border_0()
@@ -179,6 +189,7 @@ pub(crate) fn render_file_preview(
                                 });
                     }
                     div()
+                        .id("file-preview-text")
                         .debug_selector(|| "file-preview-text".into())
                         .relative()
                         .flex()
@@ -189,12 +200,29 @@ pub(crate) fn render_file_preview(
                         .h_full()
                         .overflow_hidden()
                         .bg(colors.background)
+                        .on_hover(move |hovered, window, cx| {
+                            if !*hovered {
+                                on_hover_exit(window, cx);
+                            }
+                        })
+                        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                            on_mouse_down(event.modifiers.shift, window, cx);
+                        })
+                        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+                            on_mouse_up(window, cx);
+                        })
+                        .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+                            on_mouse_up_out(window, cx);
+                        })
                         .child(
                             diff_el
                                 .on_text_hover(move |pos, _, window, cx| {
                                     if let Some(pos) = pos {
                                         on_text_hover(pos, window, cx);
                                     }
+                                })
+                                .on_line_hover(move |pos, window, cx| {
+                                    on_line_hover(pos, window, cx);
                                 })
                                 .on_line_click(move |pos, _, window, cx| {
                                     on_line_click(pos, window, cx);
@@ -327,12 +355,11 @@ pub(crate) fn render_file_preview(
                         .file_history
                         .as_ref()
                         .map(|h| (h.open, h.on_toggle.clone()));
-                    let selection_history =
-                        props
-                            .diff_state
-                            .read(cx)
-                            .selected_lines()
-                            .and_then(|range| {
+                    let selection_history = props
+                        .selected_range
+                        .clone()
+                        .or_else(|| props.diff_state.read(cx).selected_lines())
+                        .and_then(|range| {
                                 let lo = range.start().min(range.end());
                                 let hi = range.start().max(range.end());
                                 props

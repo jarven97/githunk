@@ -545,18 +545,14 @@ impl GitHunk {
 
     pub(crate) fn review_add_target_label(&self, cx: &App) -> Option<String> {
         let active_path = self.active_code_file_path(cx)?;
-        if !self.file_tree_diff.diff_blame_enabled
-            && let Some(diff_state) = self.peek_active_diff_state(cx)
-            && let Some(range) = diff_state.read(cx).selected_lines()
-            && range.path().as_str() == active_path
+        if let Some(range) = self
+            .active_code_selection_range(cx)
+            .filter(|range| range.path().as_str() == active_path)
         {
-            let start = range.start().min(range.end());
-            let end = range.start().max(range.end());
-            return Some(if end > start {
-                format!("L{start}–L{end}")
-            } else {
-                format!("L{start}")
-            });
+            return Some(crate::app::format_line_range_label(
+                range.start(),
+                range.end(),
+            ));
         }
         self.active_code_cursor(cx)
             .filter(|cursor| cursor.path().as_str() == active_path)
@@ -677,38 +673,11 @@ impl GitHunk {
             return;
         }
         let path = range.path().to_string();
-        let (side, start, end) = if range.side() == range.end_side() {
-            let start = range.start().min(range.end()).max(1);
-            let end = range.start().max(range.end()).max(start);
-            (range.side(), start, end)
-        } else {
-            let end = range.end().max(1);
-            let end_side = range.end_side();
-            let (mut min_line, mut max_line) = (end, end);
-            if let Some(diff_state) = self.peek_active_diff_state(cx)
-                && let Some(file) = diff_state.read(cx).files().iter().find(|f| f.path() == range.path())
-            {
-                let mut inside = false;
-                for (pos, _) in file.source_lines() {
-                    let is_start = pos.side() == range.side() && pos.line() == range.start();
-                    let is_end = pos.side() == end_side && pos.line() == end;
-                    if is_start || is_end {
-                        inside = !inside;
-                        if pos.side() == end_side {
-                            min_line = min_line.min(pos.line());
-                            max_line = max_line.max(pos.line());
-                        }
-                        if !inside {
-                            break;
-                        }
-                    } else if inside && pos.side() == end_side {
-                        min_line = min_line.min(pos.line());
-                        max_line = max_line.max(pos.line());
-                    }
-                }
-            }
-            (end_side, min_line, max_line.max(min_line))
-        };
+        let files = self
+            .peek_active_diff_state(cx)
+            .map(|s| s.read(cx).files().to_vec())
+            .unwrap_or_default();
+        let (side, start, end) = crate::app::normalize_diff_line_range(range, &files);
         let side_str = match side {
             DiffSide::Original => "original",
             DiffSide::Modified => "modified",
@@ -733,6 +702,36 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn begin_review_comment_for_range(
+        &mut self,
+        range: &DiffLineRange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.review_context(cx).is_none() {
+            return;
+        }
+        let files = self
+            .peek_active_diff_state(cx)
+            .map(|s| s.read(cx).files().to_vec())
+            .unwrap_or_default();
+        let (side, start, end) = crate::app::normalize_diff_line_range(range, &files);
+        let side_str = match side {
+            DiffSide::Original => "original",
+            DiffSide::Modified => "modified",
+        };
+        self.begin_review_comment(
+            CommentSelection {
+                path: range.path().to_string(),
+                side: Some(side_str.to_string()),
+                start_line: Some(start as u32),
+                end_line: Some(end as u32),
+            },
+            window,
+            cx,
+        );
+    }
+
     pub(crate) fn begin_review_comment_from_panel(
         &mut self,
         window: &mut Window,
@@ -742,13 +741,11 @@ impl GitHunk {
             return;
         };
         if let Some(active_path) = self.active_code_file_path(cx) {
-            if !self.file_tree_diff.diff_blame_enabled
-                && let Some(diff_state) = self.peek_active_diff_state(cx)
-                && let Some(range) = diff_state.read(cx).selected_lines()
-                && range.path().as_str() == active_path
+            if let Some(range) = self
+                .active_code_selection_range(cx)
+                .filter(|range| range.path().as_str() == active_path)
             {
-                self.begin_review_comment_from_drag(&range, cx);
-                self.sync_pending_review_popover(window, cx);
+                self.begin_review_comment_for_range(&range, window, cx);
                 return;
             }
             if let Some(cursor) = self

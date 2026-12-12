@@ -1,6 +1,8 @@
 mod command_palette;
 mod diff_trees;
-pub(crate) use diff_trees::register_extra_languages;
+pub(crate) use diff_trees::{
+    format_line_range_label, normalize_diff_line_range, register_extra_languages,
+};
 mod git_ops;
 mod history;
 mod render;
@@ -80,7 +82,8 @@ use crate::{
 
 #[cfg(test)]
 pub(crate) use diff_trees::{
-    combine_change_diffs, next_diff_cursor_position, step_sorted_line_numbers,
+    combine_change_diffs, next_diff_cursor_position, resolve_code_selection_range,
+    step_sorted_line_numbers,
 };
 #[cfg(test)]
 pub(crate) use git_ops::custom_command_result_is_stale;
@@ -300,6 +303,10 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) diff_states: LruCache<(u64, PathBuf, ActiveDiff), Entity<DiffState>>,
     pub(crate) code_cursors: LruCache<(u64, PathBuf, String), DiffLinePosition>,
     pub(crate) diff_line_drag_active: bool,
+    pub(crate) hovered_code_line: Option<DiffLinePosition>,
+    pub(crate) code_text_dragging: bool,
+    pub(crate) code_text_drag_anchor: Option<DiffLinePosition>,
+    pub(crate) code_text_drag_focus: Option<DiffLinePosition>,
     pub(crate) blame_focus_handle: FocusHandle,
     pub(crate) conflict_focus_handle: FocusHandle,
     pub(crate) diff_mode: DiffMode,
@@ -581,6 +588,10 @@ impl FileTreeDiffState {
             diff_states: bounded_cache(DIFF_STATE_CACHE_CAPACITY),
             code_cursors: bounded_cache(64),
             diff_line_drag_active: false,
+            hovered_code_line: None,
+            code_text_dragging: false,
+            code_text_drag_anchor: None,
+            code_text_drag_focus: None,
             blame_focus_handle: cx.focus_handle(),
             conflict_focus_handle: cx.focus_handle(),
             diff_mode,

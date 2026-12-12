@@ -62,18 +62,20 @@ pub(crate) use conflict_editor::{
 };
 pub(crate) use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
-    files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
+    SideLinesCache, files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
 };
 pub(crate) use diff_viewer::{
-    BeginLineCommentCallback, BlameViewLayer, CancelReviewCommentCallback, ConflictViewLayer,
-    DeleteAnnotationCallback, DiffViewerCallbacks, DiffViewerProps, EditAnnotationCallback,
-    FileHistoryViewLayer, ReviewAnnotationData, ReviewDiffLayer, ReviewPopoverComposerData,
-    SaveReviewCommentCallback, SetReviewCategoryCallback, SetReviewSeverityCallback,
-    ToggleResolvedAnnotationCallback, ToggleReviewPopoverCallback, clear_blame_render_cache,
-    clear_diff_viewer_caches, first_diff_change_position, render_diff,
+    BeginLineCommentCallback, BlameViewLayer, CancelReviewCommentCallback, CodePointerCallbacks,
+    ConflictViewLayer, DeleteAnnotationCallback, DiffViewerCallbacks, DiffViewerProps,
+    EditAnnotationCallback, FileHistoryViewLayer, ReviewAnnotationData, ReviewDiffLayer,
+    ReviewPopoverComposerData, SaveReviewCommentCallback, SetReviewCategoryCallback,
+    SetReviewSeverityCallback, ToggleResolvedAnnotationCallback, ToggleReviewPopoverCallback,
+    clear_blame_render_cache, clear_diff_viewer_caches, first_diff_change_position, render_diff,
 };
 #[cfg(test)]
-pub(crate) use diff_viewer::{build_review_decorations, build_review_gutter_markers};
+pub(crate) use diff_viewer::{
+    build_review_decorations, build_review_gutter_markers, review_view_popover_header_label,
+};
 pub(crate) use file_preview::{FilePreviewCallbacks, FilePreviewProps, render_file_preview};
 pub(crate) use githunk_file_tree::{
     ChangeSection, ChangeStatusMaps, ChangedFilesIndex, FileTreeCallbacks, FileTreeLabels,
