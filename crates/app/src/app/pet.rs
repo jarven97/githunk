@@ -537,19 +537,29 @@ impl GitHunk {
             })
             .unwrap_or_default();
 
-        let sync_key = PetRuntimeSyncKey {
-            win_w_bits: win_size.0.to_bits(),
-            win_h_bits: win_size.1.to_bits(),
-            rem_scale_bits: rem_scale.to_bits(),
+        let win_w_bits = win_size.0.to_bits();
+        let win_h_bits = win_size.1.to_bits();
+        let rem_scale_bits = rem_scale.to_bits();
+        if let Some(prev) = self.last_pet_runtime_sync.as_ref()
+            && prev.win_w_bits == win_w_bits
+            && prev.win_h_bits == win_h_bits
+            && prev.rem_scale_bits == rem_scale_bits
+            && prev.is_busy == is_busy
+            && prev.busy_label == busy_label
+            && prev.modal_open == modal_open
+            && prev.workspace == workspace
+        {
+            return;
+        }
+        self.last_pet_runtime_sync = Some(PetRuntimeSyncKey {
+            win_w_bits,
+            win_h_bits,
+            rem_scale_bits,
             is_busy,
             busy_label: busy_label.clone(),
             modal_open,
             workspace: workspace.clone(),
-        };
-        if self.last_pet_runtime_sync.as_ref() == Some(&sync_key) {
-            return;
-        }
-        self.last_pet_runtime_sync = Some(sync_key);
+        });
 
         // Deferred so the cached main view never records the controller as accessed;
         // otherwise every pet tick would redraw the main window.
@@ -636,10 +646,12 @@ impl GitHunk {
     }
 
     pub(crate) fn set_pet_habitat(&mut self, habitat: PetHabitatMode, cx: &mut Context<Self>) {
-        self.settings_form.settings.pet.habitat = habitat;
-        self.save_settings();
-        self.sync_pet_controller_settings(cx);
-        cx.notify();
+        if self.settings_form.settings.pet.habitat != habitat {
+            self.settings_form.settings.pet.habitat = habitat;
+            self.save_settings();
+            self.sync_pet_controller_settings(cx);
+            cx.notify();
+        }
     }
 
     pub(crate) fn set_pet_species(&mut self, species: PetSpecies, cx: &mut Context<Self>) {
