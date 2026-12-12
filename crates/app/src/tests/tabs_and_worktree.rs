@@ -2655,3 +2655,114 @@ fn pet_activity_summary_refreshes_without_opening_activity_view(
         );
     });
 }
+
+#[gpui_kit::test]
+fn sidebar_panel_defaults_to_local_on_startup_repo_switch_and_submodule_without_persisting(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo1 = submodule_repo();
+    let repo2 = test_repo();
+    let mut settings = crate::settings::AppSettings::default();
+    settings.dock.sidebar_panel = crate::settings::SidebarPanel::Stashes;
+    let settings_path = std::env::temp_dir().join(format!(
+        "githunk-sidebar-default-{}-{}.json",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
+    let startup = crate::app::StartupConfig {
+        settings,
+        recent_repositories: RecentRepositories::default(),
+        workspaces: crate::workspaces::WorkspaceStore::default(),
+    };
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(|window, cx| {
+        GitHunk::new_with_startup_config(startup, window, cx)
+    });
+
+    // Startup always defaults to Local even if persisted settings had another panel.
+    app.read_with(cx, |app, _| {
+        assert_eq!(app.active_sidebar_panel, crate::settings::SidebarPanel::Local);
+    });
+
+    app.update(cx, |app, cx| {
+        app.settings_form.settings_path = Some(settings_path.clone());
+        app.open_repository(repo1.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    app.update(cx, |app, cx| {
+        app.open_repository(repo2.path.clone(), cx);
+    });
+    cx.run_until_parked();
+
+    let (tab1_idx, tab2_idx, tab1_id) = app.read_with(cx, |app, cx| {
+        let mut indices = app
+            .tab_state
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(ix, tab)| tab.repository.as_ref().map(|r| (ix, r.read(cx).id)));
+        let (ix1, id1) = indices.next().expect("tab1");
+        let (ix2, _) = indices.next().expect("tab2");
+        (ix1, ix2, id1)
+    });
+
+    // Manually change repo2's sidebar panel to Tags; must NOT persist to settings.
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.activate_app_tab(tab2_idx, cx);
+            app.select_sidebar_panel(crate::settings::SidebarPanel::Tags, window, cx);
+        });
+    });
+    app.read_with(cx, |app, _| {
+        assert_eq!(app.active_sidebar_panel, crate::settings::SidebarPanel::Tags);
+        assert_eq!(
+            app.settings_form.settings.dock.sidebar_panel,
+            crate::settings::SidebarPanel::Stashes,
+            "manual sidebar selection must not overwrite persisted dock.sidebar_panel"
+        );
+    });
+
+    // Switching to repo1 (not overridden) defaults to Local.
+    app.update(cx, |app, cx| {
+        app.activate_app_tab(tab1_idx, cx);
+    });
+    app.read_with(cx, |app, _| {
+        assert_eq!(app.active_sidebar_panel, crate::settings::SidebarPanel::Local);
+    });
+
+    // Switching back to repo2 restores the user's in-session override (Tags).
+    app.update(cx, |app, cx| {
+        app.activate_app_tab(tab2_idx, cx);
+    });
+    app.read_with(cx, |app, _| {
+        assert_eq!(app.active_sidebar_panel, crate::settings::SidebarPanel::Tags);
+    });
+
+    // In repo1, manually switch to Submodules, then enter submodule:
+    // entering the submodule must default to Local (not stay on Submodules).
+    let submodule_path = repo1.path.join("vendor/lib");
+    cx.update(|window, cx| {
+        app.update(cx, |app, cx| {
+            app.activate_app_tab(tab1_idx, cx);
+            app.select_sidebar_panel(crate::settings::SidebarPanel::Submodules, window, cx);
+            assert_eq!(
+                app.active_sidebar_panel,
+                crate::settings::SidebarPanel::Submodules
+            );
+            app.enter_submodule(tab1_id, submodule_path, cx);
+        });
+    });
+    cx.run_until_parked();
+    app.read_with(cx, |app, _| {
+        assert_eq!(
+            app.active_sidebar_panel,
+            crate::settings::SidebarPanel::Local,
+            "entering a submodule without a manual override must default to Local"
+        );
+    });
+
+    let _ = fs::remove_file(settings_path);
+}

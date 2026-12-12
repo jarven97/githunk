@@ -3596,14 +3596,22 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let was_collapsed = tab.read(cx).is_sidebar_collapsed();
+        let (tab_id, worktree, was_collapsed) = {
+            let tab_ref = tab.read(cx);
+            (
+                tab_ref.id,
+                tab_ref.active_worktree.clone(),
+                tab_ref.is_sidebar_collapsed(),
+            )
+        };
         let next_collapsed = if was_collapsed {
             false
         } else {
             self.active_sidebar_panel == panel
         };
         self.active_sidebar_panel = panel;
-        self.settings_form.settings.dock.sidebar_panel = panel;
+        self.sidebar_panel_overrides
+            .insert((tab_id, worktree), panel);
         self.settings_form.settings.dock.left_collapsed = next_collapsed;
         self.save_settings();
 

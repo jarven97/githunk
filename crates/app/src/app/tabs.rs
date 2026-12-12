@@ -1153,10 +1153,19 @@ impl GitHunk {
                 if let Some(tab) = self.active_tab() {
                     self.tab_state.tab_activation_seq += 1;
                     let seq = self.tab_state.tab_activation_seq;
-                    let path = tab.update(cx, |tab, _| {
+                    let (tab_id, worktree, path) = tab.update(cx, |tab, _| {
                         tab.last_active_seq = seq;
-                        tab.active_worktree.display().to_string()
+                        (
+                            tab.id,
+                            tab.active_worktree.clone(),
+                            tab.active_worktree.display().to_string(),
+                        )
                     });
+                    self.active_sidebar_panel = self
+                        .sidebar_panel_overrides
+                        .get(&(tab_id, worktree))
+                        .copied()
+                        .unwrap_or(settings::SidebarPanel::Local);
                     app_log::info("app", "switch-tab", path);
                     if self.settings_form.settings.pet.activity_scope
                         == githunk_pet::PetActivityScope::CurrentRepository
@@ -1469,6 +1478,8 @@ impl GitHunk {
             self.git_slots
                 .refresh_snapshot
                 .retain(|id, _| open_tab_ids.contains(id));
+            self.sidebar_panel_overrides
+                .retain(|(id, _), _| open_tab_ids.contains(id));
             if self
                 .tab_state
                 .last_active_repository
