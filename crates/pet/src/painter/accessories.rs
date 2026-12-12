@@ -295,6 +295,9 @@ pub fn paint_front_accessory(
                 body_ctx.col(0xCBD5E1, (1.0 - steam_phase) * 0.85),
             );
         }
-        PetAccessory::Cape => {}
+        PetAccessory::Cape
+        | PetAccessory::Glasses
+        | PetAccessory::Bowtie
+        | PetAccessory::HardHat => {}
     }
 }

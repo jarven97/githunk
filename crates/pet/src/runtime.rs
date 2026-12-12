@@ -784,6 +784,7 @@ impl PetRuntimeState {
                 self.transient_motion = Some((PetMotion::LevelUp, now + LEVEL_UP_DURATION));
                 self.physics.trigger_jump(1.75);
             }
+            _ => {}
         }
         if let Some(msg) = message {
             self.speech_bubble = Some((msg, now + SPEECH_BUBBLE_DURATION));
@@ -1068,7 +1069,8 @@ impl PetRuntimeState {
             PetMotion::BeachSunbathe | PetMotion::NightSleep => Some(AMBIENT_FX_TICK_INTERVAL),
             PetMotion::Idle | PetMotion::Sleep => {
                 if self.cursor_chase
-                    || (self.habitat == PetHabitatMode::FreeRoam && self.weather != PetWeather::Sunny)
+                    || (self.habitat == PetHabitatMode::FreeRoam
+                        && self.weather != PetWeather::Sunny)
                 {
                     Some(AMBIENT_FX_TICK_INTERVAL)
                 } else if self.speech_bubble.is_some() {

@@ -120,6 +120,33 @@ impl PetMood {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PetRepoAlertState {
+    #[default]
+    Normal,
+    Conflict,
+    Rebasing,
+    Bisecting,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PetWorkspaceContext {
+    pub repo_name: String,
+    pub alert_state: PetRepoAlertState,
+    pub conflict_count: usize,
+    pub dirty_count: usize,
+    pub review_viewed: u32,
+    pub review_total: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PetReviewVerdict {
+    Approved,
+    ChangesRequested,
+    Commented,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PetAccessory {
@@ -130,10 +157,13 @@ pub enum PetAccessory {
     Goggles,
     Halo,
     Crown,
+    Glasses,
+    Bowtie,
+    HardHat,
 }
 
 impl PetAccessory {
-    pub const ALL: [PetAccessory; 7] = [
+    pub const ALL: [PetAccessory; 10] = [
         PetAccessory::CoffeeCup,
         PetAccessory::StarHat,
         PetAccessory::Scarf,
@@ -141,6 +171,9 @@ impl PetAccessory {
         PetAccessory::Goggles,
         PetAccessory::Halo,
         PetAccessory::Crown,
+        PetAccessory::Glasses,
+        PetAccessory::Bowtie,
+        PetAccessory::HardHat,
     ];
 }
 
@@ -155,6 +188,272 @@ pub enum PetAchievement {
     MultiRepo,
     CodeCleaner,
     LegendRank,
+    FocusCompanion,
+    BondSynced,
+    ConflictSolver,
+    ReviewMentor,
+}
+
+impl PetAchievement {
+    pub const ALL: [PetAchievement; 12] = [
+        PetAchievement::FirstCommit,
+        PetAchievement::EarlyBird,
+        PetAchievement::NightOwl,
+        PetAchievement::Streak7,
+        PetAchievement::Streak30,
+        PetAchievement::MultiRepo,
+        PetAchievement::CodeCleaner,
+        PetAchievement::LegendRank,
+        PetAchievement::FocusCompanion,
+        PetAchievement::BondSynced,
+        PetAchievement::ConflictSolver,
+        PetAchievement::ReviewMentor,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PetAchievementProgress {
+    pub achievement: PetAchievement,
+    pub unlocked: bool,
+    pub current: u32,
+    pub target: u32,
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PetBondTier {
+    #[default]
+    Acquaintance,
+    Familiar,
+    Synced,
+    Soulmate,
+}
+
+impl PetBondTier {
+    pub const FAMILIAR_POINTS: u64 = 100;
+    pub const SYNCED_POINTS: u64 = 350;
+    pub const SOULMATE_POINTS: u64 = 900;
+
+    pub fn from_points(points: u64) -> Self {
+        if points >= Self::SOULMATE_POINTS {
+            Self::Soulmate
+        } else if points >= Self::SYNCED_POINTS {
+            Self::Synced
+        } else if points >= Self::FAMILIAR_POINTS {
+            Self::Familiar
+        } else {
+            Self::Acquaintance
+        }
+    }
+
+    pub fn points_floor(self) -> u64 {
+        match self {
+            Self::Acquaintance => 0,
+            Self::Familiar => Self::FAMILIAR_POINTS,
+            Self::Synced => Self::SYNCED_POINTS,
+            Self::Soulmate => Self::SOULMATE_POINTS,
+        }
+    }
+
+    pub fn next_tier_points(self) -> Option<u64> {
+        match self {
+            Self::Acquaintance => Some(Self::FAMILIAR_POINTS),
+            Self::Familiar => Some(Self::SYNCED_POINTS),
+            Self::Synced => Some(Self::SOULMATE_POINTS),
+            Self::Soulmate => None,
+        }
+    }
+
+    pub fn progress_ratio(self, total_points: u64) -> f32 {
+        let Some(next) = self.next_tier_points() else {
+            return 1.0;
+        };
+        let floor = self.points_floor();
+        let span = next.saturating_sub(floor).max(1);
+        let gained = total_points.saturating_sub(floor).min(span);
+        gained as f32 / span as f32
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PetBondState {
+    #[serde(default)]
+    pub total_points: u64,
+    #[serde(default)]
+    pub today_date: String,
+    #[serde(default)]
+    pub today_points: u16,
+    #[serde(default)]
+    pub focus_sessions_completed: u32,
+    #[serde(default)]
+    pub conflicts_resolved: u32,
+    #[serde(default)]
+    pub reviews_completed: u32,
+}
+
+impl PetBondState {
+    pub const DAILY_BOND_CAP: u16 = 120;
+
+    pub fn tier(&self) -> PetBondTier {
+        PetBondTier::from_points(self.total_points)
+    }
+
+    /// Adds bond points capped at [`Self::DAILY_BOND_CAP`] per calendar day.
+    /// Returns `(points_added, tier_upgraded)`.
+    pub fn add_points(&mut self, points: u16, today_str: &str) -> (u16, bool) {
+        if self.today_date != today_str {
+            self.today_date.clear();
+            self.today_date.push_str(today_str);
+            self.today_points = 0;
+        }
+        let remaining = Self::DAILY_BOND_CAP.saturating_sub(self.today_points);
+        let added = points.min(remaining);
+        if added == 0 {
+            return (0, false);
+        }
+        let prev_tier = self.tier();
+        self.today_points = self.today_points.saturating_add(added);
+        self.total_points = self.total_points.saturating_add(u64::from(added));
+        (added, self.tier() > prev_tier)
+    }
+
+    pub fn record_focus_completed(&mut self) {
+        self.focus_sessions_completed = self.focus_sessions_completed.saturating_add(1);
+    }
+
+    pub fn record_conflict_resolved(&mut self) {
+        self.conflicts_resolved = self.conflicts_resolved.saturating_add(1);
+    }
+
+    pub fn record_review_completed(&mut self) {
+        self.reviews_completed = self.reviews_completed.saturating_add(1);
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PetDailyJournal {
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub commits: u32,
+    #[serde(default)]
+    pub files_reviewed: u32,
+    #[serde(default)]
+    pub focus_minutes: u32,
+    #[serde(default)]
+    pub interactions: u32,
+}
+
+impl PetDailyJournal {
+    pub fn ensure_date(&mut self, today_str: &str) {
+        if self.date != today_str {
+            self.date.clear();
+            self.date.push_str(today_str);
+            self.commits = 0;
+            self.files_reviewed = 0;
+            self.focus_minutes = 0;
+            self.interactions = 0;
+        }
+    }
+
+    pub fn record_commit(&mut self, today_str: &str) {
+        self.ensure_date(today_str);
+        self.commits = self.commits.saturating_add(1);
+    }
+
+    pub fn record_file_reviewed(&mut self, today_str: &str) {
+        self.ensure_date(today_str);
+        self.files_reviewed = self.files_reviewed.saturating_add(1);
+    }
+
+    pub fn record_focus_minutes(&mut self, minutes: u32, today_str: &str) {
+        self.ensure_date(today_str);
+        self.focus_minutes = self.focus_minutes.saturating_add(minutes);
+    }
+
+    pub fn record_interaction(&mut self, today_str: &str) {
+        self.ensure_date(today_str);
+        self.interactions = self.interactions.saturating_add(1);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PetFocusStatus {
+    #[default]
+    Idle,
+    Running,
+    Paused,
+    Completed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PetFocusState {
+    pub status: PetFocusStatus,
+    pub total_secs: u32,
+    pub remaining_secs: f32,
+}
+
+impl PetFocusState {
+    pub fn start(&mut self, minutes: u32) {
+        let secs = minutes.clamp(1, 180) * 60;
+        self.status = PetFocusStatus::Running;
+        self.total_secs = secs;
+        self.remaining_secs = secs as f32;
+    }
+
+    pub fn pause(&mut self) {
+        if self.status == PetFocusStatus::Running {
+            self.status = PetFocusStatus::Paused;
+        }
+    }
+
+    pub fn resume(&mut self) {
+        if self.status == PetFocusStatus::Paused && self.remaining_secs > 0.0 {
+            self.status = PetFocusStatus::Running;
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.status = PetFocusStatus::Idle;
+        self.total_secs = 0;
+        self.remaining_secs = 0.0;
+    }
+
+    /// Advances focus countdown by `dt_secs`. Returns `true` on the tick that finishes.
+    pub fn tick(&mut self, dt_secs: f32) -> bool {
+        if self.status != PetFocusStatus::Running {
+            return false;
+        }
+        self.remaining_secs = (self.remaining_secs - dt_secs.max(0.0)).max(0.0);
+        if self.remaining_secs <= 0.0 {
+            self.status = PetFocusStatus::Completed;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self.status,
+            PetFocusStatus::Running | PetFocusStatus::Paused
+        )
+    }
+
+    pub fn progress_ratio(&self) -> f32 {
+        if self.total_secs == 0 {
+            return 0.0;
+        }
+        let total = self.total_secs as f32;
+        ((total - self.remaining_secs) / total).clamp(0.0, 1.0)
+    }
+
+    pub fn formatted_remaining(&self) -> String {
+        let secs = self.remaining_secs.ceil().max(0.0) as u32;
+        format!("{:02}:{:02}", secs / 60, secs % 60)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -245,6 +544,21 @@ pub enum PetGitEvent {
     MergeConflict,
     OperationFailed,
     LevelUpOrUnlock,
+    ConflictResolved,
+    RebaseSuccess,
+    OperationAborted,
+    CherryPickSuccess,
+    RevertSuccess,
+    BisectMarked,
+    BisectFound,
+    StashPopped,
+    WorktreeSwitched,
+    SubmoduleEntered,
+    HardResetCompleted,
+    RepoOpened,
+    ReviewAllViewed,
+    ReviewSubmitted(PetReviewVerdict),
+    TerminalCommandFinished,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,6 +608,18 @@ pub struct PetSettings {
     pub weekend_streak_freeze: bool,
     #[serde(default)]
     pub weather_mode: PetWeatherMode,
+    #[serde(default)]
+    pub quiet_mode: bool,
+    #[serde(default = "default_true")]
+    pub typing_accompaniment: bool,
+    #[serde(default = "default_true")]
+    pub workspace_awareness: bool,
+    #[serde(default)]
+    pub reduced_motion: bool,
+    #[serde(default)]
+    pub bond: PetBondState,
+    #[serde(default)]
+    pub journal: PetDailyJournal,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unlocked_accessories: Vec<PetAccessory>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -313,6 +639,12 @@ impl Default for PetSettings {
             activity_scope: PetActivityScope::AllRepositories,
             weekend_streak_freeze: true,
             weather_mode: PetWeatherMode::Auto,
+            quiet_mode: false,
+            typing_accompaniment: true,
+            workspace_awareness: true,
+            reduced_motion: false,
+            bond: PetBondState::default(),
+            journal: PetDailyJournal::default(),
             unlocked_accessories: Vec::new(),
             unlocked_species: Vec::new(),
         }
@@ -460,6 +792,9 @@ pub struct PetLabels {
     pub accessory_goggles: SharedString,
     pub accessory_halo: SharedString,
     pub accessory_crown: SharedString,
+    pub accessory_glasses: SharedString,
+    pub accessory_bowtie: SharedString,
+    pub accessory_hard_hat: SharedString,
     pub action_undock: SharedString,
     pub action_dock: SharedString,
     pub action_toggle_wander: SharedString,
@@ -540,6 +875,9 @@ impl PetLabels {
             accessory_goggles: "Goggles".into(),
             accessory_halo: "Halo".into(),
             accessory_crown: "Crown".into(),
+            accessory_glasses: "Round Glasses".into(),
+            accessory_bowtie: "Bowtie".into(),
+            accessory_hard_hat: "Hard Hat".into(),
             action_undock: "Let out to roam".into(),
             action_dock: "Return to status bar".into(),
             action_toggle_wander: "Allow autonomous wandering".into(),
@@ -634,6 +972,180 @@ impl PetLabels {
             PetAccessory::Goggles => self.accessory_goggles.clone(),
             PetAccessory::Halo => self.accessory_halo.clone(),
             PetAccessory::Crown => self.accessory_crown.clone(),
+            PetAccessory::Glasses => self.accessory_glasses.clone(),
+            PetAccessory::Bowtie => self.accessory_bowtie.clone(),
+            PetAccessory::HardHat => self.accessory_hard_hat.clone(),
+        }
+    }
+}
+
+/// Companion v3.0 labels (workflow awareness, focus timer, bond tiers, atlas, and greetings)
+/// kept separate from [`PetLabels`] so existing callers remain non-breaking.
+#[derive(Clone, Debug)]
+pub struct PetCompanionLabels {
+    pub event_conflict_resolved: SharedString,
+    pub event_rebase_success: SharedString,
+    pub event_operation_aborted: SharedString,
+    pub event_cherry_pick: SharedString,
+    pub event_revert: SharedString,
+    pub event_bisect_marked: SharedString,
+    pub event_bisect_found: SharedString,
+    pub event_stash_popped: SharedString,
+    pub event_worktree_switched: SharedString,
+    pub event_submodule_entered: SharedString,
+    pub event_hard_reset: SharedString,
+    pub event_repo_opened: SharedString,
+    pub event_review_all_viewed: SharedString,
+    pub event_review_approved: SharedString,
+    pub event_review_changes_requested: SharedString,
+    pub event_review_commented: SharedString,
+    pub event_terminal_done: SharedString,
+    pub commit_feat: SharedString,
+    pub commit_fix: SharedString,
+    pub commit_refactor: SharedString,
+    pub commit_docs: SharedString,
+    pub commit_chore: SharedString,
+    pub dirty_backlog_reminder: SharedString,
+    pub workspace_clean: SharedString,
+    pub alert_conflict_prefix: SharedString,
+    pub alert_rebasing: SharedString,
+    pub alert_bisecting: SharedString,
+    pub menu_focus: SharedString,
+    pub action_focus_25: SharedString,
+    pub action_focus_50: SharedString,
+    pub action_focus_pause: SharedString,
+    pub action_focus_resume: SharedString,
+    pub action_focus_stop: SharedString,
+    pub action_quiet_mode: SharedString,
+    pub action_open_atlas: SharedString,
+    pub focus_running_prefix: SharedString,
+    pub focus_paused_prefix: SharedString,
+    pub focus_done_bubble: SharedString,
+    pub focus_break_btn: SharedString,
+    pub bond_acquaintance: SharedString,
+    pub bond_familiar: SharedString,
+    pub bond_synced: SharedString,
+    pub bond_soulmate: SharedString,
+    pub journal_commits: SharedString,
+    pub journal_reviewed: SharedString,
+    pub journal_focus_mins: SharedString,
+    pub atlas_title: SharedString,
+    pub atlas_unlocked: SharedString,
+    pub atlas_locked: SharedString,
+    pub achievement_first_commit: SharedString,
+    pub achievement_early_bird: SharedString,
+    pub achievement_night_owl: SharedString,
+    pub achievement_streak_7: SharedString,
+    pub achievement_streak_30: SharedString,
+    pub achievement_multi_repo: SharedString,
+    pub achievement_code_cleaner: SharedString,
+    pub achievement_legend_rank: SharedString,
+    pub achievement_focus_companion: SharedString,
+    pub achievement_bond_synced: SharedString,
+    pub achievement_conflict_solver: SharedString,
+    pub achievement_review_mentor: SharedString,
+    pub greeting_morning: SharedString,
+    pub greeting_afternoon: SharedString,
+    pub greeting_late_night: SharedString,
+    pub toy_rally_message: SharedString,
+}
+
+impl Default for PetCompanionLabels {
+    fn default() -> Self {
+        Self {
+            event_conflict_resolved: "All conflicts resolved!".into(),
+            event_rebase_success: "Clean rebase!".into(),
+            event_operation_aborted: "Whew, safely aborted!".into(),
+            event_cherry_pick: "Picked that commit cleanly!".into(),
+            event_revert: "Cleanly reverted!".into(),
+            event_bisect_marked: "Noted in bisect log~".into(),
+            event_bisect_found: "Found the culprit commit!".into(),
+            event_stash_popped: "Unpacked from stash!".into(),
+            event_worktree_switched: "New worktree, ready!".into(),
+            event_submodule_entered: "Exploring submodule~".into(),
+            event_hard_reset: "Whoa! Clean slate reset!".into(),
+            event_repo_opened: "Welcome back to the repo!".into(),
+            event_review_all_viewed: "All files reviewed!".into(),
+            event_review_approved: "LGTM! Approved!".into(),
+            event_review_changes_requested: "Review notes saved!".into(),
+            event_review_commented: "Left review feedback!".into(),
+            event_terminal_done: "Terminal command finished".into(),
+            commit_feat: "Shiny new feature!".into(),
+            commit_fix: "Squashed another bug!".into(),
+            commit_refactor: "Cleaner code feels great!".into(),
+            commit_docs: "Docs matter too!".into(),
+            commit_chore: "Tidy repo, happy pet!".into(),
+            dirty_backlog_reminder: "Lots of changes queued — ready to commit?".into(),
+            workspace_clean: "Squeaky clean working tree!".into(),
+            alert_conflict_prefix: "Conflicts".into(),
+            alert_rebasing: "Rebasing".into(),
+            alert_bisecting: "Bisecting".into(),
+            menu_focus: "Focus session".into(),
+            action_focus_25: "Start focus (25m)".into(),
+            action_focus_50: "Start focus (50m)".into(),
+            action_focus_pause: "Pause focus".into(),
+            action_focus_resume: "Resume focus".into(),
+            action_focus_stop: "End focus".into(),
+            action_quiet_mode: "Quiet mode".into(),
+            action_open_atlas: "Achievement atlas".into(),
+            focus_running_prefix: "Focusing".into(),
+            focus_paused_prefix: "Focus paused".into(),
+            focus_done_bubble: "Focus complete — take a short break!".into(),
+            focus_break_btn: "5m rest".into(),
+            bond_acquaintance: "Acquaintance".into(),
+            bond_familiar: "Familiar".into(),
+            bond_synced: "Synced".into(),
+            bond_soulmate: "Soulmate".into(),
+            journal_commits: "commits".into(),
+            journal_reviewed: "reviewed".into(),
+            journal_focus_mins: "focus".into(),
+            atlas_title: "Achievements & Rewards".into(),
+            atlas_unlocked: "Unlocked".into(),
+            atlas_locked: "In progress".into(),
+            achievement_first_commit: "First Commit".into(),
+            achievement_early_bird: "Early Bird".into(),
+            achievement_night_owl: "Night Owl".into(),
+            achievement_streak_7: "7-Day Streak".into(),
+            achievement_streak_30: "30-Day Streak".into(),
+            achievement_multi_repo: "Multi-Repo Explorer".into(),
+            achievement_code_cleaner: "Code Cleaner".into(),
+            achievement_legend_rank: "Legend Partner".into(),
+            achievement_focus_companion: "Focus Companion".into(),
+            achievement_bond_synced: "Synced Bond".into(),
+            achievement_conflict_solver: "Conflict Solver".into(),
+            achievement_review_mentor: "Review Mentor".into(),
+            greeting_morning: "Good morning! Ready to ship?".into(),
+            greeting_afternoon: "Afternoon check-in — stretch a little!".into(),
+            greeting_late_night: "Late night coding — rest your eyes soon!".into(),
+            toy_rally_message: "Nice volley!".into(),
+        }
+    }
+}
+
+impl PetCompanionLabels {
+    pub fn bond_tier_name(&self, tier: PetBondTier) -> SharedString {
+        match tier {
+            PetBondTier::Acquaintance => self.bond_acquaintance.clone(),
+            PetBondTier::Familiar => self.bond_familiar.clone(),
+            PetBondTier::Synced => self.bond_synced.clone(),
+            PetBondTier::Soulmate => self.bond_soulmate.clone(),
+        }
+    }
+
+    pub fn achievement_name(&self, achievement: PetAchievement) -> SharedString {
+        match achievement {
+            PetAchievement::FirstCommit => self.achievement_first_commit.clone(),
+            PetAchievement::EarlyBird => self.achievement_early_bird.clone(),
+            PetAchievement::NightOwl => self.achievement_night_owl.clone(),
+            PetAchievement::Streak7 => self.achievement_streak_7.clone(),
+            PetAchievement::Streak30 => self.achievement_streak_30.clone(),
+            PetAchievement::MultiRepo => self.achievement_multi_repo.clone(),
+            PetAchievement::CodeCleaner => self.achievement_code_cleaner.clone(),
+            PetAchievement::LegendRank => self.achievement_legend_rank.clone(),
+            PetAchievement::FocusCompanion => self.achievement_focus_companion.clone(),
+            PetAchievement::BondSynced => self.achievement_bond_synced.clone(),
+            PetAchievement::ConflictSolver => self.achievement_conflict_solver.clone(),
+            PetAchievement::ReviewMentor => self.achievement_review_mentor.clone(),
         }
     }
 }

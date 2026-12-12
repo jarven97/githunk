@@ -18,12 +18,14 @@ pub use card::{
     render_pet_growth_card_with_physics, render_pet_preview_card,
 };
 pub use controller::{PetController, PetControllerEvent};
-pub use growth::compute_pet_growth;
+pub use growth::{compute_achievement_progress, compute_pet_growth};
 pub use model::{
-    PetAccessory, PetAchievement, PetActivityDay, PetActivityScope, PetActivitySummary,
-    PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetMood,
-    PetPreviewPose, PetScene, PetSettings, PetSpecies, PetStage, PetTouchZone, PetWanderZone,
-    PetWeather, PetWeatherMode, default_roam_pos,
+    PetAccessory, PetAchievement, PetAchievementProgress, PetActivityDay, PetActivityScope,
+    PetActivitySummary, PetBondState, PetBondTier, PetCompanionLabels, PetDailyJournal,
+    PetFocusState, PetFocusStatus, PetGitEvent, PetGrowthSnapshot, PetHabitatMode,
+    PetInteractionLabels, PetLabels, PetMood, PetPreviewPose, PetRepoAlertState, PetReviewVerdict,
+    PetScene, PetSettings, PetSpecies, PetStage, PetTouchZone, PetWanderZone, PetWeather,
+    PetWeatherMode, PetWorkspaceContext, default_roam_pos,
 };
 pub use overlay::{
     FLOATING_PET_LOCAL_TOP_BASE_PX, FLOATING_PET_WINDOW_BASE_H_PX, FLOATING_PET_WINDOW_BASE_W_PX,

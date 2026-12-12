@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
 use crate::model::{
-    PetAccessory, PetAchievement, PetActivityDay, PetActivitySummary, PetGrowthSnapshot, PetMood,
-    PetSettings, PetSpecies, PetStage,
+    PetAccessory, PetAchievement, PetAchievementProgress, PetActivityDay, PetActivitySummary,
+    PetBondTier, PetGrowthSnapshot, PetMood, PetSettings, PetSpecies, PetStage,
 };
 
 const DAILY_COMMIT_XP: u64 = 10;
@@ -147,6 +147,21 @@ pub fn compute_pet_growth(
         push_acc(PetAccessory::Crown);
         push_species(PetSpecies::Shiba);
     }
+    if settings.bond.focus_sessions_completed >= 3 {
+        unlocked_achievements.push(PetAchievement::FocusCompanion);
+        push_acc(PetAccessory::Glasses);
+    }
+    if settings.bond.tier() >= PetBondTier::Synced {
+        unlocked_achievements.push(PetAchievement::BondSynced);
+        push_acc(PetAccessory::Bowtie);
+    }
+    if settings.bond.conflicts_resolved >= 5 {
+        unlocked_achievements.push(PetAchievement::ConflictSolver);
+        push_acc(PetAccessory::HardHat);
+    }
+    if settings.bond.reviews_completed >= 5 {
+        unlocked_achievements.push(PetAchievement::ReviewMentor);
+    }
 
     PetGrowthSnapshot {
         total_xp,
@@ -231,4 +246,56 @@ fn count_inactive_workdays_since_last_commit(
         cursor += Duration::days(1);
     }
     missed
+}
+
+/// Computes live progress for every achievement in [`PetAchievement::ALL`].
+pub fn compute_achievement_progress(
+    summary: &PetActivitySummary,
+    settings: &PetSettings,
+    snapshot: &PetGrowthSnapshot,
+) -> Vec<PetAchievementProgress> {
+    let best_deletion_day = summary
+        .days
+        .iter()
+        .filter(|d| d.deletions > d.insertions)
+        .map(|d| d.deletions.min(200) as u32)
+        .max()
+        .unwrap_or(0);
+
+    PetAchievement::ALL
+        .into_iter()
+        .map(|achievement| {
+            let unlocked = snapshot.unlocked_achievements.contains(&achievement);
+            let (current, target) = match achievement {
+                PetAchievement::FirstCommit => (snapshot.total_commits.min(1) as u32, 1),
+                PetAchievement::EarlyBird => (summary.early_bird_commits.min(10), 10),
+                PetAchievement::NightOwl => (summary.night_owl_commits.min(10), 10),
+                PetAchievement::Streak7 => (snapshot.longest_streak.min(7), 7),
+                PetAchievement::Streak30 => (snapshot.longest_streak.min(30), 30),
+                PetAchievement::MultiRepo => ((summary.max_weekly_repos as u32).min(3), 3),
+                PetAchievement::CodeCleaner => {
+                    (if unlocked { 200 } else { best_deletion_day }, 200)
+                }
+                PetAchievement::LegendRank => (
+                    (snapshot.total_xp.min(PetStage::LEGEND_XP)) as u32,
+                    PetStage::LEGEND_XP as u32,
+                ),
+                PetAchievement::FocusCompanion => {
+                    (settings.bond.focus_sessions_completed.min(3), 3)
+                }
+                PetAchievement::BondSynced => (
+                    settings.bond.total_points.min(PetBondTier::SYNCED_POINTS) as u32,
+                    PetBondTier::SYNCED_POINTS as u32,
+                ),
+                PetAchievement::ConflictSolver => (settings.bond.conflicts_resolved.min(5), 5),
+                PetAchievement::ReviewMentor => (settings.bond.reviews_completed.min(5), 5),
+            };
+            PetAchievementProgress {
+                achievement,
+                unlocked,
+                current,
+                target,
+            }
+        })
+        .collect()
 }
