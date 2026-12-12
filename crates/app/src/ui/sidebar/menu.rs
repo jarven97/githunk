@@ -139,6 +139,7 @@ impl SidebarMenuTarget {
             | SidebarGitAction::InitSubmodule(_)
             | SidebarGitAction::UpdateSubmodule(_)
             | SidebarGitAction::CommitSubmodule { .. }
+            | SidebarGitAction::DiscardSubmoduleChanges(_)
             | SidebarGitAction::RemoveSubmodule(_)
             | SidebarGitAction::AddSubmodule { .. } => true,
         }
@@ -674,26 +675,21 @@ pub(super) fn build_sidebar_context_menu(
             let copy_relative = relative.clone();
             let commit_target = target.clone();
             let commit_relative = relative.clone();
+            let discard = SidebarGitAction::DiscardSubmoduleChanges(relative.clone());
             let remove = SidebarGitAction::RemoveSubmodule(relative.clone());
             menu = menu
                 .item(
-                    PopupMenuItem::new(
-                        crate::t!(
-                            "sidebar_menu.open_submodule",
-                            path = relative.display().to_string()
-                        )
-                        .to_string(),
-                    )
-                    .icon(Icon::new(AssetIconName::FolderOpen))
-                    .disabled(busy_or_stale || !can_open)
-                    .on_click(move |_, _, cx| {
-                        if open_target.is_active(cx)
-                            && open_target.tab.read(cx).busy.is_none()
-                            && let Some(path) = submodule_path(&open_work_dir, &open_relative)
-                        {
-                            (open_target.host.on_open_repository)(path, cx);
-                        }
-                    }),
+                    PopupMenuItem::new(crate::t!("sidebar_menu.open_submodule").to_string())
+                        .icon(Icon::new(AssetIconName::FolderOpen))
+                        .disabled(busy_or_stale || !can_open)
+                        .on_click(move |_, _, cx| {
+                            if open_target.is_active(cx)
+                                && open_target.tab.read(cx).busy.is_none()
+                                && let Some(path) = submodule_path(&open_work_dir, &open_relative)
+                            {
+                                (open_target.host.on_open_repository)(path, cx);
+                            }
+                        }),
                 )
                 .item(
                     PopupMenuItem::new(crate::t!("sidebar_menu.copy_path").to_string())
@@ -707,11 +703,7 @@ pub(super) fn build_sidebar_context_menu(
             if !*initialized {
                 let init = SidebarGitAction::InitSubmodule(relative.clone());
                 menu = menu.item(sidebar_menu_action(
-                    crate::t!(
-                        "sidebar_menu.init_submodule",
-                        path = relative.display().to_string()
-                    )
-                    .to_string(),
+                    crate::t!("sidebar_menu.init_submodule").to_string(),
                     AssetIconName::Download,
                     target,
                     init.clone(),
@@ -720,11 +712,7 @@ pub(super) fn build_sidebar_context_menu(
             } else {
                 let update = SidebarGitAction::UpdateSubmodule(relative.clone());
                 menu = menu.item(sidebar_menu_action(
-                    crate::t!(
-                        "sidebar_menu.update_submodule",
-                        path = relative.display().to_string()
-                    )
-                    .to_string(),
+                    crate::t!("sidebar_menu.update_submodule").to_string(),
                     AssetIconName::RefreshCw,
                     target,
                     update.clone(),
@@ -733,26 +721,28 @@ pub(super) fn build_sidebar_context_menu(
             }
             menu = menu
                 .item(
-                    PopupMenuItem::new(
-                        crate::t!(
-                            "sidebar_menu.commit_submodule",
-                            path = relative.display().to_string()
-                        )
-                        .to_string(),
-                    )
-                    .icon(Icon::new(AssetIconName::GitCommitHorizontal))
-                    .disabled(busy_or_stale || !*dirty)
-                    .on_click(move |_, window, cx| {
-                        open_commit_submodule_dialog(&commit_target, &commit_relative, window, cx);
-                    }),
+                    PopupMenuItem::new(crate::t!("sidebar_menu.commit_submodule").to_string())
+                        .icon(Icon::new(AssetIconName::GitCommitHorizontal))
+                        .disabled(busy_or_stale || !*dirty)
+                        .on_click(move |_, window, cx| {
+                            open_commit_submodule_dialog(
+                                &commit_target,
+                                &commit_relative,
+                                window,
+                                cx,
+                            );
+                        }),
                 )
+                .item(sidebar_menu_action(
+                    crate::t!("sidebar_menu.discard_submodule").to_string(),
+                    AssetIconName::RotateCcw,
+                    target,
+                    discard.clone(),
+                    busy_or_stale || !*dirty || !target.can_run(&discard, cx),
+                ))
                 .separator()
                 .item(sidebar_menu_action(
-                    crate::t!(
-                        "sidebar_menu.remove_submodule",
-                        path = relative.display().to_string()
-                    )
-                    .to_string(),
+                    crate::t!("sidebar_menu.remove_submodule").to_string(),
                     AssetIconName::Trash,
                     target,
                     remove.clone(),

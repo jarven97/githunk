@@ -1298,6 +1298,73 @@ fn pull_updates_initialized_submodule_without_leaving_wip() {
 }
 
 #[test]
+fn discard_submodule_changes_resets_dirty_files_and_pointer() {
+    let parent = TestRepo::new(true);
+    let sub_origin = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&parent);
+
+    cli.run(
+        &parent.0,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            sub_origin.0.to_str().unwrap(),
+            "vendor/lib",
+        ],
+    )
+    .unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "add submodule"])
+        .unwrap();
+
+    let sub_dir = parent.0.join("vendor/lib");
+    let expected_head = String::from_utf8(
+        cli.output(&sub_dir, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+
+    // Dirty the submodule working tree, add an untracked file, and commit inside submodule so pointer moves.
+    std::fs::write(sub_dir.join("tracked.txt"), "dirty\n").unwrap();
+    cli.run(&sub_dir, &["add", "tracked.txt"]).unwrap();
+    cli.run(
+        &sub_dir,
+        &[
+            "-c",
+            "user.name=GitHunk Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "advance sub",
+        ],
+    )
+    .unwrap();
+    std::fs::write(sub_dir.join("untracked.txt"), "temp\n").unwrap();
+    cli.run(&parent.0, &["add", "vendor/lib"]).unwrap();
+
+    discard_submodule_changes(&cli, &ctx, Path::new("vendor/lib")).unwrap();
+
+    let restored_head = String::from_utf8(
+        cli.output(&sub_dir, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    assert_eq!(restored_head, expected_head);
+    assert!(!sub_dir.join("untracked.txt").exists());
+    let snap = crate::load_snapshot(&parent.0, &cli).unwrap();
+    assert!(snap.changes.is_empty(), "expected clean parent repo, got {:?}", snap.changes);
+}
+
+#[test]
 fn reset_branch_to_remote_resets_both_other_and_current_local_branch() {
     let repo = TestRepo::new(true);
     let cli = GitCli::default();

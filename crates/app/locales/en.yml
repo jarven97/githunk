@@ -255,7 +255,7 @@ sidebar_menu.removing_submodule: Removing submodule…
 sidebar_menu.submodule_removed: Submodule removed
 sidebar_menu.remove_submodule_title: Delete submodule?
 sidebar_menu.remove_submodule_description: "Delete submodule %{path}? This deinitializes it, removes it from .gitmodules and the working tree, and clears its cached git module."
-sidebar_menu.remove_submodule: "Delete %{path}"
+sidebar_menu.remove_submodule: Delete submodule
 sidebar_menu.delete_tag_title: Delete tag?
 sidebar_menu.delete_tag_description: "Delete tag %{name} from this repository."
 sidebar_menu.delete_tag: Delete tag
@@ -272,10 +272,15 @@ sidebar_menu.pop_stash: "Pop %{reference}"
 sidebar_menu.open_worktree: "Open %{path}"
 sidebar_menu.copy_path: Copy path
 sidebar_menu.path_copied: Path copied
-sidebar_menu.open_submodule: "Open %{path}"
-sidebar_menu.init_submodule: "Initialize %{path}"
-sidebar_menu.update_submodule: "Update %{path}"
-sidebar_menu.commit_submodule: "Commit %{path}…"
+sidebar_menu.open_submodule: Open submodule
+sidebar_menu.init_submodule: Initialize
+sidebar_menu.update_submodule: Update
+sidebar_menu.commit_submodule: Commit changes…
+sidebar_menu.discard_submodule: Discard changes
+sidebar_menu.discarding_submodule: Discarding submodule changes…
+sidebar_menu.submodule_discarded: Submodule changes discarded
+sidebar_menu.discard_submodule_title: Discard submodule changes?
+sidebar_menu.discard_submodule_description: "Discard all uncommitted changes in submodule %{path} and reset it to the recorded commit? This cannot be undone."
 sidebar_menu.invalid_ref: "Cannot resolve %{reference} to a commit"
 sidebar_menu.fetch_remote: "Fetch %{name}"
 sidebar_menu.edit_remote: "Edit %{name}…"

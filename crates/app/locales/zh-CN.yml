@@ -255,7 +255,7 @@ sidebar_menu.removing_submodule: 正在删除子模块…
 sidebar_menu.submodule_removed: 已删除子模块
 sidebar_menu.remove_submodule_title: 删除子模块？
 sidebar_menu.remove_submodule_description: "删除子模块 %{path}？这会反初始化该子模块、将其从 .gitmodules 和工作区移除，并清理其缓存的 git 模块目录。"
-sidebar_menu.remove_submodule: "删除 %{path}"
+sidebar_menu.remove_submodule: 删除子模块
 sidebar_menu.delete_tag_title: 删除标签？
 sidebar_menu.delete_tag_description: "从当前仓库删除标签 %{name}。"
 sidebar_menu.delete_tag: 删除标签
@@ -272,10 +272,15 @@ sidebar_menu.pop_stash: "弹出 %{reference}"
 sidebar_menu.open_worktree: "打开 %{path}"
 sidebar_menu.copy_path: 复制路径
 sidebar_menu.path_copied: 已复制路径
-sidebar_menu.open_submodule: "打开 %{path}"
-sidebar_menu.init_submodule: "初始化 %{path}"
-sidebar_menu.update_submodule: "更新 %{path}"
-sidebar_menu.commit_submodule: "提交 %{path}…"
+sidebar_menu.open_submodule: 打开子模块
+sidebar_menu.init_submodule: 初始化
+sidebar_menu.update_submodule: 更新
+sidebar_menu.commit_submodule: 提交改动…
+sidebar_menu.discard_submodule: 丢弃改动
+sidebar_menu.discarding_submodule: 正在丢弃子模块改动…
+sidebar_menu.submodule_discarded: 已丢弃子模块改动
+sidebar_menu.discard_submodule_title: 丢弃子模块改动？
+sidebar_menu.discard_submodule_description: "丢弃子模块 %{path} 中所有未提交的改动，并将其重置回父仓库记录的提交？此操作无法撤销。"
 sidebar_menu.invalid_ref: "无法将 %{reference} 解析为提交"
 sidebar_menu.fetch_remote: "拉取 %{name}"
 sidebar_menu.edit_remote: "编辑 %{name}…"

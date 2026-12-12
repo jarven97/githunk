@@ -1057,6 +1057,34 @@ pub fn commit_submodule(
     )
 }
 
+pub fn discard_submodule_changes(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+) -> Result<(), CliError> {
+    validate_relative_submodule_path(path)?;
+    let _ = cli.run(
+        &context.work_dir,
+        &[OsStr::new("reset"), OsStr::new("--"), path.as_os_str()],
+    );
+    let sub_dir = context.work_dir.join(path);
+    if sub_dir.join(".git").exists() {
+        cli.run(&sub_dir, &["reset", "--hard", "HEAD"])?;
+        cli.run(&sub_dir, &["clean", "-fd"])?;
+        cli.run(
+            &context.work_dir,
+            &[
+                OsStr::new("submodule"),
+                OsStr::new("update"),
+                OsStr::new("--force"),
+                OsStr::new("--"),
+                path.as_os_str(),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn add_submodule(
     cli: &GitCli,
     context: &RepoContext,
