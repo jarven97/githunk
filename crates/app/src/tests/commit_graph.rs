@@ -2460,3 +2460,32 @@ fn solo_resets_commit_graph_horizontal_scroll_to_left() {
         });
     });
 }
+
+#[test]
+fn ctrl_click_commit_expands_collapsed_inspector() {
+    with_test_context("ctrl_click_commit_expands_collapsed_inspector", |cx| {
+        let repo = author_filter_repo();
+        let (app, cx) = mount_repo(cx, &repo);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            app.update(cx, |app, cx| app.set_inspector_collapsed(true, window, cx));
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+        with_app(cx, |cx| assert!(app.read(cx).inspector_collapsed));
+        assert!(cx.debug_bounds("workspace-inspector").is_none());
+
+        click_graph_row(cx, 1, gpui_kit::Modifiers::control());
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+
+        with_app(cx, |cx| {
+            assert!(!app.read(cx).inspector_collapsed);
+            let tab = app.read(cx).active_tab().unwrap().read(cx);
+            assert_eq!(tab.selected_commits(), &[repo.history.commits[1].oid]);
+        });
+        assert!(cx.debug_bounds("workspace-inspector").is_some());
+    });
+}

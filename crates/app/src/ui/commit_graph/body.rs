@@ -2,19 +2,22 @@ use super::*;
 
 pub(crate) type GraphBoolQueryFn = Rc<dyn Fn(&gpui_kit::App) -> bool>;
 pub(crate) type GraphActionFn = Rc<dyn Fn(&mut gpui_kit::App)>;
+pub(crate) type GraphWindowActionFn = Rc<dyn Fn(&mut gpui_kit::Window, &mut gpui_kit::App)>;
 pub(crate) type GraphBranchFn = Rc<dyn Fn(String, &mut gpui_kit::App)>;
 pub(crate) type GraphWindowBranchFn = Rc<dyn Fn(String, &mut gpui_kit::Window, &mut gpui_kit::App)>;
 pub(crate) type GraphOidFn = Rc<dyn Fn([u8; 20], &mut gpui_kit::App)>;
+pub(crate) type GraphWindowOidFn =
+    Rc<dyn Fn([u8; 20], &mut gpui_kit::Window, &mut gpui_kit::App)>;
 pub(crate) type GraphOffsetYFn = Rc<dyn Fn(f32, &mut gpui_kit::App)>;
 
 #[derive(Clone)]
 pub(crate) struct CommitGraphBodyHost {
     pub(crate) is_resizing: GraphBoolQueryFn,
     pub(crate) on_select_working_tree: GraphActionFn,
-    pub(crate) on_toggle_working_tree_selection: GraphActionFn,
+    pub(crate) on_toggle_working_tree_selection: GraphWindowActionFn,
     pub(crate) on_checkout_local_branch: GraphBranchFn,
     pub(crate) on_checkout_remote_branch: GraphWindowBranchFn,
-    pub(crate) on_toggle_commit_selection: GraphOidFn,
+    pub(crate) on_toggle_commit_selection: GraphWindowOidFn,
     pub(crate) on_select_commit: GraphOidFn,
     pub(crate) on_scroll_offset_y: GraphOffsetYFn,
     pub(crate) on_stash_changes: GraphActionFn,
@@ -866,7 +869,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 if wip_offset > 0 && visual_index == 0 {
                     let modifiers = event.modifiers();
                     if modifiers.secondary(cx) || modifiers.control {
-                        (click_host.on_toggle_working_tree_selection)(cx);
+                        (click_host.on_toggle_working_tree_selection)(window, cx);
                     } else {
                         (click_host.on_select_working_tree)(cx);
                     }
@@ -910,7 +913,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                 // On macOS `secondary` is Command; also accept the
                 // physical Control key for additive selection.
                 if modifiers.secondary(cx) || modifiers.control {
-                    (click_host.on_toggle_commit_selection)(oid, cx);
+                    (click_host.on_toggle_commit_selection)(oid, window, cx);
                 } else {
                     (click_host.on_select_commit)(oid, cx);
                 }

@@ -286,6 +286,15 @@ impl GitHunk {
                         .ok();
                 }
             }),
+            on_toggle_commit: std::rc::Rc::new({
+                let app = app.clone();
+                move |tab_id, oid, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.toggle_sidebar_commit(tab_id, oid, window, cx);
+                    })
+                    .ok();
+                }
+            }),
             on_enter_submodule: std::rc::Rc::new({
                 let app = app.clone();
                 move |tab_id, path, cx| {
@@ -623,9 +632,11 @@ impl GitHunk {
                     }),
                     on_toggle_working_tree_selection: std::rc::Rc::new({
                         let app = app_weak.clone();
-                        move |cx| {
-                            app.update(cx, |app, cx| app.toggle_working_tree_selection(cx))
-                                .ok();
+                        move |window, cx| {
+                            app.update(cx, |app, cx| {
+                                app.toggle_working_tree_selection(window, cx);
+                            })
+                            .ok();
                         }
                     }),
                     on_checkout_local_branch: std::rc::Rc::new({
@@ -646,9 +657,11 @@ impl GitHunk {
                     }),
                     on_toggle_commit_selection: std::rc::Rc::new({
                         let app = app_weak.clone();
-                        move |oid, cx| {
-                            app.update(cx, |app, cx| app.toggle_commit_selection(oid, cx))
-                                .ok();
+                        move |oid, window, cx| {
+                            app.update(cx, |app, cx| {
+                                app.toggle_commit_selection(oid, window, cx);
+                            })
+                            .ok();
                         }
                     }),
                     on_select_commit: std::rc::Rc::new({

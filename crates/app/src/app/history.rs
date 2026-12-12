@@ -170,6 +170,26 @@ impl GitHunk {
         oid: [u8; 20],
         cx: &mut Context<Self>,
     ) {
+        self.reveal_sidebar_commit_inner(tab_id, oid, None, cx);
+    }
+
+    pub(crate) fn toggle_sidebar_commit(
+        &mut self,
+        tab_id: u64,
+        oid: [u8; 20],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reveal_sidebar_commit_inner(tab_id, oid, Some(window), cx);
+    }
+
+    fn reveal_sidebar_commit_inner(
+        &mut self,
+        tab_id: u64,
+        oid: [u8; 20],
+        toggle_window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.active_tab() else {
             return;
         };
@@ -183,7 +203,11 @@ impl GitHunk {
         if center_view == CenterView::Diff {
             self.show_graph(cx);
         }
-        self.select_commit(oid, cx);
+        if let Some(window) = toggle_window {
+            self.toggle_commit_selection(oid, window, cx);
+        } else {
+            self.select_commit(oid, cx);
+        }
         if !self.reveal_commit_row(oid, cx) {
             self.graph_ui.pending_reveal = Some((tab_id, oid));
             if center_view == CenterView::Diff && has_history {
@@ -346,10 +370,15 @@ impl GitHunk {
 
     /// Cmd/Ctrl+clicking the uncommitted (WIP) node toggles a comparison
     /// between the currently selected commit and the working tree.
-    pub(crate) fn toggle_working_tree_selection(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_working_tree_selection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        self.ensure_inspector_expanded(window, cx);
         let (comparison, selected) = {
             let tab_ref = tab.read(cx);
             (tab_ref.comparison_target(), tab_ref.selected_commit())
@@ -377,7 +406,13 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn toggle_commit_selection(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+    pub(crate) fn toggle_commit_selection(
+        &mut self,
+        oid: [u8; 20],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_inspector_expanded(window, cx);
         self.select_commit_for_comparison(oid, cx);
     }
 

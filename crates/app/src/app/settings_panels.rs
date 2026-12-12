@@ -1511,6 +1511,16 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn ensure_inspector_expanded(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.inspector_collapsed {
+            self.set_inspector_collapsed(false, window, cx);
+        }
+    }
+
     pub(crate) fn set_inspector_collapsed(
         &mut self,
         collapsed: bool,

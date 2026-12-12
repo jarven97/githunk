@@ -1495,7 +1495,12 @@ pub(super) fn render_entry<V: Render>(
                         Some((tab.id, oid))
                     });
                     if let Some((tab_id, oid)) = jump {
-                        (click_host.on_reveal_commit)(tab_id, oid, cx);
+                        let modifiers = event.modifiers();
+                        if modifiers.secondary(cx) || modifiers.control {
+                            (click_host.on_toggle_commit)(tab_id, oid, window, cx);
+                        } else {
+                            (click_host.on_reveal_commit)(tab_id, oid, cx);
+                        }
                     }
                 }
                 EntryAction::Inert => {}
