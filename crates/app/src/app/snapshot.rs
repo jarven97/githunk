@@ -556,6 +556,79 @@ impl GitHunk {
         );
     }
 
+    pub(crate) fn restart_auto_refresh_timer(&mut self, cx: &mut Context<Self>) {
+        self.watcher.auto_refresh_generation = self.watcher.auto_refresh_generation.wrapping_add(1);
+        let generation = self.watcher.auto_refresh_generation;
+        if cfg!(test) {
+            return;
+        }
+        let Some(secs) = self
+            .settings_form
+            .settings
+            .auto_refresh_interval_secs
+            .filter(|&s| s > 0)
+        else {
+            return;
+        };
+        let interval = Duration::from_secs(u64::from(secs));
+        let app = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            loop {
+                cx.background_executor().timer(interval).await;
+                let keep_running = app
+                    .update(cx, |app, cx| {
+                        if app.watcher.auto_refresh_generation != generation {
+                            return false;
+                        }
+                        app.trigger_auto_refresh_tick(cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub(crate) fn trigger_auto_refresh_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        if self
+            .settings_form
+            .settings
+            .auto_refresh_interval_secs
+            .is_none()
+        {
+            return false;
+        }
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let idle = {
+            let tab_ref = tab.read(cx);
+            tab_ref.snapshot.is_some()
+                && !tab_ref.loading
+                && !tab_ref.refreshing
+                && tab_ref.busy.is_none()
+        };
+        if !idle {
+            return false;
+        }
+        let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
+        self.refresh_tab_with_options(
+            tab,
+            cx,
+            false,
+            true,
+            false,
+            None,
+            scan_other_worktrees,
+            false,
+            false,
+        );
+        true
+    }
+
     /// Incremental refresh driven by a watcher event or on-demand sidebar
     /// panel switch, avoiding full scans when only a subset of the repo changed.
     pub(crate) fn refresh_tab_scoped(
@@ -918,7 +991,9 @@ impl GitHunk {
                     app.invalidate_activity_repo(&common_dir, cx);
                 }
                 if applied {
-                    if scope.is_none_or(|s| s.intersects(githunk_git_core::WatchScope::WORKTREE_FILES)) {
+                    if scope
+                        .is_none_or(|s| s.intersects(githunk_git_core::WatchScope::WORKTREE_FILES))
+                    {
                         app.record_worktree_scan_duration(started.elapsed());
                     }
                     app.watch_active(cx);
@@ -939,9 +1014,7 @@ impl GitHunk {
                         } else {
                             app.load_active_diff(current.clone(), cx);
                         }
-                    } else if !had_conflicts
-                        && let Some(first_path) = first_conflict
-                    {
+                    } else if !had_conflicts && let Some(first_path) = first_conflict {
                         app.select_path(first_path, false, cx);
                     } else {
                         app.load_active_diff(current.clone(), cx);
@@ -978,7 +1051,9 @@ impl GitHunk {
 
     pub(crate) fn record_worktree_scan_duration(&mut self, elapsed: Duration) {
         self.watcher.last_worktree_scan_duration = elapsed;
-        let cooldown_ms = (elapsed.as_millis() as u64).saturating_mul(3).clamp(300, 5_000);
+        let cooldown_ms = (elapsed.as_millis() as u64)
+            .saturating_mul(3)
+            .clamp(300, 5_000);
         self.watcher.next_worktree_refresh_after =
             Some(Instant::now() + Duration::from_millis(cooldown_ms));
     }

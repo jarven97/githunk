@@ -878,6 +878,7 @@ pub(crate) struct WatcherState {
     pub(crate) last_worktree_scan_duration: Duration,
     pub(crate) next_worktree_refresh_after: Option<Instant>,
     pub(crate) pending_worktree_refresh_scope: Option<githunk_git_core::WatchScope>,
+    pub(crate) auto_refresh_generation: u64,
 }
 
 pub(crate) struct TerminalInstance {
@@ -1486,7 +1487,7 @@ impl GitHunk {
                 githunk_review_ledger::default_reviews_dir(),
             )
         };
-        Self {
+        let mut app = Self {
             tab_state: TabState::new_with(recent_repositories, workspaces),
             titlebar_progress: HashMap::new(),
             titlebar_progress_preview: TitlebarProgressState::default(),
@@ -1514,7 +1515,9 @@ impl GitHunk {
             pending_push_rejected: None,
             pending_remote_branch_prompt: None,
             git_slots: GitTaskSlots::default(),
-        }
+        };
+        app.restart_auto_refresh_timer(cx);
+        app
     }
 
     pub(crate) fn sync_all_titlebar_progress(&mut self, cx: &mut Context<Self>) {

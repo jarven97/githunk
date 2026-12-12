@@ -57,6 +57,7 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) activity_settings: &'a ActivitySettings,
     pub(crate) author_alias_groups: Vec<AuthorAliasGroupRowProps>,
     pub(crate) cache_summary: DiskCacheSummary,
+    pub(crate) auto_refresh_interval_secs: Option<u32>,
     pub(crate) log_retention_days: Option<u32>,
     pub(crate) log_storage_summary: githunk_logger::LogStorageSummary,
     pub(crate) has_log_directory: bool,
@@ -73,6 +74,7 @@ pub(crate) type SetActivityWeekStartCallback = Rc<dyn Fn(ActivityWeekStartPrefer
 pub(crate) type SetActivityDateBasisCallback = Rc<dyn Fn(ActivityDateBasisPreference, &mut App)>;
 pub(crate) type SetActivityThresholdCallback = Rc<dyn Fn(u64, &mut App)>;
 pub(crate) type ClearActivityCacheCallback = Rc<dyn Fn(&mut App)>;
+pub(crate) type SetAutoRefreshIntervalCallback = Rc<dyn Fn(Option<u32>, &mut App)>;
 pub(crate) type SetLogRetentionCallback = Rc<dyn Fn(Option<u32>, &mut App)>;
 pub(crate) type AppActionCallback = Rc<dyn Fn(&mut App)>;
 pub(crate) type WindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -97,6 +99,7 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_add_alias_group: WindowActionCallback,
     pub(crate) on_remove_alias_group: RemoveItemCallback,
     pub(crate) on_clear_activity_cache: ClearActivityCacheCallback,
+    pub(crate) on_set_auto_refresh_interval: SetAutoRefreshIntervalCallback,
     pub(crate) on_set_log_retention_days: SetLogRetentionCallback,
     pub(crate) on_clear_disk_logs: AppActionCallback,
     pub(crate) on_open_log_directory: AppActionCallback,
@@ -730,6 +733,78 @@ pub(crate) fn render(
             )
     };
 
+    let auto_refresh_group = {
+        let interval = props.auto_refresh_interval_secs;
+        let on_set_interval = callbacks.on_set_auto_refresh_interval.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.auto_refresh.title").to_string())
+            .description(crate::t!("settings.auto_refresh.description").to_string())
+            .item(
+                SettingItem::render(move |_, _, cx| {
+                    let colors = cx.theme().colors;
+                    let interval_button = |id: &'static str, label: String, secs: Option<u32>| {
+                        let selected = interval == secs;
+                        let cb = on_set_interval.clone();
+                        Button::new(id)
+                            .label(label)
+                            .when(selected, |b| b.secondary())
+                            .when(!selected, |b| b.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(move |_, _, cx| cb(secs, cx))
+                    };
+                    v_flex()
+                        .id("settings-auto-refresh")
+                        .gap_1p5()
+                        .child(
+                            div().text_xs().text_color(colors.muted_foreground).child(
+                                crate::t!("settings.auto_refresh.interval_label").to_string(),
+                            ),
+                        )
+                        .child(h_flex().flex_wrap().gap_2().children([
+                            interval_button(
+                                "settings-auto-refresh-off",
+                                crate::t!("settings.auto_refresh.off").to_string(),
+                                None,
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-30s",
+                                crate::t!("settings.auto_refresh.30s").to_string(),
+                                Some(30),
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-1m",
+                                crate::t!("settings.auto_refresh.1m").to_string(),
+                                Some(60),
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-5m",
+                                crate::t!("settings.auto_refresh.5m").to_string(),
+                                Some(300),
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-10m",
+                                crate::t!("settings.auto_refresh.10m").to_string(),
+                                Some(600),
+                            ),
+                            interval_button(
+                                "settings-auto-refresh-15m",
+                                crate::t!("settings.auto_refresh.15m").to_string(),
+                                Some(900),
+                            ),
+                        ]))
+                })
+                .keywords([
+                    crate::t!("settings.auto_refresh.title").to_string(),
+                    "auto refresh".to_owned(),
+                    "polling".to_owned(),
+                    "interval".to_owned(),
+                    "自动刷新".to_owned(),
+                    "刷新间隔".to_owned(),
+                ]),
+            )
+    };
+
     let logs_group = {
         let retention = props.log_retention_days;
         let summary = props.log_storage_summary;
@@ -910,6 +985,7 @@ pub(crate) fn render(
         .group(language_group)
         .group(branch_grouping_group)
         .group(custom_commands_group)
+        .group(auto_refresh_group)
         .group(logs_group)
         .group(reset_group);
 
