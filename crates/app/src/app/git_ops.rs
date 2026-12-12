@@ -2543,7 +2543,10 @@ impl GitHunk {
             RemoteBranchPromptKind::Pull { .. } => {
                 githunk_git_core::is_pull_no_tracking_information(error)
             }
-            RemoteBranchPromptKind::Push => githunk_git_core::is_push_no_upstream_branch(error),
+            RemoteBranchPromptKind::Push => {
+                githunk_git_core::is_push_no_upstream_branch(error)
+                    || githunk_git_core::is_push_upstream_branch_mismatch(error)
+            }
         };
         if !matches_error {
             return false;
@@ -2579,7 +2582,7 @@ impl GitHunk {
 
         let tab = pending.tab;
         let kind = pending.kind;
-        let (remotes, local_branch, is_local_branch) = {
+        let (remotes, local_branch, is_local_branch, existing_upstream) = {
             let tab_ref = tab.read(cx);
             let Some(snapshot) = tab_ref.snapshot.as_ref() else {
                 return;
@@ -2588,7 +2591,17 @@ impl GitHunk {
             let is_local_branch = !local_branch.is_empty()
                 && local_branch != "HEAD"
                 && snapshot.branches.iter().any(|b| b == &local_branch);
-            (snapshot.remotes.clone(), local_branch, is_local_branch)
+            let existing_upstream = snapshot
+                .branch_upstreams
+                .iter()
+                .find(|(b, _)| b == &local_branch)
+                .map(|(_, u)| u.clone());
+            (
+                snapshot.remotes.clone(),
+                local_branch,
+                is_local_branch,
+                existing_upstream,
+            )
         };
         if matches!(kind, RemoteBranchPromptKind::Push) && !is_local_branch {
             return;
@@ -2642,15 +2655,33 @@ impl GitHunk {
                     t!("pull_no_tracking.submit_detached").to_string()
                 },
             ),
-            RemoteBranchPromptKind::Push => (
-                "push_no_upstream",
-                "push-no-upstream-dialog",
-                "push-no-upstream-branch-input",
-                "push-no-upstream-submit",
-                t!("push_no_upstream.title").to_string(),
-                t!("push_no_upstream.description", local = &local_branch).to_string(),
-                t!("push_no_upstream.submit").to_string(),
-            ),
+            RemoteBranchPromptKind::Push => {
+                let (title, description) = if let Some(upstream) = existing_upstream.as_deref() {
+                    (
+                        t!("push_upstream_mismatch.title").to_string(),
+                        t!(
+                            "push_upstream_mismatch.description",
+                            local = &local_branch,
+                            upstream = upstream
+                        )
+                        .to_string(),
+                    )
+                } else {
+                    (
+                        t!("push_no_upstream.title").to_string(),
+                        t!("push_no_upstream.description", local = &local_branch).to_string(),
+                    )
+                };
+                (
+                    "push_no_upstream",
+                    "push-no-upstream-dialog",
+                    "push-no-upstream-branch-input",
+                    "push-no-upstream-submit",
+                    title,
+                    description,
+                    t!("push_no_upstream.submit").to_string(),
+                )
+            }
         };
 
         let branch_input = cx.new(|cx| {

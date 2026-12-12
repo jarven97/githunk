@@ -329,6 +329,8 @@ push_no_upstream.branch_placeholder: 例如：main 或 dev
 push_no_upstream.tracking_hint: "将把本地分支 “%{local}” 推送到 “%{remote}/%{branch}” 并设为上游分支。"
 push_no_upstream.branch_required: 请输入远程分支名称。
 push_no_upstream.submit: 推送并关联上游
+push_upstream_mismatch.title: 上游分支名称不匹配
+push_upstream_mismatch.description: "当前本地分支“%{local}”关联的上游分支是“%{upstream}”（名称不一致）。请选择要推送并重新关联的远程仓库和目标分支名。"
 submodule_dialog.add_title: 添加子模块
 submodule_dialog.url_label: 仓库地址（URL）
 submodule_dialog.url_placeholder: "https://github.com/org/repo.git"

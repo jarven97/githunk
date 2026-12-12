@@ -715,6 +715,18 @@ pub fn is_push_no_upstream_branch(error: &CliError) -> bool {
     stderr.to_ascii_lowercase().contains("has no upstream branch")
 }
 
+/// Returns `true` when `error` is a `git push` failure caused by `push.default = simple`
+/// rejecting a push because the configured upstream branch name does not match the
+/// local branch name.
+pub fn is_push_upstream_branch_mismatch(error: &CliError) -> bool {
+    let CliError::Failed { stderr, .. } = error else {
+        return false;
+    };
+    stderr
+        .to_ascii_lowercase()
+        .contains("the upstream branch of your current branch does not match")
+}
+
 /// Pushes `local_branch` to `remote_branch` on `remote` and sets it as the
 /// upstream tracking branch (`git push --set-upstream --progress -- <remote> <local>:<remote>`).
 pub fn push_to_remote_branch_and_track(
