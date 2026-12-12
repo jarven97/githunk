@@ -3160,6 +3160,7 @@ impl Render for GitHunk {
         self.sync_all_titlebar_progress(cx);
         let active_repo_tab_id = self.active_tab().map(|tab| tab.read(cx).id);
         let active = self.active_app_tab().map(|tab| tab.id);
+        self.sync_settings_pet_preview(active == Some(AppTabId::Settings), cx);
         let (nprogress_active, nprogress_value, nprogress_opacity, nprogress_frame) =
             if let Some(id) = active_repo_tab_id {
                 self.titlebar_progress
@@ -4705,6 +4706,7 @@ impl Render for GitHunk {
                                     .expect("settings_view_state initialized"),
                                 current_theme: self.settings_form.settings.theme,
                                 current_progress_pet: self.settings_form.settings.progress_pet,
+                                progress_pet_preview_tick: self.settings_form.pet_preview_tick,
                                 current_language: self.settings_form.settings.language,
                                 branch_grouping_rules,
                                 custom_commands,
@@ -5460,6 +5462,24 @@ impl Render for GitHunk {
     }
 }
 
+pub(crate) fn progress_bar_gradient(
+    pet: crate::settings::ProgressPet,
+    primary: gpui_kit::Hsla,
+) -> gpui_kit::Background {
+    let rgb = |hex: u32| gpui_kit::Hsla::from(gpui_kit::rgb(hex));
+    let (track_start, track_end) = match pet {
+        crate::settings::ProgressPet::Rocket => (rgb(0xEF4444), rgb(0xFACC15)),
+        crate::settings::ProgressPet::Cat => (rgb(0xFB7185), rgb(0xFBBF24)),
+        crate::settings::ProgressPet::Dog => (rgb(0x34D399), rgb(0xFBBF24)),
+        crate::settings::ProgressPet::None => (primary.opacity(0.55), primary),
+    };
+    gpui_kit::linear_gradient(
+        90.0,
+        gpui_kit::linear_color_stop(track_start, 0.0),
+        gpui_kit::linear_color_stop(track_end, 1.0),
+    )
+}
+
 #[inline(never)]
 fn render_titlebar_nprogress_bar(
     progress: f32,
@@ -5469,18 +5489,7 @@ fn render_titlebar_nprogress_bar(
     primary: gpui_kit::Hsla,
 ) -> gpui_kit::AnyElement {
     let clamped_opacity = opacity.clamp(0.0, 1.0);
-    let rgb = |hex: u32| gpui_kit::Hsla::from(gpui_kit::rgb(hex));
-    let (track_start, track_end) = match pet {
-        crate::settings::ProgressPet::Rocket => (rgb(0xEF4444), rgb(0xFACC15)),
-        crate::settings::ProgressPet::Cat => (rgb(0xFB7185), rgb(0xFBBF24)),
-        crate::settings::ProgressPet::Dog => (rgb(0x34D399), rgb(0xFBBF24)),
-        crate::settings::ProgressPet::None => (primary.opacity(0.55), primary),
-    };
-    let bar_gradient = gpui_kit::linear_gradient(
-        90.0,
-        gpui_kit::linear_color_stop(track_start, 0.0),
-        gpui_kit::linear_color_stop(track_end, 1.0),
-    );
+    let bar_gradient = progress_bar_gradient(pet, primary);
     let (pet_w, pet_h, pet_right, pet_bottom) = match pet {
         crate::settings::ProgressPet::Rocket => (px(28.0), px(18.0), px(-14.0), px(-8.0)),
         crate::settings::ProgressPet::Cat | crate::settings::ProgressPet::Dog => {
@@ -5529,7 +5538,7 @@ fn render_titlebar_nprogress_bar(
 }
 
 #[inline(never)]
-fn render_progress_pet_canvas(
+pub(crate) fn render_progress_pet_canvas(
     pet: crate::settings::ProgressPet,
     frame_tick: u32,
     opacity: f32,
@@ -5542,6 +5551,12 @@ fn render_progress_pet_canvas(
             let y0 = f32::from(bounds.top());
             let w = f32::from(bounds.size.width);
             let h = f32::from(bounds.size.height);
+            let base_h = if pet == crate::settings::ProgressPet::Rocket {
+                18.0
+            } else {
+                16.0
+            };
+            let dot_scale = (h / base_h).max(0.5);
             let pt = |nx: f32, ny: f32| gpui_kit::point(px(x0 + nx * w), px(y0 + ny * h));
             let col = |hex: u32, alpha: f32| {
                 gpui_kit::Hsla::from(gpui_kit::rgb(hex)).opacity((alpha * opacity).clamp(0.0, 1.0))
@@ -5560,13 +5575,14 @@ fn render_progress_pet_canvas(
                 }
             };
             let paint_dot = |window: &mut gpui_kit::Window, cx: f32, cy: f32, r: f32, fill: gpui_kit::Hsla| {
-                let d = r * 2.0;
+                let sr = r * dot_scale;
+                let d = sr * 2.0;
                 let dot_bounds = gpui_kit::Bounds::new(
-                    gpui_kit::point(px(x0 + cx * w - r), px(y0 + cy * h - r)),
+                    gpui_kit::point(px(x0 + cx * w - sr), px(y0 + cy * h - sr)),
                     gpui_kit::size(px(d), px(d)),
                 );
                 window.paint_quad(
-                    gpui_kit::fill(dot_bounds, fill).corner_radii(gpui_kit::Corners::all(px(r))),
+                    gpui_kit::fill(dot_bounds, fill).corner_radii(gpui_kit::Corners::all(px(sr))),
                 );
             };
             let bob = if stride == 1 { -0.05 } else { 0.0 };

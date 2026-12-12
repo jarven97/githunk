@@ -136,6 +136,7 @@ impl GitHunk {
             self.settings_form.settings.progress_pet = pet;
             self.save_settings();
         }
+        self.settings_form.pet_preview_tick = 8;
         self.preview_titlebar_progress(cx);
     }
 
