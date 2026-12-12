@@ -1025,6 +1025,7 @@ pub(crate) struct TitlebarProgressState {
 pub(crate) struct GitHunk {
     pub(crate) tab_state: TabState,
     pub(crate) titlebar_progress: HashMap<u64, TitlebarProgressState>,
+    pub(crate) titlebar_progress_preview: TitlebarProgressState,
     pub(crate) graph_ui: CommitGraphUiState,
     pub(crate) file_tree_diff: FileTreeDiffState,
     pub(crate) search_inputs: SearchInputState,
@@ -1458,6 +1459,7 @@ impl GitHunk {
         Self {
             tab_state: TabState::new_with(recent_repositories, workspaces),
             titlebar_progress: HashMap::new(),
+            titlebar_progress_preview: TitlebarProgressState::default(),
             graph_ui,
             file_tree_diff,
             search_inputs,
@@ -1607,6 +1609,71 @@ impl GitHunk {
             })
             .detach();
         }
+    }
+
+    /// Plays a ~1.6s preview of the titlebar progress bar & selected pet on the
+    /// Settings tab so users can immediately see how each pet looks in motion.
+    pub(crate) fn preview_titlebar_progress(&mut self, cx: &mut Context<Self>) {
+        const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+        const PREVIEW_ACTIVE_TICKS: u32 = 85;
+        let state = &mut self.titlebar_progress_preview;
+        state.active = true;
+        state.finishing = false;
+        state.progress = 0.04;
+        state.opacity = 0.35;
+        state.frame_tick = 0;
+        state.generation += 1;
+        let generation = state.generation;
+        cx.notify();
+
+        cx.spawn(async move |app, cx| {
+            loop {
+                cx.background_executor().timer(FRAME_INTERVAL).await;
+                let keep_going = app
+                    .update(cx, |app, cx| {
+                        let state = &mut app.titlebar_progress_preview;
+                        if state.generation != generation || !state.active {
+                            return false;
+                        }
+                        state.frame_tick = state.frame_tick.wrapping_add(1);
+                        if !state.finishing {
+                            state.opacity = (state.opacity + 0.14).min(1.0);
+                            let remaining = (0.92 - state.progress).max(0.0);
+                            let step = (remaining * 0.032).max(0.004);
+                            state.progress = (state.progress + step).min(0.92);
+                            if state.frame_tick >= PREVIEW_ACTIVE_TICKS {
+                                state.finishing = true;
+                            }
+                        } else if state.progress < 1.0 {
+                            state.opacity = (state.opacity + 0.25).min(1.0);
+                            let step = ((1.0 - state.progress) * 0.45).max(0.08);
+                            state.progress = (state.progress + step).min(1.0);
+                        } else {
+                            state.opacity = (state.opacity - 0.18).max(0.0);
+                        }
+                        let done =
+                            state.finishing && state.progress >= 1.0 && state.opacity <= 0.001;
+                        if done {
+                            state.active = false;
+                            state.finishing = false;
+                            state.progress = 0.0;
+                            state.opacity = 0.0;
+                        }
+                        if app
+                            .active_app_tab()
+                            .is_some_and(|tab| tab.id == AppTabId::Settings)
+                        {
+                            cx.notify();
+                        }
+                        !done
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn ui_zoom(&self) -> f32 {

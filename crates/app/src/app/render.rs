@@ -3159,11 +3159,19 @@ impl Render for GitHunk {
             .unwrap_or((false, None, false, false, false));
         self.sync_all_titlebar_progress(cx);
         let active_repo_tab_id = self.active_tab().map(|tab| tab.read(cx).id);
-        let (nprogress_active, nprogress_value, nprogress_opacity, nprogress_frame) = active_repo_tab_id
-            .and_then(|id| self.titlebar_progress.get(&id))
-            .map(|state| (state.active, state.progress, state.opacity, state.frame_tick))
-            .unwrap_or((false, 0.0, 0.0, 0));
         let active = self.active_app_tab().map(|tab| tab.id);
+        let (nprogress_active, nprogress_value, nprogress_opacity, nprogress_frame) =
+            if let Some(id) = active_repo_tab_id {
+                self.titlebar_progress
+                    .get(&id)
+                    .map(|state| (state.active, state.progress, state.opacity, state.frame_tick))
+                    .unwrap_or((false, 0.0, 0.0, 0))
+            } else if active == Some(AppTabId::Settings) && self.titlebar_progress_preview.active {
+                let state = &self.titlebar_progress_preview;
+                (state.active, state.progress, state.opacity, state.frame_tick)
+            } else {
+                (false, 0.0, 0.0, 0)
+            };
         let repo_tab_count = self
             .tab_state
             .tabs

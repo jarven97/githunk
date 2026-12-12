@@ -2078,19 +2078,51 @@ fn settings_progress_pet_persists_and_toggles_pet_on_nprogress_bar(
 
     cx.update(|window, cx| window.click("settings-progress-pet-rocket", cx));
     cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     with_app(cx, |cx| {
+        let app = app.read(cx);
         assert_eq!(
-            app.read(cx).settings_form.settings.progress_pet,
+            app.settings_form.settings.progress_pet,
             crate::settings::ProgressPet::Rocket
         );
+        assert!(app.titlebar_progress_preview.active);
     });
+    assert!(
+        cx.debug_bounds("titlebar-nprogress-bar").is_some(),
+        "selecting a pet in settings should preview the titlebar progress bar"
+    );
+    assert!(
+        cx.debug_bounds("titlebar-nprogress-pet").is_some(),
+        "selecting rocket in settings should preview the pet along the bar"
+    );
     assert_eq!(
         crate::settings::AppSettings::load(&path).progress_pet,
         crate::settings::ProgressPet::Rocket
     );
 
+    // Mid-preview (~600ms): bar and pet remain visible and progress advances.
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_some());
+
+    // After ~1.8s total: preview smoothly completes and hides.
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(1200));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("titlebar-nprogress-bar").is_none(),
+        "settings titlebar progress preview should auto-hide after ~1.6s"
+    );
+
     cx.update(|window, cx| window.click("settings-progress-pet-none", cx));
     cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
     app.update(cx, |app, cx| {
         let index = app
             .app_tab_index(AppTabId::Repository(1))
