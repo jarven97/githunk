@@ -146,7 +146,10 @@ pub use commit_store::{
 };
 pub use context::{ContextError, RepoContext};
 pub use error::ActivityError;
-pub use fuzzy::{ParsedFuzzyQuery, fuzzy_match_ranges, fuzzy_matches, oid_prefix_match_range};
+pub use fuzzy::{
+    ParsedFuzzyQuery, ParsedSubstringQuery, fuzzy_match_ranges, fuzzy_match_score_and_ranges,
+    fuzzy_matches, oid_prefix_match_range, substring_match_ranges,
+};
 pub use githunk_executor::{
     CancelOnDrop, CancellationToken, GitExecutor, GitExecutorMetrics, GitExecutorPool,
     LatestTaskSlot, MutationGate, MutationGateMetrics, diff_worker_threads, init_git_executor,

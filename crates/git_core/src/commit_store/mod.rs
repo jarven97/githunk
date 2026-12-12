@@ -476,14 +476,14 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
     }
 
     let free_query = free_tokens.join(" ");
-    let parsed_free = crate::fuzzy::ParsedFuzzyQuery::new(&free_query);
-    let parsed_authors: Vec<crate::fuzzy::ParsedFuzzyQuery> = author_terms
+    let parsed_free = crate::fuzzy::ParsedSubstringQuery::new(&free_query);
+    let parsed_authors: Vec<crate::fuzzy::ParsedSubstringQuery> = author_terms
         .iter()
-        .filter_map(|term| crate::fuzzy::ParsedFuzzyQuery::new(term))
+        .filter_map(|term| crate::fuzzy::ParsedSubstringQuery::new(term))
         .collect();
-    let parsed_refs: Vec<crate::fuzzy::ParsedFuzzyQuery> = ref_terms
+    let parsed_refs: Vec<crate::fuzzy::ParsedSubstringQuery> = ref_terms
         .iter()
-        .filter_map(|term| crate::fuzzy::ParsedFuzzyQuery::new(term))
+        .filter_map(|term| crate::fuzzy::ParsedSubstringQuery::new(term))
         .collect();
     let hex_query = free_query.to_ascii_lowercase();
     let hex_bytes = (!hex_query.is_empty()
@@ -533,10 +533,12 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
             let Some(free) = &parsed_free else {
                 return Some(index);
             };
-            let matches_text = free.matches(&commit.subject)
-                || free.matches(&commit.author_name)
-                || free.matches(&commit.author_email)
-                || commit.refs.iter().any(|reference| free.matches(reference));
+            let matches_text = free.matches_across(|token| {
+                token.matches(&commit.subject)
+                    || token.matches(&commit.author_name)
+                    || token.matches(&commit.author_email)
+                    || commit.refs.iter().any(|reference| token.matches(reference))
+            });
             let matches_oid = hex_bytes.is_some_and(|hex| oid_contains(&commit.oid, hex));
             (matches_text || matches_oid).then_some(index)
         })

@@ -163,6 +163,21 @@ fn command_palette_supports_mru_prefixes_multitoken_and_disabled_at_bottom() {
         open_vscode.action_at(IndexPath::new(0).section(0)),
         Some(CommandPaletteAction::OpenInExternalApp("vscode".into()))
     );
+
+    // VS Code word-boundary abbreviations match, while scattered mid-word hex hashes do not.
+    let cct = catalog.filter("cct");
+    assert!(
+        cct.all_actions()
+            .iter()
+            .any(|(a, _)| *a == CommandPaletteAction::CloseCurrentTab)
+    );
+    let fp = catalog.filter("@fp");
+    assert_eq!(
+        fp.action_at(IndexPath::new(0).section(0)),
+        Some(CommandPaletteAction::SwitchBranch("feat/palette".into()))
+    );
+    assert!(catalog.filter("deadbee").all_actions().is_empty());
+    assert!(catalog.filter("a3f9b2c").all_actions().is_empty());
 }
 
 #[test]
