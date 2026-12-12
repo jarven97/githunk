@@ -19,7 +19,9 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable as _, Sizable as _, ThemeColor};
+use gpui_kit::component::{
+    ActiveTheme, Disableable, Icon, Selectable as _, Sizable as _, ThemeColor,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Anchor, AnyElement, App, Bounds, ClickEvent, Element, ElementId, Entity, Focusable,
@@ -74,7 +76,12 @@ pub(crate) fn compute_bottom_spacer_rows(viewport_height: Pixels, row_height: Pi
     ((f32::from(viewport_height) / f32::from(row_height)).floor() as usize).saturating_sub(1)
 }
 
-fn record_viewport_metrics(key: &'static str, height: Pixels, row_height: Pixels, window: &mut Window) {
+fn record_viewport_metrics(
+    key: &'static str,
+    height: Pixels,
+    row_height: Pixels,
+    window: &mut Window,
+) {
     if height <= px(0.0) {
         return;
     }
@@ -131,10 +138,13 @@ fn bottom_spacer_fractional_rows_for(key: &'static str, cx: &App) -> f32 {
 /// Non-interactive observer that tracks a container's viewport height for
 /// dynamic `viewport_height - row_height` bottom scroll space.
 pub(crate) fn render_viewport_height_observer(key: &'static str) -> AnyElement {
-    gpui_kit::canvas(|_, _, _| {}, move |bounds, _, window, cx| {
-        let row_height = diff_row_height(window, cx);
-        record_viewport_metrics(key, bounds.size.height, row_height, window);
-    })
+    gpui_kit::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let row_height = diff_row_height(window, cx);
+            record_viewport_metrics(key, bounds.size.height, row_height, window);
+        },
+    )
     .absolute()
     .size_full()
     .into_any_element()
@@ -210,9 +220,12 @@ pub(crate) fn render_bottom_spacer(
         .h(spacer_height)
         .bg(background)
         .child(
-            gpui_kit::canvas(|_, _, _| {}, move |bounds, _, _, _| {
-                bounds_slot.set(Some(bounds));
-            })
+            gpui_kit::canvas(
+                |_, _, _| {},
+                move |bounds, _, _, _| {
+                    bounds_slot.set(Some(bounds));
+                },
+            )
             .absolute()
             .size_full(),
         )
@@ -245,54 +258,57 @@ pub(crate) fn render_bottom_spacer_border_mask(
     background: gpui_kit::Hsla,
     split_divider: Option<(f32, gpui_kit::Hsla)>,
 ) -> AnyElement {
-    gpui_kit::canvas(|_, _, _| {}, move |clip_bounds, _, window, cx| {
-        let row_height = diff_row_height(window, cx);
-        record_viewport_metrics(surface_key, clip_bounds.size.height, row_height, window);
-        let Some(spacer) = bounds_slot.get() else {
-            return;
-        };
-        let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
-        if let Some((left, right)) = bottom_spacer_border_mask_x_range(
-            spacer.left(),
-            spacer.right(),
-            clip_bounds.left(),
-            clip_bounds.right(),
-            scrollbar_width,
-        ) {
-            let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
-                let top = y_start.max(clip_bounds.top());
-                let bottom = y_end.min(clip_bounds.bottom());
-                if bottom > top {
-                    window.paint_quad(gpui_kit::fill(
-                        Bounds::new(point(left, top), size(right - left, bottom - top)),
-                        background,
-                    ));
-                }
+    gpui_kit::canvas(
+        |_, _, _| {},
+        move |clip_bounds, _, window, cx| {
+            let row_height = diff_row_height(window, cx);
+            record_viewport_metrics(surface_key, clip_bounds.size.height, row_height, window);
+            let Some(spacer) = bounds_slot.get() else {
+                return;
             };
-            paint_strip(spacer.top(), spacer.top() + px(2.0), window);
-            paint_strip(spacer.bottom() - px(2.0), spacer.bottom(), window);
-        }
-        if let Some((split_ratio, border_color)) = split_divider
-            && clip_bounds.size.width > px(1.0)
-        {
-            let seam_x = clip_bounds.left() + clip_bounds.size.width * split_ratio - px(1.0);
-            let paint_seam = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
-                let top = y_start.max(clip_bounds.top());
-                let bottom = y_end.min(clip_bounds.bottom());
-                if bottom > top {
-                    window.paint_quad(gpui_kit::fill(
-                        Bounds::new(point(seam_x, top), size(px(1.0), bottom - top)),
-                        border_color,
-                    ));
-                }
-            };
-            // Keep the 1px vertical seam intact across the top mask strip and
-            // extend it continuously to the bottom edge when macOS ScrollBounce
-            // pulls the list upward (or when a short file stops above bottom).
-            paint_seam(spacer.top(), spacer.top() + px(2.0), window);
-            paint_seam(spacer.bottom() - px(2.0), clip_bounds.bottom(), window);
-        }
-    })
+            let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
+            if let Some((left, right)) = bottom_spacer_border_mask_x_range(
+                spacer.left(),
+                spacer.right(),
+                clip_bounds.left(),
+                clip_bounds.right(),
+                scrollbar_width,
+            ) {
+                let paint_strip = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
+                    let top = y_start.max(clip_bounds.top());
+                    let bottom = y_end.min(clip_bounds.bottom());
+                    if bottom > top {
+                        window.paint_quad(gpui_kit::fill(
+                            Bounds::new(point(left, top), size(right - left, bottom - top)),
+                            background,
+                        ));
+                    }
+                };
+                paint_strip(spacer.top(), spacer.top() + px(2.0), window);
+                paint_strip(spacer.bottom() - px(2.0), spacer.bottom(), window);
+            }
+            if let Some((split_ratio, border_color)) = split_divider
+                && clip_bounds.size.width > px(1.0)
+            {
+                let seam_x = clip_bounds.left() + clip_bounds.size.width * split_ratio - px(1.0);
+                let paint_seam = |y_start: Pixels, y_end: Pixels, window: &mut Window| {
+                    let top = y_start.max(clip_bounds.top());
+                    let bottom = y_end.min(clip_bounds.bottom());
+                    if bottom > top {
+                        window.paint_quad(gpui_kit::fill(
+                            Bounds::new(point(seam_x, top), size(px(1.0), bottom - top)),
+                            border_color,
+                        ));
+                    }
+                };
+                // Keep the 1px vertical seam intact across the top mask strip and
+                // extend it continuously to the bottom edge when macOS ScrollBounce
+                // pulls the list upward (or when a short file stops above bottom).
+                paint_seam(spacer.top(), spacer.top() + px(2.0), window);
+                paint_seam(spacer.bottom() - px(2.0), clip_bounds.bottom(), window);
+            }
+        },
+    )
     .absolute()
     .inset_0()
     .into_any_element()
@@ -384,8 +400,7 @@ pub(crate) type BlameRowContextMenuCallback = Rc<
 >;
 pub(crate) type FileHistorySelectionCallback = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
 
-pub(crate) type FileHistoryRevisionCallback =
-    Rc<dyn Fn([u8; 20], PathBuf, &mut Window, &mut App)>;
+pub(crate) type FileHistoryRevisionCallback = Rc<dyn Fn([u8; 20], PathBuf, &mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub(crate) struct FileHistoryViewLayer {
@@ -496,7 +511,7 @@ pub(crate) type DiffLineHoverCallback =
     Rc<dyn Fn(Option<&DiffLinePosition>, &mut Window, &mut App)>;
 pub(crate) type DiffLineClickCallback = Rc<dyn Fn(&DiffLinePosition, &mut Window, &mut App)>;
 pub(crate) type DiffCodeMouseDownCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
-pub(crate) type DiffCodeMouseUpCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type DiffCodeMouseUpCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub(crate) type DiffCodeHoverExitCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type DiffCodeContextMenuCallback = Rc<
     dyn Fn(
@@ -525,7 +540,7 @@ impl Default for CodePointerCallbacks {
             on_line_hover: Rc::new(|_, _, _| {}),
             on_hover_exit: Rc::new(|_, _| {}),
             on_mouse_down: Rc::new(|_, _, _| {}),
-            on_mouse_up: Rc::new(|_, _| {}),
+            on_mouse_up: Rc::new(|_, _, _| {}),
             on_context_menu: None,
         }
     }
@@ -747,11 +762,9 @@ pub(crate) fn render_diff(
                     .child(status_text),
             )
             .when(remaining_files > 1, |bar| {
-                bar.child(
-                    Tag::new().text_color(colors.muted_foreground).child(
-                        crate::t!("conflict.queue_badge", remaining = remaining_files).to_string(),
-                    ),
-                )
+                bar.child(Tag::new().text_color(colors.muted_foreground).child(
+                    crate::t!("conflict.queue_badge", remaining = remaining_files).to_string(),
+                ))
             })
             .when_some(conflict.as_ref(), |bar, layer| {
                 let on_mode_inline = layer.on_set_mode.clone();
@@ -1154,7 +1167,14 @@ pub(crate) fn render_diff(
                     };
                     let row_height =
                         window.rem_size() * (f32::from(cx.theme().mono_font_size) / 16.) * 1.6;
-                    render_review_gutter_popover(pos, group, &layer_rc, row_height, cx.theme().colors, cx)
+                    render_review_gutter_popover(
+                        pos,
+                        group,
+                        &layer_rc,
+                        row_height,
+                        cx.theme().colors,
+                        cx,
+                    )
                 },
             );
         }
@@ -1208,10 +1228,10 @@ pub(crate) fn render_diff(
                 on_mouse_down(event.modifiers.shift, window, cx);
             })
             .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                on_mouse_up(window, cx);
+                on_mouse_up(true, window, cx);
             })
             .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
-                on_mouse_up_out(window, cx);
+                on_mouse_up_out(false, window, cx);
             })
             .when(split_added_left_filler, |container| {
                 container.child(
@@ -1221,12 +1241,7 @@ pub(crate) fn render_diff(
                         .inset_0()
                         .flex()
                         .flex_row()
-                        .child(
-                            div()
-                                .w(relative(split_ratio))
-                                .h_full()
-                                .bg(colors.sidebar),
-                        )
+                        .child(div().w(relative(split_ratio)).h_full().bg(colors.sidebar))
                         .child(div().flex_1().h_full().bg(colors.background)),
                 )
             })
@@ -1259,39 +1274,36 @@ pub(crate) fn render_diff(
                         // Span the borderless Diff viewport so the interactive handle
                         // straddles Diff's built-in split border without painting
                         // a second resting hairline.
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .child(
-                                div()
-                                    .id("diff-split-divider")
-                                    .debug_selector(|| "diff-split-divider".into())
-                                    .absolute()
-                                    .top_0()
-                                    .bottom_0()
-                                    .left(relative(split_ratio))
-                                    .ml(px(-4.5))
-                                    .w(px(8.0))
-                                    .flex()
-                                    .justify_center()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation();
-                                    })
-                                    .child(
-                                        gpui_kit::base::resize_handle(
-                                            "diff-split-divider-handle",
-                                            gpui_kit::Axis::Horizontal,
-                                        )
-                                        .with_appearance(split_divider_pill_appearance())
-                                        .on_drag(
-                                            SplitDividerDrag,
-                                            |value, _, _, cx| {
-                                                cx.stop_propagation();
-                                                cx.new(|_| value.clone())
-                                            },
-                                        ),
+                        div().absolute().inset_0().child(
+                            div()
+                                .id("diff-split-divider")
+                                .debug_selector(|| "diff-split-divider".into())
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left(relative(split_ratio))
+                                .ml(px(-4.5))
+                                .w(px(8.0))
+                                .flex()
+                                .justify_center()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .child(
+                                    gpui_kit::base::resize_handle(
+                                        "diff-split-divider-handle",
+                                        gpui_kit::Axis::Horizontal,
+                                    )
+                                    .with_appearance(split_divider_pill_appearance())
+                                    .on_drag(
+                                        SplitDividerDrag,
+                                        |value, _, _, cx| {
+                                            cx.stop_propagation();
+                                            cx.new(|_| value.clone())
+                                        },
                                     ),
-                            ),
+                                ),
+                        ),
                     )
                     .child(split_divider_overlay(split_ratio, on_set_split_ratio))
             })
@@ -1988,7 +2000,8 @@ fn render_hunk_action_bar(
         };
         let lo = range.start().min(range.end());
         let hi = range.start().max(range.end());
-        githunk_git_core::has_line_selection_changes(&parsed, side, lo, hi).then_some((side, lo, hi))
+        githunk_git_core::has_line_selection_changes(&parsed, side, lo, hi)
+            .then_some((side, lo, hi))
     });
 
     let on_select_prev = on_select_hunk.clone();
@@ -2355,17 +2368,13 @@ pub(crate) fn render_file_history_panel(
                         )
                         .when(renamed, |row| {
                             row.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(colors.info)
-                                    .truncate()
-                                    .child(
-                                        crate::t!(
-                                            "history.renamed_from",
-                                            path = entry.path.display().to_string()
-                                        )
-                                        .to_string(),
-                                    ),
+                                div().text_xs().text_color(colors.info).truncate().child(
+                                    crate::t!(
+                                        "history.renamed_from",
+                                        path = entry.path.display().to_string()
+                                    )
+                                    .to_string(),
+                                ),
                             )
                         })
                         .child(
@@ -2397,23 +2406,20 @@ pub(crate) fn render_file_history_panel(
                         )
                         .when(has_patch, |row| {
                             row.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .child(
-                                        Button::new(("file-history-patch-toggle", ix))
-                                            .label(if is_expanded {
-                                                crate::t!("history.hide_patch").to_string()
-                                            } else {
-                                                crate::t!("history.show_patch").to_string()
-                                            })
-                                            .ghost()
-                                            .compact()
-                                            .on_click(move |_, window, cx| {
-                                                cx.stop_propagation();
-                                                on_patch(oid, window, cx);
-                                            }),
-                                    ),
+                                div().flex().items_center().child(
+                                    Button::new(("file-history-patch-toggle", ix))
+                                        .label(if is_expanded {
+                                            crate::t!("history.hide_patch").to_string()
+                                        } else {
+                                            crate::t!("history.show_patch").to_string()
+                                        })
+                                        .ghost()
+                                        .compact()
+                                        .on_click(move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            on_patch(oid, window, cx);
+                                        }),
+                                ),
                             )
                             .when_some(
                                 is_expanded.then(|| entry.patch.clone()).flatten(),
@@ -2865,9 +2871,7 @@ pub(crate) fn render_idea_blame_view(
         Rc::new(
             groups
                 .into_iter()
-                .filter(|(pos, _)| {
-                    pos.path() == &path_str && pos.side() == DiffSide::Modified
-                })
+                .filter(|(pos, _)| pos.path() == &path_str && pos.side() == DiffSide::Modified)
                 .map(|(pos, group)| (pos.line(), group))
                 .collect::<HashMap<usize, Vec<ReviewAnnotationData>>>(),
         )
@@ -3422,13 +3426,8 @@ pub(crate) fn build_review_decorations(
             } else {
                 review_severity_color(item.severity, colors)
             };
-            DiffDecoration::new(DiffLineRange::new(
-                item.path.clone(),
-                item.side,
-                start,
-                end,
-            ))
-            .with_background(accent.opacity(0.14))
+            DiffDecoration::new(DiffLineRange::new(item.path.clone(), item.side, start, end))
+                .with_background(accent.opacity(0.14))
         })
         .collect()
 }
@@ -3572,7 +3571,12 @@ fn render_review_gutter_popover(
     let layer_for_content = Rc::clone(layer);
     let comments_for_content: Vec<ReviewAnnotationData> = comments.to_vec();
     let popover_id = ElementId::Name(
-        format!("review-gutter-popover:{}:{side_tag}:{}", pos.path(), pos.line()).into(),
+        format!(
+            "review-gutter-popover:{}:{side_tag}:{}",
+            pos.path(),
+            pos.line()
+        )
+        .into(),
     );
     let compose_focus = (is_open
         && active_mode == Some(crate::app::review::ReviewPopoverMode::Compose))
@@ -3600,15 +3604,14 @@ fn render_review_gutter_popover(
     popover
         .content(move |_, _, cx| {
             let colors = cx.theme().colors;
-            let show_compose = layer_for_content.active_popover.as_ref().is_some_and(|active| {
-                active.mode == crate::app::review::ReviewPopoverMode::Compose
-            });
+            let show_compose = layer_for_content
+                .active_popover
+                .as_ref()
+                .is_some_and(|active| {
+                    active.mode == crate::app::review::ReviewPopoverMode::Compose
+                });
             if show_compose && let Some(composer) = layer_for_content.composer.as_ref() {
-                return render_review_compose_popover_body(
-                    composer,
-                    &layer_for_content,
-                    colors,
-                );
+                return render_review_compose_popover_body(composer, &layer_for_content, colors);
             }
             render_review_view_popover_body(
                 &pos_for_content,
@@ -3734,7 +3737,9 @@ fn render_review_view_popover_body(
                         .rounded_md()
                         .border_1()
                         .border_color(accent.opacity(0.4))
-                        .bg(colors.sidebar.opacity(if item.resolved { 0.45 } else { 0.85 }))
+                        .bg(colors
+                            .sidebar
+                            .opacity(if item.resolved { 0.45 } else { 0.85 }))
                         .flex()
                         .flex_col()
                         .gap_1()
@@ -3775,9 +3780,11 @@ fn render_review_view_popover_body(
                                     .ghost()
                                     .icon(Icon::new(AssetIconName::Check).size_3())
                                     .tooltip(resolve_tip)
-                                    .on_click(move |_, window, cx| {
-                                        on_resolve(id_resolve.clone(), window, cx);
-                                    }),
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            on_resolve(id_resolve.clone(), window, cx);
+                                        },
+                                    ),
                                 )
                                 .child(
                                     Button::new(ElementId::Name(
@@ -3791,9 +3798,11 @@ fn render_review_view_popover_body(
                                     .ghost()
                                     .icon(Icon::new(AssetIconName::Pencil).size_3())
                                     .tooltip(crate::t!("review.comment_edit").to_string())
-                                    .on_click(move |_, window, cx| {
-                                        on_edit(id_edit.clone(), window, cx);
-                                    }),
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            on_edit(id_edit.clone(), window, cx);
+                                        },
+                                    ),
                                 )
                                 .child(
                                     Button::new(ElementId::Name(
@@ -3807,9 +3816,11 @@ fn render_review_view_popover_body(
                                     .ghost()
                                     .icon(Icon::new(AssetIconName::Trash).size_3())
                                     .tooltip(crate::t!("review.comment_delete").to_string())
-                                    .on_click(move |_, window, cx| {
-                                        on_delete(id_delete.clone(), window, cx);
-                                    }),
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            on_delete(id_delete.clone(), window, cx);
+                                        },
+                                    ),
                                 ),
                         )
                         .child(
@@ -3872,50 +3883,44 @@ fn render_review_compose_popover_body(
                         .on_click(move |_, window, cx| on_cancel_top(window, cx)),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .flex_wrap()
-                .gap_1()
-                .children(REVIEW_SEVERITIES.into_iter().map(|severity| {
-                    let on_set = layer.on_set_severity.clone();
-                    let active = composer.severity == severity;
-                    let accent = review_severity_color(severity, colors);
-                    Button::new(ElementId::Name(format!("review-popover-sev:{severity:?}").into()))
-                        .xsmall()
-                        .when(active, |b| b.secondary())
-                        .when(!active, |b| b.ghost())
-                        .selected(active)
-                        .on_click(move |_, window, cx| on_set(severity, window, cx))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(div().size(px(6.0)).rounded_full().bg(accent))
-                                .child(crate::app::review::severity_label(severity)),
-                        )
-                })),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .flex_wrap()
-                .gap_1()
-                .children(REVIEW_CATEGORIES.into_iter().map(|category| {
-                    let on_set = layer.on_set_category.clone();
-                    let active = composer.category == category;
-                    Button::new(ElementId::Name(format!("review-popover-cat:{category:?}").into()))
-                        .xsmall()
-                        .when(active, |b| b.secondary())
-                        .when(!active, |b| b.ghost())
-                        .selected(active)
-                        .label(crate::app::review::category_label(category))
-                        .on_click(move |_, window, cx| on_set(category, window, cx))
-                })),
-        )
+        .child(div().flex().items_center().flex_wrap().gap_1().children(
+            REVIEW_SEVERITIES.into_iter().map(|severity| {
+                let on_set = layer.on_set_severity.clone();
+                let active = composer.severity == severity;
+                let accent = review_severity_color(severity, colors);
+                Button::new(ElementId::Name(
+                    format!("review-popover-sev:{severity:?}").into(),
+                ))
+                .xsmall()
+                .when(active, |b| b.secondary())
+                .when(!active, |b| b.ghost())
+                .selected(active)
+                .on_click(move |_, window, cx| on_set(severity, window, cx))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().size(px(6.0)).rounded_full().bg(accent))
+                        .child(crate::app::review::severity_label(severity)),
+                )
+            }),
+        ))
+        .child(div().flex().items_center().flex_wrap().gap_1().children(
+            REVIEW_CATEGORIES.into_iter().map(|category| {
+                let on_set = layer.on_set_category.clone();
+                let active = composer.category == category;
+                Button::new(ElementId::Name(
+                    format!("review-popover-cat:{category:?}").into(),
+                ))
+                .xsmall()
+                .when(active, |b| b.secondary())
+                .when(!active, |b| b.ghost())
+                .selected(active)
+                .label(crate::app::review::category_label(category))
+                .on_click(move |_, window, cx| on_set(category, window, cx))
+            }),
+        ))
         .child(
             div()
                 .id("review-popover-input")
@@ -4224,8 +4229,8 @@ pub(crate) fn compute_overview_marker_fractions(
         return (0.0, 0.0);
     }
     let top_frac = (start_row as f32 / denom).clamp(0.0, 0.99);
-    let height_frac = ((end_row.saturating_sub(start_row)) as f32 / denom)
-        .clamp(0.0, 1.0 - top_frac);
+    let height_frac =
+        ((end_row.saturating_sub(start_row)) as f32 / denom).clamp(0.0, 1.0 - top_frac);
     (top_frac, height_frac)
 }
 
@@ -4839,7 +4844,11 @@ fn render_markdown_preview(
                                 .child(right),
                         )
                 }))
-                .child(div().h(bottom_spacer_height_for("diff-markdown")).flex_shrink_0())
+                .child(
+                    div()
+                        .h(bottom_spacer_height_for("diff-markdown"))
+                        .flex_shrink_0(),
+                )
                 .into_any_element()
         })
         .into_any_element()
@@ -6123,12 +6132,9 @@ mod tests {
             &added_files
         ));
 
-        let modified_diff = githunk_git_core::diff_contents(
-            Path::new("src/existing.rs"),
-            b"old\n",
-            b"new\n",
-        )
-        .unwrap();
+        let modified_diff =
+            githunk_git_core::diff_contents(Path::new("src/existing.rs"), b"old\n", b"new\n")
+                .unwrap();
         let modified_files = DiffFile::parse(&modified_diff.patch).unwrap();
         assert!(!super::is_split_added_single_file(
             DiffMode::Split,
@@ -6155,8 +6161,7 @@ mod tests {
             super::compute_overview_marker_fractions(0, 1, 0, 0.0),
             (0.0, 0.0)
         );
-        let (top_neg, height_neg) =
-            super::compute_overview_marker_fractions(5, 10, 20, -10.0);
+        let (top_neg, height_neg) = super::compute_overview_marker_fractions(5, 10, 20, -10.0);
         assert!((top_neg - 0.25).abs() < 1e-5);
         assert!((height_neg - 0.25).abs() < 1e-5);
     }
@@ -6164,8 +6169,7 @@ mod tests {
     #[test]
     fn overview_marker_opacity_is_translucent() {
         assert!(
-            super::DIFF_OVERVIEW_MARKER_OPACITY > 0.2
-                && super::DIFF_OVERVIEW_MARKER_OPACITY <= 0.5,
+            super::DIFF_OVERVIEW_MARKER_OPACITY > 0.2 && super::DIFF_OVERVIEW_MARKER_OPACITY <= 0.5,
             "overview marker opacity should be subtly translucent, got {}",
             super::DIFF_OVERVIEW_MARKER_OPACITY
         );

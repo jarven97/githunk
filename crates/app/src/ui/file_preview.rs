@@ -177,18 +177,17 @@ pub(crate) fn render_file_preview(
                         props.diff_state.read(cx).files(),
                     ) {
                         let spacer_bounds_for_ann = spacer_bounds.clone();
-                        diff_el =
-                            diff_el
-                                .annotations([spacer])
-                                .render_annotation(move |_, window, cx| {
-                                    crate::ui::diff_viewer::render_bottom_spacer(
-                                        "file-preview",
-                                        cx.theme().colors.background,
-                                        spacer_bounds_for_ann.clone(),
-                                        window,
-                                        cx,
-                                    )
-                                });
+                        diff_el = diff_el.annotations([spacer]).render_annotation(
+                            move |_, window, cx| {
+                                crate::ui::diff_viewer::render_bottom_spacer(
+                                    "file-preview",
+                                    cx.theme().colors.background,
+                                    spacer_bounds_for_ann.clone(),
+                                    window,
+                                    cx,
+                                )
+                            },
+                        );
                     }
                     let surface = div()
                         .id("file-preview-text")
@@ -211,10 +210,10 @@ pub(crate) fn render_file_preview(
                             on_mouse_down(event.modifiers.shift, window, cx);
                         })
                         .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                            on_mouse_up(window, cx);
+                            on_mouse_up(true, window, cx);
                         })
                         .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
-                            on_mouse_up_out(window, cx);
+                            on_mouse_up_out(false, window, cx);
                         })
                         .child(
                             diff_el
@@ -369,13 +368,13 @@ pub(crate) fn render_file_preview(
                         .clone()
                         .or_else(|| props.diff_state.read(cx).selected_lines())
                         .and_then(|range| {
-                                let lo = range.start().min(range.end());
-                                let hi = range.start().max(range.end());
-                                props
-                                    .file_history
-                                    .as_ref()
-                                    .map(|h| (lo, hi, h.on_open_selection.clone()))
-                            });
+                            let lo = range.start().min(range.end());
+                            let hi = range.start().max(range.end());
+                            props
+                                .file_history
+                                .as_ref()
+                                .map(|h| (lo, hi, h.on_open_selection.clone()))
+                        });
                     header
                         .when_some(selection_history, |header, (lo, hi, on_open_selection)| {
                             header.child(
