@@ -26,6 +26,14 @@ pub(crate) use types::{
 #[derive(Clone, Debug)]
 pub(crate) struct RepoTab {
     pub(crate) id: u64,
+    /// Stable top-level tab identifier persisted across restarts.
+    pub(crate) session_id: String,
+    /// Top-level repository root path persisted across restarts (unaffected by
+    /// submodule navigation or linked worktree switches).
+    pub(crate) root_repo_path: PathBuf,
+    /// Monotonic flag: true once this tab was restored from a saved session or
+    /// loaded a valid repository snapshot; never cleared by context switches or parking.
+    pub(crate) session_confirmed: bool,
     pub(crate) path: PathBuf,
     pub(crate) active_worktree: PathBuf,
     pub(crate) parent_stack: Vec<PathBuf>,
@@ -586,9 +594,13 @@ impl WorktreeReview {
 
 impl RepoTab {
     pub(crate) fn new(id: u64, path: PathBuf) -> Self {
+        let root_repo_path = path.clone();
         let active_worktree = path.clone();
         Self {
             id,
+            session_id: crate::recent_repositories::new_repo_tab_id(),
+            root_repo_path,
+            session_confirmed: false,
             path,
             active_worktree,
             parent_stack: Vec::new(),
@@ -626,6 +638,16 @@ impl RepoTab {
             last_active_seq: 0,
             last_active_at: std::time::Instant::now(),
         }
+    }
+
+    pub(crate) fn set_session_id(&mut self, session_id: String) {
+        if !session_id.is_empty() {
+            self.session_id = session_id;
+        }
+    }
+
+    pub(crate) fn mark_session_confirmed(&mut self) {
+        self.session_confirmed = true;
     }
 
     /// True when the tab has been parked (its snapshot and review caches were
@@ -1154,6 +1176,18 @@ impl RepoTab {
         let prev_stash_oids: Vec<[u8; 20]> = self.snapshot.as_ref().map_or_else(Vec::new, |s| {
             s.stashes.iter().map(|stash| stash.oid).collect()
         });
+        if !self.session_confirmed {
+            if snapshot.context.parent_stack.is_empty() {
+                if let Some(main_wt) = snapshot.worktrees.iter().find(|wt| wt.is_main) {
+                    self.root_repo_path = main_wt.path.clone();
+                } else {
+                    self.root_repo_path = snapshot.context.work_dir.clone();
+                }
+            } else if let Some(root) = snapshot.context.parent_stack.first() {
+                self.root_repo_path = root.clone();
+            }
+            self.session_confirmed = true;
+        }
         self.active_worktree = snapshot.context.work_dir.clone();
         self.parent_stack = snapshot.context.parent_stack.clone();
         if self.common_dir.is_none() {

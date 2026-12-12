@@ -76,6 +76,14 @@ fn run_recent_repository_restore(cx: &mut gpui_kit::TestAppContext) {
     record.record(&first_path);
     record.record(&second_path);
     record.record(&missing);
+    record.set_session_tabs(
+        vec![
+            crate::recent_repositories::PersistedSessionTab::repository("tab-1", first_path.clone()),
+            crate::recent_repositories::PersistedSessionTab::repository("tab-2", second_path.clone()),
+            crate::recent_repositories::PersistedSessionTab::repository("tab-missing", missing.clone()),
+        ],
+        Some("tab-1".to_owned()),
+    );
     record.set_active(&first_path);
     crate::recent_repositories::save(&record_path, &record)
         .expect("save recent repository fixture");
@@ -334,6 +342,13 @@ fn run_restore_does_not_steal_user_focus(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
     let mut record = RecentRepositories::default();
     record.record(&repo.path);
+    record.set_session_tabs(
+        vec![crate::recent_repositories::PersistedSessionTab::repository(
+            "tab-1",
+            repo.path.clone(),
+        )],
+        Some("tab-1".to_owned()),
+    );
     let record_path = std::env::temp_dir().join(format!(
         "githunk-restore-focus-{}-{}.json",
         std::process::id(),
@@ -365,6 +380,13 @@ fn run_failed_restore_shows_hub(cx: &mut gpui_kit::TestAppContext) {
     ));
     let mut record = RecentRepositories::default();
     record.set_active(&missing);
+    record.set_session_tabs(
+        vec![crate::recent_repositories::PersistedSessionTab::repository(
+            "tab-missing",
+            missing.clone(),
+        )],
+        Some("tab-missing".to_owned()),
+    );
     let record_path = std::env::temp_dir().join(format!(
         "githunk-failed-restore-{}-{}.json",
         std::process::id(),
@@ -401,6 +423,13 @@ fn run_failed_restore_keeps_existing_path(cx: &mut gpui_kit::TestAppContext) {
     let existing = fs::canonicalize(&existing).expect("canonicalize existing restore directory");
     let mut record = RecentRepositories::default();
     record.set_active(&existing);
+    record.set_session_tabs(
+        vec![crate::recent_repositories::PersistedSessionTab::repository(
+            "tab-existing",
+            existing.clone(),
+        )],
+        Some("tab-existing".to_owned()),
+    );
     let record_path = std::env::temp_dir().join(format!(
         "githunk-existing-restore-{}-{}.json",
         std::process::id(),
@@ -482,6 +511,13 @@ fn run_restore_preserves_preselected_tool_tab(cx: &mut gpui_kit::TestAppContext)
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
         app.tab_state.recent_repositories.record(&restored_path);
+        app.tab_state.recent_repositories.set_session_tabs(
+            vec![crate::recent_repositories::PersistedSessionTab::repository(
+                "tab-restored",
+                restored_path.clone(),
+            )],
+            Some("tab-restored".to_owned()),
+        );
         app.open_settings(cx);
         app.restore_repositories(cx);
     });
@@ -507,6 +543,13 @@ fn run_restore_keeps_repository_closed_while_loading(cx: &mut gpui_kit::TestAppC
     app.update(cx, |app, cx| {
         app.tab_state.recent_repositories.record(&restored_path);
         app.tab_state.recent_repositories.set_active(&restored_path);
+        app.tab_state.recent_repositories.set_session_tabs(
+            vec![crate::recent_repositories::PersistedSessionTab::repository(
+                "tab-restored",
+                restored_path.clone(),
+            )],
+            Some("tab-restored".to_owned()),
+        );
         app.restore_repositories(cx);
         let index = app
             .app_tab_index(AppTabId::Repository(1))
@@ -542,9 +585,13 @@ fn run_restore_preserves_user_selected_repository(cx: &mut gpui_kit::TestAppCont
     app.update(cx, |app, cx| {
         app.tab_state.recent_repositories.record(&first_path);
         app.tab_state.recent_repositories.record(&second_path);
-        app.tab_state
-            .recent_repositories
-            .set_tab_order(&[first_path.clone(), second_path.clone()]);
+        app.tab_state.recent_repositories.set_session_tabs(
+            vec![
+                crate::recent_repositories::PersistedSessionTab::repository("tab-1", first_path.clone()),
+                crate::recent_repositories::PersistedSessionTab::repository("tab-2", second_path.clone()),
+            ],
+            Some("tab-1".to_owned()),
+        );
         app.tab_state.recent_repositories.set_active(&first_path);
         app.restore_repositories(cx);
         // The user picks the other restored tab while the recorded one is
@@ -581,6 +628,13 @@ fn run_restore_shows_the_repository_immediately(cx: &mut gpui_kit::TestAppContex
     let (app, cx) = mount_empty(cx);
     app.update(cx, |app, cx| {
         app.tab_state.recent_repositories.record(&restored_path);
+        app.tab_state.recent_repositories.set_session_tabs(
+            vec![crate::recent_repositories::PersistedSessionTab::repository(
+                "tab-restored",
+                restored_path.clone(),
+            )],
+            Some("tab-restored".to_owned()),
+        );
         app.restore_repositories(cx);
     });
 
@@ -628,11 +682,14 @@ fn run_restore_loads_only_the_active_repository(cx: &mut gpui_kit::TestAppContex
         app.tab_state.recent_repositories.record(&second_path);
         app.tab_state.recent_repositories.record(&third_path);
         app.tab_state.recent_repositories.set_active(&second_path);
-        app.tab_state.recent_repositories.set_tab_order(&[
-            first_path.clone(),
-            second_path.clone(),
-            third_path.clone(),
-        ]);
+        app.tab_state.recent_repositories.set_session_tabs(
+            vec![
+                crate::recent_repositories::PersistedSessionTab::repository("tab-1", first_path.clone()),
+                crate::recent_repositories::PersistedSessionTab::repository("tab-2", second_path.clone()),
+                crate::recent_repositories::PersistedSessionTab::repository("tab-3", third_path.clone()),
+            ],
+            Some("tab-2".to_owned()),
+        );
         app.restore_repositories(cx);
     });
 
@@ -1001,8 +1058,20 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
         let app = app.read(cx);
         assert_eq!(app.tab_state.tabs[0].id, AppTabId::Repository(1));
         assert_eq!(app.tab_state.active_tab, Some(0));
+        let persisted_repo_paths: Vec<PathBuf> = app
+            .tab_state
+            .recent_repositories
+            .session_tabs()
+            .into_iter()
+            .filter_map(|tab| match tab {
+                crate::recent_repositories::PersistedSessionTab::Repository { path, .. } => {
+                    Some(path)
+                }
+                _ => None,
+            })
+            .collect();
         assert_eq!(
-            app.tab_state.recent_repositories.tab_paths(),
+            persisted_repo_paths,
             app.repository_tabs()
                 .map(|tab| tab.read(cx).active_worktree.clone())
                 .collect::<Vec<_>>()
@@ -1613,7 +1682,10 @@ fn waking_parked_submodule_tab_preserves_parent_stack_and_root_identity(
                 .parent_stack,
             vec![parent.path.clone()]
         );
-        assert_eq!(GitHunk::persisted_tab_path_fast(tab), parent.path);
+        assert_eq!(
+            GitHunk::persisted_tab_path(tab),
+            crate::recent_repositories::canonicalize_cached(&parent.path)
+        );
         assert_eq!(
             tab.repo_name(),
             parent
@@ -3104,4 +3176,86 @@ fn idle_ttl_parks_expired_inactive_tabs_without_touching_active_or_recent_tabs(
             "active tab_c must never be parked by idle TTL"
         );
     });
+}
+
+#[test]
+fn entering_submodule_preserves_top_level_tab_id_and_restores_root_repo_on_restart() {
+    with_test_context(
+        "entering_submodule_preserves_top_level_tab_id_and_restores_root_repo_on_restart",
+        run_entering_submodule_preserves_top_level_tab_id_and_restores_root_repo,
+    );
+}
+
+fn run_entering_submodule_preserves_top_level_tab_id_and_restores_root_repo(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let parent = test_repo();
+    let other = test_repo();
+    let parent_path = fs::canonicalize(&parent.path).expect("canonical parent");
+    let other_path = fs::canonicalize(&other.path).expect("canonical other");
+    let sub_path = parent_path.join("vendor").join("sub");
+    fs::create_dir_all(&sub_path).expect("create sub dir");
+
+    let record_path = std::env::temp_dir().join(format!(
+        "githunk-submodule-session-{}-{}.json",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
+
+    let (app, cx) = mount_empty(cx);
+    let parent_session_id = app.update(cx, |app, cx| {
+        app.tab_state.recent_repositories_path = Some(record_path.clone());
+        app.tab_state.session_restored = true;
+        app.open_repository(other_path.clone(), cx);
+        app.open_repository(parent_path.clone(), cx);
+        let parent_tab = app.active_tab().expect("parent tab");
+        parent_tab.read(cx).session_id.clone()
+    });
+    cx.run_until_parked();
+
+    // Enter a submodule inside the parent tab: begin_context_switch temporarily clears
+    // snapshot to None and activate_app_tab runs sync_recent_repositories immediately.
+    app.update(cx, |app, cx| {
+        let parent_tab_id = app.active_tab().expect("parent tab").read(cx).id;
+        app.switch_view(
+            parent_tab_id,
+            sub_path.clone(),
+            vec![parent_path.clone()],
+            cx,
+        );
+    });
+
+    // Immediately after switch_view (even before the submodule snapshot finishes loading),
+    // the persisted session must still include the parent repo under its stable tab id
+    // and keep active_tab_id pointing to it.
+    let saved = RecentRepositories::load(&record_path);
+    assert_eq!(saved.active_tab_id(), Some(parent_session_id.as_str()));
+    assert!(saved.session_tabs().iter().any(|tab| {
+        matches!(
+            tab,
+            crate::recent_repositories::PersistedSessionTab::Repository { id, path }
+                if id == &parent_session_id && path == &parent_path
+        )
+    }));
+
+    // Simulate restart in a fresh window: restoring should activate the parent root repo tab
+    // (not Hub and not the submodule) and keep the same persisted session_id.
+    let (restarted, cx2) = mount_empty(cx);
+    restarted.update(cx2, |app, cx| {
+        app.tab_state.recent_repositories_path = Some(record_path.clone());
+        app.tab_state.recent_repositories = RecentRepositories::load(&record_path);
+        app.restore_repositories(cx);
+    });
+    cx2.run_until_parked();
+
+    restarted.read_with(cx2, |app, cx| {
+        let active = app.active_tab().expect("active restored repo tab");
+        let active_ref = active.read(cx);
+        assert_eq!(active_ref.session_id, parent_session_id);
+        assert_eq!(active_ref.root_repo_path, parent_path);
+        assert_eq!(active_ref.active_worktree, parent_path);
+        assert!(active_ref.parent_stack.is_empty());
+    });
+
+    let _ = fs::remove_file(record_path);
 }
