@@ -143,6 +143,7 @@ pub(crate) fn render_file_preview(
                     crate::ui::diff_viewer::render_idea_blame_container(
                         props.path,
                         blame_layer,
+                        None,
                         &props.span_highlights,
                         &props.decorations,
                         props.search_overlays,

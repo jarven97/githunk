@@ -31,6 +31,7 @@ mod code_cursor;
 mod command_palette;
 mod commit_graph;
 mod diff_and_commit;
+mod review_annotations;
 mod sidebar;
 mod tabs_and_worktree;
 

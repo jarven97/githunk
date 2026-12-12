@@ -12,6 +12,7 @@ use githunk_review_ledger::{
     suggested_review_markdown_filename,
 };
 use githunk_review_model::{DiffRow, LineKind};
+use gpui_kit::component::diff::{DiffLinePosition, DiffLineRange, DiffSide};
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, Focusable, Subscription, Window};
@@ -44,6 +45,20 @@ pub(crate) struct ReviewContext {
     pub(crate) base_branch: Option<String>,
 }
 
+/// Which view is currently open in a floating review gutter popover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReviewPopoverMode {
+    View,
+    Compose,
+}
+
+/// Active floating review popover anchored to a specific source line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActiveReviewPopover {
+    pub(crate) anchor: DiffLinePosition,
+    pub(crate) mode: ReviewPopoverMode,
+}
+
 /// A diff selection the user triggered a comment on.
 #[derive(Clone, Debug)]
 pub(crate) struct CommentSelection {
@@ -71,6 +86,8 @@ pub(crate) struct ReviewPanelState {
     pub(crate) summary_input: Entity<TextareaState>,
     pub(crate) comment_input: Entity<TextareaState>,
     pub(crate) pending_label: Option<String>,
+    pub(crate) pending_in_popover: bool,
+    pub(crate) add_target_label: Option<String>,
     pub(crate) pending_severity: ReviewSeverity,
     pub(crate) pending_category: ReviewCategory,
     pub(crate) blockers: usize,
@@ -101,6 +118,10 @@ pub(crate) struct ReviewWorkspace {
     pub(crate) summary_subscription: Option<Subscription>,
     pub(crate) active_summary_key: Option<String>,
     pub(crate) pending: Option<CommentSelection>,
+    pub(crate) active_popover: Option<ActiveReviewPopover>,
+    pub(crate) pending_clear_comment_input: bool,
+    pub(crate) pending_set_comment_input: Option<String>,
+    pub(crate) pending_jump_popover: Option<ActiveReviewPopover>,
     pub(crate) pending_severity: ReviewSeverity,
     pub(crate) pending_category: ReviewCategory,
     pub(crate) editing_comment_id: Option<String>,
@@ -124,6 +145,10 @@ impl ReviewWorkspace {
             summary_subscription: None,
             active_summary_key: None,
             pending: None,
+            active_popover: None,
+            pending_clear_comment_input: false,
+            pending_set_comment_input: None,
+            pending_jump_popover: None,
             pending_severity: ReviewSeverity::Suggestion,
             pending_category: ReviewCategory::General,
             editing_comment_id: None,
@@ -303,6 +328,8 @@ impl GitHunk {
             summary_input,
             comment_input,
             pending_label,
+            pending_in_popover: self.review.active_popover.is_some(),
+            add_target_label: self.review_add_target_label(cx),
             pending_severity: self.review.pending_severity,
             pending_category: self.review.pending_category,
             blockers,
@@ -516,16 +543,353 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn jump_to_review_comment(&mut self, path: String, cx: &mut Context<Self>) {
+    pub(crate) fn review_add_target_label(&self, cx: &App) -> Option<String> {
+        let active_path = self.active_code_file_path(cx)?;
+        if !self.file_tree_diff.diff_blame_enabled
+            && let Some(diff_state) = self.peek_active_diff_state(cx)
+            && let Some(range) = diff_state.read(cx).selected_lines()
+            && range.path().as_str() == active_path
+        {
+            let start = range.start().min(range.end());
+            let end = range.start().max(range.end());
+            return Some(if end > start {
+                format!("L{start}–L{end}")
+            } else {
+                format!("L{start}")
+            });
+        }
+        self.active_code_cursor(cx)
+            .filter(|cursor| cursor.path().as_str() == active_path)
+            .map(|cursor| format!("L{}", cursor.line()))
+    }
+
+    pub(crate) fn sync_pending_review_popover(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.review.active_popover.is_some() || self.review.pending.is_some() {
+            self.ensure_review_inputs(window, cx);
+            if std::mem::take(&mut self.review.pending_clear_comment_input)
+                && let Some(input) = self.review.comment_input.clone()
+            {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+                input.read(cx).focus_handle(cx).focus(window, cx);
+            }
+            if let Some(text) = self.review.pending_set_comment_input.take()
+                && let Some(input) = self.review.comment_input.clone()
+            {
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+                input.read(cx).focus_handle(cx).focus(window, cx);
+            }
+        } else {
+            self.review.pending_clear_comment_input = false;
+            self.review.pending_set_comment_input = None;
+        }
+
+        if let Some(jump) = self.review.pending_jump_popover.clone()
+            && self.active_code_file_path(cx).as_deref() == Some(jump.anchor.path().as_str())
+        {
+            if self.file_tree_diff.diff_blame_enabled {
+                if let Some(key) = self.active_blame_key(cx)
+                    && let Some(super::BlameCacheEntry::Loaded(file_blame)) =
+                        self.file_tree_diff.blame_cache.peek(&key).cloned()
+                    && !file_blame.is_empty()
+                {
+                    let line_ix = jump
+                        .anchor
+                        .line()
+                        .saturating_sub(1)
+                        .min(file_blame.lines.len() - 1);
+                    self.file_tree_diff
+                        .blame_scroll
+                        .scroll_to_item(line_ix, gpui_kit::ScrollStrategy::Center);
+                    self.set_code_cursor(jump.anchor.clone(), cx);
+                    self.review.active_popover = Some(jump);
+                    self.review.pending_jump_popover = None;
+                }
+            } else if let Some(diff_state) = self.peek_active_diff_state(cx)
+                && diff_state.read(cx).has_line(&jump.anchor)
+            {
+                let anchor = jump.anchor.clone();
+                diff_state.update(cx, |state, cx| state.scroll_to_line(anchor, cx));
+                self.set_code_cursor(jump.anchor.clone(), cx);
+                self.review.active_popover = Some(jump);
+                self.review.pending_jump_popover = None;
+            }
+        }
+    }
+
+    pub(crate) fn open_review_popover(
+        &mut self,
+        anchor: DiffLinePosition,
+        mode: ReviewPopoverMode,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if mode == ReviewPopoverMode::View {
+            self.review.pending = None;
+            self.review.editing_comment_id = None;
+        }
+        self.review.active_popover = Some(ActiveReviewPopover { anchor, mode });
+        cx.notify();
+    }
+
+    pub(crate) fn close_review_popover(&mut self, cx: &mut Context<Self>) {
+        self.review.active_popover = None;
+        self.review.pending = None;
+        self.review.editing_comment_id = None;
+        self.review.pending_clear_comment_input = false;
+        self.review.pending_set_comment_input = None;
+        self.review.pending_jump_popover = None;
+        if let Some(diff_state) = self.peek_active_diff_state(cx) {
+            diff_state.update(cx, |state, cx| state.set_selected_lines(None, cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_review_gutter_popover(
+        &mut self,
+        pos: DiffLinePosition,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if open {
+            self.set_code_cursor(pos.clone(), cx);
+            self.open_review_popover(pos, ReviewPopoverMode::View, window, cx);
+        } else if self
+            .review
+            .active_popover
+            .as_ref()
+            .is_some_and(|active| active.anchor == pos)
+        {
+            self.close_review_popover(cx);
+        }
+    }
+
+    pub(crate) fn begin_review_comment_from_drag(
+        &mut self,
+        range: &DiffLineRange,
+        cx: &mut Context<Self>,
+    ) {
+        if self.review_context(cx).is_none() {
+            return;
+        }
+        let path = range.path().to_string();
+        let (side, start, end) = if range.side() == range.end_side() {
+            let start = range.start().min(range.end()).max(1);
+            let end = range.start().max(range.end()).max(start);
+            (range.side(), start, end)
+        } else {
+            let end = range.end().max(1);
+            let end_side = range.end_side();
+            let (mut min_line, mut max_line) = (end, end);
+            if let Some(diff_state) = self.peek_active_diff_state(cx)
+                && let Some(file) = diff_state.read(cx).files().iter().find(|f| f.path() == range.path())
+            {
+                let mut inside = false;
+                for (pos, _) in file.source_lines() {
+                    let is_start = pos.side() == range.side() && pos.line() == range.start();
+                    let is_end = pos.side() == end_side && pos.line() == end;
+                    if is_start || is_end {
+                        inside = !inside;
+                        if pos.side() == end_side {
+                            min_line = min_line.min(pos.line());
+                            max_line = max_line.max(pos.line());
+                        }
+                        if !inside {
+                            break;
+                        }
+                    } else if inside && pos.side() == end_side {
+                        min_line = min_line.min(pos.line());
+                        max_line = max_line.max(pos.line());
+                    }
+                }
+            }
+            (end_side, min_line, max_line.max(min_line))
+        };
+        let side_str = match side {
+            DiffSide::Original => "original",
+            DiffSide::Modified => "modified",
+        };
+        self.review.pending = Some(CommentSelection {
+            path: path.clone(),
+            side: Some(side_str.to_string()),
+            start_line: Some(start as u32),
+            end_line: Some(end as u32),
+        });
+        self.review.editing_comment_id = None;
+        self.review.pending_severity = ReviewSeverity::Suggestion;
+        self.review.pending_category = ReviewCategory::General;
+        let anchor = DiffLinePosition::new(path, side, end);
+        self.set_code_cursor(anchor.clone(), cx);
+        self.review.active_popover = Some(ActiveReviewPopover {
+            anchor,
+            mode: ReviewPopoverMode::Compose,
+        });
+        self.review.pending_clear_comment_input = true;
+        self.review.pending_set_comment_input = None;
+        cx.notify();
+    }
+
+    pub(crate) fn begin_review_comment_from_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(context) = self.review_context(cx) else {
             return;
         };
-        let target = PathBuf::from(path);
-        if context.pair.is_some() {
-            self.select_comparison_path(target, cx);
-        } else {
-            self.select_commit_path(target, cx);
+        if let Some(active_path) = self.active_code_file_path(cx) {
+            if !self.file_tree_diff.diff_blame_enabled
+                && let Some(diff_state) = self.peek_active_diff_state(cx)
+                && let Some(range) = diff_state.read(cx).selected_lines()
+                && range.path().as_str() == active_path
+            {
+                self.begin_review_comment_from_drag(&range, cx);
+                self.sync_pending_review_popover(window, cx);
+                return;
+            }
+            if let Some(cursor) = self
+                .active_code_cursor(cx)
+                .filter(|cursor| cursor.path().as_str() == active_path)
+            {
+                let side_str = match cursor.side() {
+                    DiffSide::Original => "original",
+                    DiffSide::Modified => "modified",
+                };
+                self.begin_review_comment(
+                    CommentSelection {
+                        path: cursor.path().to_string(),
+                        side: Some(side_str.to_string()),
+                        start_line: Some(cursor.line() as u32),
+                        end_line: Some(cursor.line() as u32),
+                    },
+                    window,
+                    cx,
+                );
+                return;
+            }
+            if self.file_tree_diff.diff_blame_enabled {
+                let first_pos = DiffLinePosition::new(active_path.clone(), DiffSide::Modified, 1);
+                self.set_code_cursor(first_pos, cx);
+                self.begin_review_comment(
+                    CommentSelection {
+                        path: active_path,
+                        side: Some("modified".to_string()),
+                        start_line: Some(1),
+                        end_line: Some(1),
+                    },
+                    window,
+                    cx,
+                );
+                return;
+            }
+            if let Some(diff_state) = self.peek_active_diff_state(cx)
+                && let Some(first_pos) = diff_state
+                    .read(cx)
+                    .files()
+                    .iter()
+                    .find(|f| f.path().as_str() == active_path)
+                    .and_then(|f| f.source_lines().next().map(|(pos, _)| pos))
+            {
+                let side_str = match first_pos.side() {
+                    DiffSide::Original => "original",
+                    DiffSide::Modified => "modified",
+                };
+                self.set_code_cursor(first_pos.clone(), cx);
+                self.begin_review_comment(
+                    CommentSelection {
+                        path: active_path,
+                        side: Some(side_str.to_string()),
+                        start_line: Some(first_pos.line() as u32),
+                        end_line: Some(first_pos.line() as u32),
+                    },
+                    window,
+                    cx,
+                );
+                return;
+            }
         }
+        let fallback_path = self.active_tab().and_then(|tab| {
+            let tab_ref = tab.read(cx);
+            tab_ref
+                .active_diff_target()
+                .map(|t| t.path().display().to_string())
+                .or_else(|| {
+                    if context.pair.is_some() {
+                        tab_ref
+                            .comparison_target()
+                            .and_then(|target| tab_ref.comparison_files(target))
+                            .and_then(|files| files.first())
+                            .map(|f| f.path.display().to_string())
+                    } else if let Some(oid) = context.commit_oid {
+                        tab_ref
+                            .commit_files(oid)
+                            .and_then(|files| files.first())
+                            .map(|f| f.path.display().to_string())
+                    } else {
+                        None
+                    }
+                })
+        });
+        let Some(path) = fallback_path else {
+            return;
+        };
+        self.begin_review_comment(
+            CommentSelection {
+                path,
+                side: None,
+                start_line: None,
+                end_line: None,
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn jump_to_review_comment(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(context) = self.review_context(cx) else {
+            return;
+        };
+        let Some(comment) = self
+            .review
+            .drafts
+            .get(&context.key)
+            .and_then(|draft| draft.comments.iter().find(|item| item.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        let target = PathBuf::from(&comment.path);
+        if self.active_code_file_path(cx).as_deref() != Some(comment.path.as_str()) {
+            if context.pair.is_some() {
+                self.select_comparison_path(target, cx);
+            } else {
+                self.select_commit_path(target, cx);
+            }
+        }
+        if let Some(start_line) = comment.start_line {
+            let side = match comment.side.as_deref() {
+                Some("original") => DiffSide::Original,
+                _ => DiffSide::Modified,
+            };
+            let anchor = DiffLinePosition::new(comment.path, side, start_line.max(1) as usize);
+            self.review.pending = None;
+            self.review.editing_comment_id = None;
+            self.review.pending_jump_popover = Some(ActiveReviewPopover {
+                anchor,
+                mode: ReviewPopoverMode::View,
+            });
+            self.sync_pending_review_popover(window, cx);
+        }
+        cx.notify();
     }
 
     pub(crate) fn begin_review_comment(
@@ -538,10 +902,27 @@ impl GitHunk {
             return;
         }
         self.ensure_review_inputs(window, cx);
+        let popover = selection.start_line.map(|start| {
+            let side = match selection.side.as_deref() {
+                Some("original") => DiffSide::Original,
+                _ => DiffSide::Modified,
+            };
+            let end = selection.end_line.unwrap_or(start).max(start).max(1) as usize;
+            ActiveReviewPopover {
+                anchor: DiffLinePosition::new(selection.path.clone(), side, end),
+                mode: ReviewPopoverMode::Compose,
+            }
+        });
         self.review.pending = Some(selection);
         self.review.editing_comment_id = None;
         self.review.pending_severity = ReviewSeverity::Suggestion;
         self.review.pending_category = ReviewCategory::General;
+        self.review.active_popover = popover.clone();
+        self.review.pending_clear_comment_input = false;
+        self.review.pending_set_comment_input = None;
+        if let Some(pop) = popover {
+            self.set_code_cursor(pop.anchor, cx);
+        }
         if let Some(input) = self.review.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
             input.read(cx).focus_handle(cx).focus(window, cx);
@@ -568,19 +949,51 @@ impl GitHunk {
         else {
             return;
         };
+        let switched_file =
+            self.active_code_file_path(cx).as_deref() != Some(existing.path.as_str());
+        if switched_file && existing.start_line.is_some() {
+            let target = PathBuf::from(&existing.path);
+            if context.pair.is_some() {
+                self.select_comparison_path(target, cx);
+            } else {
+                self.select_commit_path(target, cx);
+            }
+        }
         self.ensure_review_inputs(window, cx);
         self.review.pending = Some(CommentSelection {
-            path: existing.path,
-            side: existing.side,
+            path: existing.path.clone(),
+            side: existing.side.clone(),
             start_line: existing.start_line,
             end_line: existing.end_line,
         });
         self.review.editing_comment_id = Some(existing.id);
         self.review.pending_severity = existing.severity;
         self.review.pending_category = existing.category;
-        if let Some(input) = self.review.comment_input.clone() {
-            input.update(cx, |input, cx| input.set_value(existing.body, window, cx));
-            input.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(start) = existing.start_line {
+            let side = match existing.side.as_deref() {
+                Some("original") => DiffSide::Original,
+                _ => DiffSide::Modified,
+            };
+            let end = existing.end_line.unwrap_or(start).max(start).max(1) as usize;
+            let anchor = DiffLinePosition::new(existing.path, side, end);
+            let popover = ActiveReviewPopover {
+                anchor,
+                mode: ReviewPopoverMode::Compose,
+            };
+            if switched_file {
+                self.review.pending_jump_popover = Some(popover);
+            } else {
+                self.review.active_popover = Some(popover);
+            }
+            self.review.pending_set_comment_input = Some(existing.body);
+            self.review.pending_clear_comment_input = false;
+            self.sync_pending_review_popover(window, cx);
+        } else {
+            self.review.active_popover = None;
+            if let Some(input) = self.review.comment_input.clone() {
+                input.update(cx, |input, cx| input.set_value(existing.body, window, cx));
+                input.read(cx).focus_handle(cx).focus(window, cx);
+            }
         }
         cx.notify();
     }
@@ -588,6 +1001,12 @@ impl GitHunk {
     pub(crate) fn cancel_review_comment(&mut self, cx: &mut Context<Self>) {
         self.review.pending = None;
         self.review.editing_comment_id = None;
+        self.review.active_popover = None;
+        self.review.pending_clear_comment_input = false;
+        self.review.pending_set_comment_input = None;
+        if let Some(diff_state) = self.peek_active_diff_state(cx) {
+            diff_state.update(cx, |state, cx| state.set_selected_lines(None, cx));
+        }
         cx.notify();
     }
 
@@ -642,7 +1061,13 @@ impl GitHunk {
             draft.updated_at = now_ts();
         }
         self.review.pending = None;
+        self.review.active_popover = None;
+        self.review.pending_clear_comment_input = false;
+        self.review.pending_set_comment_input = None;
         self.review.annotations_visible = true;
+        if let Some(diff_state) = self.peek_active_diff_state(cx) {
+            diff_state.update(cx, |state, cx| state.set_selected_lines(None, cx));
+        }
         if let Some(input) = self.review.comment_input.clone() {
             input.update(cx, |input, cx| input.set_value("", window, cx));
         }
@@ -672,10 +1097,40 @@ impl GitHunk {
         if self.review.editing_comment_id.as_deref() == Some(id.as_str()) {
             self.review.editing_comment_id = None;
             self.review.pending = None;
+            self.review.active_popover = None;
         }
         if let Some(draft) = self.review.drafts.get_mut(&context.key) {
             draft.comments.retain(|comment| comment.id != id);
             draft.updated_at = now_ts();
+            if let Some(active) = self.review.active_popover.as_ref()
+                && active.mode == ReviewPopoverMode::View
+            {
+                let anchor_side = match active.anchor.side() {
+                    DiffSide::Original => "original",
+                    DiffSide::Modified => "modified",
+                };
+                let anchor_line = active.anchor.line() as u32;
+                let still_covered = draft.comments.iter().any(|c| {
+                    if c.path != active.anchor.path().as_str() {
+                        return false;
+                    }
+                    let c_side = match c.side.as_deref() {
+                        Some("original") => "original",
+                        _ => "modified",
+                    };
+                    if c_side != anchor_side {
+                        return false;
+                    }
+                    let Some(start) = c.start_line else {
+                        return false;
+                    };
+                    let end = c.end_line.unwrap_or(start).max(start);
+                    anchor_line >= start && anchor_line <= end
+                });
+                if !still_covered {
+                    self.review.active_popover = None;
+                }
+            }
         }
         self.persist_active_draft(cx);
         cx.notify();

@@ -155,6 +155,8 @@ impl GitHunk {
 
     pub(crate) fn select_comparison_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.reset_blame_view();
+        self.review.active_popover = None;
+        self.review.pending_jump_popover = None;
         self.file_tree_diff.file_history_range = None;
         self.file_tree_diff.file_history_expanded_oid = None;
         let Some(tab) = self.active_tab() else {
@@ -435,6 +437,8 @@ impl GitHunk {
 
     pub(crate) fn select_commit_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.reset_blame_view();
+        self.review.active_popover = None;
+        self.review.pending_jump_popover = None;
         self.file_tree_diff.file_history_range = None;
         self.file_tree_diff.file_history_expanded_oid = None;
         let Some(tab) = self.active_tab() else {
@@ -978,6 +982,8 @@ impl GitHunk {
 
     pub(crate) fn select_path(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {
         self.reset_blame_view();
+        self.review.active_popover = None;
+        self.review.pending_jump_popover = None;
         self.file_tree_diff.file_history_range = None;
         self.file_tree_diff.file_history_expanded_oid = None;
         if let Some(tab) = self.active_tab() {
@@ -1728,6 +1734,8 @@ impl GitHunk {
     }
 
     pub(crate) fn toggle_diff_blame(&mut self, cx: &mut Context<Self>) {
+        self.review.active_popover = None;
+        self.review.pending_jump_popover = None;
         if self.file_tree_diff.diff_blame_enabled {
             self.reset_blame_view();
         } else {
@@ -2377,6 +2385,32 @@ impl GitHunk {
         .detach();
     }
 
+    pub(crate) fn peek_active_diff_state(&self, cx: &App) -> Option<Entity<DiffState>> {
+        let tab = self.active_tab()?;
+        let tab_ref = tab.read(cx);
+        let id = tab_ref.id;
+        let worktree = tab_ref.active_worktree.clone();
+        match tab_ref.center_view() {
+            CenterView::Diff => {
+                let target = tab_ref.active_diff_target()?;
+                match target {
+                    ActiveDiff::Comparison { comparison, path } => self
+                        .file_tree_diff
+                        .comparison_diff_states
+                        .peek(&(id, worktree, path, comparison))
+                        .cloned(),
+                    _ => self
+                        .file_tree_diff
+                        .diff_states
+                        .peek(&(id, worktree, target))
+                        .cloned(),
+                }
+            }
+            CenterView::FilePreview => Some(self.file_tree_diff.file_preview_diff_state.clone()),
+            CenterView::Graph => None,
+        }
+    }
+
     pub(crate) fn active_diff_state(
         &mut self,
         cx: &mut Context<Self>,
@@ -2495,10 +2529,25 @@ impl GitHunk {
 
     pub(crate) fn handle_diff_event(&mut self, event: &DiffEvent, cx: &mut Context<Self>) {
         match event {
-            DiffEvent::SelectionChanged(Some(range)) | DiffEvent::SelectionEnded(range) => {
+            DiffEvent::SelectionStarted(_) => {
+                self.file_tree_diff.diff_line_drag_active = true;
+            }
+            DiffEvent::SelectionChanged(Some(range)) => {
                 let pos =
                     DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
                 self.set_code_cursor(pos, cx);
+            }
+            DiffEvent::SelectionEnded(range) => {
+                let pos =
+                    DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
+                self.set_code_cursor(pos, cx);
+                let was_pointer_drag =
+                    std::mem::take(&mut self.file_tree_diff.diff_line_drag_active);
+                let is_multi_line =
+                    range.start() != range.end() || range.side() != range.end_side();
+                if was_pointer_drag && is_multi_line && self.review_context(cx).is_some() {
+                    self.begin_review_comment_from_drag(range, cx);
+                }
             }
             _ => {}
         }
@@ -2510,6 +2559,9 @@ impl GitHunk {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.review.active_popover.is_some() {
+            return false;
+        }
         if self.file_tree_diff.diff_blame_enabled
             && self.file_tree_diff.blame_focus_handle.is_focused(window)
         {

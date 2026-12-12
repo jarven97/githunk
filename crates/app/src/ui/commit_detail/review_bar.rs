@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use githunk_review_ledger::{ReviewCategory, ReviewComment, ReviewSeverity, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::menu::PopupMenuItem;
@@ -29,6 +30,8 @@ pub(crate) struct ReviewBarProps {
     pub(crate) summary_input: Entity<TextareaState>,
     pub(crate) comment_input: Entity<TextareaState>,
     pub(crate) pending_label: Option<String>,
+    pub(crate) pending_in_popover: bool,
+    pub(crate) add_target_label: Option<String>,
     pub(crate) pending_severity: ReviewSeverity,
     pub(crate) pending_category: ReviewCategory,
     pub(crate) blockers: usize,
@@ -60,7 +63,8 @@ pub(crate) struct ReviewBarCallbacks {
     pub(crate) on_set_category: ReviewCategoryCallback,
     pub(crate) on_save_comment: ReviewWindowActionCallback,
     pub(crate) on_cancel_comment: ReviewActionCallback,
-    pub(crate) on_jump_comment: ReviewStringCallback,
+    pub(crate) on_begin_comment: ReviewWindowActionCallback,
+    pub(crate) on_jump_comment: ReviewStringWindowCallback,
     pub(crate) on_edit_comment: ReviewStringWindowCallback,
     pub(crate) on_toggle_resolved: ReviewStringCallback,
     pub(crate) on_delete_comment: ReviewStringCallback,
@@ -263,7 +267,24 @@ fn render_comments_tab(
 ) -> AnyElement {
     let colors = cx.theme().colors;
 
-    let composer = props.pending_label.as_ref().map(|label| {
+    let add_label = match props.add_target_label.as_deref() {
+        Some(target) => format!("{} · {target}", crate::t!("review.comment_add")),
+        None => crate::t!("review.comment_add").to_string(),
+    };
+    let on_begin_comment = callbacks.on_begin_comment.clone();
+    let add_button = Button::new("review-bar-add-comment")
+        .debug_selector(|| "review-bar-add-comment".into())
+        .secondary()
+        .compact()
+        .w_full()
+        .icon(Icon::new(AssetIconName::Plus).size_3())
+        .label(add_label)
+        .on_click(move |_, window, cx| on_begin_comment(window, cx));
+
+    let composer = (!props.pending_in_popover)
+        .then(|| props.pending_label.as_ref())
+        .flatten()
+        .map(|label| {
         let on_sev = callbacks.on_set_severity.clone();
         let sev_dropdown = DropdownButton::new("review-sev-dropdown")
             .outline()
@@ -459,7 +480,7 @@ fn render_comments_tab(
                 } else {
                     format!("{}:{line_label}", comment.path)
                 };
-                let path_for_jump = comment.path.clone();
+                let comment_id_for_jump = comment.id.clone();
                 let id_for_edit = comment.id.clone();
                 let id_for_resolve = comment.id.clone();
                 let id_for_delete = comment.id.clone();
@@ -477,6 +498,7 @@ fn render_comments_tab(
                     .id(ElementId::Name(
                         format!("review-nav-comment:{}", comment.id).into(),
                     ))
+                    .test_support()
                     .p_2()
                     .rounded_sm()
                     .border_1()
@@ -484,7 +506,9 @@ fn render_comments_tab(
                     .bg(colors.background.opacity(if comment.resolved { 0.35 } else { 0.65 }))
                     .cursor_pointer()
                     .hover(|s| s.bg(colors.list_hover.opacity(0.6)))
-                    .on_click(move |_, _, cx| on_jump(path_for_jump.clone(), cx))
+                    .on_click(move |_, window, cx| {
+                        on_jump(comment_id_for_jump.clone(), window, cx)
+                    })
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -581,6 +605,7 @@ fn render_comments_tab(
         .flex()
         .flex_col()
         .gap_2()
+        .child(add_button)
         .children(composer)
         .children(filter_bar)
         .child(list_body)
