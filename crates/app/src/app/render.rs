@@ -6524,6 +6524,7 @@ impl GitHunk {
                             app.tab_state.hub_section = HubSection::Activity;
                             let view = app.ensure_activity_view(window, cx);
                             view.update(cx, |view, cx| {
+                                view.set_visible(true, cx);
                                 view.select_dimension(dim, window, cx);
                                 view.refresh_if_needed(cx);
                             });

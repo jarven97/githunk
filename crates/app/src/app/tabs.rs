@@ -823,8 +823,9 @@ impl GitHunk {
                 move |_, cx| {
                     app.update(cx, |app, cx| {
                         app.tab_state.hub_section = HubSection::Workspaces;
-                        if app.activity_view.is_some() {
+                        if let Some(view) = app.activity_view.clone() {
                             app.activity_view_last_active_at = Some(Instant::now());
+                            view.update(cx, |view, cx| view.set_visible(false, cx));
                         }
                         app.open_hub(cx);
                     })
@@ -1009,6 +1010,7 @@ impl GitHunk {
         self.tab_state.hub_section = HubSection::Activity;
         self.open_tool_tab(AppTabId::Hub, cx);
         view.update(cx, |view, cx| {
+            view.set_visible(true, cx);
             if let Some(target) = target {
                 view.open_target(target, cx);
             } else {
@@ -1119,10 +1121,16 @@ impl GitHunk {
         if self.is_activity_visible() {
             self.activity_view_last_active_at = Some(Instant::now());
             if let Some(view) = self.activity_view.clone() {
-                view.update(cx, |view, cx| view.refresh_if_needed(cx));
+                view.update(cx, |view, cx| {
+                    view.set_visible(true, cx);
+                    view.refresh_if_needed(cx);
+                });
             }
-        } else if was_activity_visible && self.activity_view.is_some() {
-            self.activity_view_last_active_at = Some(Instant::now());
+        } else if was_activity_visible {
+            if let Some(view) = self.activity_view.clone() {
+                self.activity_view_last_active_at = Some(Instant::now());
+                view.update(cx, |view, cx| view.set_visible(false, cx));
+            }
         }
         self.graph_ui.pending_reveal = None;
         self.tab_state.pending_tab_bar_scroll = Some(self.tab_state.tabs[index].id);

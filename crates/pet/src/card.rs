@@ -39,18 +39,42 @@ pub struct PetGrowthCardCallbacks {
 pub struct PetGrowthCardView {
     controller: Entity<PetController>,
     atlas_open: bool,
+    visible: bool,
+    dirty_while_hidden: bool,
     cached_today: Option<(Instant, String)>,
     _subscription: Subscription,
 }
 
 impl PetGrowthCardView {
     pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&controller, |_, _, cx| cx.notify());
+        let subscription = cx.observe(&controller, |this, _, cx| {
+            if this.visible {
+                cx.notify();
+            } else {
+                this.dirty_while_hidden = true;
+            }
+        });
         Self {
             controller,
             atlas_open: false,
+            visible: true,
+            dirty_while_hidden: false,
             cached_today: None,
             _subscription: subscription,
+        }
+    }
+
+    /// Suppresses observer-driven re-renders while the parent Activity view is
+    /// hidden, flushing a single coalesced `cx.notify()` once it becomes
+    /// visible again if any controller updates arrived in the meantime.
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.visible == visible {
+            return;
+        }
+        self.visible = visible;
+        if visible && self.dirty_while_hidden {
+            self.dirty_while_hidden = false;
+            cx.notify();
         }
     }
 

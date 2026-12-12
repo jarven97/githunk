@@ -442,6 +442,15 @@ impl ActivityView {
         self.scan_dirty = true;
     }
 
+    /// Propagates Activity page visibility to child views that observe
+    /// background controllers (such as `PetGrowthCardView`) so they skip
+    /// unnecessary re-render notifications while hidden.
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if let Some(card) = &self.pet_growth_card {
+            card.update(cx, |card, cx| card.set_visible(visible, cx));
+        }
+    }
+
     pub fn clear_caches(&mut self, cx: &mut Context<Self>) {
         self.memory_cache.clear();
         self.scan_dirty = true;
