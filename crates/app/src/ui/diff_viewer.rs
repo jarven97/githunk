@@ -305,7 +305,7 @@ pub(crate) struct DiffViewerProps {
     pub(crate) split_ratio: f32,
     pub(crate) markdown_preview_active: bool,
     pub(crate) full_context: bool,
-    pub(crate) char_inline: bool,
+    pub(crate) inline_mode: crate::settings::DiffInlineMode,
     pub(crate) search_open: bool,
     pub(crate) span_highlights: Vec<DiffSpanHighlight>,
     pub(crate) decorations: Vec<DiffDecoration>,
@@ -423,6 +423,8 @@ type ReviewAnnotationParts = (
 );
 
 pub(crate) type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
+pub(crate) type DiffInlineModeCallback =
+    Rc<dyn Fn(Entity<DiffState>, crate::settings::DiffInlineMode, &mut Window, &mut App)>;
 pub(crate) type DiffSplitRatioCallback = Rc<dyn Fn(f32, bool, &mut Window, &mut App)>;
 pub(crate) type DiffStateCallback = Rc<dyn Fn(Entity<DiffState>, &mut Window, &mut App)>;
 pub(crate) type DiffClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -438,7 +440,7 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_set_split_ratio: DiffSplitRatioCallback,
     pub(crate) on_toggle_markdown_preview: DiffClickCallback,
     pub(crate) on_toggle_full_context: DiffStateCallback,
-    pub(crate) on_toggle_inline_unit: DiffStateCallback,
+    pub(crate) on_set_inline_mode: DiffInlineModeCallback,
     pub(crate) on_toggle_search: DiffClickCallback,
     pub(crate) on_text_hover: DiffTextHoverCallback,
     pub(crate) on_line_click: DiffLineClickCallback,
@@ -484,7 +486,7 @@ pub(crate) fn render_diff(
         split_ratio,
         markdown_preview_active,
         full_context,
-        char_inline,
+        inline_mode,
         search_open,
         span_highlights,
         mut decorations,
@@ -1150,7 +1152,7 @@ pub(crate) fn render_diff(
                     let on_set_mode_split = callbacks.on_set_mode.clone();
                     let on_set_mode_unified = callbacks.on_set_mode.clone();
                     let on_toggle_full_context = callbacks.on_toggle_full_context.clone();
-                    let on_toggle_inline_unit = callbacks.on_toggle_inline_unit.clone();
+                    let on_set_inline_mode = callbacks.on_set_inline_mode.clone();
                     let on_toggle_search = callbacks.on_toggle_search.clone();
                     let on_toggle_search_conflict = callbacks.on_toggle_search.clone();
                     let on_copy_patch = callbacks.on_copy_patch.clone();
@@ -1366,33 +1368,115 @@ pub(crate) fn render_diff(
                                                             }
                                                         }),
                                                 )
-                                                .child(
-                                                    Button::new("diff-toggle-inline-unit")
-                                                        .label(if char_inline { "Aa" } else { "W" })
-                                                        .when(char_inline, |b| b.secondary())
-                                                        .when(!char_inline, |b| b.ghost())
-                                                        .toggled(char_inline)
-                                                        .tooltip(if char_inline {
-                                                            crate::t!("diff.inline_word")
-                                                                .to_string()
-                                                        } else {
-                                                            crate::t!("diff.inline_char")
-                                                                .to_string()
-                                                        })
-                                                        .debug_selector(|| {
-                                                            "diff-toggle-inline-unit".into()
-                                                        })
-                                                        .on_click({
-                                                            let state = diff_state.clone();
-                                                            move |_: &ClickEvent, window, cx| {
-                                                                on_toggle_inline_unit(
-                                                                    state.clone(),
-                                                                    window,
-                                                                    cx,
-                                                                );
-                                                            }
-                                                        }),
-                                                ),
+                                                .child({
+                                                    use crate::settings::DiffInlineMode;
+                                                    let on_words = on_set_inline_mode.clone();
+                                                    let on_chars = on_set_inline_mode.clone();
+                                                    let on_lines = on_set_inline_mode.clone();
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap_0p5()
+                                                        .child(
+                                                            Button::new("diff-inline-words")
+                                                                .label("W")
+                                                                .when(
+                                                                    inline_mode == DiffInlineMode::Words,
+                                                                    |b| b.secondary(),
+                                                                )
+                                                                .when(
+                                                                    inline_mode != DiffInlineMode::Words,
+                                                                    |b| b.ghost(),
+                                                                )
+                                                                .toggled(
+                                                                    inline_mode == DiffInlineMode::Words,
+                                                                )
+                                                                .tooltip(
+                                                                    crate::t!("diff.inline_word")
+                                                                        .to_string(),
+                                                                )
+                                                                .debug_selector(|| {
+                                                                    "diff-inline-words".into()
+                                                                })
+                                                                .on_click({
+                                                                    let state = diff_state.clone();
+                                                                    move |_: &ClickEvent, window, cx| {
+                                                                        on_words(
+                                                                            state.clone(),
+                                                                            DiffInlineMode::Words,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    }
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            Button::new("diff-inline-chars")
+                                                                .label("Aa")
+                                                                .when(
+                                                                    inline_mode == DiffInlineMode::Characters,
+                                                                    |b| b.secondary(),
+                                                                )
+                                                                .when(
+                                                                    inline_mode != DiffInlineMode::Characters,
+                                                                    |b| b.ghost(),
+                                                                )
+                                                                .toggled(
+                                                                    inline_mode == DiffInlineMode::Characters,
+                                                                )
+                                                                .tooltip(
+                                                                    crate::t!("diff.inline_char")
+                                                                        .to_string(),
+                                                                )
+                                                                .debug_selector(|| {
+                                                                    "diff-inline-chars".into()
+                                                                })
+                                                                .on_click({
+                                                                    let state = diff_state.clone();
+                                                                    move |_: &ClickEvent, window, cx| {
+                                                                        on_chars(
+                                                                            state.clone(),
+                                                                            DiffInlineMode::Characters,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    }
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            Button::new("diff-inline-lines")
+                                                                .label("≡")
+                                                                .when(
+                                                                    inline_mode == DiffInlineMode::WholeLines,
+                                                                    |b| b.secondary(),
+                                                                )
+                                                                .when(
+                                                                    inline_mode != DiffInlineMode::WholeLines,
+                                                                    |b| b.ghost(),
+                                                                )
+                                                                .toggled(
+                                                                    inline_mode == DiffInlineMode::WholeLines,
+                                                                )
+                                                                .tooltip(
+                                                                    crate::t!("diff.inline_lines")
+                                                                        .to_string(),
+                                                                )
+                                                                .debug_selector(|| {
+                                                                    "diff-inline-lines".into()
+                                                                })
+                                                                .on_click({
+                                                                    let state = diff_state.clone();
+                                                                    move |_: &ClickEvent, window, cx| {
+                                                                        on_lines(
+                                                                            state.clone(),
+                                                                            DiffInlineMode::WholeLines,
+                                                                            window,
+                                                                            cx,
+                                                                        );
+                                                                    }
+                                                                }),
+                                                        )
+                                                }),
                                         )
                                         .child(
                                             div()
@@ -4686,7 +4770,7 @@ mod tests {
                             split_ratio: self.split_ratio,
                             markdown_preview_active: false,
                             full_context: false,
-                            char_inline: false,
+                            inline_mode: crate::settings::DiffInlineMode::Words,
                             search_open: false,
                             span_highlights: Vec::new(),
                             decorations: Vec::new(),
@@ -4712,7 +4796,7 @@ mod tests {
                             }),
                             on_toggle_markdown_preview: super::Rc::new(|_, _, _| {}),
                             on_toggle_full_context: super::Rc::new(|_, _, _| {}),
-                            on_toggle_inline_unit: super::Rc::new(|_, _, _| {}),
+                            on_set_inline_mode: super::Rc::new(|_, _, _, _| {}),
                             on_toggle_search: super::Rc::new(|_, _, _| {}),
                             on_text_hover: super::Rc::new(|_, _, _| {}),
                             on_line_click: super::Rc::new(|_, _, _| {}),
@@ -4919,7 +5003,7 @@ mod tests {
                             split_ratio: 0.5,
                             markdown_preview_active: false,
                             full_context: false,
-                            char_inline: false,
+                            inline_mode: crate::settings::DiffInlineMode::Words,
                             search_open: true,
                             span_highlights: Vec::new(),
                             decorations: Vec::new(),
@@ -4935,7 +5019,7 @@ mod tests {
                             on_set_split_ratio: super::Rc::new(|_, _, _, _| {}),
                             on_toggle_markdown_preview: super::Rc::new(|_, _, _| {}),
                             on_toggle_full_context: super::Rc::new(|_, _, _| {}),
-                            on_toggle_inline_unit: super::Rc::new(|_, _, _| {}),
+                            on_set_inline_mode: super::Rc::new(|_, _, _, _| {}),
                             on_toggle_search: super::Rc::new(|_, _, _| {}),
                             on_text_hover: super::Rc::new(|_, _, _| {}),
                             on_line_click: super::Rc::new(|_, _, _| {}),

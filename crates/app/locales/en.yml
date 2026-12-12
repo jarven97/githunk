@@ -133,8 +133,9 @@ diff.visual: Preview
 diff.patch: Patch
 diff.expand_context: Expand context
 diff.collapse_context: Compact context
-diff.inline_char: Char diff
-diff.inline_word: Word diff
+diff.inline_char: Characters
+diff.inline_word: Words
+diff.inline_lines: Whole lines
 diff.copy_patch: Copy patch
 diff.copied_patch: Patch copied
 diff.submodule_title: Submodule commit

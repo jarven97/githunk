@@ -702,7 +702,7 @@ impl GitHunk {
             .diff_split_ratio
             .unwrap_or(settings::DEFAULT_DIFF_SPLIT_RATIO);
         self.file_tree_diff.diff_full_context = defaults.diff_full_context;
-        self.file_tree_diff.diff_char_inline = defaults.diff_char_inline;
+        self.file_tree_diff.diff_inline_mode = defaults.diff_inline_mode;
         self.file_tree_diff.diff_markdown_preview = defaults.diff_markdown_preview;
         self.file_tree_diff.expanded_tree_items = ui::change_expansion_ids(&[]);
         self.file_tree_diff.tree_expansion_generation += 1;

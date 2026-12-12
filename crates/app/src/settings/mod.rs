@@ -750,6 +750,35 @@ impl ConflictViewMode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum DiffInlineMode {
+    #[default]
+    Words,
+    Characters,
+    WholeLines,
+}
+
+impl DiffInlineMode {
+    pub(crate) fn from_wire(value: Option<&str>, legacy_char_inline: bool) -> Self {
+        match value {
+            Some("words" | "word") => Self::Words,
+            Some("characters" | "character" | "char") => Self::Characters,
+            Some("whole-lines" | "whole_lines" | "lines" | "none") => Self::WholeLines,
+            _ if legacy_char_inline => Self::Characters,
+            _ => Self::Words,
+        }
+    }
+
+    pub(crate) fn to_inline_unit(self) -> Option<gpui_kit::component::diff::DiffInlineUnit> {
+        match self {
+            Self::Words => Some(gpui_kit::component::diff::DiffInlineUnit::Word),
+            Self::Characters => Some(gpui_kit::component::diff::DiffInlineUnit::Character),
+            Self::WholeLines => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum TabBarDisplayMode {
     #[default]
@@ -785,7 +814,7 @@ pub(crate) struct AppSettings {
     #[serde(default)]
     pub(crate) diff_full_context: bool,
     #[serde(default)]
-    pub(crate) diff_char_inline: bool,
+    pub(crate) diff_inline_mode: DiffInlineMode,
     #[serde(default)]
     pub(crate) diff_markdown_preview: bool,
     #[serde(default)]
@@ -831,6 +860,8 @@ struct AppSettingsWire {
     diff_split_ratio: Option<f32>,
     #[serde(default)]
     diff_full_context: bool,
+    #[serde(default)]
+    diff_inline_mode: Option<String>,
     #[serde(default)]
     diff_char_inline: bool,
     #[serde(default)]
@@ -878,7 +909,10 @@ impl<'de> Deserialize<'de> for AppSettings {
             conflict_show_base: wire.conflict_show_base,
             diff_split_ratio: sanitize_diff_split_ratio(wire.diff_split_ratio),
             diff_full_context: wire.diff_full_context,
-            diff_char_inline: wire.diff_char_inline,
+            diff_inline_mode: DiffInlineMode::from_wire(
+                wire.diff_inline_mode.as_deref(),
+                wire.diff_char_inline,
+            ),
             diff_markdown_preview: wire.diff_markdown_preview,
             pull_action: wire
                 .pull_action
@@ -916,7 +950,7 @@ impl Default for AppSettings {
             conflict_show_base: false,
             diff_split_ratio: None,
             diff_full_context: false,
-            diff_char_inline: false,
+            diff_inline_mode: DiffInlineMode::default(),
             diff_markdown_preview: false,
             pull_action: PullAction::default(),
             open_in_app: None,

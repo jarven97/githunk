@@ -1070,11 +1070,7 @@ impl GitHunk {
     ) {
         let mode = self.file_tree_diff.diff_mode;
         let full_context = self.file_tree_diff.diff_full_context;
-        let inline_unit = Some(if self.file_tree_diff.diff_char_inline {
-            gpui_kit::component::diff::DiffInlineUnit::Character
-        } else {
-            gpui_kit::component::diff::DiffInlineUnit::Word
-        });
+        let inline_unit = self.file_tree_diff.diff_inline_mode.to_inline_unit();
         let highlight_theme = cx.theme().highlight_theme.clone();
         state.update(cx, |state, cx| {
             if let Some(files) = files {
@@ -1578,23 +1574,22 @@ impl GitHunk {
         cx.notify();
     }
 
-    pub(crate) fn toggle_diff_inline_unit(
+    pub(crate) fn set_diff_inline_mode(
         &mut self,
         state: &Entity<DiffState>,
+        mode: settings::DiffInlineMode,
         cx: &mut Context<Self>,
     ) {
-        let next = !self.file_tree_diff.diff_char_inline;
-        self.file_tree_diff.diff_char_inline = next;
-        let unit = Some(if next {
-            gpui_kit::component::diff::DiffInlineUnit::Character
-        } else {
-            gpui_kit::component::diff::DiffInlineUnit::Word
-        });
+        if self.file_tree_diff.diff_inline_mode == mode {
+            return;
+        }
+        self.file_tree_diff.diff_inline_mode = mode;
+        let unit = mode.to_inline_unit();
         state.update(cx, |state, cx| state.set_inline_unit(unit, cx));
         self.for_each_cached_diff_state(|s| {
             s.update(cx, |s, cx| s.set_inline_unit(unit, cx));
         });
-        self.settings_form.settings.diff_char_inline = next;
+        self.settings_form.settings.diff_inline_mode = mode;
         self.save_settings();
         cx.notify();
     }
