@@ -135,8 +135,8 @@ impl GitHunk {
         if self.settings_form.settings.progress_pet != pet {
             self.settings_form.settings.progress_pet = pet;
             self.save_settings();
-            cx.notify();
         }
+        self.preview_titlebar_progress(cx);
     }
 
     pub(crate) fn set_language(
