@@ -1,9 +1,10 @@
 # GitHunk 活跃度驱动桌面宠物伴侣系统设计文档
 
-> 文档版本：v1.0  
+> 文档版本：v3.0（含 v1.0 基线、v2.0 深度互动与 v3.0 工作流联动扩展）  
 > 基准日期：2026-12-09  
-> 适用范围：`githunk-pet`（独立宠物伴侣 crate：纯逻辑成长/心情/成就 + 运行时状态机 + GPUI Canvas 渲染与卡片组件）、`githunk-activity`（活动汇总桥接 + 活跃度页卡片嵌入）、`githunk`（StatusBar 停靠、全窗口漫游浮层、设置页集成）  
-> 规范依据：`AGENTS.md`、`docs/activity-statistics-design.md`、`.agents/skills/gpui-kit/references/coding-guides.md`
+> 更新日期：2026-12-11  
+> 适用范围：`githunk-pet`（独立宠物伴侣 crate：纯逻辑成长/心情/成就 + 运行时状态机 + GPUI Canvas 渲染与卡片组件）、`githunk-activity`（活动汇总桥接 + 活跃度页卡片嵌入）、`githunk-terminal`（终端完成信号桥接，经由 `githunk` 应用层转发）、`githunk-review-ledger`（审阅事件桥接，经由 `githunk` 应用层转发，保持 `githunk-pet` 零反向依赖边界）、`githunk`（StatusBar 停靠、全窗口漫游浮层、工作区态势同步、Command Palette 与设置页集成）  
+> 规范依据：`AGENTS.md`、`docs/activity-statistics-design.md`、`.agents/skills/gpui-kit/references/coding-guides.md`、`.agents/skills/gpui-kit-design-guides/references/design-guides.md`
 
 ---
 
@@ -515,3 +516,337 @@ pub(crate) struct PetRuntimeState {
 
 7. **新增 Git 事件反馈**
    - 接入 `PetGitEvent::StashSaved`（Stashing 变更成功）与 `PetGitEvent::TagCreated`（创建标签成功），触发对应的欢呼动画与本地化气泡。
+
+---
+
+## v3.0 深度交互与工作流联动扩展方案
+
+在 v1.0 成长/漫游骨架与 v2.0 立体互动之上，v3.0 聚焦**仓库态势感知、Git/审阅/提交/终端全链路工作流联动、专注陪跑与独立羁绊体系、桌面级统一命令入口与轻量图鉴**，让桌宠真正成为 GitHunk 原生工作伴侣。
+
+---
+
+### 1. 设计原则与架构边界
+
+1. **不打扰核心工作流**：绝不抢占编辑器/提交框/终端焦点，绝不拦截 `Esc` 或快捷键，绝不弹出阻断式模态框；所有主动气泡与提醒均受冷却节流（cooldown）与免打扰开关（`Quiet Mode`）约束。
+2. **严格单向无环依赖**：`githunk-pet` 继续保持对 `githunk-git-core`、`githunk-review-ledger`、`githunk-terminal` 的零依赖；所有仓库态势、审阅进度、打字脉冲与终端提醒均由 `githunk` 应用层转换为纯值类型（`PetWorkspaceContext`、`PetGitEvent`）单向注入 `PetController`。
+3. **零主窗口重绘与零空闲功耗**：延续 `PetFloatingWindowManager` 独立透明浮窗隔离，新增工作区同步通过 `PetRuntimeSyncKey` 脏检查与 `cx.defer` 投递，确保宠物动画不触发主窗口 `Scene::replay`；在支持 `Reduced Motion` 时自动降级粒子与弹跳幅度。
+4. **Git 成长纯净与羁绊职责分离**：Git 经验值（XP）、等级与心情依然 100% 由真实非 Merge 提交决定；抚摸、喂食、番茄钟、共同解冲突等日常互动记入独立的**羁绊体系（Bond）**，互不掺水。
+5. **100% 本地离线**：所有时段问候、天气权重与今日小记完全基于本地时间与应用内事件计算，零联网请求。
+
+---
+
+### 2. 模块 A：仓库态势与全链路工作流联动
+
+#### 2.1 实时仓库态势感知（`PetWorkspaceContext`）
+
+`crates/app/src/app/pet.rs` 在 `sync_pet_runtime` 中除同步 `is_busy` 外，从当前激活 `RepoTab` 的 `RepoSnapshot` 与审阅状态抽取轻量化 `PetWorkspaceContext` 同步给 `PetController`：
+
+| 仓库态势 | 触发信号（来源 `RepoSnapshot` / `Review`） | 宠物视觉与交互联动 |
+| --- | --- | --- |
+| **合并 / 变基冲突中** | `merge_head.is_some()` 或 `conflict_count > 0` | 进入「戒备协助态」（`PetRepoAlertState::Conflict`）：头顶临时显示安全帽/专注汗滴徽记；Tooltip 展示剩余冲突文件数；全部冲突解决保存后触发 `PetGitEvent::ConflictResolved` 专属欢呼 |
+| **交互式 Rebase 中** | `rebase_in_progress == true` | 进入「整理积木」专注微姿态（`PetRepoAlertState::Rebasing`）；Rebase 完成触发 `RebaseSuccess`，中止触发耸肩 `OperationAborted` |
+| **Git Bisect 排障中** | `bisect_in_progress == true` | 宠物手持临时**侦探放大镜**微姿态（`PetRepoAlertState::Bisecting`）；每次标记 Good/Bad 触发 `BisectMarked` 轻点头记笔记，定位 culprit 提交后触发 `BisectFound` 破案庆祝 |
+| **工作区变更积压轻提醒** | `dirty_count >= 15` 且距上次提醒 `>= 30 min`（同仓库冷却） | 在非 `Quiet Mode`、非忙碌、非睡眠态下弹出轻量气泡，温和提醒「改动已攒较多，要不要拆分提交？」；当 `dirty_count` 归零时触发「工作区清清爽爽！」彩蛋 |
+
+#### 2.2 扩展 Git 与仓库生命周期事件（`PetGitEvent`）
+
+在 `crates/app/src/app/git_ops.rs`、`crates/app/src/drag_drop.rs`、`crates/app/src/app/review.rs` 补全事件反馈：
+
+- **冲突与改写历史**：`ConflictResolved`（冲突解决保存，欢呼跳跃）、`RebaseSuccess`（Rebase 完成，欢呼）、`OperationAborted`（中止 Rebase/Merge，耸肩安抚气泡）、`CherryPickSuccess`（像摘樱桃一样轻跳）、`RevertSuccess`（稳妥回退点头）。
+- **排障与危险操作**：`BisectMarked`（轻点头记录）、`BisectFound`（破案撒花）、`HardResetCompleted`（捂眼睛受惊一下的幽默反应）。
+- **工作区与导航**：`StashPopped`（掏口袋惊喜气泡）、`WorktreeSwitched` / `SubmoduleEntered`（切换工作树或进入子模块时探头打招呼）、`RepoOpened`（打开或拖入新仓库时挥爪迎接）。
+
+#### 2.3 Code Review（审阅台账）联动
+
+接入 `crates/app/src/app/review.rs`：
+
+- **文件审阅进度**：在 `Diff` / `CommitDetail` 勾选文件「已审阅」时触发轻量点头微反馈；当次审阅的全部文件均标记已审阅（`reviewed == total && total > 0`）时，触发 `PetGitEvent::ReviewAllViewed` 撒花欢呼并记录今日审阅数。
+- **审阅结论表达**：提交或切换审阅结论（`ReviewVerdict`）时触发 `PetGitEvent::ReviewSubmitted(verdict)` 差异化气泡与动作：
+  - `Approved`：举起 `LGTM` 小印章欢呼跳跃；
+  - `ChangesRequested`：认真歪头记笔记；
+  - `Commented`：发出一张轻便签气泡。
+
+#### 2.4 Commit Box 打字伴奏与内嵌终端完成提醒
+
+- **Commit Box 打字伴奏**：在 `crates/app/src/ui/commit_box.rs` 编辑提交摘要或正文时，经 `250ms` 节流调用 `PetController::notify_typing_pulse()`；在开启 `typing_accompaniment` 且非忙碌/非睡眠态时进入 `PetMotion::Typing`（双爪在前轻快交替拍打），停止输入 `1.5s` 后平滑回落 `Idle`。
+  - **Conventional Commit 定制提交台词**：提交成功时解析首行前缀（`feat:` / `fix:` / `refactor:` / `docs:` / `chore:`），匹配对应彩蛋台词（如 `fix:` →「又消灭一只 Bug！」、`docs:` →「文档也是好代码！」）。
+- **内嵌终端长命令完成提醒**：接入 `crates/terminal/src/lib.rs` 的终端响铃（`Bell`）或会话退出信号；仅在底部终端面板折叠或当前未聚焦终端时，由 `githunk` 触发 `PetGitEvent::TerminalCommandFinished`（宠物竖耳轻跳 + `PetMotion::Alert` 提醒气泡「终端好像执行完了」）。点击该气泡可直接展开并聚焦终端面板。
+
+---
+
+### 3. 模块 B：陪伴玩法、专注陪跑与物理交互升级
+
+#### 3.1 专注陪跑 / 番茄钟（`PetFocusState`）
+
+- **入口**：宠物右键菜单、Command Palette（`Cmd+K`）、Activity 成长卡片快捷按钮，支持 `25 分钟` / `50 分钟` 快捷开启、暂停/继续与提前结束。
+- **运行时联动**：
+  - 专注进行中（`PetFocusStatus::Running`）：宠物切入 `PetMotion::Focusing` 静默陪跑态（暂停自主乱跑，自动佩戴专注圆框眼镜或趴卧守候）；悬停 Tooltip 实时展示剩余倒计时（如 `专注中 18:42`）；停靠在底部 StatusBar 时，宠物槽位底边渲染 `2px` 语义 `colors.primary` 微进度条。
+  - 专注自然完成：播放伸懒腰 + 欢呼动效，弹出休息提示气泡（默认非阻断），提供快捷切换至 5 分钟休息氛围（喝茶/晒太阳），并累加今日专注分钟数与羁绊值。
+
+#### 3.2 独立羁绊体系（`PetBondState`）
+
+将当前仅存内存的 `session_interactions` 升级为可持久化且可无损演进的 `PetBondState`：
+
+- **羁绊来源与防刷**：抚摸、揉毛、喂零食、丢玩具/连击、完成番茄钟、协同解决冲突、完成审阅均温和增加 `bond_points`；设置**每日羁绊获取上限（如每日 `120 pt`）**，避免机械刷分。
+- **4 个亲密阶段（`PetBondTier`）**：
+  1. `Acquaintance`（初识，`0 – 99`）
+  2. `Familiar`（熟络，`100 – 349`）
+  3. `Synced`（默契，`350 – 899`）
+  4. `Soulmate`（灵魂搭档，`900+`）
+- **正向解锁与回馈**：
+  - 羁绊升级解锁更丰富的个性化问候台词与亲昵微动作（如主动小跑靠近停驻光标、翻肚皮撒娇）；
+  - 新增 **3 枚陪伴/工作流配饰** 与 **4 项新成就**（同样写入永久已解锁集合，不回收）：
+
+| 新增成就 ID | 名称 | 解锁条件 | 解锁奖励 |
+| --- | --- | --- | --- |
+| `focus_companion` | 专注伴侣 | 累计完成专注陪跑 `>= 3` 次 | 配饰：**圆框眼镜**（`Glasses`） |
+| `bond_synced` | 默契拍档 | 羁绊达到 `Synced`（默契） | 配饰：**小领结**（`Bowtie`） |
+| `conflict_solver` | 冲突清道夫 | 累计解决合并/变基冲突 `>= 5` 次 | 配饰：**安全帽**（`HardHat`） |
+| `review_mentor` | 审阅达人 | 累计完成全部文件审阅或提交审阅结论 `>= 5` 次 | 解锁审阅专属印章气泡彩蛋 |
+
+#### 3.3 物理手感与控制增强
+
+- **窗边扒边探头（`PetMotion::EdgePerch`）**：在 `FreeRoam` 模式下，当宠物被拖拽并松手于窗口最左或最右安全边距（距左右安全边界 `<= 8px`）且不在底部吸附区时，自动切换为「贴边扒窗探头看代码」姿态，几乎不遮挡中心代码与提交图谱。
+- **玩具连击拍球（Toy Rally）**：`throw_toy` 抛出玩具后，在玩具飞行或刚被接住的窗口期内再次点击玩具或宠物可将球回击弹飞，记录 2 / 3 / 5 连击并在 3 连击以上触发高光欢呼。
+- **一键免打扰 / 演示模式（`Quiet Mode`）**：开会、录屏或共享屏幕时，一键启用 `quiet_mode = true`：静音非关键主动气泡、暂停自主漫游与天气粒子、隐藏提醒徽记，宠物保持安静待命而不必彻底关闭。
+
+---
+
+### 4. 模块 C：桌面级统一入口与界面演进（遵循 GPUI Kit Design Guides）
+
+#### 4.1 Command Palette 接入（`Cmd+K`）
+
+在 `crates/app/src/actions.rs` 与 `crates/app/src/app/command_palette.rs` 注册 `Pet` 命令组，保证全部核心操作键盘可达：
+- 宠物可用时：`喂小零食`、`表演才艺`、`丢玩具`、`追光标玩耍（开关）`、`放风漫游 / 回到状态栏`、`开启 / 结束专注陪跑 (25m)`、`切换免打扰模式`、`打开宠物成长卡片`；
+- 宠物隐藏（`PetSpecies::None`）时：仅保留`唤醒桌面宠物`入口，避免命令面板出现无效项。
+
+#### 4.2 右键菜单瘦身（4 组清晰层级）
+
+避免新增功能后右键菜单过长，保持 4 组结构（遵循 `ContextMenu` 语义与分组隔离）：
+1. **高频互动**：`喂小零食`、`表演才艺`、`丢玩具`、`追光标玩耍`（勾选态）、`专注陪跑` 子菜单（25 分钟 / 50 分钟 / 暂停 / 结束）
+2. **氛围**：`场景` 子菜单（去溜达、海滩晒太阳、熄灯睡觉、调皮捣蛋）、`天气` 子菜单（自动、晴天、雨天、雷雨、雪天）
+3. **栖息与专注**：`放风漫游 / 回到状态栏`、`允许自主漫游`（勾选态）、`免打扰模式`（勾选态）
+4. **成长与设置**：`查看成长卡片与图鉴`、`宠物设置…`（隐藏时移至底部隔离区）
+
+#### 4.3 Activity 成长卡片与成就图鉴（`crates/pet/src/card.rs`）
+
+- **成长卡片扩展**：在现有横向卡片内同时呈现 **Git 等级进度 + 羁绊亲密等级**，并在次级行展示 **今日并肩小记（`PetDailyJournal`）**（如 `今日：4 次提交 · 审阅 6 文件 · 专注 25m`）。
+- **成就图鉴抽屉 / 折叠面板**：点击卡片上的「成就图鉴」按钮，以轻量 `Sheet` 或可折叠区域展示全部成就的**实时进度条**（如 `早起鸟 7/10`、`七日连击 5/7`、`专注伴侣 2/3`）及对应配饰/物种解锁条件预览，未解锁项明确展示达成路径。
+
+#### 4.4 设置页补充（`crates/app/src/ui/settings.rs`）
+
+在桌面宠物设置分区增加 3 个即时生效的 `Switch`（均使用 `cx.theme()` 语义 token 与 `t!` 文案）：
+1. **打字伴奏（`typing_accompaniment`）**：在提交框输入信息时宠物同步敲爪伴奏；
+2. **工作区态势联动（`workspace_awareness`）**：响应冲突、Rebase、Bisect、审阅与终端完成提醒；
+3. **减弱动效（`reduced_motion`）**：降低粒子数量、关闭闪电闪烁与剧烈弹跳，保留状态清晰表达。
+
+---
+
+### 5. 模块 D：本地时段节律与状态感知智能天气
+
+- **本地时段节律问候**：基于本地时钟划分时段（早安 `06:00–09:30`、午后 `13:30–14:30`、深夜护眼 `23:30–03:00`），每日每个时段最多触发 1 次轻量气泡问候（遵守 `Quiet Mode`）。
+- **`Auto` 天气智能权重**：
+  - `OnFire` 心情或刚完成 `PushSuccess` / `ReviewAllViewed` 时提高晴天权重，并有小概率出现短时**彩虹彩蛋**；
+  - 处于 `Conflict` 或连续 `OperationFailed` 时短暂飘来小乌云或小雨，并在冲突解决/操作成功后转为放晴；
+  - 冬季月份（12–2 月）适当提升飘雪权重。
+
+---
+
+### 6. 核心数据结构与涉及文件映射
+
+#### 6.1 纯模型与状态机扩展草案（`crates/pet/src/model.rs` / `runtime.rs`）
+
+```rust
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PetRepoAlertState {
+    #[default]
+    Normal,
+    Conflict,
+    Rebasing,
+    Bisecting,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PetWorkspaceContext {
+    pub repo_name: String,
+    pub alert_state: PetRepoAlertState,
+    pub conflict_count: usize,
+    pub dirty_count: usize,
+    pub review_viewed: u32,
+    pub review_total: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PetReviewVerdict {
+    Approved,
+    ChangesRequested,
+    Commented,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PetGitEvent {
+    // v1.0 / v2.0 既有事件
+    CommitSuccess,
+    PushSuccess,
+    PullUpdated,
+    MergeSuccess,
+    BranchSwitched,
+    StashSaved,
+    TagCreated,
+    MergeConflict,
+    OperationFailed,
+    LevelUpOrUnlock,
+    // v3.0 新增工作流事件
+    ConflictResolved,
+    RebaseSuccess,
+    OperationAborted,
+    CherryPickSuccess,
+    RevertSuccess,
+    BisectMarked,
+    BisectFound,
+    StashPopped,
+    WorktreeSwitched,
+    SubmoduleEntered,
+    HardResetCompleted,
+    RepoOpened,
+    ReviewAllViewed,
+    ReviewSubmitted(PetReviewVerdict),
+    TerminalCommandFinished,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PetBondTier {
+    #[default]
+    Acquaintance, // 0..100
+    Familiar,     // 100..350
+    Synced,       // 350..900
+    Soulmate,     // 900+
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PetBondState {
+    #[serde(default)]
+    pub total_points: u64,
+    #[serde(default)]
+    pub today_date: String,
+    #[serde(default)]
+    pub today_points: u16,
+    #[serde(default)]
+    pub focus_sessions_completed: u32,
+    #[serde(default)]
+    pub conflicts_resolved: u32,
+    #[serde(default)]
+    pub reviews_completed: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PetDailyJournal {
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub commits: u32,
+    #[serde(default)]
+    pub files_reviewed: u32,
+    #[serde(default)]
+    pub focus_minutes: u32,
+    #[serde(default)]
+    pub interactions: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PetFocusStatus {
+    Idle,
+    Running,
+    Paused,
+    Completed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PetFocusState {
+    pub status: PetFocusStatus,
+    pub total_secs: u32,
+    pub remaining_secs: f32,
+}
+```
+
+同时向后兼容扩展既有枚举与 `PetSettings`（全部新增字段带 `#[serde(default)]`）：
+- `PetAccessory` 新增：`Glasses`、`Bowtie`、`HardHat`。
+- `PetAchievement` 新增：`FocusCompanion`、`BondSynced`、`ConflictSolver`、`ReviewMentor`。
+- `PetMotion` 新增：`Typing`、`Focusing`、`EdgePerch`、`Alert`。
+- `PetSettings` 新增：`quiet_mode`、`typing_accompaniment`、`workspace_awareness`、`reduced_motion`、`bond: PetBondState`、`journal: PetDailyJournal`。
+
+#### 6.2 涉及文件映射
+
+| 层级 | 文件路径 | 核心职责 |
+| --- | --- | --- |
+| 模型与成长 | `crates/pet/src/model.rs`, `crates/pet/src/growth.rs` | `PetWorkspaceContext`、扩展 `PetGitEvent` / `PetAccessory` / `PetAchievement`、`PetBondState` / `PetDailyJournal` 计算与成就进度明细 |
+| 运行时与物理 | `crates/pet/src/runtime.rs`, `crates/pet/src/physics.rs`, `crates/pet/src/rig.rs`, `crates/pet/src/controller.rs` | `Typing` / `Focusing` / `EdgePerch` / `Alert` 状态机、番茄钟步进、玩具连击、打字脉冲节流、智能天气权重、`Quiet Mode` / `Reduced Motion` |
+| 绘制与特效 | `crates/pet/src/painter/accessories.rs`, `crates/pet/src/painter/fx.rs`, `crates/pet/src/painter/species.rs` | `Glasses` / `Bowtie` / `HardHat`、放大镜/安全帽临时态势道具、LGTM 印章、彩虹彩蛋、`EdgePerch` 贴边姿态 |
+| UI 组件 | `crates/pet/src/overlay.rs`, `crates/pet/src/status_bar.rs`, `crates/pet/src/card.rs` | 瘦身右键菜单、状态栏专注 2px 进度线、Activity 卡片今日小记与成就图鉴面板 |
+| 应用层桥接 | `crates/app/src/app/pet.rs`, `git_ops.rs`, `review.rs`, `command_palette.rs`, `drag_drop.rs`, `actions.rs`, `ui/commit_box.rs`, `ui/settings.rs`, `crates/terminal/src/lib.rs`, `crates/app/locales/{en,zh-CN}.yml` | 同步 `PetWorkspaceContext`、补齐 Git/Review/Typing/Terminal/DragDrop 事件钩子、注册 Command Palette 命令与中英本地化文案 |
+
+---
+
+### 7. 国际化 Key 规划摘要与边界防坑表
+
+#### 7.1 国际化 Key 规划摘要（`zh-CN.yml` / `en.yml` 保持完全一致）
+
+| Key | 简体中文 (`zh-CN.yml`) | English (`en.yml`) |
+| --- | --- | --- |
+| `pet.action.focus_25` | `专注陪跑 (25 分钟)` | `Focus session (25m)` |
+| `pet.action.focus_50` | `专注陪跑 (50 分钟)` | `Focus session (50m)` |
+| `pet.action.focus_stop` | `结束专注陪跑` | `End focus session` |
+| `pet.action.quiet_mode` | `免打扰模式` | `Quiet mode` |
+| `pet.action.open_atlas` | `成就图鉴` | `Achievement atlas` |
+| `pet.accessory.glasses` | `圆框眼镜` | `Round Glasses` |
+| `pet.accessory.bowtie` | `小领结` | `Bowtie` |
+| `pet.accessory.hard_hat` | `安全帽` | `Hard Hat` |
+| `pet.bond.acquaintance` | `初识` | `Acquaintance` |
+| `pet.bond.familiar` | `熟络` | `Familiar` |
+| `pet.bond.synced` | `默契` | `Synced` |
+| `pet.bond.soulmate` | `灵魂搭档` | `Soulmate` |
+| `pet.event.conflict_resolved` | `冲突全部解决啦！` | `All conflicts resolved!` |
+| `pet.event.review_all_viewed` | `本轮文件全部审阅完成！` | `All files reviewed!` |
+| `pet.event.terminal_done` | `终端好像执行完了` | `Terminal command finished` |
+| `pet.focus.done` | `专注完成，活动一下吧` | `Focus complete — take a short break` |
+| `settings.pet.typing_accompaniment` | `提交框打字伴奏` | `Typing accompaniment in commit box` |
+| `settings.pet.workspace_awareness` | `工作区态势联动` | `Workspace awareness` |
+| `settings.pet.reduced_motion` | `减弱动效` | `Reduced motion` |
+
+#### 7.2 关键边界与防坑策略
+
+| # | 边界场景 | 处理策略 |
+| --- | --- | --- |
+| 1 | **旧版配置文件反序列化** | `PetSettings` 新增字段全部标注 `#[serde(default)]`，保证从 v1/v2 配置无缝迁移 |
+| 2 | **打字伴奏与主线程渲染性能** | `CommitBox` 输入脉冲先做 `250ms` 节流再发往 `PetController`；`Typing` 状态仅在 `PetStatusBarView` 或独立 `PetFloatingWindowView` 内重绘，不回流主窗口 |
+| 3 | **高频态势同步触发多余通知** | `PetWorkspaceContext` 纳入 `PetRuntimeSyncKey` 脏检查并通过 `cx.defer` 更新，避免父视图 render 路径直接变更实体 |
+| 4 | **免打扰与模态弹窗/Esc 冲突** | `Quiet Mode` 下抑制所有主动气泡与提醒；宠物气泡与浮窗绝不注册焦点抢占，始终遵守 `Esc` 优先关闭顶层对话框/菜单 |
+| 5 | **终端提示误触发** | 仅当终端面板折叠或当前未聚焦时转发 `TerminalCommandFinished`，且设置至少 `15s` 冷却防刷屏 |
+| 6 | **减弱动效（Reduced Motion）** | 开启后停止闪电闪光、跳过高频粒子与大跨度弹跳，以温和位移/图标切换替代，符合无障碍规范 |
+
+---
+
+### 8. 分阶段实施路线图与验收门禁
+
+#### Phase 1：工作流核心联动 + 桌面命令入口
+- 扩展 `PetWorkspaceContext`、`PetGitEvent` 与 `PetMotion::{Typing, Alert}`；在 `app/pet.rs`、`git_ops.rs`、`review.rs`、`drag_drop.rs`、`commit_box.rs`、`terminal` 接入态势同步与事件联动。
+- 注册 Command Palette (`Cmd+K`) 宠物命令组，新增 `Quiet Mode` 与 `Reduced Motion` 及设置页对应开关，同步维护 `zh-CN.yml` / `en.yml`。
+
+#### Phase 2：专注陪跑、羁绊体系与手感交互升级
+- 实现 `PetFocusState`（25m/50m 倒计时、状态栏 2px 微进度、休息提示）与持久化 `PetBondState`（4 阶亲密度 + 每日上限）。
+- 绘制新配饰（`Glasses`、`Bowtie`、`HardHat`）与态势小道具（放大镜、LGTM 印章），实现 `EdgePerch` 贴边探头与玩具连击拍球。
+
+#### Phase 3：图鉴记忆、右键瘦身与环境节律
+- 重构右键菜单为 4 组层级；在 `card.rs` 集成今日并肩小记（`PetDailyJournal`）与全成就进度图鉴面板。
+- 落地本地时段问候与 `Auto` 天气智能权重（含彩虹/小乌云放晴彩蛋）。
+
+#### 验收门禁
+- **纯逻辑单测（`crates/pet`）**：`PetBondState` 每日上限与阶段跃迁、`PetFocusState` 倒计时与暂停/完成、`PetWorkspaceContext` 冷却节流、`EdgePerch` 贴边判定、旧版 `PetSettings` JSON 反序列化兼容。
+- **应用层单测（`crates/app`）**：Command Palette 宠物命令过滤与执行、Git/Review/Terminal 信号节流与不抢焦点验证。
+- **全仓检查**：
+  - `cargo fmt --all -- --check`
+  - `cargo test --locked --workspace`
+  - `cargo clippy --locked --workspace --all-targets -- -D warnings`
+  - 中英 `crates/app/locales/en.yml` 与 `crates/app/locales/zh-CN.yml` key 完全一致，并在真实桌面窗口中验证主路径、主题适配、缩放与无障碍焦点。
