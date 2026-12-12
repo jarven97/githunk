@@ -219,7 +219,11 @@ fn attach(recent: &[RecentMenuEntry], decoded: (Vec<u8>, u32, u32)) -> Result<Tr
 }
 
 fn tray_icon_rgba() -> Result<(Vec<u8>, u32, u32)> {
-    let image = image::load_from_memory(ICON_BYTES).context("Could not decode GitHunk icon")?;
+    decode_tray_icon_rgba(ICON_BYTES)
+}
+
+fn decode_tray_icon_rgba(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32)> {
+    let image = image::load_from_memory(bytes).context("Could not decode GitHunk icon")?;
     let image = if image.width() == ICON_SIZE && image.height() == ICON_SIZE {
         image.to_rgba8()
     } else {
@@ -256,20 +260,25 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn tray_icon_preserves_brand_colors() {
-        let (rgba, _, _) = tray_icon_rgba().unwrap();
-        assert!(rgba.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255));
-        assert_eq!(&rgba[..4], &[0x14, 0x14, 0x22, 0xFF]);
-        assert!(rgba.as_chunks::<4>().0.iter().any(|pixel| {
-            pixel[3] > 200 && pixel[0] > 100 && pixel[0] > pixel[1] + 40 && pixel[2] > 180
+        let (rgba, _, _) =
+            decode_tray_icon_rgba(include_bytes!("../../../assets/githunk-icon.png")).unwrap();
+        let pixels = rgba.as_chunks::<4>().0;
+        // Rounded squircle icon keeps transparent corners and an opaque dark navy interior.
+        assert_eq!(pixels[0][3], 0);
+        assert!(
+            pixels
+                .iter()
+                .any(|p| p[3] == 255 && p[0] < 40 && p[1] < 40 && p[2] < 60)
+        );
+        // Left branch purple/magenta accent.
+        assert!(pixels.iter().any(|p| {
+            p[3] > 200 && p[0] > 100 && p[0] > p[1].saturating_add(40) && p[2] > 180
         }));
-        assert!(rgba.as_chunks::<4>().0.iter().any(|pixel| {
-            let [red, green, blue, alpha] = *pixel;
-            alpha > 200
-                && i16::from(green) > i16::from(red) + 30
-                && i16::from(green) > i16::from(blue) + 20
+        // Right branch cyan/teal accent.
+        assert!(pixels.iter().any(|p| {
+            p[3] > 200 && p[1] > 140 && p[2] > 180 && p[2] > p[0].saturating_add(40)
         }));
     }
 
