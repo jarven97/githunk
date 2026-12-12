@@ -157,6 +157,10 @@ struct WorktreeReview {
     commit_index_by_oid: OnceLock<CompactOidIndex>,
     branch_owners_cache: BranchOwnersCache,
     wip_relayout_pending: bool,
+    /// Preserves the WIP row in the commit graph right after a commit lands
+    /// while the refreshed history (containing the new solid commit) is still
+    /// loading, preventing the graph from jumping up and back down by one row.
+    pending_commit_wip: Option<(usize, Option<[u8; 20]>)>,
     repo_files: Arc<[PathBuf]>,
     repo_files_loaded: bool,
     repo_files_loading: bool,
@@ -222,6 +226,7 @@ impl Default for WorktreeReview {
             commit_index_by_oid: OnceLock::new(),
             branch_owners_cache: BranchOwnersCache::default(),
             wip_relayout_pending: false,
+            pending_commit_wip: None,
             repo_files: Arc::from([]),
             repo_files_loaded: false,
             repo_files_loading: false,
@@ -1030,8 +1035,23 @@ impl RepoTab {
         self.sidebar_revision += 1;
     }
 
+    pub(crate) fn graph_wip_display(&self) -> (usize, Option<[u8; 20]>) {
+        let count = self.changes().len();
+        let merge_head = self.merge_head();
+        if count > 0 || merge_head.is_some() {
+            return (count, merge_head);
+        }
+        if !self.review().history_loaded
+            && let Some(pending) = self.review().pending_commit_wip
+        {
+            return pending;
+        }
+        (0, None)
+    }
+
     pub(crate) fn apply_snapshot(&mut self, mut snapshot: RepoSnapshot) {
-        let had_changes = !self.changes().is_empty();
+        let prev_change_count = self.changes().len();
+        let had_changes = prev_change_count > 0;
         let had_merge_head = self.merge_head();
         let prev_head = self.snapshot.as_ref().and_then(|existing| existing.head);
         let prev_branch = self
@@ -1156,11 +1176,26 @@ impl RepoTab {
         self.working_tree_loading = false;
         self.error = None;
         let has_wip = !self.changes().is_empty() || self.merge_head().is_some();
-        if had_changes != !self.changes().is_empty()
-            || had_merge_head != self.merge_head()
-            || (repointed_in_place && has_wip && prev_head != next_head)
-        {
-            self.sync_or_defer_graph_layout_wip_reservation();
+        let awaiting_committed_history = !repointed_in_place
+            && !self.review().history_loaded
+            && prev_head != next_head
+            && !has_wip
+            && (had_changes || had_merge_head.is_some())
+            && self
+                .review()
+                .graph_layout
+                .as_ref()
+                .is_some_and(|layout| layout.wip_row.is_some());
+        if awaiting_committed_history {
+            self.review_mut().pending_commit_wip = Some((prev_change_count, had_merge_head));
+        } else {
+            self.review_mut().pending_commit_wip = None;
+            if had_changes != !self.changes().is_empty()
+                || had_merge_head != self.merge_head()
+                || (repointed_in_place && has_wip && prev_head != next_head)
+            {
+                self.sync_or_defer_graph_layout_wip_reservation();
+            }
         }
     }
 
