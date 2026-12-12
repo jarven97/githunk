@@ -24,7 +24,7 @@ use std::time::Instant;
 use chrono::NaiveDate;
 
 const LIVE_COMMAND_OUTPUT_LIMIT: usize = 64 * 1024;
-const FALLBACK_MEMORY_LIMIT: usize = 500;
+const FALLBACK_MEMORY_LIMIT: usize = 8192;
 const ACTIVE_ID_FLAG: u64 = 1 << 63;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

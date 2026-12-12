@@ -37,6 +37,11 @@ fn run_status_bar_log_toggle_opens_filters_copies_and_clears_log_panel(
         window.draw(cx).clear(cx);
         window.draw(cx).clear(cx);
     });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
     with_app(cx, |cx| {
         assert!(app.read(cx).bottom_panel.log_panel_errors_only)
     });

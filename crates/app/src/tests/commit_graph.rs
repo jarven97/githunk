@@ -321,7 +321,7 @@ fn commit_menu_offers_to_abort_a_rebase_that_stopped_on_a_conflict() {
     with_test_context("commit_menu_conflicting_drop", |cx| {
         rust_i18n::set_locale("en");
         let repo = test_repo_with_conflicting_commits();
-        let (_, cx) = mount_repo_with_root(cx, &repo);
+        let (app, cx) = mount_repo_with_root(cx, &repo);
         cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(1400.)));
         cx.run_until_parked();
 
@@ -332,6 +332,15 @@ fn commit_menu_offers_to_abort_a_rebase_that_stopped_on_a_conflict() {
             repo.path.join(".git/rebase-merge").exists(),
             "dropping a commit its child depends on stops the rebase"
         );
+
+        // Stopping on a conflict opens the conflicted diff automatically; return
+        // to the graph to abort the rebase from the commit menu.
+        app.update(cx, |app, cx| app.show_graph(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
 
         // The graph reloads around the stopped rebase, so the menu has to
         // offer the way out from the snapshot that is now on screen.
