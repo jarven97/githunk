@@ -86,9 +86,21 @@ pub(super) fn paint_wip_connector_line(
 ) {
     let wip_bounds = history_row_bounds(bounds, 0, row_height, offset_y);
     let (_, wip_center_y, _) = graph_row_geometry(wip_bounds, graph_metrics, scale_factor);
+    let Some(head_commit_index) = wip.head_commit_index else {
+        paint_phase_aligned_dashed_vertical(
+            window,
+            bounds,
+            wip_x,
+            wip_center_y + graph_metrics.node_radius,
+            bounds.bottom() + graph_metrics.line_width,
+            color,
+            graph_metrics,
+        );
+        return;
+    };
     let head_bounds = history_row_bounds(
         bounds,
-        wip.head_commit_index + wip_offset,
+        head_commit_index + wip_offset,
         row_height,
         offset_y,
     );
