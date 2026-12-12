@@ -399,8 +399,7 @@ impl GitHunk {
                         {
                             state.clone()
                         } else {
-                            let state =
-                                cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
+                            let state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
                             app.subscribe_diff_state(&state, cx);
                             app.file_tree_diff
                                 .comparison_diff_states
@@ -1028,10 +1027,26 @@ impl GitHunk {
 
     pub(crate) fn toggle_viewed(&mut self, cx: &mut Context<Self>) {
         if let Some(tab) = self.active_tab() {
-            tab.update(cx, |tab, cx| {
+            let newly_viewed = tab.update(cx, |tab, cx| {
+                let was_viewed = tab
+                    .selected_change()
+                    .is_some_and(|c| tab.is_viewed(&c.path));
                 tab.toggle_viewed();
+                let is_viewed = tab
+                    .selected_change()
+                    .is_some_and(|c| tab.is_viewed(&c.path));
                 cx.notify();
+                !was_viewed && is_viewed
             });
+            if newly_viewed {
+                self.pet_file_reviewed(cx);
+                if let Some(ctx) = self.review_context(cx) {
+                    let (reviewed, total) = self.review_progress(&ctx, cx);
+                    if total > 0 && reviewed == total {
+                        self.pet_git_event(githunk_pet::PetGitEvent::ReviewAllViewed, cx);
+                    }
+                }
+            }
         }
     }
 
@@ -1339,7 +1354,12 @@ impl GitHunk {
             range.start,
             range.end,
         );
-        Some(DiffLineRange::new(path.to_string(), DiffSide::Modified, lo, hi))
+        Some(DiffLineRange::new(
+            path.to_string(),
+            DiffSide::Modified,
+            lo,
+            hi,
+        ))
     }
 
     pub(crate) fn sync_conflict_editor_state(
@@ -1497,7 +1517,12 @@ impl GitHunk {
             let change_is_conflict = matches!(target, Some(ActiveDiff::Worktree { .. }))
                 && tab_ref.selected_change().is_some_and(|c| c.is_conflict());
             let is_submodule_diff = tab_ref.diff().is_some_and(|d| d.submodule.is_some());
-            (target, change_is_conflict, is_submodule_diff, tab_ref.busy.is_some())
+            (
+                target,
+                change_is_conflict,
+                is_submodule_diff,
+                tab_ref.busy.is_some(),
+            )
         };
         let Some(ActiveDiff::Worktree { path }) = target else {
             return false;
@@ -4165,19 +4190,29 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                current.update(cx, |tab, cx| {
+                let succeeded = current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
                     {
-                        return;
+                        return false;
                     }
                     let _ = tab.finish_operation(operation_generation);
                     match result {
-                        Ok(()) => tab.notice = Some(done_label),
-                        Err(err) => tab.error = Some(err.to_string()),
+                        Ok(()) => {
+                            tab.notice = Some(done_label);
+                            cx.notify();
+                            true
+                        }
+                        Err(err) => {
+                            tab.error = Some(err.to_string());
+                            cx.notify();
+                            false
+                        }
                     }
-                    cx.notify();
                 });
+                if succeeded {
+                    app.pet_git_event(githunk_pet::PetGitEvent::RebaseSuccess, cx);
+                }
                 app.suppress_watcher_after_internal_op();
                 app.refresh_tab(current, cx);
             });
@@ -4379,6 +4414,7 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut bisect_event: Option<githunk_pet::PetGitEvent> = None;
                 current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -4388,6 +4424,13 @@ impl GitHunk {
                     let _ = tab.finish_operation(operation_generation);
                     match result {
                         Ok(msg) => {
+                            let is_found =
+                                msg.to_ascii_lowercase().contains("is the first bad commit");
+                            bisect_event = Some(if is_found {
+                                githunk_pet::PetGitEvent::BisectFound
+                            } else {
+                                githunk_pet::PetGitEvent::BisectMarked
+                            });
                             let summary = msg.lines().next().unwrap_or("").to_owned();
                             tab.notice = Some(summary.clone());
                             app.graph_ui.bisect_last_message = Some(summary);
@@ -4396,6 +4439,9 @@ impl GitHunk {
                     }
                     cx.notify();
                 });
+                if let Some(event) = bisect_event {
+                    app.pet_git_event(event, cx);
+                }
                 app.suppress_watcher_after_internal_op();
                 app.refresh_tab(current, cx);
             });
@@ -4455,6 +4501,7 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                let mut bisect_event: Option<githunk_pet::PetGitEvent> = None;
                 current.update(cx, |tab, cx| {
                     if tab.active_worktree != worktree
                         || !tab.accepts_operation(operation_generation)
@@ -4464,6 +4511,13 @@ impl GitHunk {
                     let _ = tab.finish_operation(operation_generation);
                     match result {
                         Ok(msg) => {
+                            let is_found =
+                                msg.to_ascii_lowercase().contains("is the first bad commit");
+                            bisect_event = Some(if is_found {
+                                githunk_pet::PetGitEvent::BisectFound
+                            } else {
+                                githunk_pet::PetGitEvent::BisectMarked
+                            });
                             let summary = msg.lines().next().unwrap_or("").to_owned();
                             tab.notice = Some(summary.clone());
                             app.graph_ui.bisect_last_message = Some(summary);
@@ -4472,6 +4526,9 @@ impl GitHunk {
                     }
                     cx.notify();
                 });
+                if let Some(event) = bisect_event {
+                    app.pet_git_event(event, cx);
+                }
                 app.suppress_watcher_after_internal_op();
                 app.refresh_tab(current, cx);
             });

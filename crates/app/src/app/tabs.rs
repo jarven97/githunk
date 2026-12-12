@@ -311,6 +311,9 @@ impl GitHunk {
             self.activate_app_tab(self.tab_state.tabs.len() - 1, cx);
         }
         app_log::info("repo", "open-repository", path.display().to_string());
+        if activate {
+            self.pet_git_event(githunk_pet::PetGitEvent::RepoOpened, cx);
+        }
         cx.notify();
 
         self.start_repository_load(id, path, activate, cx);
@@ -371,11 +374,7 @@ impl GitHunk {
             self.show_initial_hub(cx);
             return;
         }
-        let active_tab_id = self
-            .tab_state
-            .workspaces
-            .active_tab_id()
-            .map(str::to_owned);
+        let active_tab_id = self.tab_state.workspaces.active_tab_id().map(str::to_owned);
         let should_activate = self.tab_state.tabs.is_empty()
             || (self.tab_state.tabs.len() == 1
                 && self.active_app_tab().map(|tab| tab.id) == Some(AppTabId::Hub));
@@ -538,7 +537,12 @@ impl GitHunk {
         }
         if let Some(active) = self.tab_state.last_active_repository.take() {
             let canonical = workspaces::canonicalize_cached(&active);
-            if self.tab_state.workspaces.repo_id_for_path(&canonical).is_some() {
+            if self
+                .tab_state
+                .workspaces
+                .repo_id_for_path(&canonical)
+                .is_some()
+            {
                 self.tab_state.last_active_repository = Some(canonical);
             }
         }
@@ -1367,8 +1371,7 @@ impl GitHunk {
                 if Some(state.id) == active_repo_id || state.snapshot.is_none() {
                     return None;
                 }
-                (now.saturating_duration_since(state.last_active_at)
-                    >= WARM_INACTIVE_REPO_IDLE_TTL)
+                (now.saturating_duration_since(state.last_active_at) >= WARM_INACTIVE_REPO_IDLE_TTL)
                     .then_some(state.id)
             })
             .collect();
@@ -1570,6 +1573,7 @@ impl GitHunk {
             return;
         }
         self.switch_view(tab_id, canonical_target, next_parent_stack, cx);
+        self.pet_git_event(githunk_pet::PetGitEvent::WorktreeSwitched, cx);
     }
 
     pub(crate) fn enter_submodule(&mut self, tab_id: u64, path: PathBuf, cx: &mut Context<Self>) {
@@ -1589,6 +1593,7 @@ impl GitHunk {
             return;
         };
         self.switch_view(tab_id, path, chain, cx);
+        self.pet_git_event(githunk_pet::PetGitEvent::SubmoduleEntered, cx);
     }
 
     pub(crate) fn switch_view(

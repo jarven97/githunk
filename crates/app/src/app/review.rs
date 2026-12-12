@@ -334,7 +334,7 @@ impl GitHunk {
         })
     }
 
-    fn review_progress(&self, context: &ReviewContext, cx: &App) -> (u32, u32) {
+    pub(crate) fn review_progress(&self, context: &ReviewContext, cx: &App) -> (u32, u32) {
         let Some(tab) = self.active_tab() else {
             return (0, 0);
         };
@@ -1179,6 +1179,12 @@ impl GitHunk {
             return;
         }
         let _ = self.review.store.remove_draft(&context.key);
+        let pet_verdict = match record.verdict {
+            ReviewVerdict::Approved => githunk_pet::PetReviewVerdict::Approved,
+            ReviewVerdict::ChangesRequested => githunk_pet::PetReviewVerdict::ChangesRequested,
+            ReviewVerdict::Commented => githunk_pet::PetReviewVerdict::Commented,
+        };
+        self.pet_git_event(githunk_pet::PetGitEvent::ReviewSubmitted(pet_verdict), cx);
         if self.review.bookmark_advance
             && let Some(branch) = self.review.branch_context.clone()
             && branch.common_dir == context.common_dir

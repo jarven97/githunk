@@ -32,7 +32,11 @@ fn resolve_branch_oid(
 fn current_checkout_target(
     snapshot: &githunk_git_core::RepoSnapshot,
 ) -> Option<state::CheckoutTarget> {
-    if snapshot.branches.iter().any(|b| b.as_ref() == snapshot.branch) {
+    if snapshot
+        .branches
+        .iter()
+        .any(|b| b.as_ref() == snapshot.branch)
+    {
         Some(state::CheckoutTarget::Branch(snapshot.branch.clone()))
     } else {
         snapshot
@@ -1079,6 +1083,7 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         let undo_message = message.clone();
+        let commit_summary_for_pet = message.lines().next().unwrap_or("").to_owned();
         cx.spawn(async move |_, cx| {
             let Some((result, undo_entry)) = run_git_task(
                 cx,
@@ -1165,7 +1170,7 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    app.pet_git_event(githunk_pet::PetGitEvent::CommitSuccess, cx);
+                    app.pet_commit_success(&commit_summary_for_pet, cx);
                     if push_after_commit {
                         app.run_toolbar_git_operation_with_kind(
                             current.clone(),
@@ -1209,13 +1214,13 @@ impl GitHunk {
             alert
                 .title(t!("files.discard_changes_confirm_title").to_string())
                 .description(
-                    t!("files.discard_changes_confirm_description", path = &display_path)
-                        .to_string(),
+                    t!(
+                        "files.discard_changes_confirm_description",
+                        path = &display_path
+                    )
+                    .to_string(),
                 )
-                .icon(
-                    Icon::new(AssetIconName::TriangleAlert)
-                        .text_color(cx.theme().colors.danger),
-                )
+                .icon(Icon::new(AssetIconName::TriangleAlert).text_color(cx.theme().colors.danger))
                 .confirm()
                 .ok_text(t!("files.discard_changes").to_string())
                 .cancel_text(t!("common.cancel").to_string())
@@ -1246,10 +1251,7 @@ impl GitHunk {
             alert
                 .title(t!("diff.discard_hunk_confirm_title").to_string())
                 .description(t!("diff.discard_hunk_confirm_description").to_string())
-                .icon(
-                    Icon::new(AssetIconName::TriangleAlert)
-                        .text_color(cx.theme().colors.danger),
-                )
+                .icon(Icon::new(AssetIconName::TriangleAlert).text_color(cx.theme().colors.danger))
                 .confirm()
                 .ok_text(t!("diff.discard_hunk").to_string())
                 .cancel_text(t!("common.cancel").to_string())
@@ -1380,20 +1382,13 @@ impl GitHunk {
             let app = app.clone();
             alert
                 .title(t!("files.discard_all_confirm_title").to_string())
-                .description(
-                    t!("files.discard_all_confirm_description", count = count).to_string(),
-                )
-                .icon(
-                    Icon::new(AssetIconName::TriangleAlert)
-                        .text_color(cx.theme().colors.danger),
-                )
+                .description(t!("files.discard_all_confirm_description", count = count).to_string())
+                .icon(Icon::new(AssetIconName::TriangleAlert).text_color(cx.theme().colors.danger))
                 .confirm()
                 .ok_text(t!("files.discard_all").to_string())
                 .cancel_text(t!("common.cancel").to_string())
                 .ok_variant(ButtonVariant::Danger)
-                .on_ok(move |_, _, cx| {
-                    app.update(cx, |app, cx| app.discard_all(cx)).is_ok()
-                })
+                .on_ok(move |_, _, cx| app.update(cx, |app, cx| app.discard_all(cx)).is_ok())
         });
     }
 
@@ -1647,12 +1642,13 @@ impl GitHunk {
             alert
                 .title(t!("files.delete_file_confirm_title").to_string())
                 .description(
-                    t!("files.delete_file_confirm_description", path = &display_path).to_string(),
+                    t!(
+                        "files.delete_file_confirm_description",
+                        path = &display_path
+                    )
+                    .to_string(),
                 )
-                .icon(
-                    Icon::new(AssetIconName::TriangleAlert)
-                        .text_color(cx.theme().colors.danger),
-                )
+                .icon(Icon::new(AssetIconName::TriangleAlert).text_color(cx.theme().colors.danger))
                 .confirm()
                 .ok_text(t!("files.delete_file").to_string())
                 .cancel_text(t!("common.cancel").to_string())
@@ -2084,6 +2080,16 @@ impl GitHunk {
         let log_action = format!("{action:?}");
         let log_oid = githunk_git_core::oid_hex(&oid);
         let is_create_tag = matches!(&action, CommitHistoryAction::CreateTag { .. });
+        let pet_success_event = match &action {
+            CommitHistoryAction::CreateTag { .. } => Some(githunk_pet::PetGitEvent::TagCreated),
+            CommitHistoryAction::RebaseOnto(_) => Some(githunk_pet::PetGitEvent::RebaseSuccess),
+            CommitHistoryAction::CherryPick => Some(githunk_pet::PetGitEvent::CherryPickSuccess),
+            CommitHistoryAction::Revert => Some(githunk_pet::PetGitEvent::RevertSuccess),
+            CommitHistoryAction::Reset(githunk_git_core::ResetMode::Hard) => {
+                Some(githunk_pet::PetGitEvent::HardResetCompleted)
+            }
+            _ => None,
+        };
         let is_pull_action = matches!(&action, CommitHistoryAction::Pull);
         let is_remote_history_op = matches!(
             &action,
@@ -2399,7 +2405,9 @@ impl GitHunk {
                 });
                 if succeeded {
                     app.suppress_watcher_after_internal_op();
-                    if is_create_tag {
+                    if let Some(pet_event) = pet_success_event {
+                        app.pet_git_event(pet_event, cx);
+                    } else if is_create_tag {
                         app.pet_git_event(githunk_pet::PetGitEvent::TagCreated, cx);
                     }
                     if is_remote_history_op {
@@ -3294,6 +3302,24 @@ impl GitHunk {
                         || log_detail.starts_with("stash push")
                     {
                         app.pet_git_event(githunk_pet::PetGitEvent::StashSaved, cx);
+                    } else if matches!(toolbar_op, Some(state::ActiveToolbarOperation::Pop))
+                        || log_detail.starts_with("stash pop")
+                        || log_detail.starts_with("stash apply")
+                    {
+                        app.pet_git_event(githunk_pet::PetGitEvent::StashPopped, cx);
+                    } else if matches!(
+                        toolbar_op,
+                        Some(state::ActiveToolbarOperation::SaveResolved)
+                    ) {
+                        app.pet_git_event(githunk_pet::PetGitEvent::ConflictResolved, cx);
+                    } else if matches!(
+                        toolbar_op,
+                        Some(
+                            state::ActiveToolbarOperation::AbortRebase
+                                | state::ActiveToolbarOperation::AbortMerge
+                        )
+                    ) {
+                        app.pet_git_event(githunk_pet::PetGitEvent::OperationAborted, cx);
                     }
                     if matches!(
                         toolbar_op,
