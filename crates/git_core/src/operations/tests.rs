@@ -1172,6 +1172,132 @@ fn checkout_branch_and_commit_recurse_into_submodules() {
 }
 
 #[test]
+fn pull_updates_initialized_submodule_without_leaving_wip() {
+    let cli = GitCli::default();
+    let seed = TestRepo::new(true);
+    let sub_seed = TestRepo::new(true);
+
+    // Create a bare remote for the submodule so `git submodule update` can fetch new commits.
+    let sub_bare = sub_seed.0.with_file_name(format!(
+        "{}-sub.git",
+        sub_seed.0.file_name().unwrap().to_string_lossy()
+    ));
+    cli.run(
+        &sub_seed.0,
+        &["clone", "--bare", sub_seed.0.to_str().unwrap(), sub_bare.to_str().unwrap()],
+    )
+    .unwrap();
+
+    // Add the submodule to seed repo and push seed to a bare parent remote.
+    cli.run(
+        &seed.0,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            sub_bare.to_str().unwrap(),
+            "vendor/lib",
+        ],
+    )
+    .unwrap();
+    cli.run(&seed.0, &["commit", "-qm", "add submodule"])
+        .unwrap();
+    let parent_bare = add_bare_remote(&seed, "pull-sub-parent");
+    cli.run(&seed.0, &["push", "-q", "-u", "origin", "main"])
+        .unwrap();
+
+    // Clone a local working copy with initialized submodule.
+    let local_dir = seed.0.with_file_name(format!(
+        "{}-local-copy",
+        seed.0.file_name().unwrap().to_string_lossy()
+    ));
+    cli.run(
+        &seed.0,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "clone",
+            "--recurse-submodules",
+            parent_bare.to_str().unwrap(),
+            local_dir.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+    cli.run(&local_dir, &["config", "protocol.file.allow", "always"])
+        .unwrap();
+
+    // Advance the submodule in seed, push submodule, bump gitlink in seed, and push parent.
+    let sub_dir = seed.0.join("vendor/lib");
+    std::fs::write(sub_dir.join("tracked.txt"), "v2 from remote\n").unwrap();
+    cli.run(&sub_dir, &["add", "tracked.txt"]).unwrap();
+    cli.run(
+        &sub_dir,
+        &[
+            "-c",
+            "user.name=GitHunk Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "sub v2",
+        ],
+    )
+    .unwrap();
+    let sub_v2 = String::from_utf8(
+        cli.output(&sub_dir, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    cli.run(&sub_dir, &["push", "-q", "origin", "HEAD"])
+        .unwrap();
+    cli.run(&seed.0, &["add", "vendor/lib"]).unwrap();
+    cli.run(
+        &seed.0,
+        &[
+            "-c",
+            "user.name=GitHunk Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "bump submodule",
+        ],
+    )
+    .unwrap();
+    cli.run(&seed.0, &["push", "-q", "origin", "main"])
+        .unwrap();
+
+    // Pull in local_dir: submodule must advance to sub_v2 and leave zero WIP changes.
+    let local_ctx = RepoContext::open(&local_dir).unwrap();
+    pull(&cli, &local_ctx).unwrap();
+
+    let local_sub_head = String::from_utf8(
+        cli.output(&local_dir.join("vendor/lib"), &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+    assert_eq!(local_sub_head, sub_v2);
+
+    let snap = crate::load_snapshot(&local_dir, &cli).unwrap();
+    assert!(
+        snap.changes.is_empty(),
+        "pull must update initialized submodule so no WIP change remains: {:?}",
+        snap.changes
+    );
+
+    let _ = std::fs::remove_dir_all(&sub_bare);
+    let _ = std::fs::remove_dir_all(&parent_bare);
+    let _ = std::fs::remove_dir_all(&local_dir);
+}
+
+#[test]
 fn reset_branch_to_remote_resets_both_other_and_current_local_branch() {
     let repo = TestRepo::new(true);
     let cli = GitCli::default();
