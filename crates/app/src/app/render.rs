@@ -3159,10 +3159,10 @@ impl Render for GitHunk {
             .unwrap_or((false, None, false, false, false));
         self.sync_all_titlebar_progress(cx);
         let active_repo_tab_id = self.active_tab().map(|tab| tab.read(cx).id);
-        let (nprogress_active, nprogress_value) = active_repo_tab_id
+        let (nprogress_active, nprogress_value, nprogress_opacity) = active_repo_tab_id
             .and_then(|id| self.titlebar_progress.get(&id))
-            .map(|state| (state.active, state.progress))
-            .unwrap_or((false, 0.0));
+            .map(|state| (state.active, state.progress, state.opacity))
+            .unwrap_or((false, 0.0, 0.0));
         let active = self.active_app_tab().map(|tab| tab.id);
         let repo_tab_count = self
             .tab_state
@@ -3964,20 +3964,18 @@ impl Render for GitHunk {
                                         .relative()
                                         .gap_1()
                                         .children(group_elements)
-                                        .when(!nprogress_active, |group| {
-                                            group.child(
-                                                div()
-                                                    .debug_selector(|| {
-                                                        "tabbar-ws-group-underline".into()
-                                                    })
-                                                    .absolute()
-                                                    .left_0()
-                                                    .right_0()
-                                                    .bottom_0()
-                                                    .h(px(2.0))
-                                                    .bg(accent),
-                                            )
-                                        })
+                                        .child(
+                                            div()
+                                                .debug_selector(|| {
+                                                    "tabbar-ws-group-underline".into()
+                                                })
+                                                .absolute()
+                                                .left_0()
+                                                .right_0()
+                                                .bottom_0()
+                                                .h(px(2.0))
+                                                .bg(accent),
+                                        )
                                         .into_any_element(),
                                 );
                             }
@@ -4126,23 +4124,11 @@ impl Render for GitHunk {
                     .child(titlebar_actions),
             )
             .when(nprogress_active, |bar| {
-                bar.child(
-                    div()
-                        .id("titlebar-nprogress-bar")
-                        .debug_selector(|| "titlebar-nprogress-bar".into())
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .h(px(2.0))
-                        .bg(colors.primary.opacity(0.14))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(nprogress_value.clamp(0.0, 1.0)))
-                                .bg(colors.primary),
-                        ),
-                )
+                bar.child(render_titlebar_nprogress_bar(
+                    nprogress_value,
+                    nprogress_opacity,
+                    colors.primary,
+                ))
             });
         let pill_divider = || {
             div()
@@ -5471,4 +5457,41 @@ impl Render for GitHunk {
                     ),
             )
     }
+}
+
+#[inline(never)]
+fn render_titlebar_nprogress_bar(
+    progress: f32,
+    opacity: f32,
+    primary: gpui_kit::Hsla,
+) -> gpui_kit::AnyElement {
+    div()
+        .id("titlebar-nprogress-bar")
+        .debug_selector(|| "titlebar-nprogress-bar".into())
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(2.0))
+        .opacity(opacity.clamp(0.0, 1.0))
+        .child(
+            div()
+                .relative()
+                .h_full()
+                .w(relative(progress.clamp(0.0, 1.0)))
+                .rounded_r_full()
+                .bg(primary.opacity(0.85))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(px(24.0))
+                        .max_w_full()
+                        .rounded_r_full()
+                        .bg(primary),
+                ),
+        )
+        .into_any_element()
 }

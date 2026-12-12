@@ -1740,7 +1740,7 @@ fn settings_page_opens_cleanly_without_group_box_outlines(cx: &mut gpui_kit::Tes
 }
 
 #[gpui_kit::test]
-fn titlebar_nprogress_suppresses_workspace_group_underline_and_keeps_tab_border(
+fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let repo = test_repo();
@@ -1795,8 +1795,8 @@ fn titlebar_nprogress_suppresses_workspace_group_underline_and_keeps_tab_border(
     assert_eq!(bar.size.height, gpui_kit::px(2.0));
     assert!((f32::from(bar.bottom()) - f32::from(titlebar.bottom())).abs() <= 0.5);
     assert!(
-        cx.debug_bounds("tabbar-ws-group-underline").is_none(),
-        "workspace group underline should be hidden while progress bar is active"
+        cx.debug_bounds("tabbar-ws-group-underline").is_some(),
+        "workspace group underline should stay visible while progress bar is active"
     );
 
     app.update(cx, |app, cx| {
@@ -1946,4 +1946,83 @@ fn titlebar_nprogress_is_isolated_per_tab_across_tab_switches(cx: &mut gpui_kit:
         assert!(state.active && !state.finishing);
         assert!(state.progress >= progress_before_switch);
     });
+}
+
+#[gpui_kit::test]
+fn titlebar_nprogress_fades_in_glides_and_fades_out_smoothly(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    app.update(cx, |app, cx| {
+        app.open_repository(repo.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+
+    // Start operation: fades in from partial opacity and low initial progress.
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.busy = Some("Pulling…".to_owned());
+            cx.notify();
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let initial_progress = app.read_with(cx, |app, _| {
+        let state = app.titlebar_progress.get(&tab_id).expect("initial state");
+        assert!(state.active && !state.finishing);
+        assert!(state.opacity >= 0.35 && state.opacity < 1.0);
+        assert!(state.progress <= 0.1);
+        state.progress
+    });
+
+    // After 80ms (five 16ms frames), opacity reaches 1.0 and progress advances smoothly.
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(80));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, _| {
+        let state = app.titlebar_progress.get(&tab_id).expect("active state");
+        assert!((state.opacity - 1.0).abs() < 0.001);
+        assert!(state.progress > initial_progress);
+    });
+
+    // Completing operation glides progress toward 1.0, then fades opacity out before removal.
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.busy = None;
+            cx.notify();
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(96));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, _| {
+        let state = app
+            .titlebar_progress
+            .get(&tab_id)
+            .expect("still fading out");
+        assert!(state.finishing);
+        assert!((state.progress - 1.0).abs() < 0.001);
+        assert!(state.opacity < 1.0 && state.opacity > 0.0);
+    });
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(100));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    app.read_with(cx, |app, _| {
+        assert!(app.titlebar_progress.get(&tab_id).is_none());
+    });
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
 }
