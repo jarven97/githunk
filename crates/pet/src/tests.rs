@@ -1998,6 +1998,75 @@ fn pet_growth_card_suppresses_notifications_while_hidden_and_flushes_on_show(
     assert_eq!(notify_count.get(), 2);
 }
 
+#[gpui_kit::test]
+fn floating_pet_view_skips_notifications_when_hidden_or_docked(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+    cx.update(gpui_kit::init);
+    let settings = crate::PetSettings {
+        species: PetSpecies::None,
+        habitat: PetHabitatMode::FreeRoam,
+        ..Default::default()
+    };
+    let controller = cx.new(|_| {
+        crate::PetController::new(
+            settings,
+            crate::PetGrowthSnapshot::default(),
+            crate::PetLabels::english_defaults(),
+        )
+    });
+    let view = cx.new(|cx| {
+        crate::PetFloatingWindowView::new(
+            controller.clone(),
+            std::rc::Rc::new(|_, _| {}),
+            std::rc::Rc::new(|_, _, _| None),
+            cx,
+        )
+    });
+    let notify_count = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let notify_count_obs = notify_count.clone();
+    let _sub = cx.update(|cx| {
+        cx.observe(&view, move |_, _| {
+            notify_count_obs.set(notify_count_obs.get() + 1);
+        })
+    });
+
+    // Species::None -> controller updates do not trigger floating window redraws.
+    cx.update(|cx| {
+        controller.update(cx, |_, cx| cx.notify());
+        controller.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    assert_eq!(notify_count.get(), 0);
+
+    // Enabling a visible species in FreeRoam resumes notifications.
+    cx.update(|cx| {
+        controller.update(cx, |ctrl, cx| {
+            ctrl.settings.species = PetSpecies::Cat;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(notify_count.get(), 1);
+
+    // Switching to Docked sends one final notification to clear the floating
+    // canvas, then suppresses subsequent controller notifications.
+    cx.update(|cx| {
+        controller.update(cx, |ctrl, cx| {
+            ctrl.runtime.habitat = PetHabitatMode::Docked;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(notify_count.get(), 2);
+
+    cx.update(|cx| {
+        controller.update(cx, |_, cx| cx.notify());
+        controller.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    assert_eq!(notify_count.get(), 2);
+}
+
 #[test]
 fn is_visually_animating_respects_quiet_reduced_motion_and_stationary_chase() {
     let now = Instant::now();
