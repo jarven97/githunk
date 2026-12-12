@@ -12,9 +12,11 @@ use gpui_kit::{
 };
 
 use crate::controller::PetController;
+use crate::growth::compute_achievement_progress;
 use crate::model::{
-    PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetMood, PetPreviewPose,
-    PetSettings, PetSpecies, PetTouchZone, PetWeather,
+    PetAccessory, PetAchievement, PetAchievementProgress, PetCompanionLabels, PetFocusState,
+    PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetMood,
+    PetPreviewPose, PetSettings, PetSpecies, PetTouchZone, PetWeather,
 };
 use crate::physics::PetPhysicsState;
 use crate::runtime::{
@@ -36,6 +38,7 @@ pub struct PetGrowthCardCallbacks {
 /// Independent Activity-page Pet Growth Card view observing `PetController`.
 pub struct PetGrowthCardView {
     controller: Entity<PetController>,
+    atlas_open: bool,
     _subscription: Subscription,
 }
 
@@ -44,6 +47,7 @@ impl PetGrowthCardView {
         let subscription = cx.observe(&controller, |_, _, cx| cx.notify());
         Self {
             controller,
+            atlas_open: false,
             _subscription: subscription,
         }
     }
@@ -53,6 +57,12 @@ impl Render for PetGrowthCardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let ctrl = self.controller.read(cx);
         let controller_weak = self.controller.downgrade();
+        let view_weak = cx.weak_entity();
+        let focus_status = ctrl.runtime.focus.status;
+        let today_str = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let achievements =
+            compute_achievement_progress(&ctrl.activity_summary, &ctrl.settings, &ctrl.growth);
+
 
         let callbacks = PetGrowthCardCallbacks {
             on_pet_click: Rc::new({
@@ -80,16 +90,41 @@ impl Render for PetGrowthCardView {
                 }
             }),
             on_open_settings: Rc::new({
-                let c = controller_weak;
+                let c = controller_weak.clone();
                 move |_, cx| {
                     c.update(cx, |this, cx| this.open_settings(cx)).ok();
                 }
             }),
         };
 
-        render_pet_growth_card_with_physics(
+        let on_focus_action: PetCardActionFn = Rc::new({
+            let c = controller_weak;
+            move |_, cx| {
+                c.update(cx, |this, cx| match focus_status {
+                    PetFocusStatus::Idle => this.start_focus_session(25, cx),
+                    PetFocusStatus::Running | PetFocusStatus::Paused => this.stop_focus_session(cx),
+                    PetFocusStatus::Completed => this.start_focus_break(cx),
+                })
+                .ok();
+            }
+        });
+
+        let on_toggle_atlas: PetCardActionFn = Rc::new(move |_, cx| {
+            view_weak
+                .update(cx, |this, cx| {
+                    this.atlas_open = !this.atlas_open;
+                    cx.notify();
+                })
+                .ok();
+        });
+
+        render_pet_growth_card_v3(
             &ctrl.settings,
             &ctrl.growth,
+            &ctrl.runtime.focus,
+            &today_str,
+            &achievements,
+            self.atlas_open,
             ctrl.runtime.motion,
             ctrl.runtime.micro_action,
             &ctrl.runtime.physics,
@@ -99,7 +134,10 @@ impl Render for PetGrowthCardView {
             ctrl.runtime.trick_progress,
             &ctrl.labels,
             &ctrl.interaction_labels,
+            &ctrl.companion_labels,
             callbacks,
+            on_focus_action,
+            on_toggle_atlas,
             window,
             cx,
         )
@@ -905,6 +943,538 @@ pub fn render_pet_growth_card_with_physics(
                             }),
                     ),
             )
+            .into_any_element(),
+    )
+}
+
+fn achievement_reward_label(achievement: PetAchievement, labels: &PetLabels) -> Option<String> {
+    match achievement {
+        PetAchievement::FirstCommit | PetAchievement::ReviewMentor => None,
+        PetAchievement::EarlyBird => {
+            Some(labels.accessory_name(PetAccessory::CoffeeCup).to_string())
+        }
+        PetAchievement::NightOwl => Some(labels.accessory_name(PetAccessory::StarHat).to_string()),
+        PetAchievement::Streak7 => Some(labels.accessory_name(PetAccessory::Scarf).to_string()),
+        PetAchievement::Streak30 => Some(format!(
+            "{} + {}",
+            labels.accessory_name(PetAccessory::Cape),
+            labels.species_name(PetSpecies::Fox),
+        )),
+        PetAchievement::MultiRepo => Some(format!(
+            "{} + {}",
+            labels.accessory_name(PetAccessory::Goggles),
+            labels.species_name(PetSpecies::Dino),
+        )),
+        PetAchievement::CodeCleaner => Some(labels.accessory_name(PetAccessory::Halo).to_string()),
+        PetAchievement::LegendRank => Some(format!(
+            "{} + {}",
+            labels.accessory_name(PetAccessory::Crown),
+            labels.species_name(PetSpecies::Shiba),
+        )),
+        PetAchievement::FocusCompanion => {
+            Some(labels.accessory_name(PetAccessory::Glasses).to_string())
+        }
+        PetAchievement::BondSynced => Some(labels.accessory_name(PetAccessory::Bowtie).to_string()),
+        PetAchievement::ConflictSolver => {
+            Some(labels.accessory_name(PetAccessory::HardHat).to_string())
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_pet_growth_card_v3(
+    settings: &PetSettings,
+    growth: &PetGrowthSnapshot,
+    focus: &PetFocusState,
+    today_str: &str,
+    achievements: &[PetAchievementProgress],
+    atlas_open: bool,
+    motion: PetMotion,
+    micro_action: PetMicroAction,
+    physics: &PetPhysicsState,
+    elapsed_secs: f32,
+    frame_tick: u32,
+    treat_progress: Option<f32>,
+    trick_progress: f32,
+    labels: &PetLabels,
+    ilabels: &PetInteractionLabels,
+    clabels: &PetCompanionLabels,
+    callbacks: PetGrowthCardCallbacks,
+    on_focus_action: PetCardActionFn,
+    on_toggle_atlas: PetCardActionFn,
+    window: &Window,
+    cx: &App,
+) -> Option<AnyElement> {
+    if settings.species == PetSpecies::None {
+        return None;
+    }
+
+    let theme = cx.theme();
+    let colors = theme.colors;
+    let is_dark = theme.is_dark();
+    let rem_scale = f32::from(window.rem_size()) / 16.0;
+    let species_name = labels.species_name(settings.species);
+    let nickname = settings.display_nickname(species_name.as_ref()).to_string();
+    let stage_name = labels.stage_name(growth.stage);
+    let mood_name = labels.mood_name(growth.mood);
+    let progress_ratio = growth.stage_progress_ratio();
+
+    let xp_summary = if let Some(next_xp) = growth.next_stage_xp {
+        format!("{} / {} XP", growth.total_xp, next_xp)
+    } else {
+        format!("{} XP · {}", growth.total_xp, labels.max_stage_label)
+    };
+
+    let bond_tier = settings.bond.tier();
+    let bond_tier_name = clabels.bond_tier_name(bond_tier);
+    let bond_ratio = bond_tier.progress_ratio(settings.bond.total_points);
+    let bond_summary = if let Some(next_pts) = bond_tier.next_tier_points() {
+        format!(
+            "{bond_tier_name} · {} / {}",
+            settings.bond.total_points, next_pts
+        )
+    } else {
+        format!("{bond_tier_name} · {}", settings.bond.total_points)
+    };
+
+    let (j_commits, j_reviewed, j_focus) = if settings.journal.date == today_str {
+        (
+            settings.journal.commits,
+            settings.journal.files_reviewed,
+            settings.journal.focus_minutes,
+        )
+    } else {
+        (0, 0, 0)
+    };
+    let journal_line = format!(
+        "{}: {} · {}: {} · {}: {}m",
+        clabels.journal_commits,
+        j_commits,
+        clabels.journal_reviewed,
+        j_reviewed,
+        clabels.journal_focus_mins,
+        j_focus,
+    );
+
+    let footer_text = if let Some(remaining) = growth.xp_to_next_stage() {
+        format!(
+            "{} {}d · {} {} · {} {}",
+            labels.streak_label,
+            growth.current_streak,
+            labels.today_commits_label,
+            growth.today_commits,
+            remaining,
+            labels.xp_to_next_label,
+        )
+    } else {
+        format!(
+            "{} {}d · {} {} · {}",
+            labels.streak_label,
+            growth.current_streak,
+            labels.today_commits_label,
+            growth.today_commits,
+            labels.max_stage_label,
+        )
+    };
+
+    let habitat_label = match settings.habitat {
+        PetHabitatMode::Docked => labels.action_undock.clone(),
+        PetHabitatMode::FreeRoam => labels.action_dock.clone(),
+    };
+
+    let focus_label: SharedString = match focus.status {
+        PetFocusStatus::Idle => clabels.action_focus_25.clone(),
+        PetFocusStatus::Running => format!(
+            "{} {} · {}",
+            clabels.focus_running_prefix,
+            focus.formatted_remaining(),
+            clabels.action_focus_stop,
+        )
+        .into(),
+        PetFocusStatus::Paused => format!(
+            "{} {} · {}",
+            clabels.focus_paused_prefix,
+            focus.formatted_remaining(),
+            clabels.action_focus_stop,
+        )
+        .into(),
+        PetFocusStatus::Completed => clabels.focus_break_btn.clone(),
+    };
+
+    let sprite = render_pet_canvas(PetSpriteParams {
+        species: settings.species,
+        stage: growth.stage,
+        mood: growth.mood,
+        motion,
+        micro_action,
+        facing: PetFacing::Right,
+        accessory: settings.accessory,
+        is_dark_theme: is_dark,
+        physics: physics.clone(),
+        elapsed_secs,
+        frame_tick,
+        treat_progress,
+        trick_progress,
+        ..PetSpriteParams::default()
+    });
+
+    let mood_tag = match growth.mood {
+        PetMood::OnFire => Tag::primary().small().child(mood_name),
+        PetMood::Chill => Tag::secondary().small().child(mood_name),
+        PetMood::Sleepy | PetMood::Hibernate => Tag::secondary().outline().small().child(mood_name),
+    };
+
+    let on_pet_click = callbacks.on_pet_click;
+    let on_feed_treat = callbacks.on_feed_treat;
+    let on_do_trick = callbacks.on_do_trick;
+    let on_toggle_habitat = callbacks.on_toggle_habitat;
+    let on_open_settings = callbacks.on_open_settings;
+
+    let focus_btn = match focus.status {
+        PetFocusStatus::Idle => Button::new("activity-pet-focus-btn")
+            .debug_selector(|| "activity-pet-focus-btn".into())
+            .label(focus_label)
+            .small()
+            .ghost(),
+        PetFocusStatus::Running | PetFocusStatus::Paused => Button::new("activity-pet-focus-btn")
+            .debug_selector(|| "activity-pet-focus-btn".into())
+            .label(focus_label)
+            .small()
+            .secondary(),
+        PetFocusStatus::Completed => Button::new("activity-pet-focus-btn")
+            .debug_selector(|| "activity-pet-focus-btn".into())
+            .label(focus_label)
+            .small()
+            .primary(),
+    }
+    .on_click(move |_, window, cx| {
+        on_focus_action(window, cx);
+    });
+
+    let unlocked_count = achievements.iter().filter(|a| a.unlocked).count();
+    let total_count = achievements.len();
+
+    Some(
+        v_flex()
+            .id("activity-pet-growth-card")
+            .debug_selector(|| "activity-pet-growth-card".into())
+            .w_full()
+            .px_4()
+            .py_3()
+            .gap_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.background)
+            .child(
+                h_flex()
+                    .w_full()
+                    .gap_4()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("activity-pet-avatar-btn")
+                            .w(px((64.0 * rem_scale).round()))
+                            .h(px((60.0 * rem_scale).round()))
+                            .flex_shrink_0()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.secondary.opacity(0.45))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(move |_, window, cx| {
+                                on_pet_click(window, cx);
+                            })
+                            .child(
+                                div()
+                                    .w(px((54.0 * rem_scale).round()))
+                                    .h(px((54.0 * rem_scale).round()))
+                                    .child(sprite),
+                            ),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_1p5()
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .flex_wrap()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(colors.foreground)
+                                            .child(format!(
+                                                "{nickname} · Lv.{} {stage_name}",
+                                                growth.level
+                                            )),
+                                    )
+                                    .child(mood_tag)
+                                    .child(Tag::secondary().small().child(bond_tier_name)),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .max_w(px(260.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(colors.secondary)
+                                            .overflow_hidden()
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .w(relative(progress_ratio.clamp(0.0, 1.0)))
+                                                    .rounded_full()
+                                                    .bg(colors.primary),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child(xp_summary),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .max_w(px(260.0))
+                                            .h(px(4.0))
+                                            .rounded_full()
+                                            .bg(colors.secondary)
+                                            .overflow_hidden()
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .w(relative(bond_ratio.clamp(0.0, 1.0)))
+                                                    .rounded_full()
+                                                    .bg(colors.primary.opacity(0.72)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child(bond_summary),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(footer_text),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(journal_line),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .flex_shrink_0()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                Button::new("activity-pet-feed-btn")
+                                    .debug_selector(|| "activity-pet-feed-btn".into())
+                                    .label(ilabels.action_feed_treat.clone())
+                                    .small()
+                                    .ghost()
+                                    .on_click(move |_, window, cx| {
+                                        on_feed_treat(window, cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("activity-pet-trick-btn")
+                                    .debug_selector(|| "activity-pet-trick-btn".into())
+                                    .label(ilabels.action_do_trick.clone())
+                                    .small()
+                                    .ghost()
+                                    .on_click(move |_, window, cx| {
+                                        on_do_trick(window, cx);
+                                    }),
+                            )
+                            .child(focus_btn)
+                            .child(
+                                Button::new("activity-pet-atlas-btn")
+                                    .debug_selector(|| "activity-pet-atlas-btn".into())
+                                    .label(clabels.action_open_atlas.clone())
+                                    .small()
+                                    .when(atlas_open, |b| b.secondary())
+                                    .when(!atlas_open, |b| b.ghost())
+                                    .selected(atlas_open)
+                                    .toggled(atlas_open)
+                                    .on_click(move |_, window, cx| {
+                                        on_toggle_atlas(window, cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("activity-pet-toggle-habitat")
+                                    .debug_selector(|| "activity-pet-toggle-habitat".into())
+                                    .label(habitat_label)
+                                    .small()
+                                    .secondary()
+                                    .on_click(move |_, window, cx| {
+                                        on_toggle_habitat(window, cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("activity-pet-open-settings")
+                                    .debug_selector(|| "activity-pet-open-settings".into())
+                                    .label(labels.action_open_settings.clone())
+                                    .small()
+                                    .ghost()
+                                    .on_click(move |_, window, cx| {
+                                        on_open_settings(window, cx);
+                                    }),
+                            ),
+                    ),
+            )
+            .when(atlas_open, |this| {
+                this.child(
+                    v_flex()
+                        .id("activity-pet-atlas-panel")
+                        .debug_selector(|| "activity-pet-atlas-panel".into())
+                        .w_full()
+                        .pt_3()
+                        .gap_2()
+                        .border_t_1()
+                        .border_color(colors.border)
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(colors.foreground)
+                                        .child(clabels.atlas_title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(format!("{unlocked_count} / {total_count}")),
+                                ),
+                        )
+                        .child(
+                            h_flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .children(achievements.iter().map(|item| {
+                                    let ratio = (item.current as f32 / item.target.max(1) as f32)
+                                        .clamp(0.0, 1.0);
+                                    let status_tag = if item.unlocked {
+                                        Tag::primary().small().child(clabels.atlas_unlocked.clone())
+                                    } else {
+                                        Tag::secondary()
+                                            .outline()
+                                            .small()
+                                            .child(clabels.atlas_locked.clone())
+                                    };
+                                    let reward = achievement_reward_label(item.achievement, labels);
+                                    v_flex()
+                                        .w(px((196.0 * rem_scale).round()))
+                                        .px_2p5()
+                                        .py_2()
+                                        .gap_1()
+                                        .rounded_md()
+                                        .border_1()
+                                        .border_color(if item.unlocked {
+                                            colors.primary.opacity(0.45)
+                                        } else {
+                                            colors.border
+                                        })
+                                        .bg(if item.unlocked {
+                                            colors.secondary.opacity(0.45)
+                                        } else {
+                                            colors.secondary.opacity(0.2)
+                                        })
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .truncate()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(colors.foreground)
+                                                        .child(
+                                                            clabels
+                                                                .achievement_name(item.achievement),
+                                                        ),
+                                                )
+                                                .child(status_tag),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .h(px(4.0))
+                                                .rounded_full()
+                                                .bg(colors.secondary)
+                                                .overflow_hidden()
+                                                .child(
+                                                    div()
+                                                        .h_full()
+                                                        .w(relative(ratio))
+                                                        .rounded_full()
+                                                        .bg(if item.unlocked {
+                                                            colors.primary
+                                                        } else {
+                                                            colors.muted_foreground.opacity(0.55)
+                                                        }),
+                                                ),
+                                        )
+                                        .child(
+                                            h_flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(colors.muted_foreground)
+                                                        .child(format!(
+                                                            "{} / {}",
+                                                            item.current, item.target
+                                                        )),
+                                                )
+                                                .when_some(reward, |row, reward_text| {
+                                                    row.child(
+                                                        div()
+                                                            .truncate()
+                                                            .text_xs()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(reward_text),
+                                                    )
+                                                }),
+                                        )
+                                })),
+                        ),
+                )
+            })
             .into_any_element(),
     )
 }
