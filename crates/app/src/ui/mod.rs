@@ -31,8 +31,8 @@ pub(crate) type RedrawCallback = std::rc::Rc<dyn Fn(&mut gpui_kit::App)>;
 
 pub(crate) use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
-    CommandPaletteOpenTab, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
-    CommandPaletteWorktree, open_command_palette,
+    CommandPaletteOpenTab, CommandPalettePetSnapshot, CommandPaletteRepoSnapshot,
+    CommandPaletteSnapshot, CommandPaletteWorktree, open_command_palette,
 };
 #[cfg(test)]
 pub(crate) use command_palette::{CommandPaletteCatalog, PaletteQueryMode};
