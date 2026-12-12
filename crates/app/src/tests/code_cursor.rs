@@ -486,3 +486,112 @@ fn code_cursor_isolated_per_tab_and_file() {
         assert_eq!(with_app(cx, |cx| app.read(cx).active_code_cursor(cx)), None);
     });
 }
+
+#[test]
+fn diff_cursor_moves_when_clicking_line_row_blank_space() {
+    with_test_context(
+        "diff_cursor_moves_when_clicking_line_row_blank_space",
+        |cx| {
+            let repo = test_repo();
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            app.update(cx, |app, cx| {
+                app.select_path(PathBuf::from("notes.txt"), false, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Click to the right of `source` text on the first row (blank space on `line-row`).
+            let source_bounds =
+                cx.update(|window, _| window.within(("new", 0usize)).find("source").bounds());
+            let blank_point = gpui_kit::point(
+                source_bounds.right() + gpui_kit::px(40.0),
+                source_bounds.center().y,
+            );
+            cx.simulate_mouse_move(blank_point, None, gpui_kit::Modifiers::default());
+            cx.simulate_click(blank_point, gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            let initial = with_app(cx, |cx| app.read(cx).active_code_cursor(cx))
+                .expect("clicking blank space on diff line-row sets active code cursor");
+            assert_eq!(initial.path().as_str(), "notes.txt");
+            assert_eq!(initial.line(), 1);
+
+            cx.simulate_keystrokes("down");
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            let after_down = with_app(cx, |cx| app.read(cx).active_code_cursor(cx))
+                .expect("down arrow moves cursor after clicking blank space");
+            assert_eq!(after_down.line(), 2);
+        },
+    );
+}
+
+#[test]
+fn file_preview_cursor_moves_when_clicking_line_row_blank_space() {
+    with_test_context(
+        "file_preview_cursor_moves_when_clicking_line_row_blank_space",
+        |cx| {
+            let mut repo = test_repo();
+            fs::write(repo.path.join("short.txt"), "a\n\nb\n").expect("write short file");
+            let cli = GitCli::default();
+            cli.run(&repo.path, &["add", "short.txt"])
+                .expect("stage short.txt");
+            cli.output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    "Add short file",
+                ],
+                None,
+            )
+            .expect("commit short.txt");
+            reload_test_repo(&mut repo);
+
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+            app.update(cx, |app, cx| {
+                app.open_repo_file(PathBuf::from("short.txt"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Click on the empty second line row (outside `source`, to the right of line 1's x).
+            let line1_bounds =
+                cx.update(|window, _| window.within(("new", 0usize)).find("source").bounds());
+            let line3_bounds =
+                cx.update(|window, _| window.within(("new", 2usize)).find("source").bounds());
+            let empty_line_point = gpui_kit::point(
+                line1_bounds.right() + gpui_kit::px(40.0),
+                (line1_bounds.center().y + line3_bounds.center().y) / 2.0,
+            );
+            cx.simulate_mouse_move(empty_line_point, None, gpui_kit::Modifiers::default());
+            cx.simulate_click(empty_line_point, gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            let second = with_app(cx, |cx| app.read(cx).active_code_cursor(cx))
+                .expect("clicking empty line-row in file preview sets active code cursor");
+            assert_eq!(second.path().as_str(), "short.txt");
+            assert_eq!(second.line(), 2);
+
+            cx.simulate_keystrokes("down");
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            let third = with_app(cx, |cx| app.read(cx).active_code_cursor(cx))
+                .expect("down arrow moves preview cursor from empty line");
+            assert_eq!(third.line(), 3);
+        },
+    );
+}

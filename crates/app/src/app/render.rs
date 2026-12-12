@@ -617,9 +617,11 @@ impl GitHunk {
                     app.update(cx, |app, _| app.begin_code_text_drag(shift)).ok();
                 }
             }),
-            on_mouse_up: std::rc::Rc::new(move |_, cx| {
+            on_mouse_up: std::rc::Rc::new(move |released_inside, window, cx| {
                 app_weak
-                    .update(cx, |app, cx| app.end_code_text_drag(cx))
+                    .update(cx, |app, cx| {
+                        app.end_code_text_drag(released_inside, window, cx)
+                    })
                     .ok();
             }),
             on_context_menu,
@@ -1050,7 +1052,7 @@ impl GitHunk {
                             cursor.line(),
                             cursor.line(),
                         ))
-                        .with_background(colors.primary.opacity(0.09)),
+                        .with_background(colors.primary.opacity(0.16)),
                     );
                 }
                 let selected_range = self.active_code_selection_range(cx);
@@ -1435,7 +1437,7 @@ impl GitHunk {
                             cursor.line(),
                             cursor.line(),
                         ))
-                        .with_background(colors.primary.opacity(0.09)),
+                        .with_background(colors.primary.opacity(0.16)),
                     );
                 }
                 let selected_range = if showing_text_source {

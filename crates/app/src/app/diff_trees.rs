@@ -665,9 +665,11 @@ impl GitHunk {
         else {
             self.file_tree_diff.file_tree_revision = None;
             self.file_tree_diff.changed_files_index = Arc::default();
-            self.file_tree_diff.unstaged_file_tree.update(cx, |tree, cx| {
-                tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
-            });
+            self.file_tree_diff
+                .unstaged_file_tree
+                .update(cx, |tree, cx| {
+                    tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
+                });
             self.file_tree_diff.staged_file_tree.update(cx, |tree, cx| {
                 tree.set_items(Vec::<gpui_kit::component::tree::TreeItem>::new(), cx);
             });
@@ -706,18 +708,20 @@ impl GitHunk {
         if let Some(index) = new_index {
             self.file_tree_diff.changed_files_index = index;
         }
-        self.file_tree_diff.unstaged_file_tree.update(cx, |tree, cx| {
-            if let Some(items) = unstaged_items {
-                tree.set_items(items, cx);
-            }
-            if !selected_staged && let Some(id) = selected.as_ref() {
-                tree.reveal_item(id, ScrollStrategy::Nearest, cx);
-                let index = tree.index_of(id);
-                tree.set_selected_index(index, cx);
-            } else {
-                tree.set_selected_index(None, cx);
-            }
-        });
+        self.file_tree_diff
+            .unstaged_file_tree
+            .update(cx, |tree, cx| {
+                if let Some(items) = unstaged_items {
+                    tree.set_items(items, cx);
+                }
+                if !selected_staged && let Some(id) = selected.as_ref() {
+                    tree.reveal_item(id, ScrollStrategy::Nearest, cx);
+                    let index = tree.index_of(id);
+                    tree.set_selected_index(index, cx);
+                } else {
+                    tree.set_selected_index(None, cx);
+                }
+            });
         self.file_tree_diff.staged_file_tree.update(cx, |tree, cx| {
             if let Some(items) = staged_items {
                 tree.set_items(items, cx);
@@ -768,10 +772,8 @@ impl GitHunk {
     }
 
     pub(crate) fn schedule_save_file_tree_expanded_items(&mut self, cx: &mut Context<Self>) {
-        self.file_tree_diff.tree_expansion_save_gen = self
-            .file_tree_diff
-            .tree_expansion_save_gen
-            .wrapping_add(1);
+        self.file_tree_diff.tree_expansion_save_gen =
+            self.file_tree_diff.tree_expansion_save_gen.wrapping_add(1);
         if cfg!(test) {
             self.save_file_tree_expanded_items();
             return;
@@ -1439,12 +1441,17 @@ impl GitHunk {
         let is_worktree = tab_ref.selected_commit().is_none()
             && tab_ref.comparison_target().is_none()
             && tab_ref.selected_commits().is_empty();
-        is_worktree && tab_ref.selected_change().is_some_and(|c| c.is_conflict())
+        is_worktree
+            && tab_ref.selected_change().is_some_and(|c| c.is_conflict())
+            && tab_ref.diff().is_none_or(|d| d.submodule.is_none())
     }
 
     pub(crate) fn active_conflict_path(&self, cx: &App) -> Option<String> {
-        self.active_tab()
-            .and_then(|tab| tab.read(cx).selected_change().map(|c| c.path.display().to_string()))
+        self.active_tab().and_then(|tab| {
+            tab.read(cx)
+                .selected_change()
+                .map(|c| c.path.display().to_string())
+        })
     }
 
     pub(crate) fn scroll_conflict_side_to_line(
@@ -2234,10 +2241,8 @@ impl GitHunk {
             on_select_revision: std::rc::Rc::new({
                 let app = app_weak.clone();
                 move |oid, path, _, cx| {
-                    app.update(cx, |app, cx| {
-                        app.open_file_history_revision(oid, path, cx)
-                    })
-                    .ok();
+                    app.update(cx, |app, cx| app.open_file_history_revision(oid, path, cx))
+                        .ok();
                 }
             }),
             on_compare_with_worktree: std::rc::Rc::new({
@@ -2344,7 +2349,12 @@ impl GitHunk {
         let oid_hex = githunk_git_core::oid_hex(&oid);
         let short_oid: String = oid_hex.chars().take(7).collect();
         let path_str = path.to_string_lossy().into_owned();
-        let notice = t!("history.restored_notice", path = &path_str, rev = &short_oid).to_string();
+        let notice = t!(
+            "history.restored_notice",
+            path = &path_str,
+            rev = &short_oid
+        )
+        .to_string();
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
@@ -2534,29 +2544,40 @@ impl GitHunk {
             return;
         }
         self.file_tree_diff.code_text_dragging = true;
-        let current = self
-            .file_tree_diff
-            .hovered_code_line
-            .clone()
-            .or_else(|| {
-                self.search_inputs
-                    .diff_search
-                    .last_pointer_pos
-                    .as_ref()
-                    .map(|(pos, _)| pos.clone())
-            });
+        let current = self.file_tree_diff.hovered_code_line.clone().or_else(|| {
+            self.search_inputs
+                .diff_search
+                .last_pointer_pos
+                .as_ref()
+                .map(|(pos, _)| pos.clone())
+        });
         if !shift || self.file_tree_diff.code_text_drag_anchor.is_none() {
             self.file_tree_diff.code_text_drag_anchor = current.clone();
         }
         self.file_tree_diff.code_text_drag_focus = current;
     }
 
-    pub(crate) fn end_code_text_drag(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn end_code_text_drag(
+        &mut self,
+        released_inside: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if std::mem::take(&mut self.file_tree_diff.code_text_dragging) {
             if let Some(range) = self.active_code_selection_range(cx) {
                 let pos =
                     DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
                 self.set_code_cursor(pos, cx);
+                if let Some(state) = self.active_diff_state(cx) {
+                    state.read(cx).focus_handle(cx).focus(window, cx);
+                }
+            } else if released_inside
+                && !self.file_tree_diff.diff_blame_enabled
+                && !self.is_showing_structured_conflict(cx)
+                && let Some(pos) = self.file_tree_diff.hovered_code_line.clone()
+                && Some(pos.path().as_str()) == self.active_code_file_path(cx).as_deref()
+            {
+                self.record_diff_line_click(&pos, window, cx);
             }
             cx.notify();
         }
@@ -2577,26 +2598,26 @@ impl GitHunk {
             .code_text_drag_anchor
             .as_ref()
             .zip(self.file_tree_diff.code_text_drag_focus.as_ref())
-            .filter(|(a, b)| {
-                a.path().as_str() == active_path && b.path().as_str() == active_path
-            });
+            .filter(|(a, b)| a.path().as_str() == active_path && b.path().as_str() == active_path);
         let (orig_owned, mod_owned);
-        let (original_lines, modified_lines): (&[(DiffLinePosition, String)], &[(DiffLinePosition, String)]) =
-            if side_lines_match_path(&self.search_inputs.diff_search.side_lines, &active_path) {
-                (
-                    &self.search_inputs.diff_search.side_lines.original,
-                    &self.search_inputs.diff_search.side_lines.modified,
-                )
-            } else {
-                let collected = collect_side_lines_for_path(
-                    &active_path,
-                    self.active_diff_patch(cx).as_deref().map(String::as_str),
-                    files,
-                );
-                orig_owned = collected.original;
-                mod_owned = collected.modified;
-                (&orig_owned, &mod_owned)
-            };
+        let (original_lines, modified_lines): (
+            &[(DiffLinePosition, String)],
+            &[(DiffLinePosition, String)],
+        ) = if side_lines_match_path(&self.search_inputs.diff_search.side_lines, &active_path) {
+            (
+                &self.search_inputs.diff_search.side_lines.original,
+                &self.search_inputs.diff_search.side_lines.modified,
+            )
+        } else {
+            let collected = collect_side_lines_for_path(
+                &active_path,
+                self.active_diff_patch(cx).as_deref().map(String::as_str),
+                files,
+            );
+            orig_owned = collected.original;
+            mod_owned = collected.modified;
+            (&orig_owned, &mod_owned)
+        };
         let preferred_side = self
             .search_inputs
             .diff_search
@@ -2751,11 +2772,8 @@ impl GitHunk {
                 Some(DiffSide::Original) | None => ui::ConflictSide::Current,
                 Some(DiffSide::Modified) => ui::ConflictSide::Incoming,
             };
-            let lines = ui::conflict_side_line_numbers(
-                model,
-                side,
-                self.file_tree_diff.conflict_show_base,
-            );
+            let lines =
+                ui::conflict_side_line_numbers(model, side, self.file_tree_diff.conflict_show_base);
             let Some(next_line) = step_sorted_line_numbers(
                 &lines,
                 current.as_ref().map(DiffLinePosition::line),
@@ -2777,7 +2795,9 @@ impl GitHunk {
             self.set_code_cursor(next_pos, cx);
             if let Some(row) = target_row {
                 let scroll = match side {
-                    ui::ConflictSide::Current => &self.file_tree_diff.conflict_current_scroll.vertical,
+                    ui::ConflictSide::Current => {
+                        &self.file_tree_diff.conflict_current_scroll.vertical
+                    }
                     ui::ConflictSide::Incoming => {
                         &self.file_tree_diff.conflict_incoming_scroll.vertical
                     }
@@ -2798,7 +2818,12 @@ impl GitHunk {
         let patch = self.active_diff_patch(cx);
         let next_pos = {
             let state = diff_state.read(cx);
-            next_diff_cursor_position(state, current.as_ref(), patch.as_deref().map(String::as_str), delta)
+            next_diff_cursor_position(
+                state,
+                current.as_ref(),
+                patch.as_deref().map(String::as_str),
+                delta,
+            )
         };
         let Some(next_pos) = next_pos else {
             return false;
@@ -2916,9 +2941,11 @@ impl GitHunk {
                     };
                     input.update(cx, |input, cx| input.set_value(seed, window, cx));
                 }
-                self.search_inputs
-                    .diff_search
-                    .recompute_search_side(target_side, DiffMode::Split, &[]);
+                self.search_inputs.diff_search.recompute_search_side(
+                    target_side,
+                    DiffMode::Split,
+                    &[],
+                );
                 if let Some(pos) = self
                     .search_inputs
                     .diff_search
@@ -3103,10 +3130,8 @@ impl GitHunk {
             gpui_kit::component::diff::DiffSide::Original => 0,
             gpui_kit::component::diff::DiffSide::Modified => 1,
         };
-        self.search_inputs.diff_search_debounce_gen[side_ix] = self
-            .search_inputs
-            .diff_search_debounce_gen[side_ix]
-            .wrapping_add(1);
+        self.search_inputs.diff_search_debounce_gen[side_ix] =
+            self.search_inputs.diff_search_debounce_gen[side_ix].wrapping_add(1);
         let debounce_gen = self.search_inputs.diff_search_debounce_gen[side_ix];
         if cfg!(test) || query.is_empty() {
             self.search_inputs.diff_search_pending[side_ix] = false;
@@ -3244,10 +3269,8 @@ impl GitHunk {
             gpui_kit::component::diff::DiffSide::Modified => 1,
         };
         if self.search_inputs.diff_search_pending[side_ix] {
-            self.search_inputs.diff_search_debounce_gen[side_ix] = self
-                .search_inputs
-                .diff_search_debounce_gen[side_ix]
-                .wrapping_add(1);
+            self.search_inputs.diff_search_debounce_gen[side_ix] =
+                self.search_inputs.diff_search_debounce_gen[side_ix].wrapping_add(1);
             self.recompute_and_scroll_diff_search(side, cx);
             return;
         }
@@ -4906,12 +4929,12 @@ pub(crate) fn step_sorted_line_numbers(
     if lines.is_empty() {
         return None;
     }
-    let next_ix = match current.and_then(|line| lines.iter().position(|&candidate| candidate == line))
-    {
-        Some(ix) => ix.saturating_add_signed(delta).min(lines.len() - 1),
-        None if delta >= 0 => 0,
-        None => lines.len() - 1,
-    };
+    let next_ix =
+        match current.and_then(|line| lines.iter().position(|&candidate| candidate == line)) {
+            Some(ix) => ix.saturating_add_signed(delta).min(lines.len() - 1),
+            None if delta >= 0 => 0,
+            None => lines.len() - 1,
+        };
     Some(lines[next_ix])
 }
 
@@ -5041,7 +5064,12 @@ pub(crate) fn next_diff_cursor_position(
             let max_line = current
                 .map(DiffLinePosition::line)
                 .unwrap_or(1)
-                .max(modified_lines.last().map(DiffLinePosition::line).unwrap_or(0))
+                .max(
+                    modified_lines
+                        .last()
+                        .map(DiffLinePosition::line)
+                        .unwrap_or(0),
+                )
                 .saturating_add(64);
             (1..=max_line)
                 .filter_map(|line| {
@@ -5058,13 +5086,16 @@ pub(crate) fn next_diff_cursor_position(
         return None;
     }
 
-    let current_ix = current
-        .filter(|pos| pos.path() == &path)
-        .and_then(|pos| {
-            ordered.iter().position(|candidate| candidate == pos).or_else(|| {
+    let current_ix = current.filter(|pos| pos.path() == &path).and_then(|pos| {
+        ordered
+            .iter()
+            .position(|candidate| candidate == pos)
+            .or_else(|| {
                 if state.mode() != DiffMode::Split && pos.side() == DiffSide::Original {
                     let mapped_new = parsed_lines.iter().find_map(|entry| {
-                        (entry.old_line == Some(pos.line())).then_some(entry.new_line).flatten()
+                        (entry.old_line == Some(pos.line()))
+                            .then_some(entry.new_line)
+                            .flatten()
                     });
                     mapped_new.and_then(|new_no| {
                         ordered.iter().position(|candidate| {
@@ -5075,7 +5106,7 @@ pub(crate) fn next_diff_cursor_position(
                     None
                 }
             })
-        });
+    });
 
     let next_ix = match current_ix {
         Some(ix) => ix.saturating_add_signed(delta).min(ordered.len() - 1),
@@ -5228,9 +5259,7 @@ pub(crate) fn resolve_code_selection_range(
         return None;
     }
 
-    let primary_side = scoped_drag
-        .map(|(a, _)| a.side())
-        .unwrap_or(preferred_side);
+    let primary_side = scoped_drag.map(|(a, _)| a.side()).unwrap_or(preferred_side);
     let other_side = match primary_side {
         DiffSide::Original => DiffSide::Modified,
         DiffSide::Modified => DiffSide::Original,
@@ -5483,7 +5512,9 @@ pub(crate) fn highlight_source_with_injections(
 
 #[cfg(test)]
 mod extra_language_tests {
-    use super::{extra_language_for_path, highlight_source_with_injections, register_extra_languages};
+    use super::{
+        extra_language_for_path, highlight_source_with_injections, register_extra_languages,
+    };
 
     #[test]
     fn vue_diff_highlighter_highlights_script_ts_and_style_scss_injections() {
