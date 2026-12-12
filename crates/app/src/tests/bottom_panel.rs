@@ -675,12 +675,19 @@ fn run_status_bar_zoom_controls_and_actions_scale_ui_and_reset(
     let zoom_control = cx
         .debug_bounds("status-bar-zoom-control")
         .expect("bottom-right zoom control");
+    let log_toggle = cx
+        .debug_bounds("status-bar-log-toggle")
+        .expect("status bar console toggle");
     let status_bar = cx
         .debug_bounds("app-status-bar")
         .expect("app status bar");
     assert!(
         zoom_control.center().x > status_bar.center().x,
         "zoom control should sit on the right side of the status bar: zoom={zoom_control:?} bar={status_bar:?}"
+    );
+    assert!(
+        zoom_control.right() <= log_toggle.left(),
+        "zoom control should sit to the left of the console icon: zoom={zoom_control:?} console={log_toggle:?}"
     );
 
     let initial_rem = cx.update(|window, _| window.rem_size());
