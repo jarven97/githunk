@@ -21,7 +21,7 @@ use gpui_kit::{
 };
 
 use crate::export::{format_monthly_report_csv_bytes, format_monthly_report_markdown};
-use crate::model::{MonthlyReport, MonthlyReportRow};
+use crate::model::{MonthlyReport, MonthlyReportRow, cmp_ignore_case};
 use crate::types::{
     ActivityLabels, ExportFileFn, NotifyToastFn, OpenReviewTargetFn, PreviewMarkdownFn,
     REPORT_COLUMN_COUNT, REPORT_COLUMN_MAX_WIDTHS, REPORT_COLUMN_MIN_WIDTHS, RevealCommitFn,
@@ -113,10 +113,9 @@ impl MonthlyReportTableDelegate {
         let sort_desc = self.sort_desc;
         self.rows.sort_by(|left, right| {
             let ord = match sort_col {
-                MonthlySortColumn::Member => left
-                    .display_name
-                    .to_lowercase()
-                    .cmp(&right.display_name.to_lowercase()),
+                MonthlySortColumn::Member => {
+                    cmp_ignore_case(&left.display_name, &right.display_name)
+                }
                 MonthlySortColumn::Commits => left.commit_count.cmp(&right.commit_count),
                 MonthlySortColumn::Lines => left
                     .insertions

@@ -973,11 +973,10 @@ pub fn aggregate_activity(
         })
         .collect::<Vec<_>>();
     repo_ranks.sort_by(|left, right| {
-        right.commit_count.cmp(&left.commit_count).then_with(|| {
-            left.display_name
-                .to_lowercase()
-                .cmp(&right.display_name.to_lowercase())
-        })
+        right
+            .commit_count
+            .cmp(&left.commit_count)
+            .then_with(|| cmp_ignore_case(&left.display_name, &right.display_name))
     });
 
     let mut author_ranks = Vec::new();
@@ -1010,22 +1009,17 @@ pub fn aggregate_activity(
         }
     }
     author_ranks.sort_by(|left, right| {
-        right.commit_count.cmp(&left.commit_count).then_with(|| {
-            left.display_name
-                .to_lowercase()
-                .cmp(&right.display_name.to_lowercase())
-        })
+        right
+            .commit_count
+            .cmp(&left.commit_count)
+            .then_with(|| cmp_ignore_case(&left.display_name, &right.display_name))
     });
     all_authors.sort_by(|left, right| {
         right
             .is_me
             .cmp(&left.is_me)
             .then_with(|| right.commit_count.cmp(&left.commit_count))
-            .then_with(|| {
-                left.display_name
-                    .to_lowercase()
-                    .cmp(&right.display_name.to_lowercase())
-            })
+            .then_with(|| cmp_ignore_case(&left.display_name, &right.display_name))
     });
 
     let mut available_years = available_years_set.into_iter().collect::<Vec<_>>();
@@ -1766,11 +1760,7 @@ pub fn build_monthly_report(
                 (right.reviewed_count + right.reviews_given_count)
                     .cmp(&(left.reviewed_count + left.reviews_given_count))
             })
-            .then_with(|| {
-                left.display_name
-                    .to_lowercase()
-                    .cmp(&right.display_name.to_lowercase())
-            })
+            .then_with(|| cmp_ignore_case(&left.display_name, &right.display_name))
     });
 
     MonthlyReport {
@@ -1779,5 +1769,32 @@ pub fn build_monthly_report(
         days_in_range,
         summary,
         rows,
+    }
+}
+
+pub(crate) fn cmp_ignore_case(left: &str, right: &str) -> std::cmp::Ordering {
+    if left.is_ascii() && right.is_ascii() {
+        return left
+            .bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+            .cmp(right.bytes().map(|byte| byte.to_ascii_lowercase()));
+    }
+    left.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(right.chars().flat_map(char::to_lowercase))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cmp_ignore_case;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn cmp_ignore_case_matches_lowercase_ordering() {
+        assert_eq!(cmp_ignore_case("Alice", "alice"), Ordering::Equal);
+        assert_eq!(cmp_ignore_case("alice", "Bob"), Ordering::Less);
+        assert_eq!(cmp_ignore_case("Zoe", "bob"), Ordering::Greater);
+        assert_eq!(cmp_ignore_case("Ärger", "ärger"), Ordering::Equal);
+        assert_eq!(cmp_ignore_case("张三", "李四"), "张三".cmp("李四"));
     }
 }
