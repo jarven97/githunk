@@ -2114,7 +2114,34 @@ fn settings_progress_pet_persists_and_toggles_pet_on_nprogress_bar(
         app.set_progress_pet(crate::settings::ProgressPet::Dog, cx);
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_some());
+    let bar = cx
+        .debug_bounds("titlebar-nprogress-bar")
+        .expect("nprogress bar bounds");
+    let dog = cx
+        .debug_bounds("titlebar-nprogress-pet")
+        .expect("dog pet bounds");
+    assert!(
+        dog.bottom() <= bar.top() + gpui_kit::px(0.5),
+        "dog pet should sit on top of the progress bar: dog={dog:?}, bar={bar:?}"
+    );
+
+    app.update(cx, |app, cx| {
+        app.set_progress_pet(crate::settings::ProgressPet::Rocket, cx);
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let rocket = cx
+        .debug_bounds("titlebar-nprogress-pet")
+        .expect("rocket pet bounds");
+    assert!(
+        f32::from(rocket.size.width) >= 24.0 && f32::from(rocket.size.height) >= 16.0,
+        "rocket pet should be larger than default icon size: rocket={rocket:?}"
+    );
+    let bar_center_y = (f32::from(bar.top()) + f32::from(bar.bottom())) * 0.5;
+    let rocket_center_y = (f32::from(rocket.top()) + f32::from(rocket.bottom())) * 0.5;
+    assert!(
+        (rocket_center_y - bar_center_y).abs() <= 1.0,
+        "rocket pet should vertically align with progress bar centerline: rocket={rocket:?}, bar={bar:?}"
+    );
 
     fs::remove_file(path).expect("remove progress pet settings fixture");
 }
