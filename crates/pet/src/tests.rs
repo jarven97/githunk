@@ -871,9 +871,11 @@ fn git_events_stash_saved_and_tag_created_celebrate_with_labels() {
 fn cursor_chase_stops_running_after_reaching_dot_or_window_edge() {
     let mut now = Instant::now();
     let ilabels = PetInteractionLabels::default();
-    let mut settings = PetSettings::default();
-    settings.habitat = PetHabitatMode::FreeRoam;
-    settings.allow_wander = true;
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        allow_wander: true,
+        ..Default::default()
+    };
     let mut rt = PetRuntimeState::from_settings(&settings);
     rt.pos_norm = (0.2, 0.5);
     rt.set_cursor_chase(true, &ilabels, PetMood::Chill, now);
@@ -919,4 +921,93 @@ fn cursor_chase_stops_running_after_reaching_dot_or_window_edge() {
         "pet should stop running once clamped at the safe-area edge"
     );
     assert_eq!(rt.motion, PetMotion::Idle);
+}
+
+#[test]
+fn floating_pet_window_geometry_aligns_pet_with_main_window() {
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    let main_win = (1280.0, 800.0);
+
+    for scale in [1.0f32, 1.25, 1.5] {
+        let geom = crate::compute_pet_floating_geometry(&rt, main_win, scale);
+        assert!(geom.win_w >= geom.pet_w);
+        assert!(geom.win_h >= geom.pet_h);
+        assert!(
+            ((geom.win_origin_x + geom.pet_local_x) - geom.pet_main_x).abs() < 0.01,
+            "floating origin + local x must equal main-window pet x"
+        );
+        assert!(
+            ((geom.win_origin_y + geom.pet_local_y) - geom.pet_main_y).abs() < 0.01,
+            "floating origin + local y must equal main-window pet y"
+        );
+        assert!(geom.pet_local_x >= 0.0 && geom.pet_local_x + geom.pet_w <= geom.win_w);
+        assert!(geom.pet_local_y >= 0.0 && geom.pet_local_y + geom.pet_h <= geom.win_h);
+    }
+
+    // Moving the pet moves the floating window origin in lockstep.
+    let before = crate::compute_pet_floating_geometry(&rt, main_win, 1.0);
+    rt.pos_norm = (0.85, 0.25);
+    let after = crate::compute_pet_floating_geometry(&rt, main_win, 1.0);
+    assert!(after.win_origin_x > before.win_origin_x);
+    assert!(after.win_origin_y < before.win_origin_y);
+}
+
+#[test]
+fn floating_pet_window_geometry_clamps_inside_main_window_edges() {
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.0, 0.0));
+    let main_win = (1280.0, 800.0);
+
+    for pos in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        rt.pos_norm = pos;
+        for scale in [1.0f32, 1.5] {
+            let geom = crate::compute_pet_floating_geometry(&rt, main_win, scale);
+            assert!(
+                geom.win_origin_x >= 0.0 && geom.win_origin_x + geom.win_w <= main_win.0,
+                "floating window x must clamp inside main window for pos {pos:?} scale {scale}: {geom:?}"
+            );
+            assert!(
+                geom.win_origin_y >= 0.0 && geom.win_origin_y + geom.win_h <= main_win.1,
+                "floating window y must clamp inside main window for pos {pos:?} scale {scale}: {geom:?}"
+            );
+            assert!(
+                geom.pet_local_x >= 0.0 && geom.pet_local_x + geom.pet_w <= geom.win_w,
+                "pet_local_x must stay inside floating window for pos {pos:?}: {geom:?}"
+            );
+            assert!(
+                geom.pet_local_y >= 0.0 && geom.pet_local_y + geom.pet_h <= geom.win_h,
+                "pet_local_y must stay inside floating window for pos {pos:?}: {geom:?}"
+            );
+            assert!(((geom.win_origin_x + geom.pet_local_x) - geom.pet_main_x).abs() < 0.01);
+            assert!(((geom.win_origin_y + geom.pet_local_y) - geom.pet_main_y).abs() < 0.01);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn floating_pet_window_visibility_pauses_and_resumes_ticks(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        allow_wander: true,
+        ..Default::default()
+    };
+    let controller = cx.new(|_| {
+        crate::PetController::new(
+            settings,
+            crate::PetGrowthSnapshot::default(),
+            crate::PetLabels::english_defaults(),
+        )
+    });
+
+    controller.update(cx, |ctrl, cx| {
+        ctrl.trigger_stroll_now(cx);
+        assert!(ctrl.effective_tick_interval().is_some());
+        ctrl.set_window_visible(false, cx);
+        assert!(!ctrl.is_window_visible());
+        assert_eq!(ctrl.effective_tick_interval(), None);
+        ctrl.set_window_visible(true, cx);
+        assert!(ctrl.is_window_visible());
+        assert!(ctrl.effective_tick_interval().is_some());
+    });
 }

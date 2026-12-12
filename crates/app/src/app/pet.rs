@@ -415,8 +415,13 @@ impl GitHunk {
         }
         self.last_pet_runtime_sync = Some(sync_key);
 
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.sync_window_and_busy(win_size, rem_scale, is_busy, busy_label, modal_open, cx);
+        // Deferred so the cached main view never records the controller as accessed;
+        // otherwise every pet tick would redraw the main window.
+        let controller = self.pet_controller.clone();
+        cx.defer(move |cx| {
+            controller.update(cx, |ctrl, cx| {
+                ctrl.sync_window_and_busy(win_size, rem_scale, is_busy, busy_label, modal_open, cx);
+            });
         });
     }
 

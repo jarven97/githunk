@@ -68,6 +68,11 @@ impl PetStatusBarView {
 
 impl Render for PetStatusBarView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Reading the controller during a draw makes every controller tick redraw the
+        // main window, so a hidden slot must not touch it.
+        if !self.was_visible {
+            return div().hidden().into_any_element();
+        }
         let ctrl = self.controller.read(cx);
         let controller_weak = self.controller.downgrade();
 

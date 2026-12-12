@@ -26,8 +26,10 @@ pub use model::{
     PetWeather, PetWeatherMode, default_roam_pos,
 };
 pub use overlay::{
-    PetRoamOverlayCallbacks, PetRoamOverlayView, render_pet_roam_overlay,
-    render_pet_roam_overlay_with_toy,
+    FLOATING_PET_LOCAL_TOP_BASE_PX, FLOATING_PET_WINDOW_BASE_H_PX, FLOATING_PET_WINDOW_BASE_W_PX,
+    PetFloatingContextMenuFn, PetFloatingGeometry, PetFloatingToMainPosFn, PetFloatingWindowView,
+    PetRoamOverlayCallbacks, PetRoamOverlayView, build_pet_context_menu,
+    compute_pet_floating_geometry, render_pet_roam_overlay, render_pet_roam_overlay_with_toy,
 };
 pub use physics::{CURSOR_LOOK_RADIUS_PX, PetPhysicsState, Spring1D};
 pub use rig::{EvaluatedRig, EyeStyle, MouthStyle, evaluate_rig};

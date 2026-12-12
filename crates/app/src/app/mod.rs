@@ -1613,6 +1613,7 @@ impl GitHunk {
                 githunk_pet::PetControllerEvent::OpenSettings => {
                     app.open_settings_section(SettingsSection::General, cx);
                 }
+                githunk_pet::PetControllerEvent::FloatingPointerOverChanged(_) => {}
             },
         );
         let mut app = Self {

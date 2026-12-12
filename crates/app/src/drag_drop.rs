@@ -28,6 +28,7 @@ pub(crate) struct DropTarget<V: Render> {
     content: Entity<V>,
     pet_controller: Option<Entity<githunk_pet::PetController>>,
     pet_overlay: Option<Entity<githunk_pet::PetRoamOverlayView>>,
+    pet_context_menu_host: Option<Entity<crate::pet_window::PetContextMenuHost>>,
     on_drop: DropCallback,
 }
 
@@ -45,11 +46,15 @@ pub(crate) fn install_with_pet_overlay<V: Render>(
     content: Entity<V>,
     pet_controller: Entity<githunk_pet::PetController>,
     pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
+    pet_context_menu_host: Entity<crate::pet_window::PetContextMenuHost>,
     _window: &mut Window,
     cx: &mut App,
     on_drop: impl FnMut(&[PathBuf], &mut App) + 'static,
 ) -> Entity<DropTarget<V>> {
-    cx.new(|_| DropTarget::new_with_pet_overlay(content, pet_controller, pet_overlay, on_drop))
+    cx.new(|_| {
+        DropTarget::new_with_pet_overlay(content, pet_controller, pet_overlay, on_drop)
+            .with_pet_context_menu_host(pet_context_menu_host)
+    })
 }
 
 impl<V: Render> DropTarget<V> {
@@ -63,8 +68,17 @@ impl<V: Render> DropTarget<V> {
             content,
             pet_controller: Some(pet_controller),
             pet_overlay: Some(pet_overlay),
+            pet_context_menu_host: None,
             on_drop: Rc::new(RefCell::new(Box::new(on_drop))),
         }
+    }
+
+    pub(crate) fn with_pet_context_menu_host(
+        mut self,
+        host: Entity<crate::pet_window::PetContextMenuHost>,
+    ) -> Self {
+        self.pet_context_menu_host = Some(host);
+        self
     }
     fn handle_drop(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
         let paths = paths.paths().to_vec();
@@ -91,26 +105,57 @@ impl<V: Render> DropTarget<V> {
     fn handle_pet_mouse_move(
         &mut self,
         position: Point<Pixels>,
+        pressed_button: Option<MouseButton>,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some(pet_controller) = self.pet_controller.as_ref() else {
             return;
         };
-        let should_track = {
-            let ctrl = pet_controller.read(cx);
-            ctrl.runtime.is_pointer_tracking()
-                || (ctrl.settings.species.is_visible()
-                    && ctrl.settings.habitat == githunk_pet::PetHabitatMode::FreeRoam)
-        };
-        if !should_track {
-            return;
-        }
         let cursor = (f32::from(position.x), f32::from(position.y));
         let viewport = window.viewport_size();
         let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+        let (should_track, roaming, suppress_floating_capture) = {
+            let ctrl = pet_controller.read(cx);
+            let roaming = ctrl.settings.species.is_visible()
+                && ctrl.settings.habitat == githunk_pet::PetHabitatMode::FreeRoam;
+            let pointer_tracking = ctrl.runtime.is_pointer_tracking();
+            let suppress_floating_capture = pressed_button.is_some() && !pointer_tracking;
+            let should_track = if pointer_tracking {
+                true
+            } else if roaming {
+                let rem_scale = ctrl.rem_scale.max(0.5);
+                let pet_size = (
+                    githunk_pet::ROAM_PET_BASE_W_PX * rem_scale,
+                    githunk_pet::ROAM_PET_BASE_H_PX * rem_scale,
+                );
+                let (px_left, px_top) = ctrl.runtime.clamped_pixel_pos(win_size, pet_size);
+                let cx_pet = px_left + pet_size.0 * 0.5;
+                let cy_pet = px_top + pet_size.1 * 0.5;
+                let dx = cursor.0 - cx_pet;
+                let dy = cursor.1 - cy_pet;
+                let max_radius = githunk_pet::CURSOR_LOOK_RADIUS_PX * rem_scale;
+                dx * dx + dy * dy <= max_radius * max_radius
+                    || ctrl.runtime.physics.has_cursor_look_target()
+            } else {
+                false
+            };
+            (should_track, roaming, suppress_floating_capture)
+        };
+        if !should_track && !roaming {
+            return;
+        }
         pet_controller.update(cx, |ctrl, cx| {
-            ctrl.handle_window_mouse_move(cursor, win_size, cx);
+            if should_track {
+                ctrl.handle_window_mouse_move(cursor, win_size, cx);
+            }
+            if suppress_floating_capture {
+                if ctrl.floating_pointer_over() {
+                    ctrl.clear_floating_pointer(cx);
+                }
+            } else if roaming {
+                ctrl.update_floating_pointer(cursor, cx);
+            }
         });
     }
 
@@ -149,7 +194,7 @@ impl<V: Render> Render for DropTarget<V> {
         if self.pet_controller.is_some() {
             root = root
                 .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                    this.handle_pet_mouse_move(event.position, window, cx);
+                    this.handle_pet_mouse_move(event.position, event.pressed_button, window, cx);
                 }))
                 .on_mouse_up(
                     MouseButton::Left,
@@ -160,6 +205,9 @@ impl<V: Render> Render for DropTarget<V> {
         }
         if let Some(overlay) = self.pet_overlay.clone() {
             root = root.child(overlay);
+        }
+        if let Some(menu_host) = self.pet_context_menu_host.clone() {
+            root = root.child(menu_host);
         }
         root
     }

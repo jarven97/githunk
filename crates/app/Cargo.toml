@@ -33,14 +33,15 @@ tree-sitter.workspace = true
 arborium-vue.workspace = true
 arborium-scss.workspace = true
 tray-icon = { version = "0.27", default-features = false }
+raw-window-handle = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSImage", "NSResponder"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSColor", "NSImage", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSGeometry"] }
 
 [target.'cfg(target_os = "windows")'.build-dependencies]
 embed-resource = "3"

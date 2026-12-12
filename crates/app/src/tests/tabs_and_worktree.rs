@@ -2858,3 +2858,185 @@ fn sidebar_panel_defaults_to_local_on_startup_repo_switch_and_submodule_without_
 
     let _ = fs::remove_file(settings_path);
 }
+
+#[gpui_kit::test]
+fn floating_pet_pointer_hover_tracks_pet_bounds(cx: &mut gpui_kit::TestAppContext) {
+    let settings = githunk_pet::PetSettings {
+        habitat: githunk_pet::PetHabitatMode::FreeRoam,
+        ..Default::default()
+    };
+    let controller = cx.new(|_| {
+        githunk_pet::PetController::new(
+            settings,
+            githunk_pet::PetGrowthSnapshot::default(),
+            GitHunk::pet_labels(),
+        )
+    });
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _subscription = cx.update(|cx| {
+        let events = events.clone();
+        cx.subscribe(
+            &controller,
+            move |_, event: &githunk_pet::PetControllerEvent, _| {
+                if let githunk_pet::PetControllerEvent::FloatingPointerOverChanged(over) = event {
+                    events.borrow_mut().push(*over);
+                }
+            },
+        )
+    });
+    let geom = controller.update(cx, |ctrl, _| {
+        ctrl.runtime.pos_norm = (0.5, 0.5);
+        githunk_pet::compute_pet_floating_geometry(
+            &ctrl.runtime,
+            ctrl.window_size_px,
+            ctrl.rem_scale,
+        )
+    });
+    let inside = (
+        geom.pet_main_x + geom.pet_w * 0.5,
+        geom.pet_main_y + geom.pet_h * 0.5,
+    );
+    let beside = (geom.pet_main_x - 4.0, inside.1);
+
+    controller.update(cx, |ctrl, cx| ctrl.update_floating_pointer(beside, cx));
+    controller.update(cx, |ctrl, cx| ctrl.update_floating_pointer(inside, cx));
+    controller.update(cx, |ctrl, cx| ctrl.update_floating_pointer(inside, cx));
+    // The pet walking away from a stationary pointer must release the mouse again.
+    controller.update(cx, |ctrl, cx| {
+        ctrl.runtime.pos_norm = (0.95, 0.95);
+        ctrl.refresh_floating_pointer_over(cx);
+    });
+    // Exiting the floating window clears idle hover, but preserves active drag tracking.
+    controller.update(cx, |ctrl, cx| {
+        ctrl.runtime.pos_norm = (0.5, 0.5);
+        ctrl.update_floating_pointer(inside, cx);
+        assert!(ctrl.floating_pointer_over());
+        ctrl.clear_floating_pointer(cx);
+        assert!(!ctrl.floating_pointer_over());
+        ctrl.runtime.dragging = true;
+        ctrl.clear_floating_pointer(cx);
+        assert!(ctrl.floating_pointer_over());
+        ctrl.runtime.dragging = false;
+        ctrl.clear_floating_pointer(cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        *events.borrow(),
+        vec![true, false, true, false, true, false]
+    );
+    assert!(!controller.read_with(cx, |ctrl, _| ctrl.floating_pointer_over()));
+}
+
+#[gpui_kit::test]
+fn floating_pet_controller_ticks_do_not_invalidate_main_window(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::component::WindowExt as _;
+    use gpui_kit::{IntoElement, ParentElement, Render, Styled, Window, div};
+
+    struct ShellView {
+        renders: std::rc::Rc<std::cell::Cell<usize>>,
+        status_bar: Entity<githunk_pet::PetStatusBarView>,
+    }
+
+    impl Render for ShellView {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            div().size_full().child(self.status_bar.clone())
+        }
+    }
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+
+    let renders = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let mut parts = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let settings = githunk_pet::PetSettings {
+            habitat: githunk_pet::PetHabitatMode::FreeRoam,
+            ..Default::default()
+        };
+        let controller = cx.new(|_| {
+            githunk_pet::PetController::new(
+                settings,
+                githunk_pet::PetGrowthSnapshot::default(),
+                GitHunk::pet_labels(),
+            )
+        });
+        let status_bar = cx.new(|cx| githunk_pet::PetStatusBarView::new(controller.clone(), cx));
+        let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+        let menu_host = cx.new(|_| crate::pet_window::PetContextMenuHost::new(controller.clone()));
+        let shell = cx.new(|_| ShellView {
+            renders: renders.clone(),
+            status_bar,
+        });
+        let root_handle = window
+            .window_handle()
+            .downcast::<gpui_kit::base::Root>()
+            .expect("test window root is gpui_kit::base::Root");
+        parts = Some((
+            root_handle,
+            controller.clone(),
+            overlay.clone(),
+            menu_host.clone(),
+        ));
+        let drop_target = cx.new(|_| {
+            crate::drag_drop::DropTarget::new_with_pet_overlay(
+                shell,
+                controller,
+                overlay,
+                |_, _| {},
+            )
+            .with_pet_context_menu_host(menu_host)
+        });
+        gpui_kit::base::Root::new(drop_target, window, cx)
+    });
+    let (root_handle, controller, overlay, menu_host) =
+        parts.expect("floating pet test parts created");
+
+    overlay.update(cx, |overlay, cx| {
+        overlay.set_floating_window_active(true, cx);
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let renders_before = renders.get();
+
+    for step in 1..=10 {
+        controller.update(cx, |ctrl, cx| {
+            ctrl.runtime.pos_norm = (0.2 + step as f32 * 0.05, 0.5);
+            ctrl.runtime.anim_tick = ctrl.runtime.anim_tick.wrapping_add(1);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+
+    assert_eq!(
+        renders.get(),
+        renders_before,
+        "floating pet controller ticks must not re-render the cached main window shell"
+    );
+
+    // Installing PetFloatingWindowManager and toggling a Root dialog must not
+    // trigger a Root entity double-lease panic.
+    let _manager = cx.update(|_, cx| {
+        crate::pet_window::PetFloatingWindowManager::install(
+            root_handle,
+            controller,
+            overlay,
+            menu_host,
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.open_dialog(cx, |dialog, _, _| dialog.title("Test"));
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.close_dialog(cx);
+    });
+    cx.run_until_parked();
+}
