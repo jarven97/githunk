@@ -1,13 +1,59 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use gpui_kit::{Hsla, hsla};
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "workspaces.json";
 static NEXT_WORKSPACE_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_REPO_ID: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) const HUB_TAB_ID: &str = "hub";
+pub(crate) const SETTINGS_TAB_ID: &str = "settings";
+pub(crate) const ACTIVITY_TAB_ID: &str = "activity";
+
+/// Caches successful `fs::canonicalize` resolutions so frequent tab switches
+/// and session syncs do not hit the filesystem repeatedly for the same paths.
+pub(crate) fn canonicalize_cached(path: &Path) -> PathBuf {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock()
+        && let Some(cached) = guard.get(path)
+    {
+        return cached.clone();
+    }
+    match fs::canonicalize(path) {
+        Ok(canonical) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(path.to_path_buf(), canonical.clone());
+                if canonical != path {
+                    guard.insert(canonical.clone(), canonical.clone());
+                }
+            }
+            canonical
+        }
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+pub(crate) fn new_repo_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(
+        "repo-{nanos}-{}",
+        NEXT_REPO_ID.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+pub(crate) fn is_tool_tab_id(id: &str) -> bool {
+    matches!(id, HUB_TAB_ID | SETTINGS_TAB_ID | ACTIVITY_TAB_ID)
+}
 
 /// Chrome-inspired tab group & workspace color tag palette, supporting both
 /// built-in presets and arbitrary custom `#RRGGBB` colors.
@@ -179,6 +225,12 @@ impl WorkspaceColor {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct RepositoryEntry {
+    pub(crate) id: String,
+    pub(crate) path: PathBuf,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Workspace {
     pub(crate) id: String,
     pub(crate) name: String,
@@ -186,8 +238,9 @@ pub(crate) struct Workspace {
     pub(crate) color: WorkspaceColor,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) root_path: Option<PathBuf>,
+    /// Repository IDs referencing `WorkspaceStore::repositories`.
     #[serde(default)]
-    pub(crate) repositories: Vec<PathBuf>,
+    pub(crate) repositories: Vec<String>,
     #[serde(default)]
     pub(crate) collapsed_in_home: bool,
     #[serde(default)]
@@ -224,7 +277,13 @@ pub(crate) struct WorkspaceStore {
     #[serde(default = "default_version")]
     version: u8,
     #[serde(default)]
+    repositories: Vec<RepositoryEntry>,
+    #[serde(default)]
     workspaces: Vec<Workspace>,
+    #[serde(default)]
+    tabs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    active_tab_id: Option<String>,
 }
 
 fn default_version() -> u8 {
@@ -235,7 +294,10 @@ impl Default for WorkspaceStore {
     fn default() -> Self {
         Self {
             version: 1,
+            repositories: Vec::new(),
             workspaces: Vec::new(),
+            tabs: Vec::new(),
+            active_tab_id: None,
         }
     }
 }
@@ -254,17 +316,52 @@ impl WorkspaceStore {
         match serde_json::from_str::<Self>(&text) {
             Ok(mut store) => {
                 store.version = 1;
+                let mut unique_repos: Vec<RepositoryEntry> =
+                    Vec::with_capacity(store.repositories.len());
+                for entry in store.repositories.drain(..) {
+                    if entry.id.is_empty() || !entry.path.is_absolute() {
+                        continue;
+                    }
+                    let canonical = canonicalize_cached(&entry.path);
+                    if unique_repos
+                        .iter()
+                        .any(|r| r.id == entry.id || r.path == canonical)
+                    {
+                        continue;
+                    }
+                    unique_repos.push(RepositoryEntry {
+                        id: entry.id,
+                        path: canonical,
+                    });
+                }
+                store.repositories = unique_repos;
+
                 for workspace in &mut store.workspaces {
-                    workspace.root_path = workspace.root_path.take().map(normalize_path);
-                    workspace.repositories = deduplicated_paths(
+                    workspace.root_path = workspace
+                        .root_path
+                        .take()
+                        .map(|p| canonicalize_cached(&p));
+                    workspace.repositories = deduplicated_strings(
                         workspace
                             .repositories
                             .drain(..)
-                            .filter(|p| p.is_absolute())
-                            .map(normalize_path)
+                            .filter(|id| store.repositories.iter().any(|r| r.id == *id))
                             .collect(),
                     );
                 }
+
+                store.tabs = deduplicated_strings(
+                    store
+                        .tabs
+                        .drain(..)
+                        .filter(|id| {
+                            is_tool_tab_id(id) || store.repositories.iter().any(|r| r.id == *id)
+                        })
+                        .collect(),
+                );
+                store.active_tab_id = store
+                    .active_tab_id
+                    .filter(|active| store.tabs.iter().any(|id| id == active));
                 store
             }
             Err(error) => {
@@ -276,6 +373,127 @@ impl WorkspaceStore {
 
     pub(crate) fn workspaces(&self) -> &[Workspace] {
         &self.workspaces
+    }
+
+    pub(crate) fn has_saved_session(&self) -> bool {
+        !self.tabs.is_empty() || !self.repositories.is_empty()
+    }
+
+    pub(crate) fn repository_paths(&self) -> Vec<PathBuf> {
+        self.repositories.iter().map(|r| r.path.clone()).collect()
+    }
+
+    pub(crate) fn repo_path(&self, id: &str) -> Option<&PathBuf> {
+        self.repositories
+            .iter()
+            .find(|r| r.id == id)
+            .map(|r| &r.path)
+    }
+
+    pub(crate) fn repo_id_for_path(&self, path: &Path) -> Option<&str> {
+        if let Some(entry) = self.repositories.iter().find(|r| r.path == path) {
+            return Some(entry.id.as_str());
+        }
+        let canonical = canonicalize_cached(path);
+        self.repositories
+            .iter()
+            .find(|r| r.path == canonical)
+            .map(|r| r.id.as_str())
+    }
+
+    pub(crate) fn tabs(&self) -> &[String] {
+        &self.tabs
+    }
+
+    pub(crate) fn active_tab_id(&self) -> Option<&str> {
+        self.active_tab_id.as_deref()
+    }
+
+    /// Ensures `path` exists in the repository table without changing MRU order,
+    /// returning its stable repository ID.
+    pub(crate) fn ensure_repository(&mut self, path: &Path) -> String {
+        let canonical = canonicalize_cached(path);
+        if let Some(entry) = self.repositories.iter().find(|r| r.path == canonical) {
+            return entry.id.clone();
+        }
+        let id = new_repo_id();
+        self.repositories.push(RepositoryEntry {
+            id: id.clone(),
+            path: canonical,
+        });
+        id
+    }
+
+    /// Records `path` as the most recently used repository, preserving its
+    /// existing ID (or `preferred_id` if new and unused), and returns that ID.
+    pub(crate) fn record_repository(&mut self, path: &Path, preferred_id: Option<&str>) -> String {
+        let canonical = canonicalize_cached(path);
+        if let Some(idx) = self.repositories.iter().position(|r| r.path == canonical) {
+            let entry = self.repositories.remove(idx);
+            let id = entry.id.clone();
+            self.repositories.push(entry);
+            return id;
+        }
+        let id = preferred_id
+            .filter(|id| {
+                !id.is_empty()
+                    && !is_tool_tab_id(id)
+                    && !self.repositories.iter().any(|r| r.id == *id)
+            })
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(new_repo_id);
+        self.repositories.push(RepositoryEntry {
+            id: id.clone(),
+            path: canonical,
+        });
+        id
+    }
+
+    pub(crate) fn set_session_tabs(&mut self, tabs: Vec<String>, active_tab_id: Option<String>) {
+        let normalized = deduplicated_strings(
+            tabs.into_iter()
+                .filter(|id| is_tool_tab_id(id) || self.repositories.iter().any(|r| r.id == *id))
+                .collect(),
+        );
+        let normalized_active =
+            active_tab_id.filter(|active| normalized.iter().any(|id| id == active));
+        self.tabs = normalized;
+        self.active_tab_id = normalized_active;
+    }
+
+    pub(crate) fn remove_repository(&mut self, path: &Path) {
+        let canonical = canonicalize_cached(path);
+        let mut removed_ids = Vec::new();
+        self.repositories.retain(|entry| {
+            if entry.path == path || entry.path == canonical {
+                removed_ids.push(entry.id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if removed_ids.is_empty() {
+            return;
+        }
+        for ws in &mut self.workspaces {
+            ws.repositories
+                .retain(|id| !removed_ids.iter().any(|r| r == id));
+        }
+        self.tabs.retain(|id| !removed_ids.iter().any(|r| r == id));
+        if self
+            .active_tab_id
+            .as_ref()
+            .is_some_and(|active| removed_ids.iter().any(|r| r == active))
+        {
+            self.active_tab_id = None;
+        }
+    }
+
+    pub(crate) fn workspace_repo_paths(&self, ws: &Workspace) -> Vec<PathBuf> {
+        ws.repositories
+            .iter()
+            .filter_map(|id| self.repo_path(id).cloned())
+            .collect()
     }
 
     /// Grouping only activates once at least 2 workspaces are configured;
@@ -297,23 +515,23 @@ impl WorkspaceStore {
         root: &Path,
         discovered_repos: &[PathBuf],
     ) -> (String, bool) {
-        let canonical_root = normalize_path(root.to_path_buf());
-        let normalized_repos: Vec<PathBuf> = discovered_repos
+        let canonical_root = canonicalize_cached(root);
+        let repo_ids: Vec<String> = discovered_repos
             .iter()
-            .map(|p| normalize_path(p.clone()))
+            .map(|p| self.ensure_repository(p))
             .collect();
 
-        if let Some(existing) = self
+        if let Some(idx) = self
             .workspaces
-            .iter_mut()
-            .find(|ws| ws.root_path.as_deref() == Some(canonical_root.as_path()))
+            .iter()
+            .position(|ws| ws.root_path.as_deref() == Some(canonical_root.as_path()))
         {
-            for repo in normalized_repos {
-                if !existing.repositories.contains(&repo) {
-                    existing.repositories.push(repo);
+            for repo_id in repo_ids {
+                if !self.workspaces[idx].repositories.contains(&repo_id) {
+                    self.workspaces[idx].repositories.push(repo_id);
                 }
             }
-            return (existing.id.clone(), false);
+            return (self.workspaces[idx].id.clone(), false);
         }
 
         let name = canonical_root
@@ -323,7 +541,12 @@ impl WorkspaceStore {
             .map(ToOwned::to_owned)
             .unwrap_or_else(|| canonical_root.display().to_string());
         let color = self.next_unused_color();
-        let id = self.create_workspace(name, color, Some(canonical_root), normalized_repos);
+        let id = self.create_workspace(
+            name,
+            color,
+            Some(canonical_root),
+            discovered_repos.to_vec(),
+        );
         (id, true)
     }
 
@@ -335,19 +558,23 @@ impl WorkspaceStore {
         repositories: Vec<PathBuf>,
     ) -> String {
         let id = Workspace::new_id();
-        let normalized_repos =
-            deduplicated_paths(repositories.into_iter().map(normalize_path).collect());
+        let repo_ids = deduplicated_strings(
+            repositories
+                .iter()
+                .map(|p| self.ensure_repository(p))
+                .collect(),
+        );
         // Remove assigned repos from other workspaces so each repo belongs to at most one workspace.
         for ws in &mut self.workspaces {
             ws.repositories
-                .retain(|existing| !normalized_repos.contains(existing));
+                .retain(|existing| !repo_ids.contains(existing));
         }
         self.workspaces.push(Workspace {
             id: id.clone(),
             name: name.trim().to_owned(),
             color,
-            root_path: root_path.map(normalize_path),
-            repositories: normalized_repos,
+            root_path: root_path.map(|p| canonicalize_cached(&p)),
+            repositories: repo_ids,
             collapsed_in_home: false,
             collapsed_in_tabbar: false,
         });
@@ -364,18 +591,22 @@ impl WorkspaceStore {
         let Some(index) = self.workspaces.iter().position(|ws| ws.id == id) else {
             return false;
         };
-        let normalized_repos =
-            deduplicated_paths(repositories.into_iter().map(normalize_path).collect());
+        let repo_ids = deduplicated_strings(
+            repositories
+                .iter()
+                .map(|p| self.ensure_repository(p))
+                .collect(),
+        );
         for (i, ws) in self.workspaces.iter_mut().enumerate() {
             if i != index {
                 ws.repositories
-                    .retain(|existing| !normalized_repos.contains(existing));
+                    .retain(|existing| !repo_ids.contains(existing));
             }
         }
         let ws = &mut self.workspaces[index];
         ws.name = name.trim().to_owned();
         ws.color = color;
-        ws.repositories = normalized_repos;
+        ws.repositories = repo_ids;
         true
     }
 
@@ -397,18 +628,18 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn assign_repo(&mut self, repo_path: &Path, workspace_id: Option<&str>) -> bool {
-        let canonical = normalize_path(repo_path.to_path_buf());
+        let repo_id = self.ensure_repository(repo_path);
         let mut changed = false;
         for ws in &mut self.workspaces {
             let is_target = workspace_id.is_some_and(|target| ws.id == target);
             if is_target {
-                if !ws.repositories.contains(&canonical) {
-                    ws.repositories.push(canonical.clone());
+                if !ws.repositories.contains(&repo_id) {
+                    ws.repositories.push(repo_id.clone());
                     changed = true;
                 }
             } else {
                 let before = ws.repositories.len();
-                ws.repositories.retain(|stored| stored != &canonical);
+                ws.repositories.retain(|stored| stored != &repo_id);
                 if ws.repositories.len() != before {
                     changed = true;
                 }
@@ -434,18 +665,24 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn workspace_for_repo(&self, repo_path: &Path) -> Option<&Workspace> {
-        // Stored paths are canonicalized on load/mutation; avoid blocking
-        // filesystem `canonicalize` syscalls during hot render lookups.
-        self.workspaces
+        let repo_id = self
+            .repositories
             .iter()
-            .find(|ws| ws.repositories.iter().any(|stored| stored == repo_path))
-            .or_else(|| {
-                self.workspaces.iter().find(|ws| {
-                    ws.root_path
-                        .as_deref()
-                        .is_some_and(|root| repo_path.starts_with(root))
-                })
-            })
+            .find(|r| r.path == repo_path)
+            .map(|r| r.id.as_str());
+        if let Some(repo_id) = repo_id
+            && let Some(ws) = self
+                .workspaces
+                .iter()
+                .find(|ws| ws.repositories.iter().any(|stored| stored == repo_id))
+        {
+            return Some(ws);
+        }
+        self.workspaces.iter().find(|ws| {
+            ws.root_path
+                .as_deref()
+                .is_some_and(|root| repo_path.starts_with(root))
+        })
     }
 
     /// Groups a list of repositories (e.g. recent repos + explicitly registered
@@ -456,7 +693,7 @@ impl WorkspaceStore {
             .iter()
             .map(|ws| WorkspaceRepoGroup {
                 workspace: ws.clone(),
-                repositories: ws.repositories.clone(),
+                repositories: self.workspace_repo_paths(ws),
             })
             .collect();
         let mut ungrouped = Vec::new();
@@ -512,15 +749,11 @@ pub(crate) fn save(path: &Path, store: &WorkspaceStore) -> std::io::Result<()> {
     crate::settings::save_json(path, store)
 }
 
-fn normalize_path(path: PathBuf) -> PathBuf {
-    fs::canonicalize(&path).unwrap_or(path)
-}
-
-fn deduplicated_paths(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut unique = Vec::with_capacity(paths.len());
-    for path in paths {
-        if !unique.contains(&path) {
-            unique.push(path);
+fn deduplicated_strings(items: Vec<String>) -> Vec<String> {
+    let mut unique = Vec::with_capacity(items.len());
+    for item in items {
+        if !unique.contains(&item) {
+            unique.push(item);
         }
     }
     unique
@@ -559,7 +792,10 @@ mod tests {
         assert!(!created2);
         assert_eq!(id1, id2);
         assert_eq!(store.workspaces().len(), 1);
-        assert_eq!(store.get(&id1).unwrap().repositories, vec![repo_a, repo_b]);
+        assert_eq!(
+            store.workspace_repo_paths(store.get(&id1).unwrap()),
+            vec![repo_a, repo_b]
+        );
     }
 
     #[test]
@@ -586,7 +822,7 @@ mod tests {
         assert!(store.assign_repo(&repo1, Some(&ws_b)));
         assert!(store.get(&ws_a).unwrap().repositories.is_empty());
         assert_eq!(
-            store.get(&ws_b).unwrap().repositories,
+            store.workspace_repo_paths(store.get(&ws_b).unwrap()),
             vec![repo2.clone(), repo1.clone()]
         );
 
@@ -594,5 +830,42 @@ mod tests {
         assert_eq!(grouped.groups.len(), 2);
         assert_eq!(grouped.groups[1].repositories, vec![repo2, repo1]);
         assert_eq!(grouped.ungrouped, vec![repo3]);
+    }
+
+    #[test]
+    fn unified_store_round_trips_tabs_active_id_and_cascades_repo_removal() {
+        let file =
+            std::env::temp_dir().join(format!("githunk-unified-ws-{}.json", std::process::id()));
+        let repo_a = PathBuf::from("/repos/alpha");
+        let repo_b = PathBuf::from("/repos/beta");
+        let mut store = WorkspaceStore::default();
+        let id_a = store.record_repository(&repo_a, Some("repo-a"));
+        let id_b = store.record_repository(&repo_b, Some("repo-b"));
+        let ws_id = store.create_workspace(
+            "Main".into(),
+            WorkspaceColor::Blue,
+            None,
+            vec![repo_a.clone(), repo_b.clone()],
+        );
+        store.set_session_tabs(
+            vec![HUB_TAB_ID.to_owned(), id_a.clone(), id_b.clone()],
+            Some(id_b.clone()),
+        );
+        save(&file, &store).expect("save unified store");
+
+        let mut loaded = WorkspaceStore::load(&file);
+        assert_eq!(loaded.tabs(), &[HUB_TAB_ID, "repo-a", "repo-b"]);
+        assert_eq!(loaded.active_tab_id(), Some("repo-b"));
+        assert_eq!(
+            loaded.get(&ws_id).unwrap().repositories,
+            vec![id_a.clone(), id_b.clone()]
+        );
+
+        loaded.remove_repository(&repo_b);
+        assert_eq!(loaded.repository_paths(), vec![repo_a]);
+        assert_eq!(loaded.get(&ws_id).unwrap().repositories, vec![id_a]);
+        assert_eq!(loaded.tabs(), &[HUB_TAB_ID, "repo-a"]);
+        assert_eq!(loaded.active_tab_id(), None);
+        let _ = fs::remove_file(file);
     }
 }

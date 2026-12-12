@@ -598,7 +598,7 @@ impl RepoTab {
         let active_worktree = path.clone();
         Self {
             id,
-            session_id: crate::recent_repositories::new_repo_tab_id(),
+            session_id: crate::workspaces::new_repo_id(),
             root_repo_path,
             session_confirmed: false,
             path,

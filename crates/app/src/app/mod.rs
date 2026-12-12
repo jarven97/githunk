@@ -62,7 +62,6 @@ use githunk_git_core::{
 };
 
 use crate::custom_commands::{CommandPlaceholders, CustomCommand};
-use crate::recent_repositories::RecentRepositories;
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivityWeekStartPreference,
     AppSettings, AuthorAliasGroup, LanguagePreference, TabBarDisplayMode, ThemePreference,
@@ -79,7 +78,7 @@ use crate::{
     FocusBranchSearch, FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch,
     OpenActivity, OpenCommandPalette, OpenRepository, PreviousCommitSearchMatch,
     PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset, app_log,
-    custom_commands, i18n, open_in, recent_repositories, settings, shell_environment, state, tray,
+    custom_commands, i18n, open_in, settings, shell_environment, state, tray,
     ui,
 };
 
@@ -130,10 +129,8 @@ pub(crate) struct TabState {
     pub(crate) tab_drag_indicator: Option<(AppTabId, DragInsertSide)>,
     pub(crate) tab_drag_cursor_x: Option<f32>,
     pub(crate) tab_drag_auto_scroll_task: Option<Task<()>>,
-    pub(crate) recent_repositories: RecentRepositories,
-    pub(crate) last_saved_recent_repositories: Option<RecentRepositories>,
-    pub(crate) recent_repositories_path: Option<PathBuf>,
     pub(crate) workspaces: WorkspaceStore,
+    pub(crate) last_saved_workspaces: Option<WorkspaceStore>,
     pub(crate) workspaces_path: Option<PathBuf>,
     #[cfg_attr(windows, allow(dead_code))]
     pub(crate) shell_environment_path: Option<PathBuf>,
@@ -159,7 +156,6 @@ pub(crate) struct TabState {
 
 pub(crate) struct StartupConfig {
     pub(crate) settings: AppSettings,
-    pub(crate) recent_repositories: RecentRepositories,
     pub(crate) workspaces: WorkspaceStore,
 }
 
@@ -168,20 +164,18 @@ impl StartupConfig {
         if cfg!(test) {
             return Self {
                 settings: AppSettings::default(),
-                recent_repositories: RecentRepositories::default(),
                 workspaces: WorkspaceStore::default(),
             };
         }
         Self {
             settings: AppSettings::load(&settings::default_path()),
-            recent_repositories: RecentRepositories::load(&recent_repositories::default_path()),
             workspaces: WorkspaceStore::load(&workspaces::default_path()),
         }
     }
 }
 
 impl TabState {
-    fn new_with(recent_repositories: RecentRepositories, workspaces: WorkspaceStore) -> Self {
+    fn new_with(workspaces: WorkspaceStore) -> Self {
         Self {
             tabs: Vec::new(),
             active_tab: None,
@@ -196,9 +190,7 @@ impl TabState {
             tab_drag_indicator: None,
             tab_drag_cursor_x: None,
             tab_drag_auto_scroll_task: None,
-            last_saved_recent_repositories: (!cfg!(test)).then(|| recent_repositories.clone()),
-            recent_repositories,
-            recent_repositories_path: (!cfg!(test)).then(recent_repositories::default_path),
+            last_saved_workspaces: (!cfg!(test)).then(|| workspaces.clone()),
             workspaces,
             workspaces_path: (!cfg!(test)).then(workspaces::default_path),
             shell_environment_path: (!cfg!(test)).then(shell_environment::default_path),
@@ -1459,7 +1451,6 @@ impl GitHunk {
 
         let StartupConfig {
             settings,
-            recent_repositories,
             workspaces,
         } = startup;
         let initial_zoom = settings::sanitize_ui_zoom(settings.ui_zoom);
@@ -1626,7 +1617,7 @@ impl GitHunk {
             },
         );
         let mut app = Self {
-            tab_state: TabState::new_with(recent_repositories, workspaces),
+            tab_state: TabState::new_with(workspaces),
             pet_controller,
             pet_status_bar_view,
             pet_roam_overlay_view,

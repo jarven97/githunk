@@ -313,7 +313,7 @@ impl GitHunk {
                 open_paths.push(tab_ref.active_worktree.clone());
             }
         }
-        let recent_paths = self.tab_state.recent_repositories.paths();
+        let recent_paths = self.tab_state.workspaces.repository_paths();
         if open_paths.is_empty() && recent_paths.is_empty() {
             self.pet_activity_scan_task = None;
             return;

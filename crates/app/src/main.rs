@@ -14,7 +14,6 @@ mod i18n;
 mod open_in;
 mod pet_window;
 mod pet_window_platform;
-mod recent_repositories;
 mod resource_limits;
 mod settings;
 #[cfg_attr(windows, allow(dead_code))]
@@ -39,8 +38,6 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 pub(crate) use actions::*;
 pub(crate) use app::*;
-#[cfg(test)]
-use recent_repositories::RecentRepositories;
 #[cfg(test)]
 use state::repo_tab::{ActiveDiff, RepoTab};
 
@@ -334,7 +331,7 @@ fn main() {
         let startup_theme = startup_config.settings.theme;
         let startup_zoom = settings::sanitize_ui_zoom(startup_config.settings.ui_zoom);
         cx.set_global(CurrentUiZoom(startup_zoom));
-        let startup_recent_paths = startup_config.recent_repositories.paths();
+        let startup_recent_paths = startup_config.workspaces.repository_paths();
         i18n::apply(startup_config.settings.language);
         if let Some(directory) = settings::default_path().parent() {
             let _ = githunk_git_core::oplog::enable_with_retention(

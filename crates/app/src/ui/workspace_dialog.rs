@@ -21,7 +21,7 @@ pub(crate) type WorkspaceSaveCallback = Rc<dyn Fn(String, WorkspaceColor, Vec<Pa
 pub(crate) type WorkspaceDeleteCallback = Rc<dyn Fn(&mut App)>;
 
 pub(crate) fn open_workspace_dialog(
-    existing: Option<Workspace>,
+    existing: Option<(Workspace, Vec<PathBuf>)>,
     default_color: WorkspaceColor,
     candidate_repos: Vec<PathBuf>,
     on_save: WorkspaceSaveCallback,
@@ -32,15 +32,15 @@ pub(crate) fn open_workspace_dialog(
     let is_edit = existing.is_some();
     let initial_name = existing
         .as_ref()
-        .map(|ws| ws.name.clone())
+        .map(|(ws, _)| ws.name.clone())
         .unwrap_or_default();
     let initial_color = existing
         .as_ref()
-        .map(|ws| ws.color)
+        .map(|(ws, _)| ws.color)
         .unwrap_or(default_color);
     let initial_repos: HashSet<PathBuf> = existing
         .as_ref()
-        .map(|ws| ws.repositories.iter().cloned().collect())
+        .map(|(_, repos)| repos.iter().cloned().collect())
         .unwrap_or_default();
 
     let mut all_repos = candidate_repos;

@@ -200,9 +200,9 @@ impl GitHunk {
             bottom_panel_tab: self.bottom_panel.bottom_panel_tab,
             terminal_session_count,
             diff_mode: self.file_tree_diff.diff_mode,
-            recent_repositories: self.tab_state.recent_repositories.paths().to_vec(),
+            recent_repositories: self.tab_state.workspaces.repository_paths(),
             recent_workspace_groups: if self.tab_state.workspaces.should_group() {
-                let all_repos = self.tab_state.recent_repositories.paths();
+                let all_repos = self.tab_state.workspaces.repository_paths();
                 let grouped = self.tab_state.workspaces.group_repositories(&all_repos);
                 let mut out: Vec<(String, Vec<PathBuf>)> = grouped
                     .groups

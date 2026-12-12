@@ -11,7 +11,7 @@ use tray_icon::{
 
 use crate::dock::{self, RecentMenuEntry};
 use crate::events::{self, AppAction};
-use crate::recent_repositories::{self, RecentRepositories};
+use crate::workspaces::{self, WorkspaceStore};
 
 const ICON_SIZE: u32 = 32;
 const RECENT_REPO_ID_PREFIX: &str = "recent-repo:";
@@ -120,7 +120,7 @@ pub(crate) fn dispatch_menu(id: &str, cx: &mut App) {
 }
 
 pub(crate) fn refresh(cx: &mut App) {
-    let paths = RecentRepositories::load(&recent_repositories::default_path()).paths();
+    let paths = WorkspaceStore::load(&workspaces::default_path()).repository_paths();
     refresh_with_recent(&paths, cx);
 }
 

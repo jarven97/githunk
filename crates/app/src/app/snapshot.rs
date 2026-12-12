@@ -588,11 +588,11 @@ impl GitHunk {
             self.tab_state.last_active_repository = last_active;
         }
         if missing || report_error {
-            self.tab_state.recent_repositories.remove(path);
+            self.tab_state.workspaces.remove_repository(path);
             if self.tab_state.last_active_repository.as_deref() == Some(path) {
                 self.tab_state.last_active_repository = None;
             }
-            self.save_recent_repositories(cx);
+            self.save_workspaces(cx);
         }
         if report_error {
             let full_error = format!("{}: {error}", path.display());
