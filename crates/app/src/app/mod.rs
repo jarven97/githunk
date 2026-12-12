@@ -1,5 +1,6 @@
 mod command_palette;
 mod diff_trees;
+pub(crate) use diff_trees::register_extra_languages;
 mod git_ops;
 mod history;
 mod render;
@@ -298,8 +299,8 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) conflict_model: Option<ui::ThreeWayConflictModel>,
     pub(crate) conflict_result_textarea: Option<Entity<EditorState>>,
     pub(crate) conflict_result_last_synced: String,
-    pub(crate) conflict_current_scroll: ScrollHandle,
-    pub(crate) conflict_incoming_scroll: ScrollHandle,
+    pub(crate) conflict_current_scroll: ui::ConflictPaneScroll,
+    pub(crate) conflict_incoming_scroll: ui::ConflictPaneScroll,
     pub(crate) conflict_advance_after_resolve: bool,
     pub(crate) _conflict_result_subscription: Option<Subscription>,
     pub(crate) diff_split_ratio: f32,
@@ -571,8 +572,8 @@ impl FileTreeDiffState {
             conflict_model: None,
             conflict_result_textarea: None,
             conflict_result_last_synced: String::new(),
-            conflict_current_scroll: ScrollHandle::new(),
-            conflict_incoming_scroll: ScrollHandle::new(),
+            conflict_current_scroll: ui::ConflictPaneScroll::new(),
+            conflict_incoming_scroll: ui::ConflictPaneScroll::new(),
             conflict_advance_after_resolve: false,
             _conflict_result_subscription: None,
             diff_split_ratio: settings

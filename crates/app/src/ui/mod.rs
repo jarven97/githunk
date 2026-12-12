@@ -55,8 +55,10 @@ pub(crate) use commit_graph::{
 pub(crate) use commit_menu::CommitMenuHost;
 pub(crate) use conflict_editor::{
     ConflictActionCallback, ConflictHunkChoice, ConflictHunkChoiceCallback,
-    ConflictHunkSideCallback, ConflictSide, ConflictWorkspaceCallbacks, ConflictWorkspaceProps,
-    ThreeWayConflictModel, detect_conflict_language, render_conflict_workspace,
+    ConflictHunkSideCallback, ConflictLineClickCallback, ConflictPaneScroll, ConflictSegment,
+    ConflictSide, ConflictWordSelectCallback, ConflictWorkspaceCallbacks, ConflictWorkspaceProps,
+    ThreeWayConflictModel, conflict_row_index_for_hunk, conflict_row_index_for_line,
+    detect_conflict_language, render_conflict_workspace,
 };
 pub(crate) use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,

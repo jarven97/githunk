@@ -9,13 +9,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use githunk_git_core::ConflictStages;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::diff::{DiffSide, DiffSpanHighlight};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarAxis};
+use gpui_kit::component::scroll::{ScrollableMask, Scrollbar};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Entity, Pixels, ScrollHandle, SharedString, Window, div, px,
+    AnyElement, App, Axis, ClickEvent, Entity, MouseButton, Pixels, ScrollHandle, SharedString,
+    UniformListScrollHandle, Window, div, px,
 };
 
 use crate::settings::ConflictViewMode;
@@ -104,7 +106,7 @@ static NEXT_CONFLICT_MODEL_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ThreeWayConflictModel {
-    id: u64,
+    pub(crate) id: u64,
     pub(crate) segments: Vec<ConflictSegment>,
     pub(crate) trailing_newline: bool,
     pub(crate) has_base_stage: bool,
@@ -551,11 +553,30 @@ pub(crate) fn changed_relative_to_base(base_lines: &[String], side_lines: &[Stri
         .collect()
 }
 
+#[derive(Clone)]
+pub(crate) struct ConflictPaneScroll {
+    pub(crate) vertical: UniformListScrollHandle,
+    pub(crate) horizontal: ScrollHandle,
+}
+
+impl ConflictPaneScroll {
+    pub(crate) fn new() -> Self {
+        Self {
+            vertical: UniformListScrollHandle::new(),
+            horizontal: ScrollHandle::new(),
+        }
+    }
+}
+
 pub(crate) type ConflictHunkSideCallback =
     Rc<dyn Fn(usize, ConflictSide, &mut Window, &mut gpui_kit::App)>;
 pub(crate) type ConflictHunkChoiceCallback =
     Rc<dyn Fn(usize, ConflictHunkChoice, &mut Window, &mut gpui_kit::App)>;
 pub(crate) type ConflictActionCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut gpui_kit::App)>;
+pub(crate) type ConflictLineClickCallback =
+    Rc<dyn Fn(ConflictSide, usize, &mut Window, &mut gpui_kit::App)>;
+pub(crate) type ConflictWordSelectCallback =
+    Rc<dyn Fn(ConflictSide, usize, usize, String, &mut Window, &mut gpui_kit::App)>;
 
 pub(crate) struct ConflictWorkspaceProps<'a> {
     pub(crate) path: Option<&'a Path>,
@@ -564,14 +585,18 @@ pub(crate) struct ConflictWorkspaceProps<'a> {
     pub(crate) busy: bool,
     pub(crate) model: &'a ThreeWayConflictModel,
     pub(crate) result_textarea: &'a Entity<EditorState>,
-    pub(crate) current_scroll: &'a ScrollHandle,
-    pub(crate) incoming_scroll: &'a ScrollHandle,
+    pub(crate) current_scroll: &'a ConflictPaneScroll,
+    pub(crate) incoming_scroll: &'a ConflictPaneScroll,
+    pub(crate) span_highlights: &'a [DiffSpanHighlight],
+    pub(crate) search_overlays: Vec<AnyElement>,
 }
 
 pub(crate) struct ConflictWorkspaceCallbacks {
     pub(crate) on_toggle_side: ConflictHunkSideCallback,
     pub(crate) on_set_choice: ConflictHunkChoiceCallback,
     pub(crate) on_sync_result_from_choices: ConflictActionCallback,
+    pub(crate) on_click_line: ConflictLineClickCallback,
+    pub(crate) on_select_word: ConflictWordSelectCallback,
 }
 
 struct CachedSideHighlighter {
@@ -582,8 +607,48 @@ struct CachedSideHighlighter {
     max_line_no: usize,
 }
 
+#[derive(Clone)]
+enum SideDisplayRow {
+    CommonLine {
+        line_no: usize,
+        text: SharedString,
+        byte_range: Option<Range<usize>>,
+    },
+    HunkHeader {
+        hunk_index: usize,
+        side_label: SharedString,
+    },
+    BaseHeader,
+    BaseEmpty,
+    BaseLine {
+        line_no: usize,
+        text: SharedString,
+    },
+    HunkEmpty {
+        hunk_index: usize,
+    },
+    HunkLine {
+        hunk_index: usize,
+        line_no: usize,
+        text: SharedString,
+        byte_range: Option<Range<usize>>,
+        changed_from_base: bool,
+    },
+}
+
+struct CachedSideRows {
+    model_id: u64,
+    side_id: u8,
+    show_base: bool,
+    rows: Arc<Vec<SideDisplayRow>>,
+    max_line_chars: usize,
+    line_to_row: Arc<HashMap<usize, usize>>,
+    hunk_to_row: Arc<HashMap<usize, usize>>,
+}
+
 thread_local! {
     static CONFLICT_HL_CACHE: RefCell<Vec<CachedSideHighlighter>> = const { RefCell::new(Vec::new()) };
+    static CONFLICT_ROWS_CACHE: RefCell<Vec<CachedSideRows>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(crate) fn detect_conflict_language(path: &Path) -> Option<String> {
@@ -625,7 +690,13 @@ fn side_highlighter_for(
                 .borrow()
                 .iter()
                 .find(|e| e.model_id == model.id && e.side_id == side_id)
-                .map(|e| (e.highlighter.clone(), Arc::clone(&e.line_ranges), e.max_line_no))
+                .map(|e| {
+                    (
+                        e.highlighter.clone(),
+                        Arc::clone(&e.line_ranges),
+                        e.max_line_no,
+                    )
+                })
         });
         if let Some(hit) = hit {
             return hit;
@@ -678,12 +749,20 @@ fn side_highlighter_for(
             }
         }
     }
-    let hl = lang.map(|lang| {
-        let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
-        let rope = gpui_kit::component::Rope::from_str(&full_text);
-        hl.update(None, &rope, None);
-        Arc::new(hl)
-    });
+    // Skip tree-sitter parsing on huge files (> 1 MB) to keep conflict opening instant.
+    let hl = if full_text.len() <= 1024 * 1024 {
+        lang.map(|lang| {
+            if lang == "vue" || lang == "scss" {
+                crate::app::register_extra_languages();
+            }
+            let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
+            let rope = gpui_kit::component::Rope::from_str(&full_text);
+            hl.update(None, &rope, None);
+            Arc::new(hl)
+        })
+    } else {
+        None
+    };
     let line_ranges = Arc::new(line_ranges);
     if model.id != 0 {
         CONFLICT_HL_CACHE.with(|cache| {
@@ -703,11 +782,186 @@ fn side_highlighter_for(
     (hl, line_ranges, max_line_no)
 }
 
+fn side_display_rows_for(
+    side: ConflictSide,
+    show_base: bool,
+    model: &ThreeWayConflictModel,
+    line_ranges: &HashMap<usize, Range<usize>>,
+) -> (
+    Arc<Vec<SideDisplayRow>>,
+    usize,
+    Arc<HashMap<usize, usize>>,
+    Arc<HashMap<usize, usize>>,
+) {
+    let side_id: u8 = match side {
+        ConflictSide::Current => 0,
+        ConflictSide::Incoming => 1,
+    };
+    if model.id != 0 {
+        let hit = CONFLICT_ROWS_CACHE.with(|cache| {
+            cache
+                .borrow()
+                .iter()
+                .find(|e| {
+                    e.model_id == model.id && e.side_id == side_id && e.show_base == show_base
+                })
+                .map(|e| {
+                    (
+                        Arc::clone(&e.rows),
+                        e.max_line_chars,
+                        Arc::clone(&e.line_to_row),
+                        Arc::clone(&e.hunk_to_row),
+                    )
+                })
+        });
+        if let Some(hit) = hit {
+            return hit;
+        }
+    }
+
+    let mut rows = Vec::new();
+    let mut max_line_chars = 0usize;
+    let mut line_to_row = HashMap::new();
+    let mut hunk_to_row = HashMap::new();
+
+    for seg in &model.segments {
+        match seg {
+            ConflictSegment::Common {
+                lines,
+                current_start_line,
+                incoming_start_line,
+            } => {
+                let start_no = match side {
+                    ConflictSide::Current => *current_start_line,
+                    ConflictSide::Incoming => *incoming_start_line,
+                };
+                for (offset, line) in lines.iter().enumerate() {
+                    let line_no = start_no + offset;
+                    max_line_chars = max_line_chars.max(line.chars().count());
+                    line_to_row.insert(line_no, rows.len());
+                    rows.push(SideDisplayRow::CommonLine {
+                        line_no,
+                        text: SharedString::from(line.clone()),
+                        byte_range: line_ranges.get(&line_no).cloned(),
+                    });
+                }
+            }
+            ConflictSegment::Conflict(hunk) => {
+                let (hunk_lines, start_no, side_label) = match side {
+                    ConflictSide::Current => (
+                        &hunk.current_lines,
+                        hunk.current_start_line,
+                        hunk.current_label.as_str(),
+                    ),
+                    ConflictSide::Incoming => (
+                        &hunk.incoming_lines,
+                        hunk.incoming_start_line,
+                        hunk.incoming_label.as_str(),
+                    ),
+                };
+                hunk_to_row.insert(hunk.index, rows.len());
+                rows.push(SideDisplayRow::HunkHeader {
+                    hunk_index: hunk.index,
+                    side_label: SharedString::from(side_label.to_owned()),
+                });
+
+                if show_base && let Some(base_lines) = hunk.base_lines.as_deref() {
+                    rows.push(SideDisplayRow::BaseHeader);
+                    if base_lines.is_empty() {
+                        rows.push(SideDisplayRow::BaseEmpty);
+                    } else {
+                        for (b_ix, b_line) in base_lines.iter().enumerate() {
+                            max_line_chars = max_line_chars.max(b_line.chars().count());
+                            rows.push(SideDisplayRow::BaseLine {
+                                line_no: b_ix + 1,
+                                text: SharedString::from(b_line.clone()),
+                            });
+                        }
+                    }
+                }
+
+                if hunk_lines.is_empty() {
+                    rows.push(SideDisplayRow::HunkEmpty {
+                        hunk_index: hunk.index,
+                    });
+                } else {
+                    let base_diff = hunk
+                        .base_lines
+                        .as_deref()
+                        .map(|base| changed_relative_to_base(base, hunk_lines));
+                    for (l_ix, line) in hunk_lines.iter().enumerate() {
+                        let line_no = start_no + l_ix;
+                        max_line_chars = max_line_chars.max(line.chars().count());
+                        line_to_row.insert(line_no, rows.len());
+                        let changed_from_base = base_diff
+                            .as_ref()
+                            .and_then(|flags| flags.get(l_ix).copied())
+                            .unwrap_or(false);
+                        rows.push(SideDisplayRow::HunkLine {
+                            hunk_index: hunk.index,
+                            line_no,
+                            text: SharedString::from(line.clone()),
+                            byte_range: line_ranges.get(&line_no).cloned(),
+                            changed_from_base,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    let rows = Arc::new(rows);
+    let line_to_row = Arc::new(line_to_row);
+    let hunk_to_row = Arc::new(hunk_to_row);
+    if model.id != 0 {
+        CONFLICT_ROWS_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.len() >= 6 {
+                cache.remove(0);
+            }
+            cache.push(CachedSideRows {
+                model_id: model.id,
+                side_id,
+                show_base,
+                rows: Arc::clone(&rows),
+                max_line_chars,
+                line_to_row: Arc::clone(&line_to_row),
+                hunk_to_row: Arc::clone(&hunk_to_row),
+            });
+        });
+    }
+    (rows, max_line_chars, line_to_row, hunk_to_row)
+}
+
+pub(crate) fn conflict_row_index_for_line(
+    model: &ThreeWayConflictModel,
+    side: ConflictSide,
+    show_base: bool,
+    line_no: usize,
+) -> Option<usize> {
+    let (_, line_ranges, _) = side_highlighter_for(None, side, model);
+    let (_, _, line_to_row, _) = side_display_rows_for(side, show_base, model, &line_ranges);
+    line_to_row.get(&line_no).copied()
+}
+
+pub(crate) fn conflict_row_index_for_hunk(
+    model: &ThreeWayConflictModel,
+    side: ConflictSide,
+    show_base: bool,
+    hunk_index: usize,
+) -> Option<usize> {
+    let (_, line_ranges, _) = side_highlighter_for(None, side, model);
+    let (_, _, _, hunk_to_row) = side_display_rows_for(side, show_base, model, &line_ranges);
+    hunk_to_row.get(&hunk_index).copied()
+}
+
 struct CodeLineStyle<'a> {
     font_family: SharedString,
     font_size: Pixels,
     row_height: Pixels,
     line_number_width: Pixels,
+    pane_origin_x: Rc<std::cell::Cell<Pixels>>,
+    horizontal_scroll: ScrollHandle,
     highlighter: Option<&'a gpui_kit::component::highlighter::SyntaxHighlighter>,
     highlight_theme: &'a gpui_kit::component::highlighter::HighlightTheme,
     colors: ThemeColor,
@@ -727,6 +981,7 @@ pub(crate) fn render_conflict_workspace(
         props.busy,
         props.model,
         props.current_scroll,
+        props.span_highlights,
         &callbacks,
         colors,
         cx,
@@ -739,6 +994,7 @@ pub(crate) fn render_conflict_workspace(
         props.busy,
         props.model,
         props.incoming_scroll,
+        props.span_highlights,
         &callbacks,
         colors,
         cx,
@@ -752,9 +1008,10 @@ pub(crate) fn render_conflict_workspace(
         cx,
     );
 
-    match props.mode {
+    let workspace = match props.mode {
         ConflictViewMode::TwoPlusOne => div()
             .debug_selector(|| "conflict-workspace-2plus1".into())
+            .relative()
             .flex_1()
             .min_h_0()
             .min_w_0()
@@ -786,9 +1043,10 @@ pub(crate) fn render_conflict_workspace(
                             .child(result_pane),
                     ),
             )
-            .into_any_element(),
+            .children(props.search_overlays),
         ConflictViewMode::ThreeColumn => div()
             .debug_selector(|| "conflict-workspace-3col".into())
+            .relative()
             .flex_1()
             .min_h_0()
             .min_w_0()
@@ -813,9 +1071,10 @@ pub(crate) fn render_conflict_workspace(
                             .child(incoming_pane),
                     ),
             )
-            .into_any_element(),
-        ConflictViewMode::Inline => div().into_any_element(),
-    }
+            .children(props.search_overlays),
+        ConflictViewMode::Inline => div(),
+    };
+    workspace.into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -826,327 +1085,73 @@ fn render_side_pane(
     show_base: bool,
     busy: bool,
     model: &ThreeWayConflictModel,
-    scroll_handle: &ScrollHandle,
+    scroll: &ConflictPaneScroll,
+    span_highlights: &[DiffSpanHighlight],
     callbacks: &ConflictWorkspaceCallbacks,
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
-    let (pane_id, title, accent) = match side {
+    let (pane_id, title, accent, diff_side) = match side {
         ConflictSide::Current => (
             "conflict-pane-current",
             crate::t!("conflict.pane_current").to_string(),
             colors.info,
+            DiffSide::Original,
         ),
         ConflictSide::Incoming => (
             "conflict-pane-incoming",
             crate::t!("conflict.pane_incoming").to_string(),
             colors.success,
+            DiffSide::Modified,
         ),
     };
     let theme = cx.theme();
     let font_size = theme.mono_font_size;
     let row_height = font_size * 1.6;
     let (highlighter, line_ranges, max_line_no) = side_highlighter_for(path, side, model);
+    let (display_rows, max_line_chars, _, _) =
+        side_display_rows_for(side, show_base, model, &line_ranges);
     let line_digits = max_line_no.max(1).ilog10() as usize + 1;
     let line_number_width = font_size * 0.72 * line_digits as f32 + px(16.0);
-    let line_style = CodeLineStyle {
-        font_family: theme.mono_font_family.clone(),
-        font_size,
-        row_height,
-        line_number_width,
-        highlighter: highlighter.as_deref(),
-        highlight_theme: theme.highlight_theme.as_ref(),
-        colors,
-    };
+    let content_width =
+        (line_number_width + px(48.0) + font_size * 0.64 * max_line_chars as f32).max(px(360.0));
 
-    let scroll_x = (-scroll_handle.offset().x).max(px(0.0));
-    let mut rows: Vec<AnyElement> = Vec::new();
-    for (seg_ix, seg) in model.segments.iter().enumerate() {
-        match seg {
-            ConflictSegment::Common {
-                lines,
-                current_start_line,
-                incoming_start_line,
-            } => {
-                let start_no = match side {
-                    ConflictSide::Current => *current_start_line,
-                    ConflictSide::Incoming => *incoming_start_line,
-                };
-                for (offset, line) in lines.iter().enumerate() {
-                    let line_no = start_no + offset;
-                    rows.push(render_code_line(
-                        line_no,
-                        line,
-                        line_ranges.get(&line_no).cloned(),
-                        None,
-                        None,
-                        &line_style,
-                    ));
-                }
-            }
-            ConflictSegment::Conflict(hunk) => {
-                let is_active = model.active_hunk == Some(hunk.index);
-                let included = match side {
-                    ConflictSide::Current => hunk.choice.includes_current(),
-                    ConflictSide::Incoming => hunk.choice.includes_incoming(),
-                };
-                let (hunk_lines, start_no, side_label) = match side {
-                    ConflictSide::Current => (
-                        &hunk.current_lines,
-                        hunk.current_start_line,
-                        hunk.current_label.as_str(),
-                    ),
-                    ConflictSide::Incoming => (
-                        &hunk.incoming_lines,
-                        hunk.incoming_start_line,
-                        hunk.incoming_label.as_str(),
-                    ),
-                };
-                let base_diff = hunk
-                    .base_lines
-                    .as_deref()
-                    .map(|base| changed_relative_to_base(base, hunk_lines));
-
-                let on_toggle = callbacks.on_toggle_side.clone();
-                let on_both_ci = callbacks.on_set_choice.clone();
-                let on_both_ic = callbacks.on_set_choice.clone();
-                let hunk_ix = hunk.index;
-
-                let accept_label = match (mode, side, included) {
-                    (ConflictViewMode::ThreeColumn, ConflictSide::Current, false) => {
-                        format!("{} >>", crate::t!("conflict.accept_current"))
-                    }
-                    (ConflictViewMode::ThreeColumn, ConflictSide::Incoming, false) => {
-                        format!("<< {}", crate::t!("conflict.accept_incoming"))
-                    }
-                    (_, ConflictSide::Current, true) => {
-                        crate::t!("conflict.accepted_current").to_string()
-                    }
-                    (_, ConflictSide::Incoming, true) => {
-                        crate::t!("conflict.accepted_incoming").to_string()
-                    }
-                    (_, ConflictSide::Current, false) => {
-                        crate::t!("conflict.accept_current").to_string()
-                    }
-                    (_, ConflictSide::Incoming, false) => {
-                        crate::t!("conflict.accept_incoming").to_string()
-                    }
-                };
-
-                let mut hunk_box = div()
-                    .id((pane_id, seg_ix))
-                    .my_1()
-                    .mx_1()
-                    .rounded_sm()
-                    .border_1()
-                    .border_color(if is_active {
-                        accent
-                    } else if hunk.choice.is_resolved() {
-                        colors.border
-                    } else {
-                        colors.warning.opacity(0.65)
-                    })
-                    .bg(if included {
-                        accent.opacity(0.10)
-                    } else {
-                        colors.sidebar.opacity(0.35)
-                    })
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .w_full()
-                            .overflow_hidden()
-                            .bg(if is_active {
-                                accent.opacity(0.18)
-                            } else {
-                                colors.sidebar.opacity(0.7)
-                            })
-                            .border_b_1()
-                            .border_color(colors.border.opacity(0.7))
-                            .child(
-                                div()
-                                    .pl(scroll_x + px(8.0))
-                                    .pr_2()
-                                    .py_1()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .text_xs()
-                                    .whitespace_nowrap()
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                            .text_color(if hunk.choice.is_resolved() {
-                                                accent
-                                            } else {
-                                                colors.warning
-                                            })
-                                            .child(format!("#{} · {side_label}", hunk.index + 1)),
-                                    )
-                                    .child(
-                                        Button::new(format!("{pane_id}-toggle-{hunk_ix}"))
-                                            .debug_selector(move || {
-                                                format!("{pane_id}-toggle-{hunk_ix}")
-                                            })
-                                            .label(accept_label)
-                                            .when(included, |b| b.primary())
-                                            .when(!included, |b| b.secondary())
-                                            .compact()
-                                            .disabled(busy)
-                                            .on_click(move |_, window, cx| {
-                                                on_toggle(hunk_ix, side, window, cx);
-                                            }),
-                                    )
-                                    .when(side == ConflictSide::Current, |hdr| {
-                                        hdr.child(
-                                            Button::new(format!("{pane_id}-both-ci-{hunk_ix}"))
-                                                .label(
-                                                    crate::t!("conflict.both_current_first")
-                                                        .to_string(),
-                                                )
-                                                .when(
-                                                    hunk.choice
-                                                        == ConflictHunkChoice::BothCurrentFirst,
-                                                    |b| b.secondary(),
-                                                )
-                                                .when(
-                                                    hunk.choice
-                                                        != ConflictHunkChoice::BothCurrentFirst,
-                                                    |b| b.ghost(),
-                                                )
-                                                .compact()
-                                                .disabled(busy)
-                                                .on_click(move |_, window, cx| {
-                                                    on_both_ci(
-                                                        hunk_ix,
-                                                        ConflictHunkChoice::BothCurrentFirst,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }),
-                                        )
-                                    })
-                                    .when(side == ConflictSide::Incoming, |hdr| {
-                                        hdr.child(
-                                            Button::new(format!("{pane_id}-both-ic-{hunk_ix}"))
-                                                .label(
-                                                    crate::t!("conflict.both_incoming_first")
-                                                        .to_string(),
-                                                )
-                                                .when(
-                                                    hunk.choice
-                                                        == ConflictHunkChoice::BothIncomingFirst,
-                                                    |b| b.secondary(),
-                                                )
-                                                .when(
-                                                    hunk.choice
-                                                        != ConflictHunkChoice::BothIncomingFirst,
-                                                    |b| b.ghost(),
-                                                )
-                                                .compact()
-                                                .disabled(busy)
-                                                .on_click(move |_, window, cx| {
-                                                    on_both_ic(
-                                                        hunk_ix,
-                                                        ConflictHunkChoice::BothIncomingFirst,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }),
-                                        )
-                                    }),
-                            ),
-                    );
-
-                if show_base && let Some(base_lines) = hunk.base_lines.as_deref() {
-                    hunk_box = hunk_box.child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .bg(colors.muted.opacity(0.35))
-                            .border_b_1()
-                            .border_color(colors.border.opacity(0.6))
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                                    .text_color(colors.muted_foreground)
-                                    .child(crate::t!("conflict.base_ancestor").to_string()),
-                            )
-                            .children(if base_lines.is_empty() {
-                                vec![
-                                    div()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .child(crate::t!("conflict.base_empty").to_string())
-                                        .into_any_element(),
-                                ]
-                            } else {
-                                base_lines
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(b_ix, b_line)| {
-                                        render_code_line(
-                                            b_ix + 1,
-                                            b_line,
-                                            None,
-                                            None,
-                                            Some(colors.muted_foreground),
-                                            &line_style,
-                                        )
-                                    })
-                                    .collect()
-                            }),
-                    );
-                }
-
-                if hunk_lines.is_empty() {
-                    hunk_box = hunk_box.child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .child(crate::t!("conflict.empty_side").to_string()),
-                    );
-                } else {
-                    for (l_ix, line) in hunk_lines.iter().enumerate() {
-                        let line_no = start_no + l_ix;
-                        let changed = base_diff
-                            .as_ref()
-                            .and_then(|flags| flags.get(l_ix).copied())
-                            .unwrap_or(false);
-                        let line_bg = if changed {
-                            Some(accent.opacity(0.18))
-                        } else {
-                            None
-                        };
-                        let marker = if changed { Some(accent) } else { None };
-                        hunk_box = hunk_box.child(render_code_line(
-                            line_no,
-                            line,
-                            line_ranges.get(&line_no).cloned(),
-                            line_bg,
-                            marker,
-                            &line_style,
-                        ));
-                    }
-                }
-
-                rows.push(hunk_box.into_any_element());
-            }
+    type SideLineSpans = Vec<(Range<usize>, Option<gpui_kit::Hsla>)>;
+    let mut spans_by_line: HashMap<usize, SideLineSpans> = HashMap::new();
+    for h in span_highlights {
+        if h.position().side() == diff_side {
+            spans_by_line
+                .entry(h.position().line())
+                .or_default()
+                .push((h.span().clone(), h.background()));
         }
     }
-    rows.push(
-        div()
-            .h(crate::ui::diff_viewer::bottom_spacer_height_for("conflict-side"))
-            .flex_shrink_0()
-            .into_any_element(),
+    let matched_spans = Arc::new(spans_by_line);
+
+    let hunk_choices: Arc<Vec<ConflictHunkChoice>> = Arc::new(
+        model
+            .segments
+            .iter()
+            .filter_map(|seg| match seg {
+                ConflictSegment::Conflict(hunk) => Some(hunk.choice),
+                ConflictSegment::Common { .. } => None,
+            })
+            .collect(),
     );
+    let active_hunk = model.active_hunk;
+    let row_count = display_rows.len();
+    let spacer_rows = crate::ui::diff_viewer::bottom_spacer_rows_for("conflict-side");
+    let total_rows = row_count + spacer_rows;
+
+    let vertical_scroll = scroll.vertical.clone();
+    let horizontal_scroll = scroll.horizontal.clone();
+    let horizontal_for_rows = scroll.horizontal.clone();
+    let pane_origin_x = Rc::new(std::cell::Cell::new(px(0.0)));
+    let pane_origin_for_canvas = Rc::clone(&pane_origin_x);
+    let on_toggle = callbacks.on_toggle_side.clone();
+    let on_set_choice = callbacks.on_set_choice.clone();
+    let on_click_line = callbacks.on_click_line.clone();
+    let on_select_word = callbacks.on_select_word.clone();
 
     div()
         .debug_selector(move || pane_id.into())
@@ -1184,32 +1189,417 @@ fn render_side_pane(
                     "conflict-side",
                 ))
                 .child(
+                    gpui_kit::canvas(
+                        |_, _, _| {},
+                        move |bounds, _, _, _| {
+                            pane_origin_for_canvas.set(bounds.origin.x);
+                        },
+                    )
+                    .absolute()
+                    .size_full(),
+                )
+                .child(
                     div()
                         .id(format!("{pane_id}-scroll"))
                         .debug_selector(move || format!("{pane_id}-scroll"))
                         .size_full()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .overflow_scroll()
-                        .track_scroll(scroll_handle)
+                        .overflow_x_hidden()
+                        .track_scroll(&horizontal_scroll)
                         .on_scroll(move |event, window, _| {
                             if event.delta.pixel_delta(px(16.0)).x != px(0.0) {
                                 window.refresh();
                             }
                         })
                         .child(
-                            div()
-                                .flex_none()
-                                .size_auto()
-                                .min_size_full()
-                                .py_1()
-                                .flex()
-                                .flex_col()
-                                .children(rows),
+                            gpui_kit::uniform_list(
+                                format!("{pane_id}-list"),
+                                total_rows,
+                                move |range, _, cx| {
+                                    let theme = cx.theme();
+                                    let colors = theme.colors;
+                                    let scroll_x =
+                                        (-horizontal_for_rows.offset().x).max(px(0.0));
+                                    let line_style = CodeLineStyle {
+                                        font_family: theme.mono_font_family.clone(),
+                                        font_size,
+                                        row_height,
+                                        line_number_width,
+                                        pane_origin_x: Rc::clone(&pane_origin_x),
+                                        horizontal_scroll: horizontal_for_rows.clone(),
+                                        highlighter: highlighter.as_deref(),
+                                        highlight_theme: theme.highlight_theme.as_ref(),
+                                        colors,
+                                    };
+                                    range
+                                        .map(|ix| {
+                                            if ix >= row_count {
+                                                return div()
+                                                    .id((pane_id, ix.wrapping_add(500_000)))
+                                                    .h(row_height)
+                                                    .w_full()
+                                                    .into_any_element();
+                                            }
+                                            match &display_rows[ix] {
+                                                SideDisplayRow::CommonLine {
+                                                    line_no,
+                                                    text,
+                                                    byte_range,
+                                                } => render_code_line(
+                                                    (pane_id, ix),
+                                                    side,
+                                                    *line_no,
+                                                    text,
+                                                    byte_range.as_ref(),
+                                                    None,
+                                                    None,
+                                                    matched_spans
+                                                        .get(line_no)
+                                                        .map(Vec::as_slice),
+                                                    Some(&on_click_line),
+                                                    Some(&on_select_word),
+                                                    &line_style,
+                                                ),
+                                                SideDisplayRow::HunkHeader {
+                                                    hunk_index,
+                                                    side_label,
+                                                } => {
+                                                    let hunk_ix = *hunk_index;
+                                                    let choice = hunk_choices
+                                                        .get(hunk_ix)
+                                                        .copied()
+                                                        .unwrap_or_default();
+                                                    let is_active = active_hunk == Some(hunk_ix);
+                                                    let included = match side {
+                                                        ConflictSide::Current => {
+                                                            choice.includes_current()
+                                                        }
+                                                        ConflictSide::Incoming => {
+                                                            choice.includes_incoming()
+                                                        }
+                                                    };
+                                                    let accept_label = match (mode, side, included) {
+                                                        (
+                                                            ConflictViewMode::ThreeColumn,
+                                                            ConflictSide::Current,
+                                                            false,
+                                                        ) => format!(
+                                                            "{} >>",
+                                                            crate::t!("conflict.accept_current")
+                                                        ),
+                                                        (
+                                                            ConflictViewMode::ThreeColumn,
+                                                            ConflictSide::Incoming,
+                                                            false,
+                                                        ) => format!(
+                                                            "<< {}",
+                                                            crate::t!("conflict.accept_incoming")
+                                                        ),
+                                                        (_, ConflictSide::Current, true) => {
+                                                            crate::t!("conflict.accepted_current")
+                                                                .to_string()
+                                                        }
+                                                        (_, ConflictSide::Incoming, true) => {
+                                                            crate::t!("conflict.accepted_incoming")
+                                                                .to_string()
+                                                        }
+                                                        (_, ConflictSide::Current, false) => {
+                                                            crate::t!("conflict.accept_current")
+                                                                .to_string()
+                                                        }
+                                                        (_, ConflictSide::Incoming, false) => {
+                                                            crate::t!("conflict.accept_incoming")
+                                                                .to_string()
+                                                        }
+                                                    };
+                                                    let on_toggle_btn = on_toggle.clone();
+                                                    let on_both_ci = on_set_choice.clone();
+                                                    let on_both_ic = on_set_choice.clone();
+                                                    div()
+                                                        .id((pane_id, ix))
+                                                        .w_full()
+                                                        .h(row_height)
+                                                        .overflow_hidden()
+                                                        .border_t_1()
+                                                        .border_b_1()
+                                                        .border_color(if is_active {
+                                                            accent
+                                                        } else if choice.is_resolved() {
+                                                            colors.border
+                                                        } else {
+                                                            colors.warning.opacity(0.65)
+                                                        })
+                                                        .bg(if is_active {
+                                                            accent.opacity(0.18)
+                                                        } else {
+                                                            colors.sidebar.opacity(0.75)
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .child(
+                                                            div()
+                                                                .pl(scroll_x + px(8.0))
+                                                                .pr_2()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap_1p5()
+                                                                .text_xs()
+                                                                .whitespace_nowrap()
+                                                                .child(
+                                                                    div()
+                                                                        .flex_shrink_0()
+                                                                        .font_weight(
+                                                                            gpui_kit::FontWeight::SEMIBOLD,
+                                                                        )
+                                                                        .text_color(
+                                                                            if choice.is_resolved() {
+                                                                                accent
+                                                                            } else {
+                                                                                colors.warning
+                                                                            },
+                                                                        )
+                                                                        .child(format!(
+                                                                            "#{} · {side_label}",
+                                                                            hunk_ix + 1
+                                                                        )),
+                                                                )
+                                                                .child(
+                                                                    Button::new(format!(
+                                                                        "{pane_id}-toggle-{hunk_ix}"
+                                                                    ))
+                                                                    .debug_selector(move || {
+                                                                        format!(
+                                                                            "{pane_id}-toggle-{hunk_ix}"
+                                                                        )
+                                                                    })
+                                                                    .label(accept_label)
+                                                                    .when(included, |b| b.primary())
+                                                                    .when(!included, |b| {
+                                                                        b.secondary()
+                                                                    })
+                                                                    .compact()
+                                                                    .disabled(busy)
+                                                                    .on_click(
+                                                                        move |_, window, cx| {
+                                                                            on_toggle_btn(
+                                                                                hunk_ix, side,
+                                                                                window, cx,
+                                                                            );
+                                                                        },
+                                                                    ),
+                                                                )
+                                                                .when(
+                                                                    side == ConflictSide::Current,
+                                                                    |hdr| {
+                                                                        hdr.child(
+                                                                            Button::new(format!(
+                                                                                "{pane_id}-both-ci-{hunk_ix}"
+                                                                            ))
+                                                                            .label(
+                                                                                crate::t!("conflict.both_current_first")
+                                                                                    .to_string(),
+                                                                            )
+                                                                            .when(
+                                                                                choice == ConflictHunkChoice::BothCurrentFirst,
+                                                                                |b| b.secondary(),
+                                                                            )
+                                                                            .when(
+                                                                                choice != ConflictHunkChoice::BothCurrentFirst,
+                                                                                |b| b.ghost(),
+                                                                            )
+                                                                            .compact()
+                                                                            .disabled(busy)
+                                                                            .on_click(move |_, window, cx| {
+                                                                                on_both_ci(
+                                                                                    hunk_ix,
+                                                                                    ConflictHunkChoice::BothCurrentFirst,
+                                                                                    window,
+                                                                                    cx,
+                                                                                );
+                                                                            }),
+                                                                        )
+                                                                    },
+                                                                )
+                                                                .when(
+                                                                    side == ConflictSide::Incoming,
+                                                                    |hdr| {
+                                                                        hdr.child(
+                                                                            Button::new(format!(
+                                                                                "{pane_id}-both-ic-{hunk_ix}"
+                                                                            ))
+                                                                            .label(
+                                                                                crate::t!("conflict.both_incoming_first")
+                                                                                    .to_string(),
+                                                                            )
+                                                                            .when(
+                                                                                choice == ConflictHunkChoice::BothIncomingFirst,
+                                                                                |b| b.secondary(),
+                                                                            )
+                                                                            .when(
+                                                                                choice != ConflictHunkChoice::BothIncomingFirst,
+                                                                                |b| b.ghost(),
+                                                                            )
+                                                                            .compact()
+                                                                            .disabled(busy)
+                                                                            .on_click(move |_, window, cx| {
+                                                                                on_both_ic(
+                                                                                    hunk_ix,
+                                                                                    ConflictHunkChoice::BothIncomingFirst,
+                                                                                    window,
+                                                                                    cx,
+                                                                                );
+                                                                            }),
+                                                                        )
+                                                                    },
+                                                                ),
+                                                        )
+                                                        .into_any_element()
+                                                }
+                                                SideDisplayRow::BaseHeader => div()
+                                                    .id((pane_id, ix))
+                                                    .w_full()
+                                                    .h(row_height)
+                                                    .px_2()
+                                                    .bg(colors.muted.opacity(0.35))
+                                                    .flex()
+                                                    .items_center()
+                                                    .text_xs()
+                                                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(
+                                                        crate::t!("conflict.base_ancestor")
+                                                            .to_string(),
+                                                    )
+                                                    .into_any_element(),
+                                                SideDisplayRow::BaseEmpty => div()
+                                                    .id((pane_id, ix))
+                                                    .w_full()
+                                                    .h(row_height)
+                                                    .px_2()
+                                                    .bg(colors.muted.opacity(0.25))
+                                                    .flex()
+                                                    .items_center()
+                                                    .text_xs()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(
+                                                        crate::t!("conflict.base_empty")
+                                                            .to_string(),
+                                                    )
+                                                    .into_any_element(),
+                                                SideDisplayRow::BaseLine { line_no, text } => render_code_line(
+                                                    (pane_id, ix),
+                                                    side,
+                                                    *line_no,
+                                                    text,
+                                                    None,
+                                                    Some(colors.muted.opacity(0.22)),
+                                                    Some(colors.muted_foreground),
+                                                    None,
+                                                    None,
+                                                    None,
+                                                    &line_style,
+                                                ),
+                                                SideDisplayRow::HunkEmpty { hunk_index } => {
+                                                    let choice = hunk_choices
+                                                        .get(*hunk_index)
+                                                        .copied()
+                                                        .unwrap_or_default();
+                                                    let included = match side {
+                                                        ConflictSide::Current => {
+                                                            choice.includes_current()
+                                                        }
+                                                        ConflictSide::Incoming => {
+                                                            choice.includes_incoming()
+                                                        }
+                                                    };
+                                                    div()
+                                                        .id((pane_id, ix))
+                                                        .w_full()
+                                                        .h(row_height)
+                                                        .px_2()
+                                                        .bg(if included {
+                                                            accent.opacity(0.10)
+                                                        } else {
+                                                            colors.sidebar.opacity(0.35)
+                                                        })
+                                                        .flex()
+                                                        .items_center()
+                                                        .text_xs()
+                                                        .text_color(colors.muted_foreground)
+                                                        .child(
+                                                            crate::t!("conflict.empty_side")
+                                                                .to_string(),
+                                                        )
+                                                        .into_any_element()
+                                                }
+                                                SideDisplayRow::HunkLine {
+                                                    hunk_index,
+                                                    line_no,
+                                                    text,
+                                                    byte_range,
+                                                    changed_from_base,
+                                                } => {
+                                                    let choice = hunk_choices
+                                                        .get(*hunk_index)
+                                                        .copied()
+                                                        .unwrap_or_default();
+                                                    let included = match side {
+                                                        ConflictSide::Current => {
+                                                            choice.includes_current()
+                                                        }
+                                                        ConflictSide::Incoming => {
+                                                            choice.includes_incoming()
+                                                        }
+                                                    };
+                                                    let line_bg = if *changed_from_base {
+                                                        Some(accent.opacity(0.20))
+                                                    } else if included {
+                                                        Some(accent.opacity(0.10))
+                                                    } else {
+                                                        Some(colors.sidebar.opacity(0.35))
+                                                    };
+                                                    let marker = if *changed_from_base || included {
+                                                        Some(accent)
+                                                    } else {
+                                                        Some(colors.warning.opacity(0.55))
+                                                    };
+                                                    render_code_line(
+                                                        (pane_id, ix),
+                                                        side,
+                                                        *line_no,
+                                                        text,
+                                                        byte_range.as_ref(),
+                                                        line_bg,
+                                                        marker,
+                                                        matched_spans
+                                                            .get(line_no)
+                                                            .map(Vec::as_slice),
+                                                        Some(&on_click_line),
+                                                        Some(&on_select_word),
+                                                        &line_style,
+                                                    )
+                                                }
+                                            }
+                                        })
+                                        .collect()
+                                },
+                            )
+                            .min_w_full()
+                            .w(content_width)
+                            .h_full()
+                            .track_scroll(&vertical_scroll),
                         ),
                 )
-                .scrollbar(scroll_handle, ScrollbarAxis::Both),
+                .child(
+                    ScrollableMask::new(Axis::Horizontal, &horizontal_scroll)
+                        .id(format!("{pane_id}-hwheel")),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .child(Scrollbar::vertical(&vertical_scroll)),
+                )
+                .child(Scrollbar::horizontal(&horizontal_scroll)),
         )
         .into_any_element()
 }
@@ -1315,40 +1705,186 @@ fn render_result_pane(
         .into_any_element()
 }
 
-fn render_code_line(
-    line_no: usize,
+fn extract_word_at_offset(text: &str, byte_offset: usize) -> Option<(usize, String)> {
+    if text.is_empty() {
+        return None;
+    }
+    let clamped = byte_offset.min(text.len());
+    let mut anchor = clamped;
+    while anchor > 0 && !text.is_char_boundary(anchor) {
+        anchor -= 1;
+    }
+    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let mut cursor = None;
+    if anchor < text.len()
+        && let Some(ch) = text[anchor..].chars().next()
+        && is_word(ch)
+    {
+        cursor = Some(anchor);
+    } else if anchor > 0
+        && let Some((prev_idx, ch)) = text[..anchor].char_indices().next_back()
+        && is_word(ch)
+    {
+        cursor = Some(prev_idx);
+    }
+    let idx = cursor?;
+    let mut start = idx;
+    for (i, ch) in text[..idx].char_indices().rev() {
+        if is_word(ch) {
+            start = i;
+        } else {
+            break;
+        }
+    }
+    let mut end = idx;
+    for (i, ch) in text[idx..].char_indices() {
+        if is_word(ch) {
+            end = idx + i + ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let word = &text[start..end];
+    (!word.is_empty()).then(|| (start, word.to_owned()))
+}
+
+fn line_syntax_highlights(
     text: &str,
-    byte_range: Option<Range<usize>>,
+    byte_range: Option<&Range<usize>>,
+    highlighter: Option<&gpui_kit::component::highlighter::SyntaxHighlighter>,
+    highlight_theme: &gpui_kit::component::highlighter::HighlightTheme,
+) -> Vec<(Range<usize>, gpui_kit::HighlightStyle)> {
+    let (Some(hl), Some(range)) = (highlighter, byte_range) else {
+        return Vec::new();
+    };
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let line_start = range.start;
+    let content_len = text.len();
+    hl.styles(range, highlight_theme)
+        .into_iter()
+        .filter_map(|(r, style)| {
+            let start = r.start.saturating_sub(line_start);
+            let end = r.end.saturating_sub(line_start);
+            (start < end
+                && end <= content_len
+                && text.is_char_boundary(start)
+                && text.is_char_boundary(end))
+            .then_some((start..end, style))
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_code_line(
+    row_id: (&'static str, usize),
+    side: ConflictSide,
+    line_no: usize,
+    text: &SharedString,
+    byte_range: Option<&Range<usize>>,
     bg: Option<gpui_kit::Hsla>,
     accent_bar: Option<gpui_kit::Hsla>,
+    search_spans: Option<&[(Range<usize>, Option<gpui_kit::Hsla>)]>,
+    on_click_line: Option<&ConflictLineClickCallback>,
+    on_select_word: Option<&ConflictWordSelectCallback>,
     style: &CodeLineStyle<'_>,
 ) -> AnyElement {
+    let mut highlights = line_syntax_highlights(
+        text.as_str(),
+        byte_range,
+        style.highlighter,
+        style.highlight_theme,
+    );
+    if let Some(spans) = search_spans {
+        let content_len = text.len();
+        for (span, span_bg) in spans {
+            let start = span.start.min(content_len);
+            let end = span.end.min(content_len);
+            if start < end && text.is_char_boundary(start) && text.is_char_boundary(end) {
+                highlights.push((
+                    start..end,
+                    gpui_kit::HighlightStyle {
+                        background_color: Some(
+                            span_bg.unwrap_or_else(|| style.colors.warning.opacity(0.45)),
+                        ),
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+    }
+
     let code_el: AnyElement = if text.is_empty() {
         " ".into_any_element()
-    } else if let (Some(hl), Some(range)) = (style.highlighter, byte_range) {
-        let highlights: Vec<_> = hl
-            .styles(&range, style.highlight_theme)
-            .into_iter()
-            .filter(|(r, _)| {
-                r.start < r.end
-                    && r.end <= text.len()
-                    && text.is_char_boundary(r.start)
-                    && text.is_char_boundary(r.end)
-            })
-            .collect();
-        if highlights.is_empty() {
-            text.to_owned().into_any_element()
-        } else {
-            gpui_kit::StyledText::new(text.to_owned())
-                .with_highlights(highlights)
-                .into_any_element()
-        }
+    } else if highlights.is_empty() {
+        text.clone().into_any_element()
     } else {
-        text.to_owned().into_any_element()
+        gpui_kit::StyledText::new(text.clone())
+            .with_highlights(highlights)
+            .into_any_element()
     };
 
+    let code_text = div()
+        .id((row_id.0, row_id.1.wrapping_add(1_000_000)))
+        .flex_1()
+        .px_1p5()
+        .whitespace_nowrap()
+        .text_color(style.colors.foreground)
+        .when(on_click_line.is_some() || on_select_word.is_some(), |d| {
+            let text_for_click = text.clone();
+            let font_family = style.font_family.clone();
+            let font_size = style.font_size;
+            let text_color = style.colors.foreground;
+            let on_click = on_click_line.cloned();
+            let on_word = on_select_word.cloned();
+            let pane_origin_x = Rc::clone(&style.pane_origin_x);
+            let horizontal_scroll = style.horizontal_scroll.clone();
+            let gutter_offset = style.line_number_width + px(3.0) + px(6.0);
+            d.cursor_text().on_mouse_down(
+                MouseButton::Left,
+                move |event, window, cx| {
+                    if let Some(cb) = on_click.as_ref() {
+                        cb(side, line_no, window, cx);
+                    }
+                    if let Some(word_cb) = on_word.as_ref()
+                        && !text_for_click.is_empty()
+                    {
+                        let scroll_x = (-horizontal_scroll.offset().x).max(px(0.0));
+                        let local_x = (event.position.x - pane_origin_x.get() + scroll_x
+                            - gutter_offset)
+                            .max(px(0.0));
+                        let shaped = window.text_system().shape_line(
+                            text_for_click.clone(),
+                            font_size,
+                            &[gpui_kit::TextRun {
+                                len: text_for_click.len(),
+                                font: gpui_kit::Font {
+                                    family: font_family.clone(),
+                                    ..Default::default()
+                                },
+                                color: text_color,
+                                background_color: None,
+                                underline: None,
+                                strikethrough: None,
+                            }],
+                            None,
+                        );
+                        let byte_ix = shaped.closest_index_for_x(local_x);
+                        if let Some((word_start, word)) =
+                            extract_word_at_offset(text_for_click.as_str(), byte_ix)
+                        {
+                            word_cb(side, line_no, word_start, word, window, cx);
+                        }
+                    }
+                },
+            )
+        })
+        .child(code_el);
+
     div()
-        .min_w_full()
+        .id(row_id)
+        .w_full()
         .h(style.row_height)
         .flex_shrink_0()
         .flex()
@@ -1356,6 +1892,7 @@ fn render_code_line(
         .when_some(bg, |row, bg| row.bg(bg))
         .font_family(style.font_family.clone())
         .text_size(style.font_size)
+        .line_height(style.row_height)
         .child(
             div()
                 .w(px(3.0))
@@ -1372,14 +1909,7 @@ fn render_code_line(
                 .text_color(style.colors.muted_foreground.opacity(0.75))
                 .child(line_no.to_string()),
         )
-        .child(
-            div()
-                .flex_1()
-                .px_1p5()
-                .whitespace_nowrap()
-                .text_color(style.colors.foreground)
-                .child(code_el),
-        )
+        .child(code_text)
         .into_any_element()
 }
 
@@ -1497,8 +2027,8 @@ mod tests {
         struct Harness {
             model: ThreeWayConflictModel,
             result_editor: Entity<EditorState>,
-            current_scroll: ScrollHandle,
-            incoming_scroll: ScrollHandle,
+            current_scroll: ConflictPaneScroll,
+            incoming_scroll: ConflictPaneScroll,
         }
 
         impl Render for Harness {
@@ -1518,11 +2048,15 @@ mod tests {
                             result_textarea: &self.result_editor,
                             current_scroll: &self.current_scroll,
                             incoming_scroll: &self.incoming_scroll,
+                            span_highlights: &[],
+                            search_overlays: Vec::new(),
                         },
                         ConflictWorkspaceCallbacks {
                             on_toggle_side: Rc::new(|_, _, _, _| {}),
                             on_set_choice: Rc::new(|_, _, _, _| {}),
                             on_sync_result_from_choices: Rc::new(|_, _, _| {}),
+                            on_click_line: Rc::new(|_, _, _, _| {}),
+                            on_select_word: Rc::new(|_, _, _, _, _, _| {}),
                         },
                         colors,
                         cx,
@@ -1541,8 +2075,8 @@ mod tests {
             working.push_str(&format!("let line_{i} = {i};\n"));
         }
         let model = ThreeWayConflictModel::parse(&working, None);
-        let current_scroll = ScrollHandle::new();
-        let incoming_scroll = ScrollHandle::new();
+        let current_scroll = ConflictPaneScroll::new();
+        let incoming_scroll = ConflictPaneScroll::new();
 
         let (_, vcx) = cx.add_window_view({
             let current_scroll = current_scroll.clone();
@@ -1591,13 +2125,14 @@ mod tests {
             ..Default::default()
         });
         vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let current_y = current_scroll.vertical.0.borrow().base_handle.offset().y;
+        let incoming_y = incoming_scroll.vertical.0.borrow().base_handle.offset().y;
         assert!(
-            current_scroll.offset().y < px(0.0),
-            "current pane must scroll vertically, got {:?}",
-            current_scroll.offset()
+            current_y < px(0.0),
+            "current pane must scroll vertically, got {current_y:?}"
         );
         assert_eq!(
-            incoming_scroll.offset().y,
+            incoming_y,
             px(0.0),
             "scrolling current pane must not move incoming pane"
         );
@@ -1608,23 +2143,28 @@ mod tests {
             ..Default::default()
         });
         vcx.update(|window, cx| window.draw(cx).clear(cx));
+        let incoming_y_after = incoming_scroll.vertical.0.borrow().base_handle.offset().y;
         assert!(
-            incoming_scroll.offset().y < px(0.0),
-            "incoming pane must scroll vertically, got {:?}",
-            incoming_scroll.offset()
+            incoming_y_after < px(0.0),
+            "incoming pane must scroll vertically, got {incoming_y_after:?}"
         );
 
         // Scroll back to top and scroll horizontally right: button stays sticky in viewport.
         vcx.simulate_event(gpui_kit::ScrollEvent {
             position: current_bounds.center(),
-            delta: ScrollDelta::Pixels(point(px(-300.0), px(180.0))),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(180.0))),
+            ..Default::default()
+        });
+        vcx.simulate_event(gpui_kit::ScrollEvent {
+            position: current_bounds.center(),
+            delta: ScrollDelta::Pixels(point(px(-300.0), px(0.0))),
             ..Default::default()
         });
         vcx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(
-            current_scroll.offset().x < px(0.0),
+            current_scroll.horizontal.offset().x < px(0.0),
             "current pane must scroll horizontally for long lines, got {:?}",
-            current_scroll.offset()
+            current_scroll.horizontal.offset()
         );
         let toggle_after = vcx
             .debug_bounds("conflict-pane-current-toggle-0")
@@ -1633,6 +2173,64 @@ mod tests {
             toggle_after.left() >= current_bounds.left()
                 && toggle_after.right() <= current_bounds.right(),
             "accept button must stay sticky inside current pane after horizontal scroll: button={toggle_after:?} pane={current_bounds:?}"
+        );
+    }
+
+    #[test]
+    fn extract_word_at_offset_handles_identifiers_and_boundaries() {
+        let line = "const totalCount = compute_value(fooBar);";
+        assert_eq!(extract_word_at_offset(line, 0), Some((0, "const".into())));
+        assert_eq!(
+            extract_word_at_offset(line, 10),
+            Some((6, "totalCount".into()))
+        );
+        assert_eq!(
+            extract_word_at_offset(line, 25),
+            Some((19, "compute_value".into()))
+        );
+        assert_eq!(extract_word_at_offset(line, 17), None);
+    }
+
+    #[test]
+    fn line_syntax_highlights_uses_line_relative_offsets_on_subsequent_lines() {
+        let working = "fn alpha() {\n    let count = 42;\n<<<<<<< HEAD\n    let ours = true;\n=======\n    let theirs = false;\n>>>>>>> feat\n}\n";
+        let model = ThreeWayConflictModel::parse(working, None);
+        let (hl, ranges, _) =
+            side_highlighter_for(Some(Path::new("src/sample.rs")), ConflictSide::Current, &model);
+        let hl = hl.expect("rust syntax highlighter should initialize");
+        let theme = gpui_kit::component::highlighter::HighlightTheme::default_light();
+        let line_2 = "    let count = 42;";
+        let range_2 = ranges.get(&2).expect("line 2 range");
+        assert!(range_2.start > 0, "line 2 must have non-zero document offset");
+        let styles = line_syntax_highlights(line_2, Some(range_2), Some(hl.as_ref()), &theme);
+        assert!(
+            !styles.is_empty(),
+            "line 2 must produce line-relative syntax highlights"
+        );
+        for (r, _) in &styles {
+            assert!(r.start < r.end && r.end <= line_2.len());
+        }
+    }
+
+    #[test]
+    fn conflict_row_index_maps_lines_and_hunks_accurately() {
+        let working = "line1\nline2\n<<<<<<< HEAD\nours1\n=======\ntheirs1\n>>>>>>> feat\nline4\n";
+        let model = ThreeWayConflictModel::parse(working, None);
+        assert_eq!(
+            conflict_row_index_for_line(&model, ConflictSide::Current, false, 1),
+            Some(0)
+        );
+        assert_eq!(
+            conflict_row_index_for_hunk(&model, ConflictSide::Current, false, 0),
+            Some(2)
+        );
+        assert_eq!(
+            conflict_row_index_for_line(&model, ConflictSide::Current, false, 3),
+            Some(3)
+        );
+        assert_eq!(
+            conflict_row_index_for_line(&model, ConflictSide::Incoming, false, 3),
+            Some(3)
         );
     }
 }

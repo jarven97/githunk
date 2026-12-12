@@ -102,7 +102,7 @@ pub(crate) fn bottom_spacer_height_for(key: &'static str) -> Pixels {
     })
 }
 
-fn bottom_spacer_rows_for(key: &'static str) -> usize {
+pub(crate) fn bottom_spacer_rows_for(key: &'static str) -> usize {
     VIEWPORT_METRICS.with(|map| {
         map.borrow()
             .get(key)
@@ -330,8 +330,8 @@ pub(crate) struct ConflictViewLayer {
     pub(crate) remaining_conflicted_files: usize,
     pub(crate) model: Option<crate::ui::ThreeWayConflictModel>,
     pub(crate) result_textarea: Entity<gpui_kit::component::input::EditorState>,
-    pub(crate) current_scroll: gpui_kit::ScrollHandle,
-    pub(crate) incoming_scroll: gpui_kit::ScrollHandle,
+    pub(crate) current_scroll: crate::ui::ConflictPaneScroll,
+    pub(crate) incoming_scroll: crate::ui::ConflictPaneScroll,
     pub(crate) on_set_mode: ConflictModeCallback,
     pub(crate) on_toggle_show_base: DiffClickCallback,
     pub(crate) on_step_unresolved: ConflictStepCallback,
@@ -339,6 +339,8 @@ pub(crate) struct ConflictViewLayer {
     pub(crate) on_set_choice: crate::ui::ConflictHunkChoiceCallback,
     pub(crate) on_apply_all: ConflictApplyAllCallback,
     pub(crate) on_sync_result_from_choices: crate::ui::ConflictActionCallback,
+    pub(crate) on_click_line: crate::ui::ConflictLineClickCallback,
+    pub(crate) on_select_word: crate::ui::ConflictWordSelectCallback,
 }
 
 pub(crate) type BlameOpenCommitCallback = Rc<dyn Fn([u8; 20], &mut Window, &mut App)>;
@@ -866,11 +868,15 @@ pub(crate) fn render_diff(
                 result_textarea: &layer.result_textarea,
                 current_scroll: &layer.current_scroll,
                 incoming_scroll: &layer.incoming_scroll,
+                span_highlights: &span_highlights,
+                search_overlays,
             },
             crate::ui::ConflictWorkspaceCallbacks {
                 on_toggle_side: layer.on_toggle_side.clone(),
                 on_set_choice: layer.on_set_choice.clone(),
                 on_sync_result_from_choices: layer.on_sync_result_from_choices.clone(),
+                on_click_line: layer.on_click_line.clone(),
+                on_select_word: layer.on_select_word.clone(),
             },
             colors,
             cx,
@@ -1146,6 +1152,7 @@ pub(crate) fn render_diff(
                     let on_toggle_full_context = callbacks.on_toggle_full_context.clone();
                     let on_toggle_inline_unit = callbacks.on_toggle_inline_unit.clone();
                     let on_toggle_search = callbacks.on_toggle_search.clone();
+                    let on_toggle_search_conflict = callbacks.on_toggle_search.clone();
                     let on_copy_patch = callbacks.on_copy_patch.clone();
                     toolbar
                         .when(!has_image, |toolbar| {
@@ -1161,6 +1168,21 @@ pub(crate) fn render_diff(
                                             .text_color(colors.danger)
                                             .child(format!("−{removed}")),
                                     ),
+                            )
+                        })
+                        .when(showing_structured_conflict, |toolbar| {
+                            toolbar.child(
+                                Button::new("diff-toggle-search")
+                                    .icon(Icon::new(AssetIconName::Search))
+                                    .when(search_open, |b| b.secondary())
+                                    .when(!search_open, |b| b.ghost())
+                                    .toggled(search_open)
+                                    .tooltip(crate::t!("diff.search").to_string())
+                                    .accessibility_label(crate::t!("diff.search").to_string())
+                                    .debug_selector(|| "diff-toggle-search".into())
+                                    .on_click(move |event, window, cx| {
+                                        on_toggle_search_conflict(event, window, cx);
+                                    }),
                             )
                         })
                         .when(showing_text_diff, |toolbar| {
@@ -2441,6 +2463,9 @@ fn cached_blame_render(
         // Skip tree-sitter parsing on huge files (> 1 MB) to keep opening instant.
         let highlighter = if full_text.len() <= 1024 * 1024 {
             detect_blame_language(path).map(|lang| {
+                if lang == "vue" || lang == "scss" {
+                    crate::app::register_extra_languages();
+                }
                 let mut hl = gpui_kit::component::highlighter::SyntaxHighlighter::new(&lang);
                 let rope = gpui_kit::component::Rope::from_str(&full_text);
                 hl.update(None, &rope, None);
@@ -2681,16 +2706,20 @@ pub(crate) fn render_idea_blame_view(
                                     // Compute Tree-sitter syntax highlights + search span highlights
                                     // only for the currently visible rows.
                                     let content_len = row.content.len();
+                                    let line_start = row.byte_range.start;
                                     let mut highlights = if content_len > 0
                                         && let Some(hl) = syntax_highlighter.as_ref()
                                     {
                                         hl.styles(&row.byte_range, hl_theme)
                                             .into_iter()
-                                            .filter(|(r, _)| {
-                                                r.start < r.end
-                                                    && r.end <= content_len
-                                                    && row.content.is_char_boundary(r.start)
-                                                    && row.content.is_char_boundary(r.end)
+                                            .filter_map(|(r, style)| {
+                                                let start = r.start.saturating_sub(line_start);
+                                                let end = r.end.saturating_sub(line_start);
+                                                (start < end
+                                                    && end <= content_len
+                                                    && row.content.is_char_boundary(start)
+                                                    && row.content.is_char_boundary(end))
+                                                .then_some((start..end, style))
                                             })
                                             .collect::<Vec<_>>()
                                     } else {
