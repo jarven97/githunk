@@ -248,6 +248,7 @@ fn render_entry_header_row(
             )
         }
     };
+    let summary = flatten_single_line(&summary);
     let dir_tag = show_dir_label.then(|| directory_label(entry)).flatten();
     let row_id = if is_sticky {
         ("log-panel-sticky-entry", entry_id)
@@ -259,6 +260,7 @@ fn render_entry_header_row(
         .h(px(LOG_ROW_HEIGHT))
         .w_full()
         .px_3()
+        .overflow_hidden()
         .cursor_pointer()
         .flex()
         .items_center()

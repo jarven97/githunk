@@ -79,9 +79,9 @@ pub(super) fn render_app_log_view(
                                 AppLogLevel::Error => colors.danger,
                             };
                             let summary = if entry.detail.is_empty() {
-                                entry.action.clone()
+                                flatten_single_line(&entry.action)
                             } else {
-                                format!("{} · {}", entry.action, entry.detail)
+                                flatten_single_line(&format!("{} · {}", entry.action, entry.detail))
                             };
                             let duration_chip = entry.duration_ms.map(|ms| {
                                 let color = if ms >= 500 {
@@ -97,6 +97,7 @@ pub(super) fn render_app_log_view(
                                 .h(px(24.0))
                                 .w_full()
                                 .px_3()
+                                .overflow_hidden()
                                 .rounded_sm()
                                 .cursor_pointer()
                                 .flex()
@@ -218,4 +219,28 @@ pub(super) fn render_app_log_view(
             on_open_dir: Rc::new(|dir| open_log_directory(dir)),
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flatten_single_line;
+
+    #[test]
+    fn flatten_single_line_keeps_single_line_intact() {
+        assert_eq!(
+            flatten_single_line("refresh-snapshot · /repo (branch=main, changes=0)"),
+            "refresh-snapshot · /repo (branch=main, changes=0)"
+        );
+    }
+
+    #[test]
+    fn flatten_single_line_collapses_multiline_git_errors() {
+        let raw = "git-op · push: git push exited with 128: fatal: The upstream branch\n\
+                   the name of your current branch.\r\n\r\n\
+                       git push origin HEAD:feat\n";
+        assert_eq!(
+            flatten_single_line(raw),
+            "git-op · push: git push exited with 128: fatal: The upstream branch the name of your current branch. git push origin HEAD:feat"
+        );
+    }
 }
