@@ -996,7 +996,7 @@ impl GitHunk {
             if let Some(target) = target {
                 view.open_target(target, cx);
             } else {
-                view.refresh(false, cx);
+                view.refresh_if_needed(cx);
             }
         });
     }
