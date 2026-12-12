@@ -740,8 +740,23 @@ impl GitHunk {
         self.sync_file_tree(cx);
         self.sync_commit_file_tree(cx);
         githunk_git_core::oplog::set_retention_days(defaults.log_retention_days);
+        self.restart_auto_refresh_timer(cx);
         self.save_settings();
         self.refresh_settings_storage_summaries(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_auto_refresh_interval_secs(
+        &mut self,
+        interval_secs: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        let normalized = interval_secs.filter(|&secs| secs > 0);
+        if self.settings_form.settings.auto_refresh_interval_secs != normalized {
+            self.settings_form.settings.auto_refresh_interval_secs = normalized;
+            self.save_settings();
+        }
+        self.restart_auto_refresh_timer(cx);
         cx.notify();
     }
 

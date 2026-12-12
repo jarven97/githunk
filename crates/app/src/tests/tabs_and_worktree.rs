@@ -2359,3 +2359,100 @@ fn branch_switch_keeps_titlebar_progress_continuous_without_restarting(
 
     cx.run_until_parked();
 }
+
+#[gpui_kit::test]
+fn auto_refresh_setting_updates_persists_and_restarts_timer(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let settings_path = std::env::temp_dir().join(format!(
+        "githunk-auto-refresh-ui-{}-{}.json",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
+    app.update(cx, |app, cx| {
+        app.settings_form.settings_path = Some(settings_path.clone());
+        app.open_settings(cx);
+    });
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(2200.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    let gen_initial = cx.read(|cx| app.read(cx).watcher.auto_refresh_generation);
+    cx.update(|window, cx| window.click("settings-auto-refresh-5m", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert_eq!(
+            app_ref.settings_form.settings.auto_refresh_interval_secs,
+            Some(300)
+        );
+        assert!(app_ref.watcher.auto_refresh_generation > gen_initial);
+    });
+    assert_eq!(
+        crate::settings::AppSettings::load(&settings_path).auto_refresh_interval_secs,
+        Some(300)
+    );
+
+    let gen_after_5m = cx.read(|cx| app.read(cx).watcher.auto_refresh_generation);
+    cx.update(|window, cx| window.click("settings-auto-refresh-off", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert_eq!(
+            app_ref.settings_form.settings.auto_refresh_interval_secs,
+            None
+        );
+        assert!(app_ref.watcher.auto_refresh_generation > gen_after_5m);
+    });
+    assert_eq!(
+        crate::settings::AppSettings::load(&settings_path).auto_refresh_interval_secs,
+        None
+    );
+
+    fs::remove_file(settings_path).expect("remove auto refresh settings fixture");
+}
+
+#[gpui_kit::test]
+fn auto_refresh_tick_skips_when_disabled_or_busy_and_refreshes_external_changes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+
+    // 1. Disabled => returns false.
+    app.update(cx, |app, cx| {
+        app.settings_form.settings.auto_refresh_interval_secs = None;
+        assert!(!app.trigger_auto_refresh_tick(cx));
+    });
+
+    // 2. Busy => returns false.
+    app.update(cx, |app, cx| {
+        app.settings_form.settings.auto_refresh_interval_secs = Some(60);
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, _| tab.busy = Some("Working…".into()));
+        assert!(!app.trigger_auto_refresh_tick(cx));
+        tab.update(cx, |tab, _| {
+            tab.busy = None;
+            tab.notice = Some("keep-notice".into());
+        });
+    });
+
+    // 3. Enabled & idle => silently picks up external changes without disturbing notice/progress.
+    fs::write(repo.path.join("auto_refreshed.txt"), "hello\n").unwrap();
+    app.update(cx, |app, cx| {
+        assert!(app.trigger_auto_refresh_tick(cx));
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("active tab").read(cx);
+        assert!(
+            tab.changes()
+                .iter()
+                .any(|c| c.path == Path::new("auto_refreshed.txt")),
+            "auto refresh tick should reload external working tree changes"
+        );
+        assert_eq!(tab.notice.as_deref(), Some("keep-notice"));
+        assert!(!tab.manual_refreshing);
+    });
+}

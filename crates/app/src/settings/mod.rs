@@ -889,6 +889,8 @@ pub(crate) struct AppSettings {
     pub(crate) command_palette_mru: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) log_retention_days: Option<u32>,
+    #[serde(default = "default_auto_refresh_interval_secs")]
+    pub(crate) auto_refresh_interval_secs: Option<u32>,
     #[serde(default)]
     pub(crate) tab_bar_display_mode: TabBarDisplayMode,
     #[serde(default)]
@@ -942,6 +944,8 @@ struct AppSettingsWire {
     command_palette_mru: Vec<String>,
     #[serde(default)]
     log_retention_days: Option<u32>,
+    #[serde(default = "default_auto_refresh_interval_secs")]
+    auto_refresh_interval_secs: Option<u32>,
     #[serde(default)]
     tab_bar_display_mode: TabBarDisplayMode,
     #[serde(default)]
@@ -994,6 +998,7 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .take(12)
                 .collect(),
             log_retention_days: wire.log_retention_days.filter(|&days| days > 0),
+            auto_refresh_interval_secs: wire.auto_refresh_interval_secs.filter(|&secs| secs > 0),
             tab_bar_display_mode: wire.tab_bar_display_mode,
             progress_pet: wire.progress_pet,
             ui_zoom: sanitize_ui_zoom(wire.ui_zoom),
@@ -1025,6 +1030,7 @@ impl Default for AppSettings {
             activity: ActivitySettings::default(),
             command_palette_mru: Vec::new(),
             log_retention_days: None,
+            auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
             tab_bar_display_mode: TabBarDisplayMode::default(),
             progress_pet: ProgressPet::default(),
             ui_zoom: UI_ZOOM_DEFAULT,
@@ -1103,6 +1109,12 @@ pub(crate) fn default_path() -> PathBuf {
         .map(|home| PathBuf::from(home).join(".githunk"))
         .unwrap_or_else(std::env::temp_dir);
     base.join(FILE_NAME)
+}
+
+pub(crate) const DEFAULT_AUTO_REFRESH_INTERVAL_SECS: u32 = 60;
+
+fn default_auto_refresh_interval_secs() -> Option<u32> {
+    Some(DEFAULT_AUTO_REFRESH_INTERVAL_SECS)
 }
 
 fn settings_version() -> u8 {

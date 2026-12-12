@@ -4848,6 +4848,10 @@ impl Render for GitHunk {
                                 activity_settings: &self.settings_form.settings.activity,
                                 author_alias_groups,
                                 cache_summary,
+                                auto_refresh_interval_secs: self
+                                    .settings_form
+                                    .settings
+                                    .auto_refresh_interval_secs,
                                 log_retention_days: self.settings_form.settings.log_retention_days,
                                 log_storage_summary,
                                 has_log_directory,
@@ -4996,6 +5000,15 @@ impl Render for GitHunk {
                                     let app = app_entity.clone();
                                     move |cx| {
                                         app.update(cx, |app, cx| app.clear_activity_cache(cx)).ok();
+                                    }
+                                }),
+                                on_set_auto_refresh_interval: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |secs, cx| {
+                                        app.update(cx, |app, cx| {
+                                            app.set_auto_refresh_interval_secs(secs, cx)
+                                        })
+                                        .ok();
                                     }
                                 }),
                                 on_set_log_retention_days: std::rc::Rc::new({

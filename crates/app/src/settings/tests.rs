@@ -154,6 +154,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     activity: ActivitySettings::default(),
                     command_palette_mru: Vec::new(),
                     log_retention_days: None,
+                    auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
                     tab_bar_display_mode: TabBarDisplayMode::default(),
                     progress_pet: ProgressPet::default(),
                     ui_zoom: UI_ZOOM_DEFAULT,
@@ -254,6 +255,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
         log_retention_days: None,
+        auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
         tab_bar_display_mode: TabBarDisplayMode::default(),
         progress_pet: ProgressPet::default(),
         ui_zoom: UI_ZOOM_DEFAULT,
@@ -422,6 +424,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         activity: ActivitySettings::default(),
         command_palette_mru: Vec::new(),
         log_retention_days: None,
+        auto_refresh_interval_secs: default_auto_refresh_interval_secs(),
         tab_bar_display_mode: TabBarDisplayMode::default(),
         progress_pet: ProgressPet::default(),
         ui_zoom: UI_ZOOM_DEFAULT,
@@ -642,6 +645,38 @@ fn log_retention_days_round_trips_and_sanitizes_zero() {
 
     fs::write(&path, r#"{"version":1,"log_retention_days":0}"#).expect("write zero retention");
     assert_eq!(AppSettings::load(&path).log_retention_days, None);
+}
+
+#[test]
+fn auto_refresh_interval_secs_round_trips_and_sanitizes_zero() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    assert_eq!(
+        AppSettings::default().auto_refresh_interval_secs,
+        Some(DEFAULT_AUTO_REFRESH_INTERVAL_SECS)
+    );
+
+    let disabled = AppSettings {
+        auto_refresh_interval_secs: None,
+        ..AppSettings::default()
+    };
+    save(&path, &disabled).expect("save disabled auto refresh");
+    assert_eq!(AppSettings::load(&path).auto_refresh_interval_secs, None);
+
+    let custom = AppSettings {
+        auto_refresh_interval_secs: Some(300),
+        ..AppSettings::default()
+    };
+    save(&path, &custom).expect("save 300s auto refresh");
+    assert_eq!(
+        AppSettings::load(&path).auto_refresh_interval_secs,
+        Some(300)
+    );
+
+    fs::write(&path, r#"{"version":1,"auto_refresh_interval_secs":0}"#)
+        .expect("write zero auto refresh");
+    assert_eq!(AppSettings::load(&path).auto_refresh_interval_secs, None);
 }
 
 #[test]

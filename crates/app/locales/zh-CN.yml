@@ -27,6 +27,15 @@ settings.logs.retention_90: 90 天
 settings.logs.retention_forever: 永久保留
 settings.logs.clear: 清理日志文件
 settings.logs.open_folder: 打开日志目录
+settings.auto_refresh.title: 自动刷新
+settings.auto_refresh.description: 在后台定期刷新当前仓库的分支、提交历史和工作区状态。
+settings.auto_refresh.interval_label: 刷新间隔
+settings.auto_refresh.off: 关闭
+settings.auto_refresh.30s: 30 秒
+settings.auto_refresh.1m: 1 分钟
+settings.auto_refresh.5m: 5 分钟
+settings.auto_refresh.10m: 10 分钟
+settings.auto_refresh.15m: 15 分钟
 settings.appearance: 外观
 settings.appearance.description: 选择 GitHunk 的外观。
 settings.theme.system: 跟随系统

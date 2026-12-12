@@ -14,6 +14,7 @@ fn fail_or_warn(message: impl fmt::Display, profile: &str) {
 
 #[cfg(target_os = "windows")]
 fn main() {
+    println!("cargo:rerun-if-changed=locales");
     let icon = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/githunk.ico");
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rerun-if-env-changed=EMBED_RESOURCE_PATH");
@@ -45,7 +46,9 @@ fn main() {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn main() {}
+fn main() {
+    println!("cargo:rerun-if-changed=locales");
+}
 
 #[cfg(test)]
 mod tests {

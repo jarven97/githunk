@@ -27,6 +27,15 @@ settings.logs.retention_90: 90 days
 settings.logs.retention_forever: Forever
 settings.logs.clear: Clear Log Files
 settings.logs.open_folder: Open Log Folder
+settings.auto_refresh.title: Auto Refresh
+settings.auto_refresh.description: Periodically refresh branches, commit history, and working tree status for the active repository in the background.
+settings.auto_refresh.interval_label: Refresh Interval
+settings.auto_refresh.off: Off
+settings.auto_refresh.30s: 30s
+settings.auto_refresh.1m: 1m
+settings.auto_refresh.5m: 5m
+settings.auto_refresh.10m: 10m
+settings.auto_refresh.15m: 15m
 settings.appearance: Appearance
 settings.appearance.description: Choose how GitHunk looks.
 settings.theme.system: System
