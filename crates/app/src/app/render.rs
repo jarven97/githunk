@@ -5177,6 +5177,65 @@ impl Render for GitHunk {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .child({
+                                let zoom = self.ui_zoom();
+                                let zoom_percent = settings::ui_zoom_percent(zoom);
+                                let can_zoom_out = zoom > settings::UI_ZOOM_MIN + 0.005;
+                                let can_zoom_in = zoom < settings::UI_ZOOM_MAX - 0.005;
+                                let is_default = (zoom - settings::UI_ZOOM_DEFAULT).abs() < 0.005;
+                                div()
+                                    .debug_selector(|| "status-bar-zoom-control".into())
+                                    .flex()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .when(has_repository_tab, |el| {
+                                        el.pr_1()
+                                            .border_r_1()
+                                            .border_color(colors.border)
+                                    })
+                                    .child(
+                                        Button::new("status-bar-zoom-out")
+                                            .debug_selector(|| "status-bar-zoom-out".into())
+                                            .icon(Icon::new(AssetIconName::Minus).size_3())
+                                            .small()
+                                            .ghost()
+                                            .disabled(!can_zoom_out)
+                                            .tooltip(t!("zoom.out").to_string())
+                                            .accessibility_label(t!("zoom.out").to_string())
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.zoom_out(window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("status-bar-zoom-reset")
+                                            .debug_selector(|| "status-bar-zoom-reset".into())
+                                            .label(format!("{zoom_percent}%"))
+                                            .small()
+                                            .when(is_default, |btn| btn.ghost())
+                                            .when(!is_default, |btn| btn.secondary())
+                                            .tooltip(t!("zoom.reset").to_string())
+                                            .accessibility_label(
+                                                t!("zoom.label", percent = zoom_percent)
+                                                    .to_string(),
+                                            )
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.zoom_reset(window, cx);
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("status-bar-zoom-in")
+                                            .debug_selector(|| "status-bar-zoom-in".into())
+                                            .icon(Icon::new(AssetIconName::Plus).size_3())
+                                            .small()
+                                            .ghost()
+                                            .disabled(!can_zoom_in)
+                                            .tooltip(t!("zoom.in").to_string())
+                                            .accessibility_label(t!("zoom.in").to_string())
+                                            .on_click(cx.listener(|app, _, window, cx| {
+                                                app.zoom_in(window, cx);
+                                            })),
+                                    )
+                            })
                             .when(has_repository_tab, |right| {
                                 let open = self.bottom_panel.log_panel_open;
                                 right.child(
@@ -5235,65 +5294,6 @@ impl Render for GitHunk {
                                                 }))
                                         }),
                                 )
-                            })
-                            .child({
-                                let zoom = self.ui_zoom();
-                                let zoom_percent = settings::ui_zoom_percent(zoom);
-                                let can_zoom_out = zoom > settings::UI_ZOOM_MIN + 0.005;
-                                let can_zoom_in = zoom < settings::UI_ZOOM_MAX - 0.005;
-                                let is_default = (zoom - settings::UI_ZOOM_DEFAULT).abs() < 0.005;
-                                div()
-                                    .debug_selector(|| "status-bar-zoom-control".into())
-                                    .flex()
-                                    .items_center()
-                                    .gap_0p5()
-                                    .when(has_repository_tab, |el| {
-                                        el.pl_1()
-                                            .border_l_1()
-                                            .border_color(colors.border)
-                                    })
-                                    .child(
-                                        Button::new("status-bar-zoom-out")
-                                            .debug_selector(|| "status-bar-zoom-out".into())
-                                            .icon(Icon::new(AssetIconName::Minus).size_3())
-                                            .small()
-                                            .ghost()
-                                            .disabled(!can_zoom_out)
-                                            .tooltip(t!("zoom.out").to_string())
-                                            .accessibility_label(t!("zoom.out").to_string())
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.zoom_out(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("status-bar-zoom-reset")
-                                            .debug_selector(|| "status-bar-zoom-reset".into())
-                                            .label(format!("{zoom_percent}%"))
-                                            .small()
-                                            .when(is_default, |btn| btn.ghost())
-                                            .when(!is_default, |btn| btn.secondary())
-                                            .tooltip(t!("zoom.reset").to_string())
-                                            .accessibility_label(
-                                                t!("zoom.label", percent = zoom_percent)
-                                                    .to_string(),
-                                            )
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.zoom_reset(window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        Button::new("status-bar-zoom-in")
-                                            .debug_selector(|| "status-bar-zoom-in".into())
-                                            .icon(Icon::new(AssetIconName::Plus).size_3())
-                                            .small()
-                                            .ghost()
-                                            .disabled(!can_zoom_in)
-                                            .tooltip(t!("zoom.in").to_string())
-                                            .accessibility_label(t!("zoom.in").to_string())
-                                            .on_click(cx.listener(|app, _, window, cx| {
-                                                app.zoom_in(window, cx);
-                                            })),
-                                    )
                             }),
                     ),
             )
