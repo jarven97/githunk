@@ -3992,6 +3992,32 @@ impl Render for GitHunk {
                         .child(self.render_toolbar_breadcrumb(window, cx)),
                 )
             })
+            .when_some(busy_message.clone(), |toolbar, message| {
+                toolbar.content(
+                    div()
+                        .id("toolbar-busy-indicator")
+                        .debug_selector(|| "toolbar-busy-indicator".into())
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_sm()
+                        .bg(colors.primary.opacity(0.12))
+                        .border_1()
+                        .border_color(colors.primary.opacity(0.28))
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(colors.primary)
+                        .child(
+                            gpui_kit::component::spinner::Spinner::new()
+                                .xsmall()
+                                .color(colors.primary),
+                        )
+                        .child(div().max_w(px(220.0)).truncate().child(message)),
+                )
+            })
             .content(div().flex_1().min_w_2())
             .content(
                 pill_group()

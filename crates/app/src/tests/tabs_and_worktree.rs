@@ -1558,3 +1558,38 @@ fn persisted_tab_path_keeps_parent_repository_when_viewing_submodule() {
     tab.apply_snapshot(sub_snapshot);
     assert_eq!(GitHunk::persisted_tab_path_fast(&tab), parent);
 }
+
+#[gpui_kit::test]
+fn toolbar_busy_indicator_renders_during_branch_switch(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    app.update(cx, |app, cx| {
+        app.open_repository(repo.path.clone(), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    assert!(
+        cx.debug_bounds("toolbar-busy-indicator").is_none(),
+        "busy indicator should be hidden while repository tab is idle"
+    );
+
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active repository tab");
+        tab.update(cx, |tab, cx| {
+            tab.busy = Some("Switching branch…".to_owned());
+            cx.notify();
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    assert!(
+        cx.debug_bounds("toolbar-busy-indicator").is_some(),
+        "busy indicator must render immediately in toolbar while switching branch"
+    );
+}
