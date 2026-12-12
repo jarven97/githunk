@@ -504,6 +504,7 @@ impl PetController {
         }
         self.runtime
             .set_cursor_chase(next, &self.interaction_labels, self.growth.mood, now);
+        self.runtime.laser_dot_px = next.then_some(self.cursor_px).flatten();
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -606,7 +607,11 @@ impl PetController {
                 ));
                 self.ensure_ticker(cx);
                 cx.notify();
-            } else if self.runtime.physics.is_animating_actively() || self.runtime.cursor_chase {
+            } else if self.runtime.cursor_chase {
+                self.runtime.laser_dot_px = Some(cursor);
+                self.ensure_ticker(cx);
+                cx.notify();
+            } else if self.runtime.physics.is_animating_actively() {
                 self.ensure_ticker(cx);
             }
         }
