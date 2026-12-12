@@ -886,6 +886,7 @@ impl GitHunk {
                     }
                     app.watch_active(cx);
                     app.prefill_merge_commit_message_if_needed(&current, had_merge, cx);
+                    app.file_tree_diff.file_tree_revision = None;
                     app.sync_file_tree(cx);
                     app.sync_commit_file_tree(cx);
                     let first_conflict = current
