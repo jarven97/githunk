@@ -866,3 +866,57 @@ fn git_events_stash_saved_and_tag_created_celebrate_with_labels() {
         Some(ilabels.event_tag.as_ref())
     );
 }
+
+#[test]
+fn cursor_chase_stops_running_after_reaching_dot_or_window_edge() {
+    let mut now = Instant::now();
+    let ilabels = PetInteractionLabels::default();
+    let mut settings = PetSettings::default();
+    settings.habitat = PetHabitatMode::FreeRoam;
+    settings.allow_wander = true;
+    let mut rt = PetRuntimeState::from_settings(&settings);
+    rt.pos_norm = (0.2, 0.5);
+    rt.set_cursor_chase(true, &ilabels, PetMood::Chill, now);
+
+    // 1. Stationary cursor inside the safe area: pet runs to it, then settles to Idle.
+    let center_dot = (640.0, 400.0);
+    for _ in 0..180 {
+        now += Duration::from_millis(33);
+        rt.step(
+            0.033,
+            (1280.0, 800.0),
+            1.0,
+            &settings,
+            PetMood::Chill,
+            Some(center_dot),
+            false,
+            now,
+        );
+    }
+    assert!(
+        !rt.cursor_chase_moving,
+        "pet should stop running once it catches the stationary laser dot"
+    );
+    assert_eq!(rt.motion, PetMotion::Idle);
+
+    // 2. Stationary cursor outside safe area (window edge): pet clamps and stops running.
+    let edge_dot = (0.0, 0.0);
+    for _ in 0..180 {
+        now += Duration::from_millis(33);
+        rt.step(
+            0.033,
+            (1280.0, 800.0),
+            1.0,
+            &settings,
+            PetMood::Chill,
+            Some(edge_dot),
+            false,
+            now,
+        );
+    }
+    assert!(
+        !rt.cursor_chase_moving,
+        "pet should stop running once clamped at the safe-area edge"
+    );
+    assert_eq!(rt.motion, PetMotion::Idle);
+}

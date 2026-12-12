@@ -1044,7 +1044,7 @@ impl PetRuntimeState {
         if self.physics.is_animating_actively()
             || self.active_toy.is_some()
             || self.active_treat.is_some()
-            || self.cursor_chase
+            || (self.cursor_chase && self.cursor_chase_moving)
             || self.toss_vx_px.abs() > 8.0
             || self.micro_action != PetMicroAction::None
         {
@@ -1069,7 +1069,9 @@ impl PetRuntimeState {
             | PetMotion::TailPoke => Some(ACTIVE_TICK_INTERVAL),
             PetMotion::BeachSunbathe | PetMotion::NightSleep => Some(AMBIENT_FX_TICK_INTERVAL),
             PetMotion::Idle | PetMotion::Sleep => {
-                if self.habitat == PetHabitatMode::FreeRoam && self.weather != PetWeather::Sunny {
+                if self.cursor_chase
+                    || (self.habitat == PetHabitatMode::FreeRoam && self.weather != PetWeather::Sunny)
+                {
                     Some(AMBIENT_FX_TICK_INTERVAL)
                 } else if self.speech_bubble.is_some() {
                     Some(Duration::from_millis(250))
@@ -1417,18 +1419,32 @@ impl PetRuntimeState {
                     };
                 }
                 let stop_radius = 48.0 * rem_scale;
-                if dist > stop_radius && self.transient_motion.is_none() {
+                let resume_radius = if self.cursor_chase_moving {
+                    stop_radius
+                } else {
+                    stop_radius + 8.0 * rem_scale
+                };
+                if dist > resume_radius && self.transient_motion.is_none() {
                     let sprint_px = 210.0 * rem_scale * dt;
-                    let step_len = sprint_px.min(dist - stop_radius);
+                    let remaining = (dist - stop_radius).max(0.0);
+                    let step_len = sprint_px.min(remaining);
                     let ratio = step_len / dist.max(1.0);
                     let next_x = (cur_px.0 + dx * ratio).clamp(min_x, max_x);
                     let next_y = (cur_px.1 + dy * ratio).clamp(min_y, max_y);
-                    self.pos_norm = (
-                        ((next_x - min_x) / span_x).clamp(0.0, 1.0),
-                        ((next_y - min_y) / span_y).clamp(0.0, 1.0),
-                    );
-                    self.cursor_chase_moving = true;
-                    pos_changed = true;
+                    let moved_px = (next_x - cur_px.0).hypot(next_y - cur_px.1);
+                    if moved_px > 0.5 {
+                        self.pos_norm = (
+                            ((next_x - min_x) / span_x).clamp(0.0, 1.0),
+                            ((next_y - min_y) / span_y).clamp(0.0, 1.0),
+                        );
+                        // If this step reached the stop radius, stop running immediately
+                        // so floating-point round-trip or edge clamping never leaves the
+                        // pet running in place.
+                        self.cursor_chase_moving = (remaining - step_len) > 0.5;
+                        pos_changed = true;
+                    } else {
+                        self.cursor_chase_moving = false;
+                    }
                 } else {
                     self.cursor_chase_moving = false;
                 }
