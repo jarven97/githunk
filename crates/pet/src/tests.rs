@@ -2045,3 +2045,105 @@ fn pet_settings_sanitize_guards_non_finite_roam_pos_and_bond_cap() {
     settings.sanitize();
     assert_eq!(settings.roam_pos, (0.0, 1.0));
 }
+
+#[test]
+fn edge_perch_focusing_and_docked_idle_avoid_high_frequency_ticks() {
+    let now = Instant::now();
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        weather_mode: crate::PetWeatherMode::Sunny,
+        ..Default::default()
+    };
+    let mut rt = PetRuntimeState::from_settings(&settings);
+
+    // EdgePerch on a sunny day stays visually idle at 1s heartbeat instead of 30fps.
+    rt.edge_perch = Some(PetFacing::Right);
+    rt.motion = rt.resolve_motion(PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::EdgePerch);
+    assert!(!rt.is_visually_animating());
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::Cat),
+        Some(IDLE_TICK_INTERVAL)
+    );
+
+    // Focusing ticks at 1s even with non-sunny weather in FreeRoam so countdown stays calm.
+    rt.sync_weather_mode(crate::PetWeatherMode::Rainy, now);
+    rt.focus.start(25);
+    rt.motion = rt.resolve_motion(PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Focusing);
+    assert!(!rt.is_visually_animating());
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::Cat),
+        Some(IDLE_TICK_INTERVAL)
+    );
+
+    // Docked mode never triggers spontaneous 60fps micro-actions while idle.
+    let docked_settings = PetSettings {
+        habitat: PetHabitatMode::Docked,
+        ..Default::default()
+    };
+    let mut docked = PetRuntimeState::from_settings(&docked_settings);
+    let mut t = now;
+    for _ in 0..40 {
+        t += Duration::from_secs(1);
+        docked.step(
+            1.0,
+            (1280.0, 800.0),
+            1.0,
+            &docked_settings,
+            PetMood::OnFire,
+            None,
+            false,
+            t,
+        );
+        assert_eq!(docked.micro_action, PetMicroAction::None);
+    }
+    assert_eq!(docked.desired_tick_interval(PetSpecies::Cat), None);
+}
+
+#[gpui_kit::test]
+fn unfocused_window_pauses_ambient_pet_ticks_except_focus_and_busy(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::AppContext as _;
+
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        weather_mode: crate::PetWeatherMode::Rainy,
+        allow_wander: true,
+        ..Default::default()
+    };
+    let controller = cx.new(|_| {
+        crate::PetController::new(
+            settings,
+            crate::PetGrowthSnapshot::default(),
+            crate::PetLabels::english_defaults(),
+        )
+    });
+
+    controller.update(cx, |ctrl, cx| {
+        assert!(ctrl.is_window_active());
+        assert_eq!(
+            ctrl.effective_tick_interval(),
+            Some(crate::AMBIENT_FX_TICK_INTERVAL)
+        );
+
+        // Switching to another app freezes ambient rain/wander ticks to 0 FPS.
+        ctrl.set_window_active(false, cx);
+        assert!(!ctrl.is_window_active());
+        assert_eq!(ctrl.effective_tick_interval(), None);
+
+        // Running a focus session while unfocused still ticks at 1s.
+        ctrl.start_focus_session(25, cx);
+        assert_eq!(ctrl.effective_tick_interval(), Some(IDLE_TICK_INTERVAL));
+
+        // Re-activating the window resumes normal ticks.
+        ctrl.stop_focus_session(cx);
+        assert_eq!(ctrl.effective_tick_interval(), None);
+        ctrl.set_window_active(true, cx);
+        assert_eq!(
+            ctrl.effective_tick_interval(),
+            Some(crate::AMBIENT_FX_TICK_INTERVAL)
+        );
+    });
+}
