@@ -2656,6 +2656,70 @@ fn pet_activity_summary_refreshes_without_opening_activity_view(
     });
 }
 
+#[test]
+fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_repo() {
+    let repo_a = test_repo();
+    let repo_b = test_repo();
+    let cli = githunk_git_core::GitCli::default();
+    let prefs = crate::settings::ActivitySettings::default().to_activity_preferences();
+
+    let open_paths = vec![repo_a.path.clone(), repo_b.path.clone()];
+    let empty_cache = crate::app::pet::PetActivityHeaderCache::default();
+
+    // First scan populates both repositories.
+    let (summary_1, cache_1, rescanned_1) = crate::app::pet::scan_pet_activity_with_cache(
+        &cli,
+        &open_paths,
+        &[],
+        None,
+        &prefs,
+        &empty_cache,
+    );
+    assert_eq!(rescanned_1, 2, "initial scan must scan both repositories");
+
+    // Second scan with no ref changes hits cache for both repositories (0 rescans).
+    let (summary_2, cache_2, rescanned_2) = crate::app::pet::scan_pet_activity_with_cache(
+        &cli,
+        &open_paths,
+        &[],
+        None,
+        &prefs,
+        &cache_1,
+    );
+    assert_eq!(
+        rescanned_2, 0,
+        "unchanged repositories must reuse cached header scans without running git log"
+    );
+    assert_eq!(summary_2, summary_1);
+
+    // Commit in repo_a only: only repo_a should be rescanned; repo_b stays cached.
+    std::fs::write(repo_a.path.join("extra.txt"), "hello\n").unwrap();
+    cli.run(&repo_a.path, &["add", "extra.txt"]).unwrap();
+    cli.run(&repo_a.path, &["commit", "-m", "New commit in A"])
+        .unwrap();
+
+    let (summary_3, _cache_3, rescanned_3) = crate::app::pet::scan_pet_activity_with_cache(
+        &cli,
+        &open_paths,
+        &[],
+        None,
+        &prefs,
+        &cache_2,
+    );
+    assert_eq!(
+        rescanned_3, 1,
+        "only the repository whose refs changed should be rescanned"
+    );
+    let total = |s: &githunk_pet::PetActivitySummary| -> u32 {
+        s.days.iter().map(|day| day.commits).sum()
+    };
+    assert_eq!(
+        total(&summary_3),
+        total(&summary_1) + 1,
+        "updated summary must include the new commit from repo_a"
+    );
+}
+
 #[gpui_kit::test]
 fn sidebar_panel_defaults_to_local_on_startup_repo_switch_and_submodule_without_persisting(
     cx: &mut gpui_kit::TestAppContext,
