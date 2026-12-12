@@ -37,14 +37,30 @@ pub struct StatusBarPetCallbacks {
 /// animations only re-render this small slot rather than the full main window.
 pub struct PetStatusBarView {
     controller: Entity<PetController>,
+    was_visible: bool,
     _subscription: Subscription,
 }
 
 impl PetStatusBarView {
     pub fn new(controller: Entity<PetController>, cx: &mut Context<Self>) -> Self {
-        let subscription = cx.observe(&controller, |_, _, cx| cx.notify());
+        let slot_visible = |c: &PetController| {
+            if c.settings.species == PetSpecies::None {
+                c.runtime.is_busy
+            } else {
+                c.runtime.habitat == PetHabitatMode::Docked || c.runtime.dragging
+            }
+        };
+        let initial_visible = slot_visible(controller.read(cx));
+        let subscription = cx.observe(&controller, move |this, ctrl, cx| {
+            let visible = slot_visible(ctrl.read(cx));
+            if visible || this.was_visible {
+                this.was_visible = visible;
+                cx.notify();
+            }
+        });
         Self {
             controller,
+            was_visible: initial_visible,
             _subscription: subscription,
         }
     }

@@ -252,10 +252,28 @@ fn motion_priority_and_tick_intervals_follow_specification() {
         );
     }
     assert_eq!(rt.motion, PetMotion::Sleep);
-    assert_eq!(
-        rt.desired_tick_interval(PetSpecies::Cat),
-        Some(IDLE_TICK_INTERVAL)
-    );
+    // While speech bubble hasn't expired, keep a lightweight timer; once expired and settled while Docked, stop ticking (0% CPU).
+    assert_eq!(rt.desired_tick_interval(PetSpecies::Cat), None);
+    assert!(!rt.is_visually_animating());
+
+    // Speech bubble while Docked wakes periodically only until expiry
+    rt.trigger_petted("Hi!".into(), PetMood::Chill, settled);
+    assert!(rt.desired_tick_interval(PetSpecies::Cat).is_some());
+    for _ in 0..160 {
+        settled += Duration::from_millis(20);
+        rt.step(
+            0.02,
+            (1200.0, 800.0),
+            1.0,
+            &PetSettings::default(),
+            PetMood::Chill,
+            None,
+            false,
+            settled,
+        );
+    }
+    assert_eq!(rt.motion, PetMotion::Idle);
+    assert_eq!(rt.desired_tick_interval(PetSpecies::Cat), None);
 }
 
 #[test]
@@ -361,6 +379,12 @@ fn cursor_look_at_and_head_rub_gesture() {
         phys.step_physics(0.03, false, false, 2.0, 0.0, 0.0, 0.0, 0.0);
     }
     assert!(phys.look_x > 0.2);
+
+    // Once eyes converge toward a parked cursor, physics settles so we do not loop at 30fps
+    for _ in 0..40 {
+        phys.step_physics(0.03, false, false, 2.0, 0.0, 0.0, 0.0, 0.0);
+    }
+    assert!(!phys.is_animating_actively());
 
     // Back-and-forth horizontal stroke over pet head activates Rubbing
     let mut activated = false;
@@ -507,6 +531,15 @@ fn weather_modes_and_scenes_drive_motion_and_tick_intervals() {
         rt.desired_tick_interval(PetSpecies::Cat),
         Some(crate::AMBIENT_FX_TICK_INTERVAL)
     );
+    assert!(rt.is_visually_animating());
+
+    // Sunny + Idle while FreeRoam drops to low-frequency scheduler heartbeat with no visual redraw
+    rt.sync_weather_mode(crate::PetWeatherMode::Sunny, now);
+    assert_eq!(
+        rt.desired_tick_interval(PetSpecies::Cat),
+        Some(IDLE_TICK_INTERVAL)
+    );
+    assert!(!rt.is_visually_animating());
 
     // Trigger BeachSunbathe scene
     rt.trigger_scene(
