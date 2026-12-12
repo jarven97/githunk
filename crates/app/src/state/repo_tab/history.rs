@@ -145,6 +145,92 @@ impl RepoTab {
         review.history_target_limit = limit;
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_initial_history_window(&mut self, limit: usize) {
+        let review = self.review_mut();
+        review.initial_history_window = limit;
+    }
+
+    pub(crate) fn history_is_expanded_beyond_initial_window(&self) -> bool {
+        let review = self.review();
+        let window = review.initial_history_window();
+        review.history_target_limit != Some(window)
+            || review
+                .history
+                .as_ref()
+                .is_some_and(|history| history.commits.len() > window)
+    }
+
+    pub(crate) fn can_shrink_history_window(&self, viewport_top_row: usize) -> bool {
+        if self.history_needs_expansion() || !self.history_is_expanded_beyond_initial_window() {
+            return false;
+        }
+        let review = self.review();
+        if !review.commit_search_query.trim().is_empty() || !review.commit_author_filter.is_empty()
+        {
+            return false;
+        }
+        let window = review.initial_history_window();
+        let margin = (window / 10).min(200);
+        if viewport_top_row >= window.saturating_sub(margin) {
+            return false;
+        }
+        let oid_within_window =
+            |oid: [u8; 20]| review.commit_index(oid).is_none_or(|idx| idx < window);
+        if !review
+            .selected_commits
+            .iter()
+            .copied()
+            .all(oid_within_window)
+            || review
+                .active_commit
+                .is_some_and(|oid| !oid_within_window(oid))
+            || review.comparison_pair.is_some_and(|pair| {
+                !oid_within_window(pair.base) || !oid_within_window(pair.target)
+            })
+            || review
+                .comparison_worktree_oid
+                .is_some_and(|oid| !oid_within_window(oid))
+        {
+            return false;
+        }
+        match &review.active_diff {
+            Some(ActiveDiff::Commit { oid, .. }) => oid_within_window(*oid),
+            Some(ActiveDiff::Comparison {
+                comparison: Comparison::Commits(pair),
+                ..
+            }) => oid_within_window(pair.base) && oid_within_window(pair.target),
+            Some(ActiveDiff::Comparison {
+                comparison: Comparison::Worktree { oid },
+                ..
+            }) => oid_within_window(*oid),
+            Some(ActiveDiff::Worktree { .. }) | None => true,
+        }
+    }
+
+    pub(crate) fn request_shrink_to_initial_window(&mut self) -> bool {
+        let window = self.review().initial_history_window();
+        let needs_reload = self
+            .review()
+            .history
+            .as_ref()
+            .is_some_and(|history| history.commits.len() > window)
+            || self.review().history_loading;
+        let review = self.review_mut();
+        review.history_target_limit = Some(window);
+        if needs_reload {
+            review.history_loaded = false;
+            review.history_loading = false;
+            review.history_generation += 1;
+        }
+        needs_reload
+    }
+
+    pub(crate) fn reset_history_target_for_refresh(&mut self) {
+        let window = self.review().initial_history_window();
+        self.review_mut().history_target_limit = Some(window);
+    }
+
     fn history_needs_expansion(&self) -> bool {
         let review = self.review();
         let Some(history) = &review.history else {
@@ -228,6 +314,15 @@ impl RepoTab {
             return None;
         }
         let review = self.review_mut();
+        if review.history_target_limit.is_none()
+            && review
+                .history
+                .as_ref()
+                .is_some_and(|history| history.commits.len() > 20_000)
+        {
+            review.branch_owners_cache.clear();
+            review.commit_author_oids = OnceLock::new();
+        }
         review.history_loading = true;
         review.history_generation += 1;
         Some(review.history_generation)

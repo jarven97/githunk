@@ -1558,7 +1558,12 @@ impl GitHunk {
             return;
         };
         if !tab.update(cx, |tab, _| {
-            tab.begin_context_switch(path.clone(), parent_stack.clone())
+            if tab.begin_context_switch(path.clone(), parent_stack.clone()) {
+                tab.evict_inactive_review_histories();
+                true
+            } else {
+                false
+            }
         }) {
             return;
         }

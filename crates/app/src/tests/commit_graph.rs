@@ -2583,6 +2583,7 @@ fn mount_truncated_repo<'a>(
     let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
     app.update(cx, |app, cx| {
         tab.update(cx, |tab, _| {
+            tab.set_initial_history_window(limit);
             tab.set_history_target_limit(Some(limit));
             tab.invalidate_history_for_refresh();
         });
@@ -2708,4 +2709,150 @@ fn author_filter_escalates_truncated_history_to_full() {
             assert!(tab_ref.commit_author_match_oids().contains(&older_oid));
         });
     });
+}
+
+#[test]
+fn short_hash_search_matching_in_window_does_not_escalate_history() {
+    with_test_context(
+        "short_hash_search_matching_in_window_does_not_escalate_history",
+        |cx| {
+            let (repo, _older_oid) = paginated_history_repo();
+            let (app, cx, tab) = mount_truncated_repo(cx, &repo, 5);
+            let head_short_oid = with_app(cx, |cx| {
+                tab.read(cx).history().expect("history").commits[0].short_oid()
+            });
+
+            app.update(cx, |app, cx| {
+                app.set_commit_search_query(head_short_oid, cx);
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                let history = tab_ref.history().expect("windowed history preserved");
+                assert_eq!(history.commits.len(), 5);
+                assert!(history.truncated);
+                assert_eq!(tab_ref.history_target_limit(), Some(5));
+            });
+        },
+    );
+}
+
+#[test]
+fn clearing_commit_search_shrinks_expanded_history_back_to_initial_window() {
+    with_test_context(
+        "clearing_commit_search_shrinks_expanded_history_back_to_initial_window",
+        |cx| {
+            let (repo, _older_oid) = paginated_history_repo();
+            let total_commits = repo.history.commits.len();
+            let (app, cx, tab) = mount_truncated_repo(cx, &repo, 5);
+
+            app.update(cx, |app, cx| {
+                app.set_commit_search_query("older-target-commit".to_owned(), cx);
+            });
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                assert_eq!(tab.read(cx).history().unwrap().commits.len(), total_commits);
+            });
+
+            // Re-select a recent commit inside the initial window so selection
+            // no longer pins the older commit row before clearing search.
+            let head_oid = with_app(cx, |cx| tab.read(cx).history().unwrap().commits[0].oid);
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.select_commit(head_oid, cx);
+                    app.graph_ui.commit_graph_offset_y = 0.0;
+                    app.clear_commit_search(window, cx);
+                });
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                let history = tab_ref.history().expect("shrunk history loaded");
+                assert_eq!(history.commits.len(), 5);
+                assert!(history.truncated);
+                assert_eq!(tab_ref.history_target_limit(), Some(5));
+            });
+        },
+    );
+}
+
+#[test]
+fn clearing_author_filter_shrinks_expanded_history_back_to_initial_window() {
+    with_test_context(
+        "clearing_author_filter_shrinks_expanded_history_back_to_initial_window",
+        |cx| {
+            let (repo, _older_oid) = paginated_history_repo();
+            let total_commits = repo.history.commits.len();
+            let (app, cx, tab) = mount_truncated_repo(cx, &repo, 5);
+            let (tab_id, worktree) = with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                (tab_ref.id, tab_ref.active_worktree.clone())
+            });
+
+            app.update(cx, |app, cx| {
+                app.set_commit_author_filter_for_scope(
+                    &(tab_id, worktree.clone()),
+                    &["email:older@example.invalid".to_owned()],
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            with_app(cx, |cx| {
+                assert_eq!(tab.read(cx).history().unwrap().commits.len(), total_commits);
+            });
+
+            app.update(cx, |app, cx| {
+                app.graph_ui.commit_graph_offset_y = 0.0;
+                app.set_commit_author_filter_for_scope(&(tab_id, worktree), &[], cx);
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                let history = tab_ref.history().expect("shrunk history loaded");
+                assert_eq!(history.commits.len(), 5);
+                assert!(history.truncated);
+                assert_eq!(tab_ref.history_target_limit(), Some(5));
+            });
+        },
+    );
+}
+
+#[test]
+fn selecting_working_tree_shrinks_expanded_history_after_older_ref_jump() {
+    with_test_context(
+        "selecting_working_tree_shrinks_expanded_history_after_older_ref_jump",
+        |cx| {
+            let (repo, older_oid) = paginated_history_repo();
+            let total_commits = repo.history.commits.len();
+            let (app, cx, tab) = mount_truncated_repo(cx, &repo, 5);
+            let tab_id = with_app(cx, |cx| tab.read(cx).id);
+
+            app.update(cx, |app, cx| {
+                app.reveal_sidebar_commit(tab_id, older_oid, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            with_app(cx, |cx| {
+                assert_eq!(tab.read(cx).history().unwrap().commits.len(), total_commits);
+                assert_eq!(tab.read(cx).selected_commit(), Some(older_oid));
+            });
+
+            app.update(cx, |app, cx| {
+                app.graph_ui.commit_graph_offset_y = 0.0;
+                app.select_working_tree(cx);
+            });
+            cx.run_until_parked();
+
+            with_app(cx, |cx| {
+                let tab_ref = tab.read(cx);
+                let history = tab_ref.history().expect("shrunk history loaded");
+                assert_eq!(history.commits.len(), 5);
+                assert!(history.truncated);
+                assert_eq!(tab_ref.history_target_limit(), Some(5));
+            });
+        },
+    );
 }

@@ -29,6 +29,26 @@ impl RepoTab {
         self.review().active_commit_search_oid()
     }
 
+    pub(crate) fn commit_search_matches_specific_oid_in_window(&self, query: &str) -> bool {
+        let trimmed = query.trim();
+        if trimmed.len() < 7
+            || trimmed.len() > 40
+            || !trimmed.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return false;
+        }
+        let Some(history) = self.history() else {
+            return false;
+        };
+        let lower = trimmed.to_ascii_lowercase();
+        self.review().commit_search_matches.iter().any(|&row| {
+            history
+                .commits
+                .get(row)
+                .is_some_and(|commit| githunk_git_core::oid_hex(&commit.oid).starts_with(&lower))
+        })
+    }
+
     pub(crate) fn set_commit_search_query(&mut self, query: String) -> Option<[u8; 20]> {
         let preferred_oid = self.commit_search_match_oid();
         let review = self.review_mut();

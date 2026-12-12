@@ -97,6 +97,7 @@ impl BranchOwnersCache {
     }
 }
 
+const SNAPSHOT_CACHE_CAPACITY: usize = 2;
 const COMMIT_FILES_CACHE_CAPACITY: usize = 32;
 const COMPARISON_FILES_CACHE_CAPACITY: usize = 8;
 const UNDO_STACK_CAPACITY: usize = 50;
@@ -127,6 +128,8 @@ struct WorktreeReview {
     history_loading: bool,
     history_generation: u64,
     history_target_limit: Option<usize>,
+    #[cfg(test)]
+    initial_history_window: usize,
     loaded_history_limit: Option<usize>,
     history_head: Option<[u8; 20]>,
     history_refs: Option<u64>,
@@ -188,6 +191,8 @@ impl Default for WorktreeReview {
             history_loading: false,
             history_generation: 0,
             history_target_limit: Some(githunk_git_core::HISTORY_INITIAL_WINDOW),
+            #[cfg(test)]
+            initial_history_window: githunk_git_core::HISTORY_INITIAL_WINDOW,
             loaded_history_limit: None,
             history_head: None,
             history_refs: None,
@@ -241,6 +246,57 @@ impl WorktreeReview {
     fn commit_index(&self, oid: [u8; 20]) -> Option<usize> {
         let (commits, index) = self.commit_index_map()?;
         index.get(commits, oid)
+    }
+
+    fn initial_history_window(&self) -> usize {
+        #[cfg(test)]
+        {
+            self.initial_history_window
+        }
+        #[cfg(not(test))]
+        {
+            githunk_git_core::HISTORY_INITIAL_WINDOW
+        }
+    }
+
+    fn evict_reloadable_caches(&mut self, evict_history: bool) {
+        self.diff = None;
+        self.diff_target = None;
+        self.diff_request = None;
+        self.commit_files.clear();
+        self.commit_files_loading.clear();
+        self.comparison_files.clear();
+        self.comparison_files_loading.clear();
+        self.repo_files = Arc::from([]);
+        self.repo_files_loaded = false;
+        self.repo_files_loading = false;
+        self.file_preview = None;
+        self.commit_authors = OnceLock::new();
+        self.commit_author_oids = OnceLock::new();
+        self.commit_index_by_oid = OnceLock::new();
+        self.branch_owners_cache.clear();
+        let initial_window = self.initial_history_window();
+        if evict_history
+            || self
+                .history
+                .as_ref()
+                .is_some_and(|history| history.commits.len() > initial_window)
+        {
+            self.history = None;
+            self.graph_layout = None;
+            self.base_commit_colors = Arc::new(HashMap::new());
+            self.history_loaded = false;
+            self.history_loading = false;
+            self.history_head = None;
+            self.history_refs = None;
+            self.loaded_history_visibility = None;
+            self.loaded_history_limit = None;
+            self.history_target_limit = Some(initial_window);
+            self.commit_search_matches.clear();
+            self.commit_search_match_index = 0;
+            self.commit_author_matches = Arc::default();
+            self.wip_relayout_pending = false;
+        }
     }
 }
 
@@ -507,7 +563,9 @@ impl RepoTab {
             common_dir: None,
             snapshot: None,
             ref_metadata_cache: OnceLock::new(),
-            snapshot_cache: LruCache::new(NonZeroUsize::new(8).unwrap_or(NonZeroUsize::MIN)),
+            snapshot_cache: LruCache::new(
+                NonZeroUsize::new(SNAPSHOT_CACHE_CAPACITY).unwrap_or(NonZeroUsize::MIN),
+            ),
             loading: true,
             refreshing: false,
             manual_refreshing: false,
@@ -798,11 +856,12 @@ impl RepoTab {
             return false;
         }
         self.operation_generation += 1;
-        self.review_mut().history_loading = false;
-        self.review_mut().history_generation += 1;
-        self.review_mut().commit_files_loading.clear();
-        self.review_mut().comparison_files_loading.clear();
-        self.review_mut().diff_request = None;
+        {
+            let review = self.review_mut();
+            review.history_loading = false;
+            review.history_generation += 1;
+            review.evict_reloadable_caches(false);
+        }
         if let Some(snapshot) = self.snapshot.take() {
             self.snapshot_cache
                 .put(self.active_worktree.clone(), snapshot);
@@ -823,6 +882,15 @@ impl RepoTab {
         self.generation += 1;
         self.diff_generation += 1;
         true
+    }
+
+    pub(crate) fn evict_inactive_review_histories(&mut self) {
+        let active = self.active_worktree.clone();
+        for (path, review) in &mut self.reviews {
+            if path != &active {
+                review.evict_reloadable_caches(true);
+            }
+        }
     }
 
     pub(crate) fn navigation_root(&self) -> PathBuf {

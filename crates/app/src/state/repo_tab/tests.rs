@@ -1178,7 +1178,7 @@ fn history_reload_normalizes_comparison_direction_and_invalidates_its_diff() {
 fn snapshot_cache_evicts_the_least_recently_used_worktree() {
     let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
     tab.apply_snapshot(snapshot("/repo", "main.rs"));
-    for index in 1..=9 {
+    for index in 1..=3 {
         let path = format!("/worktree-{index}");
         assert!(tab.begin_worktree_switch(PathBuf::from(&path)));
         tab.apply_snapshot(snapshot(&path, "feature.rs"));
@@ -1189,11 +1189,12 @@ fn snapshot_cache_evicts_the_least_recently_used_worktree() {
             .any(|(path, _)| path == Path::new("/repo"))
     );
     assert!(tab.owns_worktree(Path::new("/worktree-1")));
-    assert!(tab.owns_worktree(Path::new("/worktree-9")));
-    assert!(tab.owns_worktree(Path::new("/worktree-8")));
-    assert!(tab.begin_worktree_switch(PathBuf::from("/worktree-10")));
+    assert!(tab.owns_worktree(Path::new("/worktree-2")));
+    assert!(tab.owns_worktree(Path::new("/worktree-3")));
+    assert!(tab.begin_worktree_switch(PathBuf::from("/worktree-4")));
     assert!(!tab.owns_worktree(Path::new("/worktree-1")));
-    assert!(tab.owns_worktree(Path::new("/worktree-8")));
+    assert!(tab.owns_worktree(Path::new("/worktree-2")));
+    assert!(tab.owns_worktree(Path::new("/worktree-3")));
     assert!(tab.begin_worktree_switch(PathBuf::from("/repo")));
     assert!(tab.snapshot.is_none());
     assert!(tab.loading);
@@ -1605,4 +1606,97 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
         reattached.commits[0].refs,
         vec!["HEAD -> feature".to_owned()]
     );
+}
+
+#[test]
+fn can_shrink_history_window_respects_deep_selection_and_viewport() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
+    tab.set_initial_history_window(4);
+    let commits: Vec<CommitInfo> = (0..10u8)
+        .map(|i| CommitInfo {
+            oid: [i + 1; 20],
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-08T09:00:00Z".into(),
+            subject: format!("commit {i}").into(),
+            body: Default::default(),
+            refs: Default::default(),
+        })
+        .collect();
+    let head = commits[0].oid;
+    let deep_oid = commits[7].oid;
+    tab.apply_history(
+        CommitHistory {
+            head: Some(head),
+            commits,
+            truncated: false,
+        },
+        GraphLayout::default(),
+    );
+    tab.set_history_target_limit(None);
+
+    // At top with no deep selection, shrink is allowed.
+    assert!(tab.can_shrink_history_window(0));
+    // Scrolled past margin (window=4, margin=0 => top_row >= 4 blocks shrink).
+    assert!(!tab.can_shrink_history_window(4));
+
+    // Selecting a deep commit blocks shrink until selection returns near top.
+    tab.select_commit(deep_oid);
+    assert!(!tab.can_shrink_history_window(0));
+    tab.select_commit(head);
+    assert!(tab.can_shrink_history_window(0));
+
+    // Active search or author filter blocks shrink.
+    tab.set_commit_search_query("commit".into());
+    assert!(!tab.can_shrink_history_window(0));
+    tab.set_commit_search_query(String::new());
+    assert!(tab.can_shrink_history_window(0));
+
+    assert!(tab.request_shrink_to_initial_window());
+    assert_eq!(tab.history_target_limit(), Some(4));
+}
+
+#[test]
+fn evict_inactive_review_histories_frees_history_and_keeps_drafts() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-a"));
+    tab.apply_snapshot(snapshot("/repo-a", "a.rs"));
+    tab.set_commit_message("draft on worktree a".into());
+    tab.apply_history(search_history(), GraphLayout::default());
+    assert!(tab.history().is_some());
+
+    assert!(tab.begin_worktree_switch(PathBuf::from("/repo-b")));
+    tab.apply_snapshot(snapshot("/repo-b", "b.rs"));
+    tab.apply_history(search_history(), GraphLayout::default());
+    tab.evict_inactive_review_histories();
+
+    // Active worktree B keeps its history; inactive worktree A dropped history but kept draft.
+    assert!(tab.history().is_some());
+    assert!(tab.has_unsaved_commit_draft());
+    let review_a = tab.reviews.get(Path::new("/repo-a")).expect("review a");
+    assert!(review_a.history.is_none());
+    assert!(review_a.graph_layout.is_none());
+    assert_eq!(review_a.commit_message, "draft on worktree a");
+}
+
+#[test]
+fn begin_context_switch_evicts_heavy_caches_and_oversized_history() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-a"));
+    tab.set_initial_history_window(2);
+    tab.apply_snapshot(snapshot("/repo-a", "a.rs"));
+    tab.set_repo_files(vec![PathBuf::from("a.rs"), PathBuf::from("b.rs")]);
+    tab.apply_history(search_history(), GraphLayout::default());
+    assert_eq!(tab.repo_files().len(), 2);
+
+    assert!(tab.begin_worktree_switch(PathBuf::from("/repo-b")));
+    let review_a = tab.reviews.get(Path::new("/repo-a")).expect("review a");
+    assert!(review_a.repo_files.is_empty());
+    assert!(!review_a.repo_files_loaded);
+    assert!(review_a.diff.is_none());
+    assert!(review_a.commit_files.is_empty());
+    assert!(
+        review_a.history.is_none(),
+        "oversized history (> initial_history_window=2) must be evicted on context switch"
+    );
+    assert_eq!(review_a.history_target_limit, Some(2));
 }
