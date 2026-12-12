@@ -1940,6 +1940,64 @@ fn growth_card_v3_toggles_achievement_atlas_panel(cx: &mut gpui_kit::TestAppCont
     assert!(vcx.debug_bounds("activity-pet-atlas-panel").is_some());
 }
 
+#[gpui_kit::test]
+fn pet_growth_card_suppresses_notifications_while_hidden_and_flushes_on_show(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::AppContext as _;
+    cx.update(gpui_kit::init);
+    let settings = crate::PetSettings {
+        species: PetSpecies::Cat,
+        ..Default::default()
+    };
+    let controller = cx.new(|_| {
+        crate::PetController::new(
+            settings,
+            crate::PetGrowthSnapshot::default(),
+            crate::PetLabels::english_defaults(),
+        )
+    });
+    let card = cx.new(|cx| crate::PetGrowthCardView::new(controller.clone(), cx));
+    let notify_count = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let notify_count_obs = notify_count.clone();
+    let _sub = cx.update(|cx| {
+        cx.observe(&card, move |_, _| {
+            notify_count_obs.set(notify_count_obs.get() + 1);
+        })
+    });
+
+    // While visible, controller updates notify the card immediately.
+    cx.update(|cx| {
+        controller.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    assert_eq!(notify_count.get(), 1);
+
+    // While hidden, controller updates do not notify the card.
+    cx.update(|cx| {
+        card.update(cx, |card, cx| card.set_visible(false, cx));
+        controller.update(cx, |_, cx| cx.notify());
+        controller.update(cx, |_, cx| cx.notify());
+    });
+    cx.run_until_parked();
+    assert_eq!(notify_count.get(), 1);
+
+    // Becoming visible again flushes a single coalesced notification.
+    cx.update(|cx| {
+        card.update(cx, |card, cx| card.set_visible(true, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(notify_count.get(), 2);
+
+    // Toggling hidden -> visible with no intervening updates does not notify.
+    cx.update(|cx| {
+        card.update(cx, |card, cx| card.set_visible(false, cx));
+        card.update(cx, |card, cx| card.set_visible(true, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(notify_count.get(), 2);
+}
+
 #[test]
 fn is_visually_animating_respects_quiet_reduced_motion_and_stationary_chase() {
     let now = Instant::now();
