@@ -107,10 +107,10 @@ pub use notify::Watcher as RepositoryWatcher;
 pub use oplog::{OpLogEntry, OpLogKind};
 pub use repository::{
     LocalRefsSnapshot, RemoteAndTagRefsSnapshot, RemoteInfo, RepoSnapshot, SnapshotError,
-    StashInfo, WorktreeInfo, apply_local_refs, apply_remote_and_tag_refs, load_local_refs,
-    load_remote_and_tag_refs, load_snapshot, load_snapshot_fast, load_snapshot_head_only,
-    load_snapshot_with_parents, load_working_tree_snapshot, merge_working_tree_into,
-    refresh_snapshot_scoped,
+    StashInfo, WorktreeInfo, apply_local_refs, apply_remote_and_tag_refs,
+    git_index_and_metadata_stamp, git_metadata_stamp, load_local_refs, load_remote_and_tag_refs,
+    load_snapshot, load_snapshot_fast, load_snapshot_head_only, load_snapshot_with_parents,
+    load_working_tree_snapshot, merge_working_tree_into, refresh_snapshot_scoped,
 };
 pub use rewrite::{
     RebaseAction, RebasePlanItem, Rewrite, RewriteError, abort_rebase, continue_rebase,

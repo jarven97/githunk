@@ -73,6 +73,28 @@ pub struct RepoSnapshot {
 }
 
 impl RepoSnapshot {
+    /// Returns whether two snapshots represent identical repository state for
+    /// sidebar, history, and working-tree views (assuming `changes` are sorted
+    /// in the same order).
+    pub fn is_equivalent_to(&self, other: &Self) -> bool {
+        self.context.work_dir == other.context.work_dir
+            && self.context.git_dir == other.context.git_dir
+            && self.context.common_dir == other.context.common_dir
+            && self.branch == other.branch
+            && self.head == other.head
+            && self.merge_head == other.merge_head
+            && self.rebase_in_progress == other.rebase_in_progress
+            && self.bisect_in_progress == other.bisect_in_progress
+            && self.refs_fingerprint == other.refs_fingerprint
+            && self.sidebar_fingerprint == other.sidebar_fingerprint
+            && self.remote_url == other.remote_url
+            && self.remotes == other.remotes
+            && self.stashes == other.stashes
+            && self.worktrees == other.worktrees
+            && self.submodules == other.submodules
+            && self.changes == other.changes
+    }
+
     /// The commit a branch, remote branch or tag resolves to, when the
     /// snapshot read that ref. Used by the sidebar to jump to the commit
     /// behind the row the user clicked.
@@ -487,7 +509,6 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
     }
     let remotes = remotes(&repo);
     let remote_url = crate::remote::remote_url_from_remotes(&remotes);
-    let refs_fingerprint = sidebar_refs.fingerprint;
     let merge_head = read_merge_head(&context.git_dir);
     let rebase_in_progress = crate::rewrite::rebase_in_progress(&context);
     let bisect_in_progress = is_bisect_in_progress(&context.git_dir);
@@ -506,15 +527,29 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
         branch_upstreams: sidebar_refs.branch_upstreams,
         remotes,
         remote_url,
-        refs_fingerprint,
+        refs_fingerprint: 0,
         sidebar_fingerprint: 0,
         stashes: Vec::new(),
         worktrees: Vec::new(),
         submodules: Vec::new(),
         changes: Vec::new(),
     };
+    snapshot.refs_fingerprint = compute_snapshot_refs_fingerprint(&snapshot);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
     Ok(snapshot)
+}
+
+/// Computes a fast (< 1ms) stamp over `.git` metadata files (`HEAD`, reflog/refs,
+/// `packed-refs`, `config`, merge/rebase/bisect state, `.gitmodules`, linked
+/// worktrees, and up to 1,024 loose refs). Returns `None` when loose refs
+/// exceed the budget so callers fall back to normal repository scanning.
+pub fn git_metadata_stamp(context: &RepoContext) -> Option<u64> {
+    refs::git_metadata_stamp(context)
+}
+
+/// Computes a combined stamp covering `.git` metadata plus `.git/index`.
+pub fn git_index_and_metadata_stamp(context: &RepoContext) -> Option<u64> {
+    refs::git_index_and_metadata_stamp(context)
 }
 
 fn read_merge_head(git_dir: &std::path::Path) -> Option<[u8; 20]> {

@@ -4,6 +4,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::{RepoSnapshot, StashInfo};
 use crate::cli_runner::GitCli;
+use crate::context::RepoContext;
 use crate::error::SnapshotError;
 use crate::remote::RemoteInfo;
 
@@ -30,7 +31,6 @@ pub(super) struct SidebarRefs {
     pub(super) branch_tips: Vec<(String, [u8; 20])>,
     pub(super) tag_tips: Vec<(String, [u8; 20])>,
     pub(super) branch_upstreams: Vec<(String, String)>,
-    pub(super) fingerprint: u64,
 }
 
 /// Streams local branch refs (`refs/heads/*`) in a single `git for-each-ref`
@@ -214,20 +214,11 @@ pub(super) fn branch_name(repo: &gix::Repository) -> Result<String, SnapshotErro
 
 pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, SnapshotError> {
     let mut refs = SidebarRefs::default();
-    let mut hasher = DefaultHasher::new();
     for reference in repo.references()?.all()? {
         let reference = reference?;
         let Some(name) = reference.name().as_bstr().to_str().ok() else {
             continue;
         };
-        if name.starts_with("refs/heads/")
-            || name.starts_with("refs/remotes/")
-            || name.starts_with("refs/tags/")
-            || name == "refs/stash"
-        {
-            name.hash(&mut hasher);
-            reference.target().hash(&mut hasher);
-        }
         if let Some(name) = name.strip_prefix("refs/heads/") {
             let name = name.to_owned();
             if let Some(Ok(tracking)) =
@@ -269,11 +260,6 @@ pub(super) fn sidebar_refs(repo: &gix::Repository) -> Result<SidebarRefs, Snapsh
             refs.tags.push(name);
         }
     }
-    if let Ok(stash_log) = std::fs::read(repo.common_dir().join("logs/refs/stash")) {
-        b"logs/refs/stash".hash(&mut hasher);
-        stash_log.hash(&mut hasher);
-    }
-    refs.fingerprint = hasher.finish();
     for names in [
         &mut refs.branches,
         &mut refs.remote_branches,
@@ -446,4 +432,141 @@ pub(super) fn branch_ahead_behind(
         .map(|walk| walk.filter(Result::is_ok).count())
         .unwrap_or(0);
     (ahead, behind)
+}
+
+const MAX_LOOSE_REF_STAT_ENTRIES: usize = 1_024;
+
+pub(super) fn git_metadata_stamp(context: &RepoContext) -> Option<u64> {
+    let mut hasher = DefaultHasher::new();
+    hash_head_file(&context.git_dir.join("HEAD"), &mut hasher);
+    if context.git_dir != context.common_dir {
+        b"common_head".hash(&mut hasher);
+        hash_head_file(&context.common_dir.join("HEAD"), &mut hasher);
+    }
+    for (tag, path) in [
+        ("merge_head", context.git_dir.join("MERGE_HEAD")),
+        ("bisect_start", context.git_dir.join("BISECT_START")),
+        ("rebase_merge", context.git_dir.join("rebase-merge")),
+        ("rebase_apply", context.git_dir.join("rebase-apply")),
+        ("config_wt", context.git_dir.join("config.worktree")),
+        ("packed_refs", context.common_dir.join("packed-refs")),
+        ("config", context.common_dir.join("config")),
+        ("stash_ref", context.common_dir.join("refs/stash")),
+        ("stash_log", context.common_dir.join("logs/refs/stash")),
+        ("gitmodules", context.work_dir.join(".gitmodules")),
+    ] {
+        tag.hash(&mut hasher);
+        hash_path_metadata(&path, &mut hasher);
+    }
+    hash_worktrees_metadata(&context.common_dir.join("worktrees"), &mut hasher);
+    let mut remaining = MAX_LOOSE_REF_STAT_ENTRIES;
+    for dir_name in ["heads", "remotes", "tags"] {
+        dir_name.hash(&mut hasher);
+        let root = context.common_dir.join("refs").join(dir_name);
+        if !hash_loose_refs_dir(&root, &mut remaining, &mut hasher) {
+            return None;
+        }
+    }
+    Some(hasher.finish())
+}
+
+pub(super) fn git_index_and_metadata_stamp(context: &RepoContext) -> Option<u64> {
+    let meta_stamp = git_metadata_stamp(context)?;
+    let mut hasher = DefaultHasher::new();
+    meta_stamp.hash(&mut hasher);
+    b"index".hash(&mut hasher);
+    hash_path_metadata(&context.git_dir.join("index"), &mut hasher);
+    Some(hasher.finish())
+}
+
+fn hash_head_file(path: &std::path::Path, hasher: &mut DefaultHasher) {
+    hash_path_metadata(path, hasher);
+    if let Ok(meta) = std::fs::metadata(path)
+        && meta.len() <= 256
+        && let Ok(bytes) = std::fs::read(path)
+    {
+        bytes.hash(hasher);
+    }
+}
+
+fn hash_path_metadata(path: &std::path::Path, hasher: &mut DefaultHasher) {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            true.hash(hasher);
+            meta.len().hash(hasher);
+            if let Ok(modified) = meta.modified()
+                && let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                dur.as_secs().hash(hasher);
+                dur.subsec_nanos().hash(hasher);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                meta.ino().hash(hasher);
+                meta.ctime().hash(hasher);
+                meta.ctime_nsec().hash(hasher);
+            }
+        }
+        Err(_) => {
+            false.hash(hasher);
+        }
+    }
+}
+
+fn hash_worktrees_metadata(root: &std::path::Path, hasher: &mut DefaultHasher) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        false.hash(hasher);
+        return;
+    };
+    true.hash(hasher);
+    let mut names: Vec<std::ffi::OsString> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.file_name()))
+        .collect();
+    names.sort_unstable();
+    for name in names {
+        name.hash(hasher);
+        let wt_dir = root.join(name);
+        hash_head_file(&wt_dir.join("HEAD"), hasher);
+        hash_path_metadata(&wt_dir.join("gitdir"), hasher);
+    }
+}
+
+fn hash_loose_refs_dir(
+    root: &std::path::Path,
+    remaining: &mut usize,
+    hasher: &mut DefaultHasher,
+) -> bool {
+    if !root.is_dir() {
+        return true;
+    }
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                stack.push(path);
+            } else {
+                if *remaining == 0 {
+                    return false;
+                }
+                *remaining -= 1;
+                let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+                files.push((rel, path));
+            }
+        }
+    }
+    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    for (rel, path) in files {
+        rel.hash(hasher);
+        hash_path_metadata(&path, hasher);
+    }
+    true
 }

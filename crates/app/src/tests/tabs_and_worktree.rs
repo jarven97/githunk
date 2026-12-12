@@ -2258,6 +2258,89 @@ fn auto_refresh_tick_skips_when_disabled_or_busy_and_refreshes_external_changes(
 }
 
 #[gpui_kit::test]
+fn auto_refresh_tick_is_noop_when_repo_unchanged(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    cx.run_until_parked();
+
+    let (tab_entity, sidebar_rev_before, tab_gen_before, history_len_before) = with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().expect("active tab");
+        let tab_ref = tab.read(cx);
+        (
+            tab.clone(),
+            tab_ref.sidebar_revision(),
+            tab_ref.generation,
+            tab_ref.history().map_or(0, |h| h.commits.len()),
+        )
+    });
+
+    app.update(cx, |app, cx| {
+        app.settings_form.settings.auto_refresh_interval_secs = Some(60);
+        assert!(app.trigger_auto_refresh_tick(cx));
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let tab_ref = tab_entity.read(cx);
+        assert!(!tab_ref.refreshing);
+        assert!(!tab_ref.manual_refreshing);
+        assert_eq!(tab_ref.sidebar_revision(), sidebar_rev_before);
+        assert_eq!(tab_ref.generation, tab_gen_before);
+        assert_eq!(
+            tab_ref.history().map_or(0, |h| h.commits.len()),
+            history_len_before
+        );
+        assert!(!tab_ref.history_needs_load());
+    });
+}
+
+#[gpui_kit::test]
+fn auto_refresh_tick_detects_external_commit_and_file_change(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    cx.run_until_parked();
+
+    let prev_head = with_app(cx, |cx| {
+        app.read(cx)
+            .active_tab()
+            .and_then(|tab| tab.read(cx).snapshot.as_ref().and_then(|s| s.head))
+    });
+
+    fs::write(repo.path.join("README.md"), "updated externally\n").unwrap();
+    let cli = githunk_git_core::cli_runner::GitCli::default();
+    cli.run(&repo.path, &["add", "README.md"]).unwrap();
+    cli.run(
+        &repo.path,
+        &["commit", "-m", "External commit for auto refresh"],
+    )
+    .unwrap();
+    fs::write(repo.path.join("untracked_external.txt"), "dirty\n").unwrap();
+
+    app.update(cx, |app, cx| {
+        app.settings_form.settings.auto_refresh_interval_secs = Some(60);
+        assert!(app.trigger_auto_refresh_tick(cx));
+    });
+    cx.run_until_parked();
+
+    with_app(cx, |cx| {
+        let tab_ref = app.read(cx).active_tab().expect("active tab").read(cx);
+        let new_head = tab_ref.snapshot.as_ref().and_then(|s| s.head);
+        assert_ne!(prev_head, new_head);
+        assert!(
+            tab_ref
+                .changes()
+                .iter()
+                .any(|c| c.path == Path::new("untracked_external.txt"))
+        );
+        assert!(tab_ref.history().is_some_and(|h| {
+            h.commits
+                .iter()
+                .any(|c| c.subject == "External commit for auto refresh")
+        }));
+    });
+}
+
+#[gpui_kit::test]
 fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
     cx: &mut gpui_kit::TestAppContext,
 ) {

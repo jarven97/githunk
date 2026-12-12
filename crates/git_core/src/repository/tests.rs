@@ -728,3 +728,98 @@ fn scoped_worktree_only_refresh_skips_other_worktrees_until_requested() {
         "inactive worktree count should update when scan_other_worktrees is true"
     );
 }
+
+#[test]
+fn head_only_plus_deferred_refs_matches_full_snapshot_refs_fingerprint() {
+    let (temp, cli) = initialized_repo("deferred-refs-fingerprint");
+    let bare = TempRepo::new("deferred-refs-bare");
+    cli.run(&bare.0, &["init", "-q", "--bare"])
+        .expect("init bare remote");
+    let bare_url = bare.0.to_str().unwrap();
+
+    cli.run(&temp.0, &["remote", "add", "origin", bare_url])
+        .expect("add origin");
+    cli.run(&temp.0, &["push", "-u", "origin", "main"])
+        .expect("push main");
+    cli.run(&temp.0, &["branch", "feature/local-a"])
+        .expect("create local branch");
+    cli.run(&temp.0, &["checkout", "-qb", "feature/remote-only"])
+        .expect("create remote branch");
+    cli.run(
+        &temp.0,
+        &["commit", "--allow-empty", "-qm", "remote commit"],
+    )
+    .expect("commit remote branch");
+    cli.run(&temp.0, &["push", "origin", "feature/remote-only"])
+        .expect("push remote branch");
+    cli.run(&temp.0, &["checkout", "-q", "main"])
+        .expect("return to main");
+    cli.run(&temp.0, &["branch", "-D", "feature/remote-only"])
+        .expect("drop local remote-only copy");
+    cli.run(&temp.0, &["tag", "v1.0-light"])
+        .expect("create lightweight tag");
+    cli.run(&temp.0, &["tag", "-a", "v2.0-ann", "-m", "Annotated tag"])
+        .expect("create annotated tag");
+    std::fs::write(temp.0.join("tracked.txt"), "stashed edit\n").expect("write tracked file");
+    cli.run(&temp.0, &["stash", "push", "-qm", "stash-entry"])
+        .expect("create stash");
+
+    let mut progressive = load_snapshot_head_only(&temp.0).expect("load head-only snapshot");
+    let local = load_local_refs(&progressive.context, &cli).expect("load local refs");
+    apply_local_refs(&mut progressive, local);
+    let remote_tags =
+        load_remote_and_tag_refs(&progressive.context, &cli).expect("load remote and tag refs");
+    apply_remote_and_tag_refs(&mut progressive, remote_tags);
+    let progressive = load_working_tree_snapshot(progressive, &cli).expect("load working tree");
+
+    let fast = load_snapshot_fast(&temp.0).expect("load fast snapshot");
+    let full = load_snapshot(&temp.0, &cli).expect("load full snapshot");
+    let scoped = refresh_snapshot_scoped(&progressive, WatchScope::ALL, false, &cli)
+        .expect("scoped refresh");
+
+    assert_eq!(progressive.refs_fingerprint, fast.refs_fingerprint);
+    assert_eq!(progressive.refs_fingerprint, full.refs_fingerprint);
+    assert_eq!(progressive.refs_fingerprint, scoped.refs_fingerprint);
+    assert_eq!(progressive.sidebar_fingerprint, scoped.sidebar_fingerprint);
+}
+
+#[test]
+fn git_index_and_metadata_stamp_detects_ref_and_index_changes() {
+    let (temp, cli) = initialized_repo("git-stamp");
+    let context = RepoContext::open(&temp.0).expect("open context");
+
+    let meta_initial = git_metadata_stamp(&context).expect("initial meta stamp");
+    let full_initial = git_index_and_metadata_stamp(&context).expect("initial full stamp");
+    assert_eq!(meta_initial, git_metadata_stamp(&context).unwrap());
+    assert_eq!(
+        full_initial,
+        git_index_and_metadata_stamp(&context).unwrap()
+    );
+
+    std::fs::write(temp.0.join("tracked.txt"), "staged edit\n").expect("modify tracked file");
+    cli.run(&temp.0, &["add", "tracked.txt"])
+        .expect("stage file");
+    let meta_after_add = git_metadata_stamp(&context).expect("meta stamp after add");
+    let full_after_add = git_index_and_metadata_stamp(&context).expect("full stamp after add");
+    assert_eq!(meta_initial, meta_after_add);
+    assert_ne!(full_initial, full_after_add);
+
+    cli.run(&temp.0, &["commit", "-qm", "commit staged edit"])
+        .expect("commit change");
+    let meta_after_commit = git_metadata_stamp(&context).expect("meta stamp after commit");
+    let full_after_commit =
+        git_index_and_metadata_stamp(&context).expect("full stamp after commit");
+    assert_ne!(meta_after_add, meta_after_commit);
+    assert_ne!(full_after_add, full_after_commit);
+
+    cli.run(&temp.0, &["branch", "feature/stamp"])
+        .expect("create branch");
+    let meta_after_branch = git_metadata_stamp(&context).expect("meta stamp after branch");
+    assert_ne!(meta_after_commit, meta_after_branch);
+
+    std::fs::write(temp.0.join("tracked.txt"), "stash edit\n").expect("edit before stash");
+    cli.run(&temp.0, &["stash", "push", "-qm", "stamp-stash"])
+        .expect("stash change");
+    let meta_after_stash = git_metadata_stamp(&context).expect("meta stamp after stash");
+    assert_ne!(meta_after_branch, meta_after_stash);
+}
