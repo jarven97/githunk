@@ -1361,6 +1361,13 @@ impl GitHunk {
         self.watcher.watched_worktree = Some(path.clone());
         self.watcher.next_worktree_refresh_after = None;
         self.watcher.pending_worktree_refresh_scope = None;
+        // Never spawn real OS FSEvents/notify watcher threads under GPUI's
+        // deterministic `TestScheduler`: waking a local GPUI foreground task
+        // from an external OS thread triggers a non-determinism panic/SIGABRT.
+        if cfg!(test) {
+            drop(old_watcher);
+            return;
+        }
         let app = cx.entity();
         self.watcher.watch_task = Some(cx.spawn(async move |_, cx| {
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<WatchEvent>();
@@ -1390,23 +1397,23 @@ impl GitHunk {
                 // Pure event-driven wait when idle (0 timers, 0 main-thread wakeups).
                 // Only arm a one-shot timer when a worktree-files refresh was
                 // deferred by the adaptive scan cooldown.
-                let first_event: Option<WatchEvent> = if let Some(wait) = pending_cooldown_wait.take()
-                {
-                    let mut next_fut = rx.next().fuse();
-                    let mut timer_fut = cx.background_executor().timer(wait).fuse();
-                    futures::select_biased! {
-                        ev = next_fut => {
-                            let Some(ev) = ev else { break; };
-                            Some(ev)
+                let first_event: Option<WatchEvent> =
+                    if let Some(wait) = pending_cooldown_wait.take() {
+                        let mut next_fut = rx.next().fuse();
+                        let mut timer_fut = cx.background_executor().timer(wait).fuse();
+                        futures::select_biased! {
+                            ev = next_fut => {
+                                let Some(ev) = ev else { break; };
+                                Some(ev)
+                            }
+                            _ = timer_fut => None,
                         }
-                        _ = timer_fut => None,
-                    }
-                } else {
-                    let Some(ev) = rx.next().await else {
-                        break;
+                    } else {
+                        let Some(ev) = rx.next().await else {
+                            break;
+                        };
+                        Some(ev)
                     };
-                    Some(ev)
-                };
 
                 let mut incoming_scope = githunk_git_core::WatchScope::EMPTY;
                 let mut failed_error = None;

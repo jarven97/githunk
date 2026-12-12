@@ -260,8 +260,18 @@ pub(crate) fn file_url_to_path(url: &str) -> Option<PathBuf> {
     };
     let path_only = rest.split(['?', '#']).next().unwrap_or(&rest);
     let decoded = percent_decode_utf8(path_only)?;
-    let path = PathBuf::from(decoded);
+    let normalized = strip_windows_drive_leading_slash(&decoded);
+    let path = PathBuf::from(normalized);
     (!path.as_os_str().is_empty()).then_some(path)
+}
+
+fn strip_windows_drive_leading_slash(path: &str) -> &str {
+    let bytes = path.as_bytes();
+    if bytes.len() >= 3 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' {
+        &path[1..]
+    } else {
+        path
+    }
 }
 
 fn percent_decode_utf8(input: &str) -> Option<String> {
@@ -334,7 +344,20 @@ mod tests {
             file_url_to_path("file://localhost/tmp/demo"),
             Some(PathBuf::from("/tmp/demo"))
         );
+        assert_eq!(
+            file_url_to_path("file:///C:/Users/demo/My%20Repo"),
+            Some(PathBuf::from("C:/Users/demo/My Repo"))
+        );
         assert_eq!(file_url_to_path("https://example.com/repo"), None);
+    }
+
+    fn path_to_file_url(path: &Path) -> String {
+        let raw = path.display().to_string().replace('\\', "/");
+        if raw.starts_with('/') {
+            format!("file://{raw}")
+        } else {
+            format!("file:///{raw}")
+        }
     }
 
     #[test]
@@ -351,8 +374,8 @@ mod tests {
         let file = dir.join("README.md");
         std::fs::write(&file, "hello").unwrap();
 
-        let dir_url = format!("file://{}", dir.display());
-        let file_url = format!("file://{}", file.display());
+        let dir_url = path_to_file_url(&dir);
+        let file_url = path_to_file_url(&file);
         let resolved = parse_open_urls(&[file_url, dir_url]);
         let canonical = std::fs::canonicalize(&dir).unwrap();
         assert_eq!(resolved, vec![canonical]);
