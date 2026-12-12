@@ -14,11 +14,11 @@ use gpui_kit::component::diff::{DiffSide, DiffSpanHighlight};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::scroll::ScrollableElement as _;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Entity, MouseButton, Pixels, ScrollHandle, SharedString,
-    UniformListScrollHandle, Window, div, px,
+    UniformListScrollHandle, Window, div, px, relative,
 };
 
 use crate::settings::ConflictViewMode;
@@ -1622,6 +1622,7 @@ fn render_side_pane(
             .collect(),
     );
     let active_hunk = model.active_hunk;
+    let side_overview_markers = extract_side_overview_markers(&display_rows, &hunk_choices);
     let row_count = display_rows.len();
     let spacer_rows = crate::ui::diff_viewer::bottom_spacer_rows_for("conflict-side");
     let total_rows = row_count + spacer_rows;
@@ -2109,6 +2110,17 @@ fn render_side_pane(
                             .track_scroll(&vertical_scroll),
                         ),
                 )
+                .children(render_conflict_overview_strip(
+                    if side == ConflictSide::Current {
+                        "conflict-overview-ruler-current"
+                    } else {
+                        "conflict-overview-ruler-incoming"
+                    },
+                    total_rows,
+                    side_overview_markers,
+                    vertical_scroll.clone(),
+                    colors,
+                ))
                 .vertical_scrollbar(&vertical_scroll)
                 .horizontal_scrollbar(&horizontal_scroll),
         )
@@ -2125,7 +2137,7 @@ fn render_inline_pane(
     scroll: &ConflictPaneScroll,
     span_highlights: &[DiffSpanHighlight],
     callbacks: &ConflictWorkspaceCallbacks,
-    _colors: ThemeColor,
+    colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -2139,6 +2151,7 @@ fn render_inline_pane(
         side_highlighter_for(path, ConflictSide::Incoming, model);
     let (display_rows, max_line_chars, _) =
         inline_display_rows_for(show_base, model, &current_ranges, &incoming_ranges);
+    let inline_overview_markers = extract_inline_overview_markers(&display_rows);
     let display_rows = Arc::new(display_rows);
     let total_rows = display_rows.len();
     let max_line_no = max_curr_line.max(max_inc_line);
@@ -2571,6 +2584,13 @@ fn render_inline_pane(
                     .track_scroll(&vertical_scroll),
                 ),
         )
+        .children(render_conflict_overview_strip(
+            "conflict-overview-ruler-inline",
+            total_rows,
+            inline_overview_markers,
+            vertical_scroll.clone(),
+            colors,
+        ))
         .vertical_scrollbar(&vertical_scroll)
         .horizontal_scrollbar(&horizontal_scroll)
         .into_any_element()
@@ -2671,25 +2691,222 @@ fn render_result_pane(
             let theme = cx.theme();
             let font_size = theme.mono_font_size * crate::app::current_ui_zoom(cx);
             div()
+                .relative()
                 .flex_1()
                 .size_full()
                 .min_h_0()
                 .min_w_0()
                 .overflow_hidden()
-                .flex()
-                .flex_col()
                 .child(
-                    Editor::new(result_textarea)
-                        .appearance(false)
-                        .bordered(false)
-                        .h_full()
-                        .w_full()
-                        .flex_1()
-                        .font_family(theme.mono_font_family.clone())
-                        .text_size(font_size),
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left_0()
+                        .right(-CONFLICT_RESULT_RIGHT_INSET)
+                        .flex()
+                        .flex_col()
+                        .child(
+                            Editor::new(result_textarea)
+                                .xsmall()
+                                .appearance(false)
+                                .bordered(false)
+                                .h_full()
+                                .w_full()
+                                .flex_1()
+                                .font_family(theme.mono_font_family.clone())
+                                .text_size(font_size),
+                        ),
                 )
         })
         .into_any_element()
+}
+
+/// Right-side padding (`Size::XSmall.input_px()`) that `gpui-component`'s `Editor`
+/// reserves outside `input_bounds`, causing the active-line quad to stop short of
+/// the pane edge. We extend the editor frame right by this amount inside an
+/// `overflow_hidden()` wrapper and pull the scrollbar viewport back by the same
+/// inset with a transparent track.
+pub(crate) const CONFLICT_RESULT_RIGHT_INSET: Pixels = px(4.0);
+
+pub(crate) fn configure_conflict_result_scrollbar(state: &mut EditorState) {
+    #[derive(Clone)]
+    struct AdjustedScrollbarHandle(gpui_kit::base::input::EditorScrollbarContext);
+
+    impl gpui_kit::base::ScrollbarHandle for AdjustedScrollbarHandle {
+        fn viewport_bounds(&self) -> gpui_kit::Bounds<Pixels> {
+            let mut bounds = self.0.viewport_bounds();
+            bounds.size.width = (bounds.size.width - CONFLICT_RESULT_RIGHT_INSET).max(px(0.0));
+            bounds
+        }
+
+        fn content_size(&self) -> gpui_kit::Size<Pixels> {
+            let mut content = self.0.content_size();
+            content.width = (content.width - CONFLICT_RESULT_RIGHT_INSET).max(px(0.0));
+            content
+        }
+
+        fn offset(&self) -> gpui_kit::Point<Pixels> {
+            self.0.offset()
+        }
+
+        fn set_offset(&self, offset: gpui_kit::Point<Pixels>) {
+            self.0.set_offset(offset);
+        }
+    }
+
+    state.set_scrollbar_renderer(Some(Rc::new(|ctx, _, _| {
+        use gpui_kit::base::{Scrollbar, ScrollbarAxis};
+
+        let axis = ctx.axis();
+        let placement = ctx.placement();
+        let handle = AdjustedScrollbarHandle(ctx);
+        let scrollbar = match axis {
+            ScrollbarAxis::Vertical => Scrollbar::vertical(&handle),
+            ScrollbarAxis::Horizontal => Scrollbar::horizontal(&handle),
+            ScrollbarAxis::Both => Scrollbar::new(&handle),
+        };
+        scrollbar
+            .placement(placement)
+            .styles(|s| s.track(|t| t.bg(gpui_kit::transparent_black())))
+            .into_any_element()
+    })));
+}
+
+struct ConflictOverviewMarker {
+    start_row: usize,
+    end_row: usize,
+    resolved: bool,
+}
+
+fn extract_side_overview_markers(
+    rows: &[SideDisplayRow],
+    hunk_choices: &[ConflictHunkChoice],
+) -> Vec<ConflictOverviewMarker> {
+    let mut markers = Vec::new();
+    let mut current: Option<ConflictOverviewMarker> = None;
+    for (ix, row) in rows.iter().enumerate() {
+        match row {
+            SideDisplayRow::HunkHeader { hunk_index, .. } => {
+                if let Some(m) = current.take() {
+                    markers.push(m);
+                }
+                let resolved = hunk_choices
+                    .get(*hunk_index)
+                    .is_some_and(|c| c.is_resolved());
+                current = Some(ConflictOverviewMarker {
+                    start_row: ix,
+                    end_row: ix + 1,
+                    resolved,
+                });
+            }
+            SideDisplayRow::BaseHeader
+            | SideDisplayRow::BaseEmpty
+            | SideDisplayRow::BaseLine { .. }
+            | SideDisplayRow::HunkEmpty { .. }
+            | SideDisplayRow::HunkLine { .. } => {
+                if let Some(m) = current.as_mut() {
+                    m.end_row = ix + 1;
+                }
+            }
+            SideDisplayRow::CommonLine { .. } => {
+                if let Some(m) = current.take() {
+                    markers.push(m);
+                }
+            }
+        }
+    }
+    if let Some(m) = current.take() {
+        markers.push(m);
+    }
+    markers
+}
+
+fn extract_inline_overview_markers(rows: &[InlineDisplayRow]) -> Vec<ConflictOverviewMarker> {
+    let mut markers = Vec::new();
+    let mut current: Option<ConflictOverviewMarker> = None;
+    for (ix, row) in rows.iter().enumerate() {
+        match row {
+            InlineDisplayRow::HunkHeader { choice, .. } => {
+                if let Some(m) = current.take() {
+                    markers.push(m);
+                }
+                current = Some(ConflictOverviewMarker {
+                    start_row: ix,
+                    end_row: ix + 1,
+                    resolved: choice.is_resolved(),
+                });
+            }
+            InlineDisplayRow::CommonLine { .. } => {
+                if let Some(m) = current.take() {
+                    markers.push(m);
+                }
+            }
+            InlineDisplayRow::SectionLabel { .. }
+            | InlineDisplayRow::CurrentLine { .. }
+            | InlineDisplayRow::BaseLine { .. }
+            | InlineDisplayRow::IncomingLine { .. }
+            | InlineDisplayRow::ResolvedLine { .. }
+            | InlineDisplayRow::EmptyNote { .. } => {
+                if let Some(m) = current.as_mut() {
+                    m.end_row = ix + 1;
+                }
+            }
+        }
+    }
+    if let Some(m) = current.take() {
+        markers.push(m);
+    }
+    markers
+}
+
+fn render_conflict_overview_strip(
+    selector: &'static str,
+    total_rows: usize,
+    markers: Vec<ConflictOverviewMarker>,
+    scroll_handle: UniformListScrollHandle,
+    colors: ThemeColor,
+) -> Option<AnyElement> {
+    if total_rows == 0 || markers.is_empty() {
+        return None;
+    }
+    let denom = total_rows as f32;
+    Some(
+        div()
+            .debug_selector(move || selector.into())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .right(px(4.0))
+            .w(px(6.0))
+            .children(markers.into_iter().map(|marker| {
+                let top_frac = (marker.start_row as f32 / denom).clamp(0.0, 1.0);
+                let height_frac = (marker.end_row.saturating_sub(marker.start_row).max(1) as f32
+                    / denom)
+                    .clamp(0.0, (1.0 - top_frac).max(0.0));
+                let color = if marker.resolved {
+                    colors.success
+                } else {
+                    colors.warning
+                };
+                let scroll = scroll_handle.clone();
+                let jump_row = marker.start_row;
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(relative(top_frac))
+                    .h(relative(height_frac))
+                    .min_h(px(3.0))
+                    .rounded_xs()
+                    .bg(color.opacity(crate::ui::diff_viewer::DIFF_OVERVIEW_MARKER_OPACITY))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| {
+                        scroll.scroll_to_item(jump_row, gpui_kit::ScrollStrategy::Center);
+                    })
+            }))
+            .into_any_element(),
+    )
 }
 
 fn extract_word_at_offset(text: &str, byte_offset: usize) -> Option<(usize, String)> {
@@ -2875,8 +3092,9 @@ fn render_code_line(
     } else {
         accent_bar
     };
+    let active_line_bg = style.highlight_theme.style.editor_active_line;
     let effective_bg = if is_cursor && bg.is_none() {
-        Some(style.colors.primary.opacity(0.09))
+        active_line_bg
     } else {
         bg
     };
@@ -2896,12 +3114,9 @@ fn render_code_line(
         .items_center()
         .when_some(effective_bg, |row, bg| row.bg(bg))
         .when(is_cursor && bg.is_some(), |row| {
-            row.child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(style.colors.primary.opacity(0.09)),
-            )
+            row.when_some(active_line_bg, |row, active_bg| {
+                row.child(div().absolute().inset_0().bg(active_bg.opacity(0.45)))
+            })
         })
         .font_family(style.font_family.clone())
         .text_size(style.font_size)
@@ -2948,6 +3163,7 @@ fn render_code_line(
                 cx,
             )
         })
+        .occlude(true)
         .into_any_element()
     } else {
         row.into_any_element()
@@ -3378,5 +3594,175 @@ mod tests {
             r,
             InlineDisplayRow::CurrentLine { text, .. } if text.as_ref() == "ours"
         )));
+    }
+
+    #[gpui_kit::test]
+    fn initial_conflict_scrolls_to_first_hunk_and_result_active_line_reaches_right_edge(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{Context, Focusable as _, Render, ScrollStrategy};
+
+        struct Harness {
+            model: ThreeWayConflictModel,
+            result_editor: Entity<EditorState>,
+            current_scroll: ConflictPaneScroll,
+            incoming_scroll: ConflictPaneScroll,
+        }
+
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let colors = cx.theme().colors;
+                div()
+                    .w(px(800.0))
+                    .h(px(420.0))
+                    .flex()
+                    .child(render_conflict_workspace(
+                        ConflictWorkspaceProps {
+                            path: Some(Path::new("src/demo.rs")),
+                            mode: ConflictViewMode::TwoPlusOne,
+                            show_base: false,
+                            inline_editing: false,
+                            busy: false,
+                            model: &self.model,
+                            result_textarea: &self.result_editor,
+                            cursor: None,
+                            focus_handle: None,
+                            current_scroll: &self.current_scroll,
+                            incoming_scroll: &self.incoming_scroll,
+                            span_highlights: &[],
+                            search_overlays: Vec::new(),
+                        },
+                        ConflictWorkspaceCallbacks {
+                            on_toggle_side: Rc::new(|_, _, _, _| {}),
+                            on_set_choice: Rc::new(|_, _, _, _| {}),
+                            on_sync_result_from_choices: Rc::new(|_, _, _| {}),
+                            on_toggle_inline_editing: Rc::new(|_, _, _| {}),
+                            on_click_line: Rc::new(|_, _, _, _| {}),
+                            on_select_word: Rc::new(|_, _, _, _, _, _| {}),
+                            on_line_context_menu: None,
+                            on_request_redraw: None,
+                        },
+                        colors,
+                        cx,
+                    ))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let mut working = String::new();
+        for i in 1..=80 {
+            working.push_str(&format!("let leading_{i} = {i};\n"));
+        }
+        working.push_str("<<<<<<< HEAD\nlet ours = 1;\n=======\nlet theirs = 2;\n>>>>>>> feat\n");
+        for i in 1..=20 {
+            working.push_str(&format!("let trailing_{i} = {i};\n"));
+        }
+
+        let model = ThreeWayConflictModel::parse(&working, None);
+        let current_scroll = ConflictPaneScroll::new();
+        let incoming_scroll = ConflictPaneScroll::new();
+        let current_hunk_row =
+            conflict_row_index_for_hunk(&model, ConflictSide::Current, false, 0).expect("hunk 0");
+        let incoming_hunk_row =
+            conflict_row_index_for_hunk(&model, ConflictSide::Incoming, false, 0).expect("hunk 0");
+        current_scroll
+            .vertical
+            .scroll_to_item(current_hunk_row, ScrollStrategy::Center);
+        incoming_scroll
+            .vertical
+            .scroll_to_item(incoming_hunk_row, ScrollStrategy::Center);
+
+        let initial_result = model.live_result();
+        let first_conflict_offset = initial_result
+            .find("\n<<<<<<<")
+            .map(|ix| ix + 1)
+            .expect("conflict marker");
+
+        let (view, vcx) = cx.add_window_view({
+            let current_scroll = current_scroll.clone();
+            let incoming_scroll = incoming_scroll.clone();
+            move |window, cx| {
+                let result_editor = cx.new(|cx| {
+                    let mut state = EditorState::new(window, cx)
+                        .line_number(true)
+                        .soft_wrap(false)
+                        .searchable(true);
+                    configure_conflict_result_scrollbar(&mut state);
+                    state.set_value(initial_result, window, cx);
+                    state.set_selected_range(first_conflict_offset..first_conflict_offset, cx);
+                    state
+                });
+                Harness {
+                    model,
+                    result_editor,
+                    current_scroll,
+                    incoming_scroll,
+                }
+            }
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        // 1. Current and Incoming side panes auto-scrolled down to hunk 0.
+        let current_y = current_scroll.vertical.0.borrow().base_handle.offset().y;
+        let incoming_y = incoming_scroll.vertical.0.borrow().base_handle.offset().y;
+        assert!(
+            current_y < px(-500.0),
+            "current pane should auto-scroll to hunk 0, got {current_y:?}"
+        );
+        assert!(
+            incoming_y < px(-500.0),
+            "incoming pane should auto-scroll to hunk 0, got {incoming_y:?}"
+        );
+
+        // 2. Result editor scrolled down to the first conflict without stealing focus.
+        let result_editor = view.read_with(vcx, |h, _| h.result_editor.clone());
+        let (result_scroll_y, result_focused) = vcx.update(|window, cx| {
+            let state = result_editor.read(cx);
+            (
+                state.scroll_offset().y,
+                state.focus_handle(cx).is_focused(window),
+            )
+        });
+        assert!(
+            result_scroll_y < px(-500.0),
+            "result editor should auto-scroll to first conflict, got {result_scroll_y:?}"
+        );
+        assert!(
+            !result_focused,
+            "auto-scrolling result editor must not steal focus"
+        );
+
+        // 3. Clicking / focusing the result editor paints the active-line quad flush to
+        //    the right edge of conflict-pane-result (no 4px right-side gap).
+        vcx.update(|window, cx| {
+            result_editor.read(cx).focus_handle(cx).focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        let pane_bounds = vcx
+            .debug_bounds("conflict-pane-result")
+            .expect("conflict-pane-result bounds");
+        let active_line_color = vcx.update(|_, cx| {
+            cx.theme()
+                .highlight_theme
+                .style
+                .editor_active_line
+                .expect("editor_active_line color")
+        });
+        let (scale, max_active_right) = vcx.update(|window, _| {
+            let scale = window.scale_factor();
+            let active_bg = gpui_kit::Background::from(active_line_color);
+            let max_right = window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.background == active_bg)
+                .map(|quad| px(quad.bounds.right().0 / scale))
+                .fold(px(0.0), |acc, r| acc.max(r));
+            (scale, max_right)
+        });
+        assert!(
+            max_active_right >= pane_bounds.right() - px(1.0 / scale),
+            "result active-line quad must reach flush to pane right edge: active_right={max_active_right:?} pane_right={:?}",
+            pane_bounds.right()
+        );
     }
 }
