@@ -298,8 +298,8 @@ pub(crate) struct DiffViewerProps {
     pub(crate) image: Option<ImageDiff>,
     pub(crate) markdown_preview: Option<Arc<String>>,
     pub(crate) markdown_before: Option<Arc<String>>,
-    pub(crate) patch: Option<String>,
-    pub(crate) overview_patch: Option<String>,
+    pub(crate) patch: Option<Arc<String>>,
+    pub(crate) overview_patch: Option<Arc<String>>,
     pub(crate) active_hunk_index: usize,
     pub(crate) split_ratio: f32,
     pub(crate) markdown_preview_active: bool,
@@ -887,6 +887,7 @@ pub(crate) fn render_diff(
         let overview_strip = overview_patch
             .as_deref()
             .or(patch.as_deref())
+            .map(String::as_str)
             .and_then(|source| render_diff_overview_strip(source, &diff_state, colors, cx));
         let split_has_center_divider = mode == DiffMode::Split
             && diff_state.read(cx).files().last().is_some_and(|file| {
@@ -1450,7 +1451,7 @@ pub(crate) fn render_diff(
                                         )
                                         .debug_selector(|| "diff-copy-patch".into())
                                         .on_click(move |_: &ClickEvent, window, cx| {
-                                            on_copy_patch(patch.clone(), window, cx);
+                                            on_copy_patch(patch.as_ref().clone(), window, cx);
                                         }),
                                 )
                             },
@@ -1512,7 +1513,7 @@ pub(crate) fn render_diff(
                 && !showing_blame_view)
                 .then(|| {
                     render_hunk_action_bar(
-                        patch.as_deref(),
+                        patch.as_deref().map(String::as_str),
                         selected_path.as_deref(),
                         active_hunk_index,
                         change_is_staged,

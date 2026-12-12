@@ -316,9 +316,9 @@ impl GitHunk {
             let state = state.clone();
             let diff = diff.clone();
             let overview_patch = if !diff.full_patch.is_empty() {
-                diff.full_patch.clone()
+                Arc::clone(&diff.full_patch)
             } else {
-                diff.patch.clone()
+                Arc::clone(&diff.patch)
             };
             tab.update(cx, |tab, cx| {
                 tab.apply_comparison_diff(target, diff);
@@ -2233,7 +2233,7 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn active_diff_patch(&self, cx: &App) -> Option<String> {
+    pub(crate) fn active_diff_patch(&self, cx: &App) -> Option<Arc<String>> {
         let tab = self.active_tab()?;
         let tab = tab.read(cx);
         if tab.center_view() != CenterView::Diff {
@@ -2244,9 +2244,9 @@ impl GitHunk {
             _ => tab.diff(),
         }?;
         if !diff.full_patch.is_empty() {
-            Some(diff.full_patch.clone())
+            Some(Arc::clone(&diff.full_patch))
         } else {
-            Some(diff.patch.clone())
+            Some(Arc::clone(&diff.patch))
         }
     }
 
@@ -2316,9 +2316,12 @@ impl GitHunk {
             };
             let files = state.read(cx).files().to_vec();
             let fp = ui::files_fingerprint(&files);
-            self.search_inputs
-                .diff_search
-                .sync_for_files(fp, mode, patch.as_deref(), &files);
+            self.search_inputs.diff_search.sync_for_files(
+                fp,
+                mode,
+                patch.as_deref().map(String::as_str),
+                &files,
+            );
 
             let preferred_side = self
                 .focused_diff_search_side(window, cx)
@@ -2505,9 +2508,12 @@ impl GitHunk {
             };
             let files = state.read(cx).files().to_vec();
             let fp = ui::files_fingerprint(&files);
-            self.search_inputs
-                .diff_search
-                .sync_for_files(fp, mode, patch.as_deref(), &files);
+            self.search_inputs.diff_search.sync_for_files(
+                fp,
+                mode,
+                patch.as_deref().map(String::as_str),
+                &files,
+            );
             self.search_inputs
                 .diff_search
                 .recompute_search_side(side, mode, &files);
@@ -2578,9 +2584,12 @@ impl GitHunk {
         let selected_side_hint = state.read(cx).selected_lines().map(|r| r.side());
         let files = state.read(cx).files().to_vec();
         let fp = ui::files_fingerprint(&files);
-        self.search_inputs
-            .diff_search
-            .sync_for_files(fp, mode, patch.as_deref(), &files);
+        self.search_inputs.diff_search.sync_for_files(
+            fp,
+            mode,
+            patch.as_deref().map(String::as_str),
+            &files,
+        );
         let (changed, scroll_pos) = self.search_inputs.diff_search.select_next_occurrence(
             &selected,
             selected_side_hint,
@@ -3905,8 +3914,8 @@ pub(crate) fn load_worktree_changes_diff(
                 FileDiff {
                     path: target.path().to_path_buf(),
                     rows: Arc::new(Vec::new()),
-                    patch: String::new(),
-                    full_patch: String::new(),
+                    patch: Arc::new(String::new()),
+                    full_patch: Arc::new(String::new()),
                     added: 0,
                     removed: 0,
                     fingerprint: std::hash::Hasher::finish(&hasher),
@@ -4030,8 +4039,8 @@ pub(crate) fn combine_change_diffs(
         FileDiff {
             path: target.path().to_path_buf(),
             rows: Arc::new(rows),
-            patch,
-            full_patch,
+            patch: Arc::new(patch),
+            full_patch: Arc::new(full_patch),
             added,
             removed,
             fingerprint: std::hash::Hasher::finish(&fingerprint),

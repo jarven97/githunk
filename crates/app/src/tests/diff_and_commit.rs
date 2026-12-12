@@ -5,24 +5,28 @@ fn directory_diffs_combine_patches_files_and_statistics() {
     let first = FileDiff {
         path: "src/one.rs".into(),
         rows: Arc::new(Vec::new()),
-        patch: concat!(
-            "diff --git a/src/one.rs b/src/one.rs\n",
-            "--- a/src/one.rs\n",
-            "+++ b/src/one.rs\n",
-            "@@ -1 +1 @@\n",
-            "-one\n",
-            "+first\n"
-        )
-        .into(),
-        full_patch: concat!(
-            "diff --git a/src/one.rs b/src/one.rs\n",
-            "--- a/src/one.rs\n",
-            "+++ b/src/one.rs\n",
-            "@@ -1 +1 @@\n",
-            "-one\n",
-            "+first\n"
-        )
-        .into(),
+        patch: Arc::new(
+            concat!(
+                "diff --git a/src/one.rs b/src/one.rs\n",
+                "--- a/src/one.rs\n",
+                "+++ b/src/one.rs\n",
+                "@@ -1 +1 @@\n",
+                "-one\n",
+                "+first\n"
+            )
+            .to_owned(),
+        ),
+        full_patch: Arc::new(
+            concat!(
+                "diff --git a/src/one.rs b/src/one.rs\n",
+                "--- a/src/one.rs\n",
+                "+++ b/src/one.rs\n",
+                "@@ -1 +1 @@\n",
+                "-one\n",
+                "+first\n"
+            )
+            .to_owned(),
+        ),
         added: 1,
         removed: 1,
         fingerprint: 11,
@@ -35,24 +39,28 @@ fn directory_diffs_combine_patches_files_and_statistics() {
     let second = FileDiff {
         path: "src/nested/two.rs".into(),
         rows: Arc::new(Vec::new()),
-        patch: concat!(
-            "diff --git a/src/nested/two.rs b/src/nested/two.rs\n",
-            "--- a/src/nested/two.rs\n",
-            "+++ b/src/nested/two.rs\n",
-            "@@ -0,0 +1,2 @@\n",
-            "+two\n",
-            "+three\n"
-        )
-        .into(),
-        full_patch: concat!(
-            "diff --git a/src/nested/two.rs b/src/nested/two.rs\n",
-            "--- a/src/nested/two.rs\n",
-            "+++ b/src/nested/two.rs\n",
-            "@@ -0,0 +1,2 @@\n",
-            "+two\n",
-            "+three\n"
-        )
-        .into(),
+        patch: Arc::new(
+            concat!(
+                "diff --git a/src/nested/two.rs b/src/nested/two.rs\n",
+                "--- a/src/nested/two.rs\n",
+                "+++ b/src/nested/two.rs\n",
+                "@@ -0,0 +1,2 @@\n",
+                "+two\n",
+                "+three\n"
+            )
+            .to_owned(),
+        ),
+        full_patch: Arc::new(
+            concat!(
+                "diff --git a/src/nested/two.rs b/src/nested/two.rs\n",
+                "--- a/src/nested/two.rs\n",
+                "+++ b/src/nested/two.rs\n",
+                "@@ -0,0 +1,2 @@\n",
+                "+two\n",
+                "+three\n"
+            )
+            .to_owned(),
+        ),
         added: 2,
         removed: 0,
         fingerprint: 22,
@@ -773,8 +781,8 @@ fn stale_worktree_diff_completion_allows_the_same_file_to_reload() {
             let stale = githunk_git_core::FileDiff {
                 path: "notes.txt".into(),
                 rows: std::sync::Arc::new(Vec::new()),
-                patch: "stale".into(),
-                full_patch: "stale".into(),
+                patch: std::sync::Arc::new("stale".to_owned()),
+                full_patch: std::sync::Arc::new("stale".to_owned()),
                 added: 0,
                 removed: 0,
                 fingerprint: 0,
