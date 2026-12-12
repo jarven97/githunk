@@ -202,6 +202,8 @@ files.discard_all_confirm_description: "This will permanently discard all %{coun
 files.discarding: Discarding changes…
 files.discarded: Discarded changes
 files.discard_changes: Discard changes
+files.discard_changes_confirm_title: Discard changes?
+files.discard_changes_confirm_description: "This will permanently discard uncommitted changes in %{path}. This action cannot be undone."
 files.stash_file: Stash file
 files.stashing_file: Stashing file…
 files.stashed_file: Stashed file
@@ -217,6 +219,8 @@ files.copied_path: Copied file path
 files.create_patch: Create patch from file changes
 files.copied_patch: Copied file patch
 files.delete_file: Delete file
+files.delete_file_confirm_title: Delete file?
+files.delete_file_confirm_description: "This will permanently delete %{path} from disk. This action cannot be undone."
 files.deleted_file: Deleted file
 commit.title: Commit
 commit.action: Commit
@@ -1222,6 +1226,8 @@ diff.hunk_counter: "Hunk %{current} / %{total}"
 diff.stage_hunk: Stage Hunk
 diff.unstage_hunk: Unstage Hunk
 diff.discard_hunk: Discard Hunk
+diff.discard_hunk_confirm_title: Discard changes?
+diff.discard_hunk_confirm_description: "This will permanently discard the selected diff changes from the working tree. This action cannot be undone."
 diff.stage_lines: "Stage Lines (L%{start}–L%{end})"
 diff.unstage_lines: "Unstage Lines (L%{start}–L%{end})"
 diff.discard_lines: "Discard Lines (L%{start}–L%{end})"

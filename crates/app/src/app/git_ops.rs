@@ -1183,6 +1183,80 @@ impl GitHunk {
         .detach();
     }
 
+    pub(crate) fn confirm_discard_path(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.read(cx).busy.is_some() {
+            return;
+        }
+        let display_path = path.display().to_string();
+        let app = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _window, cx| {
+            let app = app.clone();
+            let path = path.clone();
+            alert
+                .title(t!("files.discard_changes_confirm_title").to_string())
+                .description(
+                    t!("files.discard_changes_confirm_description", path = &display_path)
+                        .to_string(),
+                )
+                .icon(
+                    Icon::new(AssetIconName::TriangleAlert)
+                        .text_color(cx.theme().colors.danger),
+                )
+                .confirm()
+                .ok_text(t!("files.discard_changes").to_string())
+                .cancel_text(t!("common.cancel").to_string())
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, _, cx| {
+                    app.update(cx, |app, cx| app.discard_path(path.clone(), cx))
+                        .is_ok()
+                })
+        });
+    }
+
+    pub(crate) fn confirm_discard_patch(
+        &mut self,
+        patch: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.read(cx).busy.is_some() {
+            return;
+        }
+        let app = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _window, cx| {
+            let app = app.clone();
+            let patch = patch.clone();
+            alert
+                .title(t!("diff.discard_hunk_confirm_title").to_string())
+                .description(t!("diff.discard_hunk_confirm_description").to_string())
+                .icon(
+                    Icon::new(AssetIconName::TriangleAlert)
+                        .text_color(cx.theme().colors.danger),
+                )
+                .confirm()
+                .ok_text(t!("diff.discard_hunk").to_string())
+                .cancel_text(t!("common.cancel").to_string())
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, _, cx| {
+                    app.update(cx, |app, cx| {
+                        app.apply_partial_patch(patch.clone(), PartialPatchKind::Discard, cx);
+                    })
+                    .is_ok()
+                })
+        });
+    }
+
     pub(crate) fn discard_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
@@ -1545,6 +1619,43 @@ impl GitHunk {
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn confirm_delete_path(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        if tab.read(cx).busy.is_some() || tab.read(cx).snapshot.is_none() {
+            return;
+        }
+        let display_path = path.display().to_string();
+        let app = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _window, cx| {
+            let app = app.clone();
+            let path = path.clone();
+            alert
+                .title(t!("files.delete_file_confirm_title").to_string())
+                .description(
+                    t!("files.delete_file_confirm_description", path = &display_path).to_string(),
+                )
+                .icon(
+                    Icon::new(AssetIconName::TriangleAlert)
+                        .text_color(cx.theme().colors.danger),
+                )
+                .confirm()
+                .ok_text(t!("files.delete_file").to_string())
+                .cancel_text(t!("common.cancel").to_string())
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, _, cx| {
+                    app.update(cx, |app, cx| app.delete_path(path.clone(), cx))
+                        .is_ok()
+                })
+        });
     }
 
     pub(crate) fn delete_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {

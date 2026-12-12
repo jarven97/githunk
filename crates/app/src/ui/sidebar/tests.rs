@@ -372,6 +372,17 @@ fn destructive_git_actions_require_confirmation() {
     assert!(SidebarGitAction::DiscardSubmoduleChanges(PathBuf::from("vendor/lib")).is_dangerous());
     assert!(!SidebarGitAction::InitSubmodule(PathBuf::from("vendor/lib")).is_dangerous());
     assert!(!SidebarGitAction::UpdateSubmodule(PathBuf::from("vendor/lib")).is_dangerous());
+    assert!(
+        !SidebarGitAction::CommitSubmodule {
+            path: PathBuf::from("vendor/lib"),
+            message: super::menu::default_submodule_commit_message(Path::new("vendor/lib")),
+        }
+        .is_dangerous()
+    );
+    assert_eq!(
+        super::menu::default_submodule_commit_message(Path::new("vendor/lib")),
+        "update submodule vendor/lib"
+    );
     assert!(!SidebarGitAction::CheckoutBranch("main".into()).is_dangerous());
     assert!(
         !SidebarGitAction::Stash {
