@@ -1185,6 +1185,15 @@ impl GitHunk {
         self.file_tree_diff.conflict_view_mode = mode;
         self.settings_form.settings.conflict_view_mode = mode;
         self.save_settings();
+        if let Some(hunk_ix) = self
+            .file_tree_diff
+            .conflict_model
+            .as_ref()
+            .filter(|model| model.total_conflicts() > 0)
+            .map(|model| model.active_hunk.unwrap_or(0))
+        {
+            self.scroll_conflict_to_hunk(hunk_ix);
+        }
         cx.notify();
     }
 
@@ -1205,10 +1214,12 @@ impl GitHunk {
             return editor;
         }
         let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
+            let mut state = EditorState::new(window, cx)
                 .line_number(true)
                 .soft_wrap(false)
-                .searchable(true)
+                .searchable(true);
+            ui::configure_conflict_result_scrollbar(&mut state);
+            state
         });
         let subscription = cx.subscribe(&editor, |app, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -1356,18 +1367,26 @@ impl GitHunk {
             .map(|s| s.working.as_str())
             .unwrap_or("");
         let model = ui::ThreeWayConflictModel::parse(working, diff.conflict_stages.as_ref());
+        let has_conflicts = model.total_conflicts() > 0;
         let initial_result = model.live_result();
+        let first_conflict_offset = first_conflict_marker_offset(&initial_result);
         self.file_tree_diff.conflict_model_key = Some(key);
         self.file_tree_diff.conflict_model = Some(model);
         self.file_tree_diff.conflict_inline_editing = false;
         self.file_tree_diff.conflict_result_last_synced = initial_result.clone();
         self.file_tree_diff.conflict_current_scroll = ui::ConflictPaneScroll::new();
         self.file_tree_diff.conflict_incoming_scroll = ui::ConflictPaneScroll::new();
+        if has_conflicts {
+            self.scroll_conflict_to_hunk(0);
+        }
         let lang = ui::detect_conflict_language(&diff.path).unwrap_or_else(|| "plain".to_owned());
         let editor = self.ensure_conflict_result_textarea(window, cx);
         editor.update(cx, |input, cx| {
             input.set_highlighter(lang, cx);
             input.set_value(initial_result, window, cx);
+            if let Some(offset) = first_conflict_offset {
+                input.set_selected_range(offset..offset, cx);
+            }
         });
     }
 
@@ -1519,6 +1538,44 @@ impl GitHunk {
         cx.notify();
     }
 
+    fn scroll_conflict_to_hunk(&self, hunk_ix: usize) {
+        let Some(model) = self.file_tree_diff.conflict_model.as_ref() else {
+            return;
+        };
+        let show_base = self.file_tree_diff.conflict_show_base;
+        if self.file_tree_diff.conflict_view_mode == settings::ConflictViewMode::Inline {
+            if let Some(row) = ui::conflict_inline_row_index_for_hunk(model, show_base, hunk_ix) {
+                self.file_tree_diff
+                    .conflict_current_scroll
+                    .vertical
+                    .scroll_to_item(row, ScrollStrategy::Center);
+            }
+        } else {
+            if let Some(row) = ui::conflict_row_index_for_hunk(
+                model,
+                ui::ConflictSide::Current,
+                show_base,
+                hunk_ix,
+            ) {
+                self.file_tree_diff
+                    .conflict_current_scroll
+                    .vertical
+                    .scroll_to_item(row, ScrollStrategy::Center);
+            }
+            if let Some(row) = ui::conflict_row_index_for_hunk(
+                model,
+                ui::ConflictSide::Incoming,
+                show_base,
+                hunk_ix,
+            ) {
+                self.file_tree_diff
+                    .conflict_incoming_scroll
+                    .vertical
+                    .scroll_to_item(row, ScrollStrategy::Center);
+            }
+        }
+    }
+
     pub(crate) fn conflict_step_unresolved(
         &mut self,
         _diff_state: &Entity<DiffState>,
@@ -1534,42 +1591,8 @@ impl GitHunk {
         {
             if mode == settings::ConflictViewMode::Inline {
                 self.file_tree_diff.conflict_inline_editing = false;
-                if let Some(model) = self.file_tree_diff.conflict_model.as_ref() {
-                    let show_base = self.file_tree_diff.conflict_show_base;
-                    if let Some(row) =
-                        ui::conflict_inline_row_index_for_hunk(model, show_base, hunk_ix)
-                    {
-                        self.file_tree_diff
-                            .conflict_current_scroll
-                            .vertical
-                            .scroll_to_item(row, ScrollStrategy::Center);
-                    }
-                }
-            } else if let Some(model) = self.file_tree_diff.conflict_model.as_ref() {
-                let show_base = self.file_tree_diff.conflict_show_base;
-                if let Some(row) = ui::conflict_row_index_for_hunk(
-                    model,
-                    ui::ConflictSide::Current,
-                    show_base,
-                    hunk_ix,
-                ) {
-                    self.file_tree_diff
-                        .conflict_current_scroll
-                        .vertical
-                        .scroll_to_item(row, ScrollStrategy::Center);
-                }
-                if let Some(row) = ui::conflict_row_index_for_hunk(
-                    model,
-                    ui::ConflictSide::Incoming,
-                    show_base,
-                    hunk_ix,
-                ) {
-                    self.file_tree_diff
-                        .conflict_incoming_scroll
-                        .vertical
-                        .scroll_to_item(row, ScrollStrategy::Center);
-                }
             }
+            self.scroll_conflict_to_hunk(hunk_ix);
             cx.notify();
         }
     }
@@ -4801,6 +4824,14 @@ impl GitHunk {
             });
         })
         .detach();
+    }
+}
+
+fn first_conflict_marker_offset(text: &str) -> Option<usize> {
+    if text.starts_with("<<<<<<<") {
+        Some(0)
+    } else {
+        text.find("\n<<<<<<<").map(|ix| ix + 1)
     }
 }
 
