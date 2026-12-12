@@ -152,6 +152,7 @@ pub struct PetRoamOverlayCallbacks {
     pub on_trigger_scene: PetOverlaySceneFn,
     pub on_stroll_now: PetOverlayActionFn,
     pub on_throw_toy: PetOverlayActionFn,
+    pub on_toy_click: PetOverlayActionFn,
     pub on_open_card: PetOverlayActionFn,
     pub on_open_settings: PetOverlayActionFn,
     pub on_bubble_click: PetOverlayActionFn,
@@ -481,8 +482,23 @@ impl Render for PetRoamOverlayView {
         }
         let ctrl = self.controller.read(cx);
         if self.floating_window_active {
-            return render_pet_main_window_fx_only(&ctrl.settings, &ctrl.runtime, window, cx)
-                .unwrap_or_else(|| div().hidden().into_any_element());
+            let on_toy_click: PetOverlayActionFn = Rc::new({
+                let c = self.controller.downgrade();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.rally_toy(cx);
+                    })
+                    .ok();
+                }
+            });
+            return render_pet_main_window_fx_only(
+                &ctrl.settings,
+                &ctrl.runtime,
+                on_toy_click,
+                window,
+                cx,
+            )
+            .unwrap_or_else(|| div().hidden().into_any_element());
         }
 
         let controller_weak = self.controller.downgrade();
@@ -597,6 +613,15 @@ impl Render for PetRoamOverlayView {
                 move |_, cx| {
                     c.update(cx, |this, cx| {
                         this.throw_toy(cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_toy_click: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.rally_toy(cx);
                     })
                     .ok();
                 }
@@ -980,9 +1005,63 @@ impl Render for PetFloatingWindowView {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn build_roam_toy_element(
+    settings: &PetSettings,
+    runtime: &PetRuntimeState,
+    win_size: (f32, f32),
+    rem_scale: f32,
+    pet_size: (f32, f32),
+    is_dark: bool,
+    now: Instant,
+    on_toy_click: PetOverlayActionFn,
+) -> Option<AnyElement> {
+    let toy = runtime.active_toy.filter(|toy| now < toy.expires_at)?;
+    let (pet_w, _pet_h) = pet_size;
+    let (min_x, max_x, min_y, max_y) = PetRuntimeState::safe_area_px(win_size, pet_size);
+    let span_x = (max_x - min_x).max(1.0);
+    let span_y = (max_y - min_y).max(1.0);
+    let interp_x = toy.origin_norm.0 + (toy.pos_norm.0 - toy.origin_norm.0) * toy.arc_progress;
+    let interp_y = toy.origin_norm.1 + (toy.pos_norm.1 - toy.origin_norm.1) * toy.arc_progress;
+    let arc_lift = if toy.arc_progress < 1.0 {
+        -(toy.arc_progress * std::f32::consts::PI).sin() * 44.0 * rem_scale
+    } else {
+        0.0
+    };
+    let toy_size = (22.0 * rem_scale).round();
+    let toy_left = min_x + interp_x * span_x + pet_w * 0.5 - toy_size * 0.5;
+    let toy_top = min_y + interp_y * span_y + pet_size.1 * 0.72 - toy_size * 0.5 + arc_lift;
+    let species = settings.species;
+    Some(
+        div()
+            .id("pet-roam-toy")
+            .absolute()
+            .left(px(toy_left))
+            .top(px(toy_top))
+            .w(px(toy_size))
+            .h(px(toy_size))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                on_toy_click(window, cx);
+            })
+            .child(
+                canvas(
+                    move |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        paint_standalone_toy(species, toy.spin, is_dark, bounds, window);
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element(),
+    )
+}
+
 fn render_pet_main_window_fx_only(
     settings: &PetSettings,
     runtime: &PetRuntimeState,
+    on_toy_click: PetOverlayActionFn,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -998,46 +1077,16 @@ fn render_pet_main_window_fx_only(
     let win_size = (f32::from(viewport.width), f32::from(viewport.height));
     let now = Instant::now();
 
-    let toy_element = runtime
-        .active_toy
-        .filter(|toy| now < toy.expires_at)
-        .map(|toy| {
-            let (min_x, max_x, min_y, max_y) =
-                PetRuntimeState::safe_area_px(win_size, (pet_w, pet_h));
-            let span_x = (max_x - min_x).max(1.0);
-            let span_y = (max_y - min_y).max(1.0);
-            let interp_x =
-                toy.origin_norm.0 + (toy.pos_norm.0 - toy.origin_norm.0) * toy.arc_progress;
-            let interp_y =
-                toy.origin_norm.1 + (toy.pos_norm.1 - toy.origin_norm.1) * toy.arc_progress;
-            let arc_lift = if toy.arc_progress < 1.0 {
-                -(toy.arc_progress * std::f32::consts::PI).sin() * 44.0 * rem_scale
-            } else {
-                0.0
-            };
-            let toy_size = (22.0 * rem_scale).round();
-            let toy_left = min_x + interp_x * span_x + pet_w * 0.5 - toy_size * 0.5;
-            let toy_top = min_y + interp_y * span_y + pet_h * 0.72 - toy_size * 0.5 + arc_lift;
-            let species = settings.species;
-            div()
-                .id("pet-roam-toy")
-                .absolute()
-                .left(px(toy_left))
-                .top(px(toy_top))
-                .w(px(toy_size))
-                .h(px(toy_size))
-                .child(
-                    canvas(
-                        move |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            paint_standalone_toy(species, toy.spin, is_dark, bounds, window);
-                        },
-                    )
-                    .size_full(),
-                )
-        });
-
-    let toy_el = toy_element?;
+    let toy_el = build_roam_toy_element(
+        settings,
+        runtime,
+        win_size,
+        rem_scale,
+        (pet_w, pet_h),
+        is_dark,
+        now,
+        on_toy_click,
+    )?;
     let layer = div().absolute().inset_0().child(toy_el);
     Some(deferred(layer).with_priority(2).into_any_element())
 }
@@ -1116,6 +1165,7 @@ pub fn render_pet_roam_overlay_with_toy(
     let on_trigger_scene = callbacks.on_trigger_scene;
     let on_stroll_now = callbacks.on_stroll_now;
     let on_throw_toy = callbacks.on_throw_toy;
+    let on_toy_click = callbacks.on_toy_click;
     let on_open_card = callbacks.on_open_card;
     let on_open_settings = callbacks.on_open_settings;
     let on_bubble_click = callbacks.on_bubble_click;
@@ -1171,44 +1221,16 @@ pub fn render_pet_roam_overlay_with_toy(
         reduced_motion: settings.reduced_motion,
     });
 
-    let toy_element = runtime
-        .active_toy
-        .filter(|toy| now < toy.expires_at)
-        .map(|toy| {
-            let (min_x, max_x, min_y, max_y) =
-                PetRuntimeState::safe_area_px(win_size, (pet_w, pet_h));
-            let span_x = (max_x - min_x).max(1.0);
-            let span_y = (max_y - min_y).max(1.0);
-            let interp_x =
-                toy.origin_norm.0 + (toy.pos_norm.0 - toy.origin_norm.0) * toy.arc_progress;
-            let interp_y =
-                toy.origin_norm.1 + (toy.pos_norm.1 - toy.origin_norm.1) * toy.arc_progress;
-            let arc_lift = if toy.arc_progress < 1.0 {
-                -(toy.arc_progress * std::f32::consts::PI).sin() * 44.0 * rem_scale
-            } else {
-                0.0
-            };
-            let toy_size = (22.0 * rem_scale).round();
-            let toy_left = min_x + interp_x * span_x + pet_w * 0.5 - toy_size * 0.5;
-            let toy_top = min_y + interp_y * span_y + pet_h * 0.72 - toy_size * 0.5 + arc_lift;
-            let species = settings.species;
-            div()
-                .id("pet-roam-toy")
-                .absolute()
-                .left(px(toy_left))
-                .top(px(toy_top))
-                .w(px(toy_size))
-                .h(px(toy_size))
-                .child(
-                    canvas(
-                        move |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            paint_standalone_toy(species, toy.spin, is_dark, bounds, window);
-                        },
-                    )
-                    .size_full(),
-                )
-        });
+    let toy_element = build_roam_toy_element(
+        settings,
+        runtime,
+        win_size,
+        rem_scale,
+        (pet_w, pet_h),
+        is_dark,
+        now,
+        on_toy_click,
+    );
 
     let pet_hit_box = div()
         .id("pet-roam-hit-box")
