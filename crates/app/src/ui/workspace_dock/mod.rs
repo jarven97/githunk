@@ -380,7 +380,11 @@ impl WorkspaceDock {
         } else {
             let panel_content: AnyElement = match props.sidebar_panel {
                 crate::settings::SidebarPanel::FileTree => render_collapsed_sidebar(window, cx),
-                _ => self.sidebar_view.clone().into_any_element(),
+                _ => self
+                    .sidebar_view
+                    .clone()
+                    .cached(gpui_kit::StyleRefinement::default().size_full())
+                    .into_any_element(),
             };
             let on_sidebar_hover = props.on_sidebar_hover;
             div()

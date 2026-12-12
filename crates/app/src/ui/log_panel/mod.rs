@@ -471,7 +471,11 @@ fn render_terminal_tab(
         .flex_col()
         .min_h_0()
         .child(toolbar)
-        .child(div().flex_1().min_h_0().relative().child(terminal))
+        .child(
+            div().flex_1().min_h_0().relative().child(
+                terminal.cached(gpui_kit::StyleRefinement::default().size_full()),
+            ),
+        )
         .into_any_element()
 }
 

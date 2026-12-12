@@ -3316,9 +3316,10 @@ impl Render for GitHunk {
         let command_toolbar = has_repository_tab.then(|| self.render_command_toolbar(window, cx));
         let main_body = if !has_repository_tab {
             let page = match active {
-                Some(AppTabId::Activity) => {
-                    self.ensure_activity_view(window, cx).into_any_element()
-                }
+                Some(AppTabId::Activity) => self
+                    .ensure_activity_view(window, cx)
+                    .cached(gpui_kit::StyleRefinement::default().size_full())
+                    .into_any_element(),
                 Some(AppTabId::Settings) => self.render_settings_tab(window, cx),
                 _ => self.render_hub_page(window, cx),
             };
@@ -3448,18 +3449,6 @@ impl Render for GitHunk {
             .when_some(command_toolbar, |this, bar| this.child(bar))
             .child(main_body)
             .child(status_bar)
-            .on_mouse_move(
-                cx.listener(|app, event: &gpui_kit::MouseMoveEvent, window, cx| {
-                    app.handle_pet_window_mouse_move(event.position, window, cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|app, event: &gpui_kit::MouseUpEvent, window, cx| {
-                    app.handle_pet_window_mouse_up(event.position, window, cx);
-                }),
-            )
-            .child(self.pet_roam_overlay_view.clone())
     }
 }
 
@@ -3544,7 +3533,7 @@ impl GitHunk {
         let cache_summary = self.settings_form.activity_cache_summary;
         let log_storage_summary = self.settings_form.log_storage_summary;
         let has_log_directory = githunk_git_core::oplog::log_directory().is_some();
-        let pet_labels = self.pet_controller.read(cx).labels.clone();
+        let pet_labels = Self::pet_labels();
         ui::render_settings(
             ui::SettingsProps {
                 settings_state: self
@@ -5375,7 +5364,9 @@ impl GitHunk {
         let open_error = self.tab_state.open_error.clone();
         let open_busy = self.tab_state.open_busy.clone();
         if self.tab_state.hub_section == HubSection::Activity {
-            self.ensure_activity_view(window, cx).into_any_element()
+            self.ensure_activity_view(window, cx)
+                .cached(gpui_kit::StyleRefinement::default().size_full())
+                .into_any_element()
         } else {
             let app_handle = cx.weak_entity();
             let app_nav_activity = app_handle.clone();

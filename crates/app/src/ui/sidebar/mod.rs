@@ -108,6 +108,9 @@ pub(crate) struct SidebarView {
 
 impl SidebarView {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        let branches_pane_stack = cx.new(|_| crate::ui::AccordionPaneStackState::default());
+        cx.observe(&branches_pane_stack, |_, _, cx| cx.notify())
+            .detach();
         Self {
             host: None,
             tab: None,
@@ -116,7 +119,7 @@ impl SidebarView {
             cache: SidebarCache::new(),
             rail_group: None,
             context_menu_entry: None,
-            branches_pane_stack: cx.new(|_| crate::ui::AccordionPaneStackState::default()),
+            branches_pane_stack,
             local_branches_collapsed: false,
             remote_branches_collapsed: false,
         }
