@@ -156,6 +156,7 @@ pub(crate) fn render_file_preview(
                         .size_full()
                         .border_0()
                         .header_visible(false)
+                        .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::Simple)
                         .span_highlights(props.span_highlights)
                         .decorations(props.decorations);
                     let spacer_bounds = crate::ui::diff_viewer::new_bottom_spacer_bounds();

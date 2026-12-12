@@ -10,7 +10,8 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffConflictResolution, DiffDecoration, DiffFile, DiffFileStatus,
-    DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight, DiffState,
+    DiffHunkSeparator, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight,
+    DiffState,
     DiffTextPosition,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -905,6 +906,7 @@ pub(crate) fn render_diff(
             .border_0()
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
+            .hunk_separator(DiffHunkSeparator::Simple)
             .span_highlights(span_highlights);
 
         let mut annotations = Vec::new();
