@@ -111,6 +111,21 @@ pub(crate) fn bottom_spacer_rows_for(key: &'static str) -> usize {
     })
 }
 
+fn bottom_spacer_fractional_rows_for(key: &'static str, cx: &App) -> f32 {
+    VIEWPORT_METRICS.with(|map| {
+        if let Some(m) = map.borrow().get(key).copied()
+            && m.row_height > px(0.0)
+        {
+            return f32::from(compute_bottom_spacer_height(m.height, m.row_height))
+                / f32::from(m.row_height);
+        }
+        let rem = f32::from(cx.theme().font_size);
+        let mono = f32::from(cx.theme().mono_font_size);
+        let row_height = (rem * (mono / 16.0) * 1.6).max(1.0);
+        (DIFF_BOTTOM_SCROLL_SPACE_FALLBACK / row_height).max(0.0)
+    })
+}
+
 /// Non-interactive observer that tracks a container's viewport height for
 /// dynamic `viewport_height - row_height` bottom scroll space.
 pub(crate) fn render_viewport_height_observer(key: &'static str) -> AnyElement {
@@ -3364,6 +3379,24 @@ pub(crate) fn first_diff_change_position(
     markers.into_iter().next().map(|m| m.jump_pos)
 }
 
+pub(crate) const DIFF_OVERVIEW_MARKER_OPACITY: f32 = 0.4;
+
+pub(crate) fn compute_overview_marker_fractions(
+    start_row: usize,
+    end_row: usize,
+    total_rows: usize,
+    bottom_spacer_rows: f32,
+) -> (f32, f32) {
+    let denom = total_rows as f32 + bottom_spacer_rows.max(0.0);
+    if denom <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let top_frac = (start_row as f32 / denom).clamp(0.0, 0.99);
+    let height_frac = ((end_row.saturating_sub(start_row)) as f32 / denom)
+        .clamp(0.0, 1.0 - top_frac);
+    (top_frac, height_frac)
+}
+
 fn render_diff_overview_strip(
     patch: &str,
     diff_state: &Entity<DiffState>,
@@ -3375,7 +3408,11 @@ fn render_diff_overview_strip(
     if total_rows == 0 || markers.is_empty() {
         return None;
     }
-    let denom = total_rows as f32;
+    let bottom_spacer_rows = if bottom_spacer_annotation(files).is_some() {
+        bottom_spacer_fractional_rows_for("diff", cx)
+    } else {
+        0.0
+    };
     let state = diff_state.clone();
 
     Some(
@@ -3387,10 +3424,12 @@ fn render_diff_overview_strip(
             .right(px(4.0))
             .w(px(6.0))
             .children(markers.iter().map(|marker| {
-                let top_frac = (marker.start_row as f32 / denom).clamp(0.0, 0.99);
-                let height_frac = ((marker.end_row.saturating_sub(marker.start_row)) as f32
-                    / denom)
-                    .clamp(0.0, 1.0 - top_frac);
+                let (top_frac, height_frac) = compute_overview_marker_fractions(
+                    marker.start_row,
+                    marker.end_row,
+                    total_rows,
+                    bottom_spacer_rows,
+                );
                 let color = match marker.kind {
                     DiffOverviewKind::Added => colors.success,
                     DiffOverviewKind::Removed => colors.danger,
@@ -3406,7 +3445,7 @@ fn render_diff_overview_strip(
                     .h(relative(height_frac))
                     .min_h(px(3.0))
                     .rounded_xs()
-                    .bg(color.opacity(0.75))
+                    .bg(color.opacity(DIFF_OVERVIEW_MARKER_OPACITY))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         state.update(cx, |s, cx| s.scroll_to_line(jump_pos.clone(), cx));
@@ -5237,5 +5276,40 @@ mod tests {
             DiffMode::Split,
             &modified_files
         ));
+    }
+
+    #[test]
+    fn overview_marker_fractions_account_for_bottom_spacer_rows() {
+        let (top_without_spacer, height_without_spacer) =
+            super::compute_overview_marker_fractions(29, 30, 30, 0.0);
+        let (top_with_spacer, height_with_spacer) =
+            super::compute_overview_marker_fractions(29, 30, 30, 29.0);
+
+        assert!((top_without_spacer - (29.0 / 30.0)).abs() < 1e-5);
+        assert!((height_without_spacer - (1.0 / 30.0)).abs() < 1e-5);
+
+        assert!((top_with_spacer - (29.0 / 59.0)).abs() < 1e-5);
+        assert!((height_with_spacer - (1.0 / 59.0)).abs() < 1e-5);
+        assert!(top_with_spacer < top_without_spacer);
+
+        // Negative or zero denominators are handled safely.
+        assert_eq!(
+            super::compute_overview_marker_fractions(0, 1, 0, 0.0),
+            (0.0, 0.0)
+        );
+        let (top_neg, height_neg) =
+            super::compute_overview_marker_fractions(5, 10, 20, -10.0);
+        assert!((top_neg - 0.25).abs() < 1e-5);
+        assert!((height_neg - 0.25).abs() < 1e-5);
+    }
+
+    #[test]
+    fn overview_marker_opacity_is_translucent() {
+        assert!(
+            super::DIFF_OVERVIEW_MARKER_OPACITY > 0.2
+                && super::DIFF_OVERVIEW_MARKER_OPACITY <= 0.5,
+            "overview marker opacity should be subtly translucent, got {}",
+            super::DIFF_OVERVIEW_MARKER_OPACITY
+        );
     }
 }
