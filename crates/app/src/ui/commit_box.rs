@@ -10,9 +10,43 @@ use gpui_kit::{App, ClickEvent, Entity, Window, div, relative, rems};
 const SUMMARY_SOFT_LIMIT: usize = 72;
 const CONVENTIONAL_COMMIT_TYPES: &[&str] = &["feat", "fix", "refactor", "docs", "test", "chore"];
 
+pub(crate) struct CommitSummaryCounterView {
+    summary_input: Entity<InputState>,
+    _observer: gpui_kit::Subscription,
+}
+
+impl CommitSummaryCounterView {
+    pub(crate) fn new(summary_input: Entity<InputState>, cx: &mut gpui_kit::Context<Self>) -> Self {
+        let _observer = cx.observe(&summary_input, |_, _, cx| cx.notify());
+        Self {
+            summary_input,
+            _observer,
+        }
+    }
+}
+
+impl gpui_kit::Render for CommitSummaryCounterView {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut gpui_kit::Context<Self>,
+    ) -> impl IntoElement {
+        let colors = cx.theme().colors;
+        let summary_len = self.summary_input.read(cx).value().chars().count();
+        let remaining = SUMMARY_SOFT_LIMIT as isize - summary_len as isize;
+        let counter_color = if remaining < 0 {
+            colors.warning
+        } else {
+            colors.muted_foreground
+        };
+        div().text_color(counter_color).child(remaining.to_string())
+    }
+}
+
 pub(crate) struct CommitBoxProps<'a> {
     pub(crate) tab_id: u64,
     pub(crate) commit_summary_input: &'a Entity<InputState>,
+    pub(crate) commit_summary_counter: &'a Entity<CommitSummaryCounterView>,
     pub(crate) commit_input: &'a Entity<TextareaState>,
     pub(crate) can_commit: bool,
     pub(crate) no_verify: bool,
@@ -110,13 +144,6 @@ pub(crate) fn render_pane_parts(
     let id = props.tab_id;
     let action = crate::t!(commit_action_key(props.amend)).to_string();
     let colors = cx.theme().colors;
-    let summary_len = props.commit_summary_input.read(cx).value().chars().count();
-    let remaining = SUMMARY_SOFT_LIMIT as isize - summary_len as isize;
-    let counter_color = if remaining < 0 {
-        colors.warning
-    } else {
-        colors.muted_foreground
-    };
 
     let header = div()
         .id(("commit-box-header", id))
@@ -220,7 +247,7 @@ pub(crate) fn render_pane_parts(
                     Input::new(props.commit_summary_input)
                         .aria_label(crate::t!("commit.summary_label").to_string())
                         .w_full()
-                        .suffix(div().text_color(counter_color).child(remaining.to_string())),
+                        .suffix(props.commit_summary_counter.clone()),
                 ),
         )
         .child(

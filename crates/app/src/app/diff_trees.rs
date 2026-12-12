@@ -384,53 +384,51 @@ impl GitHunk {
                 if !accepted {
                     return;
                 }
-                current.update(cx, |tab, cx| {
-                    match result {
-                        Ok((diff, files)) => {
-                            app_log::timed(
-                                "diff",
-                                "load-comparison-diff",
-                                format!("{diff_kind} (files={})", files.len()),
-                                started,
-                            );
-                            let diff = Arc::new(diff);
-                            let mode = app.file_tree_diff.diff_mode;
-                            let state = if let Some(state) =
-                                app.file_tree_diff.comparison_diff_states.get_mut(&diff_key)
-                            {
-                                state.clone()
-                            } else {
-                                let state =
-                                    cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
-                                cx.observe(&state, |_, _, cx| cx.notify()).detach();
-                                app.file_tree_diff
-                                    .comparison_diff_states
-                                    .put(diff_key.clone(), state.clone());
-                                state
-                            };
-                            let overview_patch = if !diff.full_patch.is_empty() {
-                                diff.full_patch.as_str()
-                            } else {
-                                diff.patch.as_str()
-                            };
-                            app.apply_diff_state_preferences(
-                                &state,
-                                Some(files),
-                                overview_patch,
-                                cx,
-                            );
+                match result {
+                    Ok((diff, files)) => {
+                        app_log::timed(
+                            "diff",
+                            "load-comparison-diff",
+                            format!("{diff_kind} (files={})", files.len()),
+                            started,
+                        );
+                        let diff = Arc::new(diff);
+                        let mode = app.file_tree_diff.diff_mode;
+                        let state = if let Some(state) =
+                            app.file_tree_diff.comparison_diff_states.get_mut(&diff_key)
+                        {
+                            state.clone()
+                        } else {
+                            let state =
+                                cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(mode));
+                            app.subscribe_diff_state(&state, cx);
                             app.file_tree_diff
-                                .comparison_diffs
-                                .put(diff_key, diff.clone());
+                                .comparison_diff_states
+                                .put(diff_key.clone(), state.clone());
+                            state
+                        };
+                        let overview_patch = if !diff.full_patch.is_empty() {
+                            diff.full_patch.as_str()
+                        } else {
+                            diff.patch.as_str()
+                        };
+                        app.apply_diff_state_preferences(&state, Some(files), overview_patch, cx);
+                        app.file_tree_diff
+                            .comparison_diffs
+                            .put(diff_key, diff.clone());
+                        current.update(cx, |tab, cx| {
                             tab.apply_comparison_diff(target, diff);
-                        }
-                        Err(error) => {
+                            cx.notify();
+                        });
+                    }
+                    Err(error) => {
+                        current.update(cx, |tab, cx| {
                             tab.error = Some(error);
                             tab.clear_comparison_diff();
-                        }
+                            cx.notify();
+                        });
                     }
-                    cx.notify();
-                });
+                }
             });
         })
         .detach();
@@ -1028,7 +1026,6 @@ impl GitHunk {
     }
 
     fn subscribe_diff_state(&self, state: &Entity<DiffState>, cx: &mut Context<Self>) {
-        cx.observe(state, |_, _, cx| cx.notify()).detach();
         cx.subscribe(state, |app, _, event: &DiffEvent, cx| {
             app.handle_diff_event(event, cx);
         })

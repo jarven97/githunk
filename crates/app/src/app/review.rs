@@ -412,9 +412,13 @@ impl GitHunk {
         if let Some(draft) = self.review.drafts.get_mut(&key)
             && draft.summary != value
         {
+            let prev_has_content = !draft.comments.is_empty() || !draft.summary.trim().is_empty();
             draft.summary = value;
             draft.updated_at = now_ts();
-            cx.notify();
+            let next_has_content = !draft.comments.is_empty() || !draft.summary.trim().is_empty();
+            if next_has_content != prev_has_content {
+                cx.notify();
+            }
         }
     }
 

@@ -427,9 +427,12 @@ impl FileTreeDiffState {
                     app.file_tree_diff.expanded_tree_items.remove(id);
                 }
             }
+            let prev = app.file_tree_diff.changed_files_index.all_expanded;
             app.refresh_changed_files_all_expanded(cx);
             app.schedule_save_file_tree_expanded_items(cx);
-            cx.notify();
+            if app.file_tree_diff.changed_files_index.all_expanded != prev {
+                cx.notify();
+            }
         });
         let _unstaged_tree_observer = cx.observe(&unstaged_file_tree, |app, tree, cx| {
             let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
@@ -462,9 +465,12 @@ impl FileTreeDiffState {
                     app.file_tree_diff.expanded_tree_items.remove(id);
                 }
             }
+            let prev = app.file_tree_diff.changed_files_index.all_expanded;
             app.refresh_changed_files_all_expanded(cx);
             app.schedule_save_file_tree_expanded_items(cx);
-            cx.notify();
+            if app.file_tree_diff.changed_files_index.all_expanded != prev {
+                cx.notify();
+            }
         });
         let _staged_tree_observer = cx.observe(&staged_file_tree, |app, tree, cx| {
             let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
@@ -497,9 +503,12 @@ impl FileTreeDiffState {
                     app.file_tree_diff.expanded_tree_items.remove(id);
                 }
             }
+            let prev = app.file_tree_diff.commit_files_all_expanded;
             app.refresh_commit_files_all_expanded(cx);
             app.schedule_save_file_tree_expanded_items(cx);
-            cx.notify();
+            if app.file_tree_diff.commit_files_all_expanded != prev {
+                cx.notify();
+            }
         });
         let _commit_tree_observer = cx.observe(&commit_file_tree, |app, tree, cx| {
             let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
@@ -532,9 +541,12 @@ impl FileTreeDiffState {
                         app.file_tree_diff.expanded_tree_items.remove(id);
                     }
                 }
+                let prev = app.file_tree_diff.commit_files_all_expanded;
                 app.refresh_commit_files_all_expanded(cx);
                 app.schedule_save_file_tree_expanded_items(cx);
-                cx.notify();
+                if app.file_tree_diff.commit_files_all_expanded != prev {
+                    cx.notify();
+                }
             });
         let _comparison_tree_observer = cx.observe(&comparison_file_tree, |app, tree, cx| {
             let Some(id) = tree.read(cx).selected_item().map(|item| item.id.clone()) else {
@@ -704,6 +716,7 @@ impl FileTreeDiffState {
 
 pub(crate) struct SearchInputState {
     pub(crate) commit_summary_input: Entity<InputState>,
+    pub(crate) commit_summary_counter_view: Entity<ui::CommitSummaryCounterView>,
     pub(crate) commit_input: Entity<TextareaState>,
     pub(crate) commit_input_scope: Option<(u64, PathBuf)>,
     pub(crate) commit_input_last_synced_message: String,
@@ -752,6 +765,8 @@ impl SearchInputState {
         let commit_summary_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("commit.summary_placeholder").to_string())
         });
+        let commit_summary_counter_view =
+            cx.new(|cx| ui::CommitSummaryCounterView::new(commit_summary_input.clone(), cx));
         let commit_input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(t!("commit.description_placeholder").to_string())
@@ -777,8 +792,11 @@ impl SearchInputState {
                         app.search_inputs.commit_input_last_synced_message = message.clone();
                         tab.update(cx, |tab, cx| {
                             if tab.active_worktree == active_worktree {
+                                let prev_can_commit = tab.can_commit();
                                 tab.set_commit_message(message);
-                                cx.notify();
+                                if tab.can_commit() != prev_can_commit {
+                                    cx.notify();
+                                }
                             }
                         });
                     }
@@ -856,6 +874,7 @@ impl SearchInputState {
             });
         Self {
             commit_summary_input,
+            commit_summary_counter_view,
             commit_input,
             commit_input_scope: None,
             commit_input_last_synced_message: String::new(),

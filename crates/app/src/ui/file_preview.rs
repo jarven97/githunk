@@ -50,6 +50,7 @@ pub(crate) struct FilePreviewCallbacks {
     pub(crate) on_open_default: PreviewPathCallback,
     pub(crate) on_close: PreviewClickCallback,
     pub(crate) image_view: ImageViewCallbacks,
+    pub(crate) on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
 }
 
 pub(crate) fn render_file_preview(
@@ -110,6 +111,7 @@ pub(crate) fn render_file_preview(
                         .bg(colors.background)
                         .child(crate::ui::diff_viewer::render_viewport_height_observer(
                             "file-preview-markdown",
+                            callbacks.on_request_redraw.clone(),
                         ))
                         .child(
                             div()
@@ -151,6 +153,7 @@ pub(crate) fn render_file_preview(
                         &props.span_highlights,
                         &props.decorations,
                         props.search_overlays,
+                        callbacks.on_request_redraw.clone(),
                         colors,
                         cx,
                     )
@@ -234,6 +237,7 @@ pub(crate) fn render_file_preview(
                             spacer_bounds,
                             colors.background,
                             None,
+                            callbacks.on_request_redraw.clone(),
                         ))
                         .child(crate::ui::diff_viewer::selection_auto_scroll(false, 0.5))
                         .children(props.search_overlays);
