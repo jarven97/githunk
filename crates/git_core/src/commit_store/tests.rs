@@ -411,8 +411,7 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
             CommitInfo {
                 oid: parse_oid(oid).unwrap(),
                 parents: SmallVec::new(),
-                author_name: "Ada Lovelace".into(),
-                author_email: "ada@example.com".into(),
+                author: CompactAuthor::new("Ada Lovelace", "ada@example.com"),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Fix graph scrolling".into(),
                 body: Default::default(),
@@ -421,8 +420,7 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
             CommitInfo {
                 oid: [2; 20],
                 parents: SmallVec::new(),
-                author_name: "Grace Hopper".into(),
-                author_email: "grace@example.com".into(),
+                author: CompactAuthor::new("Grace Hopper", "grace@example.com"),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Add command palette".into(),
                 body: Default::default(),
@@ -455,8 +453,7 @@ fn short_hash_search_does_not_match_scattered_letters_in_subjects_or_refs() {
             CommitInfo {
                 oid: target_oid,
                 parents: SmallVec::new(),
-                author_name: "Ada Lovelace".into(),
-                author_email: "ada@example.com".into(),
+                author: CompactAuthor::new("Ada Lovelace", "ada@example.com"),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "feat: exact target commit".into(),
                 body: Default::default(),
@@ -465,8 +462,7 @@ fn short_hash_search_does_not_match_scattered_letters_in_subjects_or_refs() {
             CommitInfo {
                 oid: [0x11; 20],
                 parents: SmallVec::new(),
-                author_name: "Grace Hopper".into(),
-                author_email: "grace@example.com".into(),
+                author: CompactAuthor::new("Grace Hopper", "grace@example.com"),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "update head before render".into(),
                 body: Default::default(),
@@ -475,8 +471,7 @@ fn short_hash_search_does_not_match_scattered_letters_in_subjects_or_refs() {
             CommitInfo {
                 oid: [0x22; 20],
                 parents: SmallVec::new(),
-                author_name: "Linus Torvalds".into(),
-                author_email: "torvalds@example.com".into(),
+                author: CompactAuthor::new("Linus Torvalds", "torvalds@example.com"),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Merge branch 'release-20260113-fix-table-cache-v3-dev'".into(),
                 body: Default::default(),
@@ -551,7 +546,7 @@ fn parses_root_commits_and_uppercase_oids() {
     let commit = parse_commit(&record).unwrap();
     assert!(commit.parents.is_empty());
     assert!(commit.refs.is_empty());
-    assert_eq!(commit.author_name.as_ref(), "李雷");
+    assert_eq!(commit.author_name(), "李雷");
     assert_eq!(&*commit.subject, "修复 Graph");
     assert_eq!(commit.oid, parse_oid(oid).unwrap());
 }
@@ -772,8 +767,7 @@ fn supports_structured_graph_filters() {
             CommitInfo {
                 oid: [1; 20],
                 parents: SmallVec::from_slice(&[[2; 20], [3; 20]]),
-                author_name: "Ada Lovelace".into(),
-                author_email: "ada@example.com".into(),
+                author: CompactAuthor::new("Ada Lovelace", "ada@example.com"),
                 authored_at: "2026-12-20T10:00:00Z".into(),
                 subject: "Merge branch 'feat/auth'".into(),
                 body: Default::default(),
@@ -782,8 +776,7 @@ fn supports_structured_graph_filters() {
             CommitInfo {
                 oid: [2; 20],
                 parents: SmallVec::from_slice(&[[3; 20]]),
-                author_name: "Grace Hopper".into(),
-                author_email: "grace@example.com".into(),
+                author: CompactAuthor::new("Grace Hopper", "grace@example.com"),
                 authored_at: "2026-12-12T08:00:00Z".into(),
                 subject: "feat: add OAuth login".into(),
                 body: Default::default(),
@@ -792,8 +785,7 @@ fn supports_structured_graph_filters() {
             CommitInfo {
                 oid: [3; 20],
                 parents: SmallVec::new(),
-                author_name: "Ada Lovelace".into(),
-                author_email: "ada@example.com".into(),
+                author: CompactAuthor::new("Ada Lovelace", "ada@example.com"),
                 authored_at: "2026-12-06T08:00:00Z".into(),
                 subject: "chore: initial repo".into(),
                 body: Default::default(),
@@ -901,4 +893,18 @@ fn compact_fields_roundtrip_and_free_when_emptied() {
     refs.retain(|_| false);
     assert!(refs.is_empty());
     assert!(refs.as_slice().is_empty());
+}
+
+#[test]
+fn commit_info_stays_compact_with_single_parent_and_thin_author_arc() {
+    assert_eq!(
+        std::mem::size_of::<CompactAuthor>(),
+        std::mem::size_of::<usize>(),
+        "CompactAuthor must remain a single thin pointer"
+    );
+    assert!(
+        std::mem::size_of::<CommitInfo>() <= 128,
+        "CommitInfo grew beyond 128 bytes: {} bytes",
+        std::mem::size_of::<CommitInfo>()
+    );
 }

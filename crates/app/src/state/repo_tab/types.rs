@@ -173,7 +173,7 @@ pub(crate) fn compute_commit_authors(history: &CommitHistory) -> Vec<CommitAutho
     let mut raw_cache = HashMap::<(&str, &str), usize>::new();
 
     for commit in &history.commits {
-        let raw_key = (commit.author_name.as_ref(), commit.author_email.as_ref());
+        let raw_key = (commit.author_name(), commit.author_email());
         if let Some(&idx) = raw_cache.get(&raw_key) {
             authors[idx].commit_count += 1;
             continue;

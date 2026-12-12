@@ -62,8 +62,7 @@ fn test_history() -> githunk_git_core::CommitHistory {
             .map(|oid| githunk_git_core::CommitInfo {
                 oid,
                 parents: Default::default(),
-                author_name: "".into(),
-                author_email: "".into(),
+                author: githunk_git_core::CompactAuthor::new("", ""),
                 authored_at: Default::default(),
                 subject: "".into(),
                 body: Default::default(),
@@ -108,8 +107,7 @@ fn graph_history(count: usize) -> githunk_git_core::CommitHistory {
                         Vec::new()
                     }
                     .into(),
-                    author_name: "A commit author whose complete name must remain available".into(),
-                    author_email: "author@example.com".into(),
+                    author: githunk_git_core::CompactAuthor::new("A commit author whose complete name must remain available", "author@example.com"),
                     authored_at: "2026-12-06T12:00:00Z".into(),
                     subject: format!(
                         "Commit {index} with a long subject that must truncate safely"
@@ -2909,8 +2907,7 @@ fn mount_wide_graph(
     commits.push(githunk_git_core::CommitInfo {
         oid: make_oid(0),
         parents: parent_oids.iter().copied().collect(),
-        author_name: "Ada".into(),
-        author_email: "ada@example.com".into(),
+        author: githunk_git_core::CompactAuthor::new("Ada", "ada@example.com"),
         authored_at: "2026-12-06T00:00:00Z".into(),
         subject: "Wide octopus merge".into(),
         body: Default::default(),
@@ -2920,8 +2917,7 @@ fn mount_wide_graph(
         commits.push(githunk_git_core::CommitInfo {
             oid: make_oid(index),
             parents: Default::default(),
-            author_name: "Grace".into(),
-            author_email: "grace@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Grace", "grace@example.com"),
             authored_at: "2026-12-06T00:00:00Z".into(),
             subject: format!("Branch {index}").into(),
             body: Default::default(),
@@ -3338,7 +3334,7 @@ fn commit_graph_text_highlighting_shapes_matches_across_columns(cx: &mut gpui_ki
     let mut commit = test_history().commits.remove(0);
     commit.refs = vec!["HEAD -> feat/login".into()].into();
     commit.subject = "Fix graph login flow".into();
-    commit.author_name = "Ada Lovelace".into();
+    commit.author = githunk_git_core::CompactAuthor::new("Ada Lovelace", "");
     let short_oid = commit.short_oid();
     let widths = [176.0, 260.0, 260.0, 80.0, 120.0, 80.0];
 

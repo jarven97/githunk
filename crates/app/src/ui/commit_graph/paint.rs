@@ -1141,7 +1141,7 @@ pub(super) fn paint_history(
                         None
                     } else {
                         Some(text_cache.get_or_shape_author_initial(
-                            &commits.commits[index].author_name,
+                            commits.commits[index].author_name(),
                             node_fill,
                             colors,
                             window,
@@ -1181,7 +1181,7 @@ pub(super) fn paint_history(
                         None
                     } else {
                         Some(text_cache.get_or_shape_author_initial(
-                            &commits.commits[index].author_name,
+                            commits.commits[index].author_name(),
                             node_fill,
                             colors,
                             window,

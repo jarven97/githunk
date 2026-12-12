@@ -107,8 +107,7 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
             commits: vec![githunk_git_core::CommitInfo {
                 oid: [1; 20],
                 parents: Default::default(),
-                author_name: "A".into(),
-                author_email: "a@example.invalid".into(),
+                author: githunk_git_core::CompactAuthor::new("A", "a@example.invalid"),
                 authored_at: "2026-01-01T00:00:00Z".into(),
                 subject: "first page".into(),
                 body: Default::default(),
@@ -129,8 +128,7 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
                 githunk_git_core::CommitInfo {
                     oid: [1; 20],
                     parents: Default::default(),
-                    author_name: "A".into(),
-                    author_email: "a@example.invalid".into(),
+                    author: githunk_git_core::CompactAuthor::new("A", "a@example.invalid"),
                     authored_at: "2026-01-01T00:00:00Z".into(),
                     subject: "first page".into(),
                     body: Default::default(),
@@ -139,8 +137,7 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
                 githunk_git_core::CommitInfo {
                     oid: [2; 20],
                     parents: Default::default(),
-                    author_name: "B".into(),
-                    author_email: "b@example.invalid".into(),
+                    author: githunk_git_core::CompactAuthor::new("B", "b@example.invalid"),
                     authored_at: "2026-01-01T00:00:00Z".into(),
                     subject: "full history".into(),
                     body: Default::default(),
@@ -482,8 +479,7 @@ fn file_selection_opens_only_the_matching_authoritative_diff() {
             commits: vec![githunk_git_core::CommitInfo {
                 oid,
                 parents: Default::default(),
-                author_name: "Ada".into(),
-                author_email: "ada@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Ada", "ada@example.com"),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Change a".into(),
                 body: Default::default(),
@@ -535,8 +531,7 @@ fn search_history() -> CommitHistory {
             githunk_git_core::CommitInfo {
                 oid: [1; 20],
                 parents: Default::default(),
-                author_name: "Ada".into(),
-                author_email: "ada@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Ada", "ada@example.com"),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Review graph layout".into(),
                 body: Default::default(),
@@ -545,8 +540,7 @@ fn search_history() -> CommitHistory {
             githunk_git_core::CommitInfo {
                 oid: [2; 20],
                 parents: Default::default(),
-                author_name: "Grace".into(),
-                author_email: "grace@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Grace", "grace@example.com"),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Fix graph scrolling".into(),
                 body: Default::default(),
@@ -555,8 +549,7 @@ fn search_history() -> CommitHistory {
             githunk_git_core::CommitInfo {
                 oid: [3; 20],
                 parents: Default::default(),
-                author_name: "Linus".into(),
-                author_email: "linus@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Linus", "linus@example.com"),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Review file tree".into(),
                 body: Default::default(),
@@ -630,8 +623,7 @@ fn author_filter_history() -> CommitHistory {
     .map(|(oid, name, email)| githunk_git_core::CommitInfo {
         oid,
         parents: Default::default(),
-        author_name: name.into(),
-        author_email: email.into(),
+        author: githunk_git_core::CompactAuthor::new(name, email),
         authored_at: "2026-12-06T00:00:00Z".into(),
         subject: format!("Commit {oid:?}").into(),
         body: Default::default(),
@@ -1359,8 +1351,7 @@ fn commit_by_oid_and_index_lookup_matches_history_and_resets_on_reload() {
     let make_commit = |oid: [u8; 20], subject: &str, author: &str| CommitInfo {
         oid,
         parents: Default::default(),
-        author_name: author.into(),
-        author_email: format!("{author}@example.com").into(),
+        author: githunk_git_core::CompactAuthor::new(author, format!("{author}@example.com")),
         authored_at: "2026-12-06T00:00:00Z".into(),
         subject: subject.into(),
         body: Default::default(),
@@ -1415,8 +1406,7 @@ fn compact_oid_index_resolves_colliding_prefixes_misses_and_stays_4_bytes_per_co
     let make_commit = |oid: [u8; 20], subject: &str, author: &str| CommitInfo {
         oid,
         parents: Default::default(),
-        author_name: author.into(),
-        author_email: format!("{author}@example.com").into(),
+        author: githunk_git_core::CompactAuthor::new(author, format!("{author}@example.com")),
         authored_at: "2026-12-06T00:00:00Z".into(),
         subject: subject.into(),
         body: Default::default(),
@@ -1537,8 +1527,7 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
             CommitInfo {
                 oid: feature_oid,
                 parents: vec![main_oid].into(),
-                author_name: "Dev".into(),
-                author_email: "dev@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Dev", "dev@example.com"),
                 authored_at: "2026-12-08T10:00:00Z".into(),
                 subject: "feature work".into(),
                 body: Default::default(),
@@ -1547,8 +1536,7 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
             CommitInfo {
                 oid: main_oid,
                 parents: Vec::new().into(),
-                author_name: "Dev".into(),
-                author_email: "dev@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Dev", "dev@example.com"),
                 authored_at: "2026-12-08T09:00:00Z".into(),
                 subject: "init".into(),
                 body: Default::default(),
@@ -1617,8 +1605,7 @@ fn can_shrink_history_window_respects_deep_selection_and_viewport() {
         .map(|i| CommitInfo {
             oid: [i + 1; 20],
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-08T09:00:00Z".into(),
             subject: format!("commit {i}").into(),
             body: Default::default(),
@@ -1749,8 +1736,7 @@ fn commit_keeps_wip_row_placeholder_until_new_history_arrives() {
         commits: vec![githunk_git_core::CommitInfo {
             oid: old_head,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-10T00:00:00Z".into(),
             subject: "initial".into(),
             body: Default::default(),
@@ -1788,8 +1774,7 @@ fn commit_keeps_wip_row_placeholder_until_new_history_arrives() {
             githunk_git_core::CommitInfo {
                 oid: new_head,
                 parents: [old_head].into_iter().collect(),
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-10T00:01:00Z".into(),
                 subject: "second".into(),
                 body: Default::default(),
@@ -1798,8 +1783,7 @@ fn commit_keeps_wip_row_placeholder_until_new_history_arrives() {
             githunk_git_core::CommitInfo {
                 oid: old_head,
                 parents: Default::default(),
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-10T00:00:00Z".into(),
                 subject: "initial".into(),
                 body: Default::default(),
@@ -1829,8 +1813,7 @@ fn discarding_changes_without_head_change_removes_wip_immediately() {
         commits: vec![githunk_git_core::CommitInfo {
             oid: head,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-10T00:00:00Z".into(),
             subject: "initial".into(),
             body: Default::default(),
@@ -1866,8 +1849,7 @@ fn repointing_head_in_place_allocates_new_history_arc_for_cache_invalidation() {
         commits: vec![githunk_git_core::CommitInfo {
             oid,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-10T00:00:00Z".into(),
             subject: "tip".into(),
             body: Default::default(),
@@ -1912,8 +1894,7 @@ fn stash_save_keeps_wip_row_placeholder_until_stash_history_arrives() {
         commits: vec![githunk_git_core::CommitInfo {
             oid: head,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-11T00:00:00Z".into(),
             subject: "initial".into(),
             body: Default::default(),
@@ -1958,8 +1939,7 @@ fn stash_save_keeps_wip_row_placeholder_until_stash_history_arrives() {
             githunk_git_core::CommitInfo {
                 oid: stash_oid,
                 parents: [head].into_iter().collect(),
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-11T00:01:00Z".into(),
                 subject: "WIP on main: initial".into(),
                 body: Default::default(),
@@ -1968,8 +1948,7 @@ fn stash_save_keeps_wip_row_placeholder_until_stash_history_arrives() {
             githunk_git_core::CommitInfo {
                 oid: head,
                 parents: Default::default(),
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-11T00:00:00Z".into(),
                 subject: "initial".into(),
                 body: Default::default(),
@@ -2009,8 +1988,7 @@ fn stash_pop_suppresses_wip_row_until_popped_stash_history_arrives() {
             githunk_git_core::CommitInfo {
                 oid: stash_oid,
                 parents: [head].into_iter().collect(),
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-11T00:01:00Z".into(),
                 subject: "WIP on main: initial".into(),
                 body: Default::default(),
@@ -2019,8 +1997,7 @@ fn stash_pop_suppresses_wip_row_until_popped_stash_history_arrives() {
             githunk_git_core::CommitInfo {
                 oid: head,
                 parents: Default::default(),
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-11T00:00:00Z".into(),
                 subject: "initial".into(),
                 body: Default::default(),
@@ -2069,8 +2046,7 @@ fn stash_pop_suppresses_wip_row_until_popped_stash_history_arrives() {
         commits: vec![githunk_git_core::CommitInfo {
             oid: head,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-11T00:00:00Z".into(),
             subject: "initial".into(),
             body: Default::default(),
@@ -2117,8 +2093,7 @@ fn parked_tab_preserves_wip_hint_across_unpark_until_working_tree_lands() {
         commits: vec![githunk_git_core::CommitInfo {
             oid: head,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-11T00:00:00Z".into(),
             subject: "initial".into(),
             body: Default::default(),
@@ -2155,8 +2130,7 @@ fn parked_tab_preserves_wip_hint_across_unpark_until_working_tree_lands() {
         commits: vec![githunk_git_core::CommitInfo {
             oid: head,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-11T00:00:00Z".into(),
             subject: "initial".into(),
             body: Default::default(),
@@ -2189,8 +2163,7 @@ fn initial_history_window_relayouts_wip_synchronously_without_async_gap() {
                 } else {
                     Default::default()
                 },
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-11T00:00:00Z".into(),
                 subject: "c".into(),
                 body: Default::default(),
@@ -2241,8 +2214,7 @@ fn huge_history_holds_previous_wip_display_until_async_relayout_lands() {
                 } else {
                     Default::default()
                 },
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-11T00:00:00Z".into(),
                 subject: "c".into(),
                 body: Default::default(),
@@ -2306,8 +2278,7 @@ fn reset_soft_or_mixed_suppresses_wip_row_until_refreshed_history_arrives() {
             githunk_git_core::CommitInfo {
                 oid: tip_oid,
                 parents: [parent_oid].into_iter().collect(),
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-11T00:01:00Z".into(),
                 subject: "second".into(),
                 body: Default::default(),
@@ -2316,8 +2287,7 @@ fn reset_soft_or_mixed_suppresses_wip_row_until_refreshed_history_arrives() {
             githunk_git_core::CommitInfo {
                 oid: parent_oid,
                 parents: Default::default(),
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-11T00:00:00Z".into(),
                 subject: "initial".into(),
                 body: Default::default(),
@@ -2353,8 +2323,7 @@ fn reset_soft_or_mixed_suppresses_wip_row_until_refreshed_history_arrives() {
         commits: vec![githunk_git_core::CommitInfo {
             oid: parent_oid,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-11T00:00:00Z".into(),
             subject: "initial".into(),
             body: Default::default(),
@@ -2386,8 +2355,7 @@ fn merge_conflict_with_unseen_merge_head_suppresses_wip_row_until_history_arrive
         commits: vec![githunk_git_core::CommitInfo {
             oid: head_oid,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-11T00:00:00Z".into(),
             subject: "head".into(),
             body: Default::default(),
@@ -2422,8 +2390,7 @@ fn merge_conflict_with_unseen_merge_head_suppresses_wip_row_until_history_arrive
             githunk_git_core::CommitInfo {
                 oid: merge_head_oid,
                 parents: Default::default(),
-                author_name: "Bob".into(),
-                author_email: "bob@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Bob", "bob@example.com"),
                 authored_at: "2026-12-11T01:00:00Z".into(),
                 subject: "incoming".into(),
                 body: Default::default(),
@@ -2432,8 +2399,7 @@ fn merge_conflict_with_unseen_merge_head_suppresses_wip_row_until_history_arrive
             githunk_git_core::CommitInfo {
                 oid: head_oid,
                 parents: Default::default(),
-                author_name: "Alice".into(),
-                author_email: "alice@example.com".into(),
+                author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
                 authored_at: "2026-12-11T00:00:00Z".into(),
                 subject: "head".into(),
                 body: Default::default(),
@@ -2466,8 +2432,7 @@ fn stashing_dirty_head_keeps_head_commit_pinned_on_lane_zero() {
     let commit = |oid: [u8; 20], parents: &[[u8; 20]], refs: &[&str]| githunk_git_core::CommitInfo {
         oid,
         parents: parents.iter().copied().collect(),
-        author_name: "Alice".into(),
-        author_email: "alice@example.com".into(),
+        author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
         authored_at: "2026-12-11T00:00:00Z".into(),
         subject: "commit".into(),
         body: Default::default(),
@@ -2540,8 +2505,7 @@ fn park_preserves_diff_solo_selection_and_filters_across_staggered_unpark() {
         commits: vec![githunk_git_core::CommitInfo {
             oid: head,
             parents: Default::default(),
-            author_name: "Alice".into(),
-            author_email: "alice@example.com".into(),
+            author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
             authored_at: "2026-12-11T00:00:00Z".into(),
             subject: "feat: solo test".into(),
             body: Default::default(),
@@ -2678,8 +2642,7 @@ fn trim_inactive_keeps_snapshot_bounded_history_and_ui_state_while_evicting_heav
     let make_commit = |i: u8| githunk_git_core::CommitInfo {
         oid: [i; 20],
         parents: Default::default(),
-        author_name: "Alice".into(),
-        author_email: "alice@example.com".into(),
+        author: githunk_git_core::CompactAuthor::new("Alice", "alice@example.com"),
         authored_at: "2026-12-11T00:00:00Z".into(),
         subject: format!("commit {i}").into(),
         body: Default::default(),

@@ -329,8 +329,8 @@ impl GitHunk {
         let app_for_compare = app.clone();
         let tab_for_worktree = tab.clone();
         let scope_for_compare = scope.clone();
-        let author_email = commit.author_email.to_string();
-        let author_name = commit.author_name.to_string();
+        let author_email = commit.author_email().to_owned();
+        let author_name = commit.author_name().to_owned();
         menu = menu.item(
             PopupMenuItem::new(t!("commit_menu.compare_worktree").to_string())
                 .icon(AssetIconName::GitCompareArrows)

@@ -274,10 +274,10 @@ pub(super) fn commit_card(
     let copy_oid = full_oid.clone();
     let hash_tooltip = format!("{} ({})", crate::t!("commit_menu.copy_sha"), full_oid);
     let formatted_date = crate::ui::format_commit_date(&commit.authored_at);
-    let author_label = if commit.author_email.trim().is_empty() {
-        commit.author_name.to_string()
+    let author_label = if commit.author_email().trim().is_empty() {
+        commit.author_name().to_owned()
     } else {
-        format!("{} <{}>", commit.author_name, commit.author_email)
+        format!("{} <{}>", commit.author_name(), commit.author_email())
     };
     let on_demand_body = if commit.body.trim().is_empty() {
         tab.snapshot
