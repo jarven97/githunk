@@ -773,11 +773,20 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn is_activity_visible(&self) -> bool {
+        match self.active_app_tab().map(|tab| tab.id) {
+            Some(AppTabId::Activity) => true,
+            Some(AppTabId::Hub) => self.tab_state.hub_section == HubSection::Activity,
+            _ => false,
+        }
+    }
+
     pub(crate) fn ensure_activity_view(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<githunk_activity::ActivityView> {
+        self.activity_view_last_active_at = Some(Instant::now());
         if let Some(view) = &self.activity_view {
             return view.clone();
         }
@@ -814,6 +823,9 @@ impl GitHunk {
                 move |_, cx| {
                     app.update(cx, |app, cx| {
                         app.tab_state.hub_section = HubSection::Workspaces;
+                        if app.activity_view.is_some() {
+                            app.activity_view_last_active_at = Some(Instant::now());
+                        }
                         app.open_hub(cx);
                     })
                     .ok();
@@ -1007,7 +1019,12 @@ impl GitHunk {
 
     pub(crate) fn invalidate_activity_repo(&mut self, common_dir: &Path, cx: &mut Context<Self>) {
         if let Some(view) = self.activity_view.clone() {
-            view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
+            if self.is_activity_visible() {
+                view.update(cx, |view, cx| view.invalidate_repo(common_dir, cx));
+            } else {
+                view.update(cx, |view, _| view.mark_repo_dirty(common_dir));
+                self.schedule_pet_activity_summary_refresh(cx);
+            }
         } else {
             self.schedule_pet_activity_summary_refresh(cx);
         }
@@ -1092,12 +1109,21 @@ impl GitHunk {
         if index >= self.tab_state.tabs.len() {
             return;
         }
+        let was_activity_visible = self.is_activity_visible();
         let previous_repo_tab = self.active_tab();
         self.reset_blame_view();
         self.reset_code_pointer_state();
         self.review.active_popover = None;
         self.review.pending_jump_popover = None;
         self.tab_state.active_tab = Some(index);
+        if self.is_activity_visible() {
+            self.activity_view_last_active_at = Some(Instant::now());
+            if let Some(view) = self.activity_view.clone() {
+                view.update(cx, |view, cx| view.refresh_if_needed(cx));
+            }
+        } else if was_activity_visible && self.activity_view.is_some() {
+            self.activity_view_last_active_at = Some(Instant::now());
+        }
         self.graph_ui.pending_reveal = None;
         self.tab_state.pending_tab_bar_scroll = Some(self.tab_state.tabs[index].id);
         match self.tab_state.tabs[index].id {
@@ -1381,6 +1407,16 @@ impl GitHunk {
                 parked += 1;
             }
         }
+        if !self.is_activity_visible()
+            && self.activity_view.is_some()
+            && self
+                .activity_view_last_active_at
+                .is_some_and(|at| now.saturating_duration_since(at) >= ACTIVITY_VIEW_IDLE_TTL)
+        {
+            self.activity_view = None;
+            self.activity_view_last_active_at = None;
+            parked += 1;
+        }
         parked
     }
 
@@ -1416,6 +1452,7 @@ impl GitHunk {
         let closed = self.tab_state.tabs.remove(index);
         if closed.id == AppTabId::Activity {
             self.activity_view = None;
+            self.activity_view_last_active_at = None;
         }
         let return_tab = self.tab_state.tool_return_tabs.get(&closed.id).copied();
         if let Some(ref repository) = closed.repository {

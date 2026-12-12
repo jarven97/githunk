@@ -103,8 +103,12 @@ pub(crate) const WARM_INACTIVE_REPO_BUDGET: usize = 5;
 /// automatically to reclaim snapshots, histories, and `gix` packfile handles.
 pub(crate) const WARM_INACTIVE_REPO_IDLE_TTL: Duration = Duration::from_secs(15 * 60);
 
-/// Sweep cadence for checking whether any warm inactive tab has exceeded
-/// `WARM_INACTIVE_REPO_IDLE_TTL`.
+/// Hidden Activity views untouched for this duration are evicted automatically
+/// to reclaim cached commit headers, aggregations, and monthly reports.
+pub(crate) const ACTIVITY_VIEW_IDLE_TTL: Duration = Duration::from_secs(10 * 60);
+
+/// Sweep cadence for checking whether any warm inactive tab or hidden Activity
+/// view has exceeded its idle TTL.
 const IDLE_PARK_SWEEP_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1133,6 +1137,7 @@ pub(crate) struct GitHunk {
     pub(crate) inspector_collapsed: bool,
     pub(crate) commit_box_collapsed: bool,
     pub(crate) activity_view: Option<Entity<githunk_activity::ActivityView>>,
+    pub(crate) activity_view_last_active_at: Option<Instant>,
     pub(crate) activity_cache_dir: PathBuf,
     pub(crate) reviews_dir: PathBuf,
     pub(crate) review: review::ReviewWorkspace,
@@ -1664,6 +1669,7 @@ impl GitHunk {
             inspector_collapsed: dock_settings.right_collapsed,
             commit_box_collapsed: false,
             activity_view: None,
+            activity_view_last_active_at: None,
             activity_cache_dir,
             review: review::ReviewWorkspace::new(reviews_dir.clone()),
             reviews_dir,
