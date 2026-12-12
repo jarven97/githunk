@@ -61,6 +61,9 @@ settings.pet.activity_scope_all: All repositories
 settings.pet.activity_scope_current: Current repository only
 settings.pet.weekend_freeze: Weekend streak freeze
 settings.pet.weekend_freeze_desc: Skipping commits on Saturday and Sunday will not break your streak or make your pet sleepy.
+settings.pet.typing_accompaniment: Typing accompaniment
+settings.pet.workspace_awareness: Workspace awareness
+settings.pet.reduced_motion: Reduced motion
 pet.species.cat: Cat
 pet.species.dog: Dog
 pet.species.fox: Fox
@@ -1177,6 +1180,7 @@ command_palette.group.worktrees: Worktrees
 command_palette.group.navigation: Open & Navigate
 command_palette.group.view: View & Panels
 command_palette.group.settings: Preferences
+command_palette.group.pet: Desktop pet
 command_palette.group.unavailable: Unavailable
 command_palette.category.tab: Tab
 command_palette.category.repo: Repo
@@ -1186,6 +1190,7 @@ command_palette.category.worktree: Worktree
 command_palette.category.view: View
 command_palette.category.terminal: Terminal
 command_palette.category.settings: Settings
+command_palette.category.pet: Pet
 command_palette.action.refresh: Refresh Repository
 command_palette.action.commit: Commit Staged Changes
 command_palette.action.stash: Stash Changes
@@ -1213,6 +1218,7 @@ command_palette.action.close_terminal: Close Current Terminal
 command_palette.action.open_settings_general: Open General Settings
 command_palette.action.open_settings_activity: Open Activity Settings
 command_palette.action.theme: "Theme: %{name}"
+command_palette.action.pet_wake: Show desktop pet
 conflict.progress: "%{resolved} / %{total} conflicts resolved"
 conflict.all_resolved: "All %{count} conflicts resolved — ready to save"
 conflict.no_markers: "No conflict markers remaining — ready to stage"

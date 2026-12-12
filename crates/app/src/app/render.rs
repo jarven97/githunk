@@ -4681,6 +4681,29 @@ impl GitHunk {
                             .ok();
                     }
                 }),
+                on_set_pet_typing_accompaniment: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |enabled, cx| {
+                        app.update(cx, |app, cx| {
+                            app.set_pet_typing_accompaniment(enabled, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_set_pet_workspace_awareness: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |enabled, cx| {
+                        app.update(cx, |app, cx| app.set_pet_workspace_awareness(enabled, cx))
+                            .ok();
+                    }
+                }),
+                on_set_pet_reduced_motion: std::rc::Rc::new({
+                    let app = app_entity.clone();
+                    move |enabled, cx| {
+                        app.update(cx, |app, cx| app.set_pet_reduced_motion(enabled, cx))
+                            .ok();
+                    }
+                }),
                 on_set_language: std::rc::Rc::new({
                     let app = app_entity.clone();
                     move |pref, window, cx| {

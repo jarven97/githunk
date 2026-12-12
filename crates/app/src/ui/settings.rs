@@ -100,6 +100,9 @@ pub(crate) struct SettingsCallbacks {
     pub(crate) on_set_pet_wander_zone: SetPetWanderZoneCallback,
     pub(crate) on_set_pet_activity_scope: SetPetActivityScopeCallback,
     pub(crate) on_set_pet_weekend_freeze: SetActivityBoolCallback,
+    pub(crate) on_set_pet_typing_accompaniment: SetActivityBoolCallback,
+    pub(crate) on_set_pet_workspace_awareness: SetActivityBoolCallback,
+    pub(crate) on_set_pet_reduced_motion: SetActivityBoolCallback,
     pub(crate) on_set_language: SetLanguageCallback,
     pub(crate) on_add_branch_rule: WindowActionCallback,
     pub(crate) on_remove_branch_rule: RemoveItemCallback,
@@ -425,6 +428,9 @@ pub(crate) fn render(
         let on_set_wander_zone = callbacks.on_set_pet_wander_zone.clone();
         let on_set_activity_scope = callbacks.on_set_pet_activity_scope.clone();
         let on_set_weekend_freeze = callbacks.on_set_pet_weekend_freeze.clone();
+        let on_set_typing_accompaniment = callbacks.on_set_pet_typing_accompaniment.clone();
+        let on_set_workspace_awareness = callbacks.on_set_pet_workspace_awareness.clone();
+        let on_set_reduced_motion = callbacks.on_set_pet_reduced_motion.clone();
         SettingGroup::new()
             .title(crate::t!("settings.pet.title").to_string())
             .description(crate::t!("settings.pet.description").to_string())
@@ -593,6 +599,9 @@ pub(crate) fn render(
                                                 accessory_button(Some(PetAccessory::Goggles)),
                                                 accessory_button(Some(PetAccessory::Halo)),
                                                 accessory_button(Some(PetAccessory::Crown)),
+                                                accessory_button(Some(PetAccessory::Glasses)),
+                                                accessory_button(Some(PetAccessory::Bowtie)),
+                                                accessory_button(Some(PetAccessory::HardHat)),
                                             ]),
                                     ),
                             )
@@ -690,6 +699,39 @@ pub(crate) fn render(
                                     .on_click({
                                         let on_set_weekend_freeze = on_set_weekend_freeze.clone();
                                         move |next, _, cx| on_set_weekend_freeze(*next, cx)
+                                    }),
+                            )
+                            .child(
+                                Switch::new("settings-pet-typing-accompaniment")
+                                    .checked(pet_settings.typing_accompaniment)
+                                    .label(
+                                        crate::t!("settings.pet.typing_accompaniment").to_string(),
+                                    )
+                                    .on_click({
+                                        let on_set_typing_accompaniment =
+                                            on_set_typing_accompaniment.clone();
+                                        move |next, _, cx| on_set_typing_accompaniment(*next, cx)
+                                    }),
+                            )
+                            .child(
+                                Switch::new("settings-pet-workspace-awareness")
+                                    .checked(pet_settings.workspace_awareness)
+                                    .label(
+                                        crate::t!("settings.pet.workspace_awareness").to_string(),
+                                    )
+                                    .on_click({
+                                        let on_set_workspace_awareness =
+                                            on_set_workspace_awareness.clone();
+                                        move |next, _, cx| on_set_workspace_awareness(*next, cx)
+                                    }),
+                            )
+                            .child(
+                                Switch::new("settings-pet-reduced-motion")
+                                    .checked(pet_settings.reduced_motion)
+                                    .label(crate::t!("settings.pet.reduced_motion").to_string())
+                                    .on_click({
+                                        let on_set_reduced_motion = on_set_reduced_motion.clone();
+                                        move |next, _, cx| on_set_reduced_motion(*next, cx)
                                     }),
                             )
                         })

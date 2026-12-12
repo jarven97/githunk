@@ -3,7 +3,8 @@ use crate::BottomPanelTab;
 use crate::settings::{PullAction, ThemePreference};
 use crate::ui::{
     CommandPaletteAction, CommandPaletteCatalog, CommandPaletteExternalApp, CommandPaletteOpenTab,
-    CommandPaletteRepoSnapshot, CommandPaletteSnapshot, CommandPaletteWorktree, PaletteQueryMode,
+    CommandPalettePetSnapshot, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
+    CommandPaletteWorktree, PaletteQueryMode,
 };
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::WindowExt as _;
@@ -76,6 +77,12 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
         recent_repositories: vec![PathBuf::from("/tmp/repo")],
         recent_workspace_groups: Vec::new(),
         current_theme: ThemePreference::Dark,
+        pet: CommandPalettePetSnapshot {
+            species: githunk_pet::PetSpecies::Cat,
+            habitat: githunk_pet::PetHabitatMode::Docked,
+            quiet_mode: false,
+            cursor_chase: false,
+        },
         mru_keys: vec!["git.push".into(), "terminal.open".into()],
     }
 }
@@ -337,4 +344,35 @@ fn command_palette_toggles_inspector_panel() {
             !initial_collapsed
         );
     });
+}
+
+#[test]
+fn command_palette_exposes_pet_commands_for_visible_and_hidden_pet() {
+    rust_i18n::set_locale("en");
+
+    let mut visible_snapshot = sample_snapshot();
+    visible_snapshot.pet.species = githunk_pet::PetSpecies::Cat;
+    let visible_catalog = CommandPaletteCatalog::build(&visible_snapshot);
+    let visible_pet_results = visible_catalog.filter("pet");
+    let visible_actions: Vec<CommandPaletteAction> = visible_pet_results
+        .all_actions()
+        .into_iter()
+        .map(|(action, _)| action)
+        .collect();
+    assert!(visible_actions.contains(&CommandPaletteAction::PetFeedTreat));
+    assert!(visible_actions.contains(&CommandPaletteAction::PetDoTrick));
+    assert!(visible_actions.contains(&CommandPaletteAction::PetToggleQuietMode));
+    assert!(!visible_actions.contains(&CommandPaletteAction::PetWake));
+
+    let mut hidden_snapshot = sample_snapshot();
+    hidden_snapshot.pet.species = githunk_pet::PetSpecies::None;
+    let hidden_catalog = CommandPaletteCatalog::build(&hidden_snapshot);
+    let hidden_actions: Vec<CommandPaletteAction> = hidden_catalog
+        .filter("pet")
+        .all_actions()
+        .into_iter()
+        .map(|(action, _)| action)
+        .collect();
+    assert!(hidden_actions.contains(&CommandPaletteAction::PetWake));
+    assert!(!hidden_actions.contains(&CommandPaletteAction::PetFeedTreat));
 }

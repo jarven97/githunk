@@ -66,6 +66,14 @@ pub(crate) enum CommandPaletteAction {
     ShowCommitGraph,
     OpenRecentRepository(PathBuf),
     SetTheme(ThemePreference),
+    PetWake,
+    PetFeedTreat,
+    PetDoTrick,
+    PetThrowToy,
+    PetToggleCursorChase,
+    PetToggleHabitat,
+    PetToggleQuietMode,
+    PetOpenGrowthCard,
 }
 
 impl CommandPaletteAction {
@@ -112,6 +120,14 @@ impl CommandPaletteAction {
             Self::ShowCommitGraph => "view.show_graph".into(),
             Self::OpenRecentRepository(path) => format!("recent_repo:{}", path.display()),
             Self::SetTheme(theme) => format!("theme:{}", theme.as_str()),
+            Self::PetWake => "pet.wake".into(),
+            Self::PetFeedTreat => "pet.feed_treat".into(),
+            Self::PetDoTrick => "pet.do_trick".into(),
+            Self::PetThrowToy => "pet.throw_toy".into(),
+            Self::PetToggleCursorChase => "pet.toggle_cursor_chase".into(),
+            Self::PetToggleHabitat => "pet.toggle_habitat".into(),
+            Self::PetToggleQuietMode => "pet.toggle_quiet_mode".into(),
+            Self::PetOpenGrowthCard => "pet.open_growth_card".into(),
         }
     }
 }
@@ -157,6 +173,14 @@ pub(crate) struct CommandPaletteRepoSnapshot {
     pub(crate) active_worktree: PathBuf,
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CommandPalettePetSnapshot {
+    pub(crate) species: githunk_pet::PetSpecies,
+    pub(crate) habitat: githunk_pet::PetHabitatMode,
+    pub(crate) quiet_mode: bool,
+    pub(crate) cursor_chase: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct CommandPaletteSnapshot {
     pub(crate) repo: Option<CommandPaletteRepoSnapshot>,
@@ -172,6 +196,7 @@ pub(crate) struct CommandPaletteSnapshot {
     pub(crate) recent_repositories: Vec<PathBuf>,
     pub(crate) recent_workspace_groups: Vec<(String, Vec<PathBuf>)>,
     pub(crate) current_theme: ThemePreference,
+    pub(crate) pet: CommandPalettePetSnapshot,
     pub(crate) mru_keys: Vec<String>,
 }
 
@@ -451,6 +476,7 @@ impl CommandPaletteCatalog {
         let cat_settings: SharedString = crate::t!("command_palette.category.settings")
             .to_string()
             .into();
+        let cat_pet: SharedString = crate::t!("command_palette.category.pet").to_string().into();
 
         // 1. Open & Navigation (Repo, Workspace, External Apps, Pages, Search)
         let mut nav_items = vec![
@@ -1374,7 +1400,126 @@ impl CommandPaletteCatalog {
             }
         }
 
-        // 6. Themes / Appearance
+        // 6. Desktop pet
+        let pet_items = if !snapshot.pet.species.is_visible() {
+            vec![entry(
+                PaletteEntryKind::Command,
+                cat_pet.clone(),
+                crate::t!("command_palette.action.pet_wake").to_string(),
+                None,
+                None,
+                AssetIconName::Activity,
+                &["pet", "wake", "show", "cat", "宠物", "桌面宠物", "唤出"],
+                false,
+                false,
+                CommandPaletteAction::PetWake,
+            )]
+        } else {
+            let toggle_habitat_label = match snapshot.pet.habitat {
+                githunk_pet::PetHabitatMode::FreeRoam => crate::t!("pet.action.dock").to_string(),
+                githunk_pet::PetHabitatMode::Docked => crate::t!("pet.action.undock").to_string(),
+            };
+            vec![
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_pet.clone(),
+                    crate::t!("pet.action.feed_treat").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Activity,
+                    &["pet", "feed", "treat", "snack", "宠物", "喂食", "零食"],
+                    false,
+                    false,
+                    CommandPaletteAction::PetFeedTreat,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_pet.clone(),
+                    crate::t!("pet.action.do_trick").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Activity,
+                    &["pet", "trick", "play", "宠物", "才艺", "表演"],
+                    false,
+                    false,
+                    CommandPaletteAction::PetDoTrick,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_pet.clone(),
+                    crate::t!("pet.action.throw_toy").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Activity,
+                    &["pet", "toy", "throw", "ball", "宠物", "玩具", "丢球"],
+                    false,
+                    false,
+                    CommandPaletteAction::PetThrowToy,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_pet.clone(),
+                    crate::t!("pet.action.chase_cursor").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Eye,
+                    &["pet", "cursor", "chase", "mouse", "宠物", "追鼠标"],
+                    snapshot.pet.cursor_chase,
+                    false,
+                    CommandPaletteAction::PetToggleCursorChase,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_pet.clone(),
+                    toggle_habitat_label,
+                    None,
+                    None,
+                    AssetIconName::House,
+                    &["pet", "dock", "roam", "float", "宠物", "漫游", "状态栏"],
+                    false,
+                    false,
+                    CommandPaletteAction::PetToggleHabitat,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_pet.clone(),
+                    crate::t!("pet.action.quiet_mode").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Eye,
+                    &[
+                        "pet",
+                        "quiet",
+                        "mute",
+                        "focus",
+                        "宠物",
+                        "安静模式",
+                        "免打扰",
+                    ],
+                    snapshot.pet.quiet_mode,
+                    false,
+                    CommandPaletteAction::PetToggleQuietMode,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_pet.clone(),
+                    crate::t!("pet.action.open_card").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Activity,
+                    &["pet", "card", "growth", "atlas", "宠物", "成长", "图鉴"],
+                    false,
+                    false,
+                    CommandPaletteAction::PetOpenGrowthCard,
+                ),
+            ]
+        };
+        groups.push(PaletteGroup {
+            label: crate::t!("command_palette.group.pet").to_string().into(),
+            items: pet_items,
+        });
+
+        // 7. Themes / Appearance
         let theme_items = [
             (
                 ThemePreference::System,
@@ -2202,9 +2347,8 @@ pub(crate) fn open_command_palette(
     cx: &mut App,
 ) -> gpui_kit::component::dialog::DialogId {
     let dialog_id = Rc::new(Cell::new(None));
-    let view = cx.new(|cx| {
-        CommandPaletteView::new(snapshot, on_execute, dialog_id.clone(), window, cx)
-    });
+    let view =
+        cx.new(|cx| CommandPaletteView::new(snapshot, on_execute, dialog_id.clone(), window, cx));
     let state_for_focus = view.read(cx).state.clone();
     let initial_focus = Rc::new(Cell::new(true));
 

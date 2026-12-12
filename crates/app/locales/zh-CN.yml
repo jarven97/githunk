@@ -61,6 +61,9 @@ settings.pet.activity_scope_all: 所有仓库汇总
 settings.pet.activity_scope_current: 仅当前仓库
 settings.pet.weekend_freeze: 工作日连击保护
 settings.pet.weekend_freeze_desc: 周六、周日未提交不断连击，也不计入犯困休眠天数。
+settings.pet.typing_accompaniment: 输入敲键陪伴
+settings.pet.workspace_awareness: 工作区状态感知
+settings.pet.reduced_motion: 减弱动效
 pet.species.cat: 小猫
 pet.species.dog: 小狗
 pet.species.fox: 小狐狸
@@ -1177,6 +1180,7 @@ command_palette.group.worktrees: 工作树
 command_palette.group.navigation: 打开与导航
 command_palette.group.view: 视图与面板
 command_palette.group.settings: 偏好设置
+command_palette.group.pet: 桌面宠物
 command_palette.group.unavailable: 当前不可用
 command_palette.category.tab: 标签页
 command_palette.category.repo: 仓库
@@ -1186,6 +1190,7 @@ command_palette.category.worktree: 工作树
 command_palette.category.view: 视图
 command_palette.category.terminal: 终端
 command_palette.category.settings: 设置
+command_palette.category.pet: 宠物
 command_palette.action.refresh: 刷新仓库
 command_palette.action.commit: 提交已暂存改动
 command_palette.action.stash: 储藏当前改动
@@ -1213,6 +1218,7 @@ command_palette.action.close_terminal: 关闭当前终端
 command_palette.action.open_settings_general: 打开通用设置
 command_palette.action.open_settings_activity: 打开活跃度设置
 command_palette.action.theme: "主题：%{name}"
+command_palette.action.pet_wake: 唤出桌面宠物
 conflict.progress: "已解决 %{resolved} / %{total} 处冲突"
 conflict.all_resolved: "全部 %{count} 处冲突已解决 — 可以保存并暂存"
 conflict.no_markers: "未检测到冲突标记 — 可以直接暂存"
