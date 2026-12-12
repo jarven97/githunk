@@ -681,7 +681,7 @@ pub(super) fn prepare_ref_slot_with_mode(
     );
     let text_budget = (max_width - used_decor).max(px(0.0));
     let ref_ranges = if !search_query.is_empty() {
-        githunk_git_core::fuzzy_match_ranges(&primary.label, search_query).unwrap_or_default()
+        githunk_git_core::substring_match_ranges(&primary.label, search_query).unwrap_or_default()
     } else {
         Vec::new()
     };

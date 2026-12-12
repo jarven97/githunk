@@ -1,14 +1,40 @@
 use std::ops::Range;
 
-/// Pre-parsed fuzzy query that avoids re-trimming and re-splitting whitespace
-/// tokens on every candidate string when scanning 100k+ commits or refs.
-pub struct ParsedFuzzyQuery {
+/// Pre-parsed case-insensitive substring query (whitespace tokens ANDed).
+/// Used by commit search so short hashes or words never match scattered letters
+/// across unrelated commit subjects or branch names.
+pub struct ParsedSubstringQuery {
     ascii_tokens: Vec<Vec<u8>>,
     unicode_tokens: Vec<Vec<char>>,
     is_ascii: bool,
 }
 
-impl ParsedFuzzyQuery {
+#[derive(Clone, Copy)]
+pub enum SubstringToken<'a> {
+    Ascii(&'a [u8]),
+    Unicode(&'a [char]),
+}
+
+impl SubstringToken<'_> {
+    #[inline]
+    pub fn matches(&self, text: &str) -> bool {
+        match self {
+            Self::Ascii(token) if text.is_ascii() => {
+                ascii_contains_ignore_case(text.as_bytes(), token)
+            }
+            Self::Ascii(token) => {
+                let chars: Vec<char> = token
+                    .iter()
+                    .map(|b| (*b as char).to_ascii_lowercase())
+                    .collect();
+                unicode_contains_ignore_case(text, &chars)
+            }
+            Self::Unicode(token) => unicode_contains_ignore_case(text, token),
+        }
+    }
+}
+
+impl ParsedSubstringQuery {
     pub fn new(query: &str) -> Option<Self> {
         let query = query.trim();
         if query.is_empty() {
@@ -36,43 +62,116 @@ impl ParsedFuzzyQuery {
 
     #[inline]
     pub fn matches(&self, text: &str) -> bool {
-        if self.is_ascii && text.is_ascii() {
-            let bytes = text.as_bytes();
+        self.matches_across(|token| token.matches(text))
+    }
+
+    #[inline]
+    pub fn matches_across(&self, mut predicate: impl FnMut(SubstringToken<'_>) -> bool) -> bool {
+        if self.is_ascii {
             return self
                 .ascii_tokens
                 .iter()
-                .all(|token| ascii_subsequence_matches(bytes, token));
+                .all(|token| predicate(SubstringToken::Ascii(token)));
         }
         self.unicode_tokens
             .iter()
-            .all(|token| unicode_subsequence_matches_chars(text, token))
+            .all(|token| predicate(SubstringToken::Unicode(token)))
+    }
+}
+
+/// Returns merged byte ranges in `text` for case-insensitive contiguous matches
+/// of `query` (or every whitespace-separated token of `query`).
+pub fn substring_match_ranges(text: &str, query: &str) -> Option<Vec<Range<usize>>> {
+    let query = query.trim();
+    if query.is_empty() {
+        return None;
+    }
+
+    let contiguous = contiguous_match_ranges(text, query);
+    if !contiguous.is_empty() {
+        return Some(contiguous);
+    }
+
+    let mut tokens = query.split_whitespace().peekable();
+    tokens.peek()?;
+
+    let mut ranges = Vec::new();
+    for token in tokens {
+        let token_contiguous = contiguous_match_ranges(text, token);
+        if token_contiguous.is_empty() {
+            return None;
+        }
+        ranges.extend(token_contiguous);
+    }
+
+    let merged = merge_ranges(ranges);
+    (!merged.is_empty()).then_some(merged)
+}
+
+/// Pre-parsed VS Code-style word-boundary fuzzy query (whitespace tokens ANDed).
+pub struct ParsedFuzzyQuery {
+    ascii_tokens: Vec<Vec<u8>>,
+    unicode_tokens: Vec<(Vec<char>, Vec<bool>)>,
+    is_ascii: bool,
+}
+
+impl ParsedFuzzyQuery {
+    pub fn new(query: &str) -> Option<Self> {
+        let query = query.trim();
+        if query.is_empty() {
+            return None;
+        }
+        let is_ascii = query.is_ascii();
+        let ascii_tokens = if is_ascii {
+            query
+                .split_ascii_whitespace()
+                .map(|t| t.as_bytes().to_vec())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let unicode_tokens = query.split_whitespace().map(token_chars_and_case).collect();
+        Some(Self {
+            ascii_tokens,
+            unicode_tokens,
+            is_ascii,
+        })
+    }
+
+    #[inline]
+    pub fn matches(&self, text: &str) -> bool {
+        if self.is_ascii && text.is_ascii() {
+            let bytes = text.as_bytes();
+            return self.ascii_tokens.iter().all(|token| {
+                ascii_contains_ignore_case(bytes, token)
+                    || (ascii_subsequence_matches(bytes, token)
+                        && ascii_word_boundary_matches(bytes, token))
+            });
+        }
+        let haystack = index_text(text);
+        self.unicode_tokens.iter().all(|(chars, _)| {
+            unicode_contains_ignore_case_indexed(&haystack, chars)
+                || (unicode_subsequence_matches_indexed(&haystack, chars)
+                    && indexed_word_boundary_matches(&haystack, chars))
+        })
     }
 }
 
 /// Returns whether every whitespace-separated token in `query` matches `text`
-/// case-insensitively as a subsequence (which includes contiguous substrings).
+/// case-insensitively as a contiguous substring or via VS Code-style
+/// word-boundary / camelCase anchored fuzzy alignment.
 pub fn fuzzy_matches(text: &str, query: &str) -> bool {
-    let query = query.trim();
-    if query.is_empty() {
+    let Some(parsed) = ParsedFuzzyQuery::new(query) else {
         return false;
-    }
-
-    if text.is_ascii() && query.is_ascii() {
-        return query
-            .split_ascii_whitespace()
-            .all(|token| ascii_subsequence_matches(text.as_bytes(), token.as_bytes()));
-    }
-
-    query
-        .split_whitespace()
-        .all(|token| unicode_subsequence_matches(text, token))
+    };
+    parsed.matches(text)
 }
 
 /// Returns merged byte ranges in `text` that match `query` (exact UTF-8 char
 /// boundaries), or `None` when `query` does not match or is empty.
 ///
 /// Prefers exact case-insensitive contiguous substrings first, then falls back
-/// to per-token contiguous substrings or word-boundary-aware fuzzy alignment.
+/// to per-token contiguous substrings or VS Code-style word-boundary fuzzy alignment.
 pub fn fuzzy_match_ranges(text: &str, query: &str) -> Option<Vec<Range<usize>>> {
     let query = query.trim();
     if query.is_empty() {
@@ -94,12 +193,37 @@ pub fn fuzzy_match_ranges(text: &str, query: &str) -> Option<Vec<Range<usize>>> 
             ranges.extend(token_contiguous);
             continue;
         }
-        let aligned = fuzzy_token_ranges(text, token)?;
+        let (_, aligned) = fuzzy_token_score_and_ranges(text, token)?;
         ranges.extend(aligned);
     }
 
     let merged = merge_ranges(ranges);
     (!merged.is_empty()).then_some(merged)
+}
+
+/// Matches a single non-empty token using VS Code-style word-boundary fuzzy
+/// alignment and returns `(score, merged_ranges)` when matched.
+pub fn fuzzy_match_score_and_ranges(text: &str, token: &str) -> Option<(i32, Vec<Range<usize>>)> {
+    let token = token.trim();
+    if token.is_empty() {
+        return None;
+    }
+    let contiguous = contiguous_match_ranges(text, token);
+    if !contiguous.is_empty() {
+        let first = &contiguous[0];
+        let mut score = 48i32;
+        if first.start == 0 {
+            score += 40;
+        } else if text[..first.start]
+            .chars()
+            .next_back()
+            .is_some_and(is_separator)
+        {
+            score += 24;
+        }
+        return Some((score, contiguous));
+    }
+    fuzzy_token_score_and_ranges(text, token)
 }
 
 /// Returns the highlighted prefix range inside a formatted short OID when
@@ -139,6 +263,37 @@ fn hex_digit(value: u8) -> u8 {
     }
 }
 
+#[inline]
+fn ascii_contains_ignore_case(text: &[u8], token: &[u8]) -> bool {
+    if token.is_empty() {
+        return true;
+    }
+    text.windows(token.len())
+        .any(|window| window.eq_ignore_ascii_case(token))
+}
+
+fn unicode_contains_ignore_case(text: &str, needle: &[char]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let haystack: Vec<char> = text.chars().flat_map(char::to_lowercase).collect();
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+fn unicode_contains_ignore_case_indexed(haystack: &[IndexedChar], needle: &[char]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    haystack.windows(needle.len()).any(|window| {
+        window
+            .iter()
+            .zip(needle)
+            .all(|(item, ch)| item.lower == *ch)
+    })
+}
+
 fn ascii_subsequence_matches(text: &[u8], token: &[u8]) -> bool {
     if token.is_empty() {
         return true;
@@ -155,23 +310,16 @@ fn ascii_subsequence_matches(text: &[u8], token: &[u8]) -> bool {
     false
 }
 
-fn unicode_subsequence_matches(text: &str, token: &str) -> bool {
-    let query_chars: Vec<char> = token.chars().flat_map(char::to_lowercase).collect();
-    unicode_subsequence_matches_chars(text, &query_chars)
-}
-
-fn unicode_subsequence_matches_chars(text: &str, query_chars: &[char]) -> bool {
+fn unicode_subsequence_matches_indexed(haystack: &[IndexedChar], query_chars: &[char]) -> bool {
     if query_chars.is_empty() {
         return true;
     }
     let mut qi = 0;
-    for ch in text.chars() {
-        for lower in ch.to_lowercase() {
-            if lower == query_chars[qi] {
-                qi += 1;
-                if qi == query_chars.len() {
-                    return true;
-                }
+    for item in haystack {
+        if item.lower == query_chars[qi] {
+            qi += 1;
+            if qi == query_chars.len() {
+                return true;
             }
         }
     }
@@ -220,75 +368,237 @@ struct IndexedChar {
     byte_start: usize,
     byte_end: usize,
     lower: char,
+    orig_upper: bool,
     boundary: bool,
 }
 
+#[inline]
 fn is_separator(ch: char) -> bool {
     ch.is_whitespace()
         || matches!(
             ch,
-            '/' | '-' | '_' | '.' | ':' | ',' | '(' | ')' | '[' | ']'
+            '/' | '-' | '_' | '.' | ':' | ',' | '(' | ')' | '[' | ']' | '：' | '@'
         )
 }
 
+#[inline]
+fn is_cjk(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{3040}'..='\u{30FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{AC00}'..='\u{D7AF}'
+            | '\u{F900}'..='\u{FAFF}'
+    )
+}
+
+#[inline]
+fn is_ascii_word_boundary(bytes: &[u8], idx: usize) -> bool {
+    if idx == 0 {
+        return true;
+    }
+    let ch = bytes[idx];
+    let prev = bytes[idx - 1];
+    if is_separator(prev as char) {
+        return true;
+    }
+    if prev.is_ascii_lowercase() && ch.is_ascii_uppercase() {
+        return true;
+    }
+    if prev.is_ascii_uppercase()
+        && ch.is_ascii_uppercase()
+        && bytes.get(idx + 1).is_some_and(u8::is_ascii_lowercase)
+    {
+        return true;
+    }
+    (prev.is_ascii_alphabetic() && ch.is_ascii_digit())
+        || (prev.is_ascii_digit() && ch.is_ascii_alphabetic())
+}
+
+fn ascii_word_boundary_matches(bytes: &[u8], token: &[u8]) -> bool {
+    if token.is_empty() {
+        return true;
+    }
+    let n = bytes.len();
+    let m = token.len();
+    if m > n {
+        return false;
+    }
+    let boundaries: Vec<bool> = (0..n).map(|i| is_ascii_word_boundary(bytes, i)).collect();
+    let mut prev = vec![false; n];
+    let mut curr = vec![false; n];
+    let mut any = false;
+    for hi in 0..n {
+        if boundaries[hi] && bytes[hi].eq_ignore_ascii_case(&token[0]) {
+            prev[hi] = true;
+            any = true;
+        }
+    }
+    if !any {
+        return false;
+    }
+    for &t_byte in &token[1..] {
+        curr.fill(false);
+        let mut seen_prev = false;
+        let mut any_curr = false;
+        for hi in 0..n {
+            if bytes[hi].eq_ignore_ascii_case(&t_byte)
+                && ((hi > 0 && prev[hi - 1]) || (boundaries[hi] && seen_prev))
+            {
+                curr[hi] = true;
+                any_curr = true;
+            }
+            if prev[hi] {
+                seen_prev = true;
+            }
+        }
+        if !any_curr {
+            return false;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    true
+}
+
+fn indexed_word_boundary_matches(haystack: &[IndexedChar], needle: &[char]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let n = haystack.len();
+    let m = needle.len();
+    if m > n {
+        return false;
+    }
+    let mut prev = vec![false; n];
+    let mut curr = vec![false; n];
+    let mut any = false;
+    for hi in 0..n {
+        if haystack[hi].boundary && haystack[hi].lower == needle[0] {
+            prev[hi] = true;
+            any = true;
+        }
+    }
+    if !any {
+        return false;
+    }
+    for &needle_ch in &needle[1..] {
+        curr.fill(false);
+        let mut seen_prev = false;
+        let mut any_curr = false;
+        for hi in 0..n {
+            if haystack[hi].lower == needle_ch
+                && ((hi > 0 && prev[hi - 1]) || (haystack[hi].boundary && seen_prev))
+            {
+                curr[hi] = true;
+                any_curr = true;
+            }
+            if prev[hi] {
+                seen_prev = true;
+            }
+        }
+        if !any_curr {
+            return false;
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    true
+}
+
+fn token_chars_and_case(token: &str) -> (Vec<char>, Vec<bool>) {
+    let mut chars = Vec::with_capacity(token.len());
+    let mut upper = Vec::with_capacity(token.len());
+    for ch in token.chars() {
+        let is_up = ch.is_uppercase();
+        for lower in ch.to_lowercase() {
+            chars.push(lower);
+            upper.push(is_up);
+        }
+    }
+    (chars, upper)
+}
+
 fn index_text(text: &str) -> Vec<IndexedChar> {
-    let mut indexed = Vec::with_capacity(text.chars().count());
-    let mut prev: Option<char> = None;
-    for (byte_start, ch) in text.char_indices() {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let mut indexed = Vec::with_capacity(chars.len());
+    for (pos, &(byte_start, ch)) in chars.iter().enumerate() {
         let byte_end = byte_start + ch.len_utf8();
+        let prev = pos.checked_sub(1).map(|i| chars[i].1);
+        let next = chars.get(pos + 1).map(|&(_, c)| c);
         let boundary = match prev {
             None => true,
-            Some(prev_ch) => is_separator(prev_ch) || (prev_ch.is_lowercase() && ch.is_uppercase()),
+            Some(prev_ch) => {
+                is_separator(prev_ch)
+                    || is_cjk(ch)
+                    || (prev_ch.is_lowercase() && ch.is_uppercase())
+                    || (prev_ch.is_uppercase()
+                        && ch.is_uppercase()
+                        && next.is_some_and(char::is_lowercase))
+                    || (prev_ch.is_alphabetic() && ch.is_ascii_digit())
+                    || (prev_ch.is_ascii_digit() && ch.is_alphabetic())
+            }
         };
-        for lower in ch.to_lowercase() {
+        let orig_upper = ch.is_uppercase();
+        for (lower_idx, lower) in ch.to_lowercase().enumerate() {
             indexed.push(IndexedChar {
                 byte_start,
                 byte_end,
                 lower,
-                boundary,
+                orig_upper,
+                boundary: boundary && lower_idx == 0,
             });
         }
-        prev = Some(ch);
     }
     indexed
 }
 
-fn fuzzy_token_ranges(text: &str, token: &str) -> Option<Vec<Range<usize>>> {
-    let needle: Vec<char> = token.chars().flat_map(char::to_lowercase).collect();
+fn fuzzy_token_score_and_ranges(text: &str, token: &str) -> Option<(i32, Vec<Range<usize>>)> {
+    let (needle, needle_upper) = token_chars_and_case(token);
     if needle.is_empty() {
-        return Some(Vec::new());
+        return Some((0, Vec::new()));
     }
     let haystack = index_text(text);
     if needle.len() > haystack.len() {
         return None;
     }
 
-    // Standard Smith-Waterman-style forward subsequence DP is O(N*M) only if needed,
-    // and branch/commit strings are short. Cap the DP table to keep huge subjects fast,
-    // falling back cleanly to the best forward greedy pass if a string is exceptionally long.
-    let positions = if haystack.len() * needle.len() <= 8192 {
-        best_subsequence_positions(&haystack, &needle)
+    // Standard VS Code word-boundary Smith-Waterman DP (`O(N*M)`). Cap the
+    // DP table to keep exceptionally long lines fast, falling back to a strict
+    // boundary-anchored greedy pass rather than an unconstrained subsequence.
+    let (score, positions) = if haystack.len() * needle.len() <= 8192 {
+        best_word_boundary_positions(&haystack, &needle, &needle_upper)
     } else {
-        first_subsequence_positions(&haystack, &needle)
+        first_word_boundary_positions(&haystack, &needle).map(|pos| (20, pos))
     }?;
 
-    Some(
-        positions
-            .into_iter()
-            .filter_map(|index| {
-                let item = haystack[index];
-                (item.byte_start < item.byte_end).then_some(item.byte_start..item.byte_end)
-            })
-            .collect(),
-    )
+    let ranges = positions
+        .into_iter()
+        .filter_map(|index| {
+            let item = haystack[index];
+            (item.byte_start < item.byte_end).then_some(item.byte_start..item.byte_end)
+        })
+        .collect();
+    Some((score, merge_ranges(ranges)))
 }
 
-fn first_subsequence_positions(haystack: &[IndexedChar], needle: &[char]) -> Option<Vec<usize>> {
+fn first_word_boundary_positions(haystack: &[IndexedChar], needle: &[char]) -> Option<Vec<usize>> {
+    if !indexed_word_boundary_matches(haystack, needle) {
+        return None;
+    }
     let mut positions = Vec::with_capacity(needle.len());
     let mut qi = 0;
+    let mut prev_hi: Option<usize> = None;
     for (hi, item) in haystack.iter().enumerate() {
-        if item.lower == needle[qi] {
+        if item.lower != needle[qi] {
+            continue;
+        }
+        let allowed = match prev_hi {
+            None => item.boundary,
+            Some(prev) => prev + 1 == hi || item.boundary,
+        };
+        if allowed {
             positions.push(hi);
+            prev_hi = Some(hi);
             qi += 1;
             if qi == needle.len() {
                 return Some(positions);
@@ -298,7 +608,11 @@ fn first_subsequence_positions(haystack: &[IndexedChar], needle: &[char]) -> Opt
     None
 }
 
-fn best_subsequence_positions(haystack: &[IndexedChar], needle: &[char]) -> Option<Vec<usize>> {
+fn best_word_boundary_positions(
+    haystack: &[IndexedChar],
+    needle: &[char],
+    needle_upper: &[bool],
+) -> Option<(i32, Vec<usize>)> {
     let n = haystack.len();
     let m = needle.len();
     let neg_inf = i32::MIN / 4;
@@ -307,8 +621,14 @@ fn best_subsequence_positions(haystack: &[IndexedChar], needle: &[char]) -> Opti
     let mut back = vec![usize::MAX; m * n];
 
     for (hi, item) in haystack.iter().enumerate() {
-        if item.lower == needle[0] {
-            let mut score = if item.boundary { 24 } else { 0 };
+        if item.boundary && item.lower == needle[0] {
+            let mut score = 24;
+            if hi == 0 {
+                score += 12;
+            }
+            if item.orig_upper == needle_upper[0] {
+                score += 2;
+            }
             score -= (hi as i32).min(32);
             prev_best[hi] = score;
         }
@@ -328,16 +648,21 @@ fn best_subsequence_positions(haystack: &[IndexedChar], needle: &[char]) -> Opti
             if haystack[hi].lower != needle[qi] {
                 continue;
             }
+            let case_bonus = if haystack[hi].orig_upper == needle_upper[qi] {
+                2
+            } else {
+                0
+            };
 
             let adj_score = if hi > 0 && prev_best[hi - 1] > neg_inf {
-                prev_best[hi - 1] + 28 + if haystack[hi].boundary { 12 } else { 0 }
+                prev_best[hi - 1] + 28 + if haystack[hi].boundary { 12 } else { 0 } + case_bonus
             } else {
                 neg_inf
             };
 
-            let gap_score = if best_prev_score > neg_inf {
+            let gap_score = if haystack[hi].boundary && best_prev_score > neg_inf {
                 let gap = (hi - best_prev_hi - 1) as i32;
-                best_prev_score + if haystack[hi].boundary { 18 } else { 0 } - gap * 2
+                best_prev_score + 18 + case_bonus - (gap * 2).min(24)
             } else {
                 neg_inf
             };
@@ -353,7 +678,7 @@ fn best_subsequence_positions(haystack: &[IndexedChar], needle: &[char]) -> Opti
         std::mem::swap(&mut prev_best, &mut curr);
     }
 
-    let (mut cur_hi, _) = prev_best
+    let (mut cur_hi, best_score) = prev_best
         .iter()
         .enumerate()
         .filter(|(_, score)| **score > neg_inf)
@@ -372,7 +697,7 @@ fn best_subsequence_positions(haystack: &[IndexedChar], needle: &[char]) -> Opti
             cur_hi = prev;
         }
     }
-    Some(positions)
+    Some((*best_score, positions))
 }
 
 fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
@@ -396,7 +721,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fuzzy_matches_handles_substrings_and_multi_token_subsequences() {
+    fn fuzzy_matches_enforces_vscode_word_boundaries() {
         assert!(!fuzzy_matches("main", ""));
         assert!(!fuzzy_matches("main", "   "));
         assert!(fuzzy_matches(
@@ -407,8 +732,57 @@ mod tests {
             "20260115-dev-featSampleItemsPanelSimpleBatchEdit",
             "dev batch edit"
         ));
+        assert!(fuzzy_matches("v1.0.0", "v100"));
+        assert!(fuzzy_matches("tab_bar_cache", "tbc"));
+        assert!(fuzzy_matches("tab_bar_cache", "bar"));
+        assert!(fuzzy_matches("for-feat-edit", "featedit"));
+        assert!(fuzzy_matches("HTTPServer", "hs"));
         assert!(!fuzzy_matches("feature/login", "z"));
         assert!(!fuzzy_matches("Fix graph", "graph fix z"));
+
+        // Scattered mid-word hex strings must never trigger false-positive matches.
+        assert!(!fuzzy_matches("update head before render", "deadbee"));
+        assert!(!fuzzy_matches("Merge branch 'pub-20261113-v1'", "a3f9b2c"));
+        assert!(!fuzzy_matches(
+            "Merge branch 'release-20260113-fix-table-cache-v3-dev'",
+            "a1b2c3d"
+        ));
+        assert!(!fuzzy_matches("tab_bar_cache", "abc"));
+
+        for (text, query) in [
+            ("tab_bar_cache", "tbc"),
+            ("tab_bar_cache", "abc"),
+            ("for-feat-edit", "featedit"),
+            ("update head before render", "deadbee"),
+            ("Merge branch 'pub-20261113-v1'", "a3f9b2c"),
+            ("v1.0.0", "v100"),
+            ("HTTPServer", "hs"),
+        ] {
+            let parsed = ParsedFuzzyQuery::new(query).unwrap();
+            let direct = fuzzy_matches(text, query);
+            assert_eq!(parsed.matches(text), direct);
+            assert_eq!(fuzzy_match_ranges(text, query).is_some(), direct);
+        }
+    }
+
+    #[test]
+    fn substring_query_and_ranges_match_contiguously_only() {
+        let fgs = ParsedSubstringQuery::new("fgs").unwrap();
+        assert!(!fgs.matches("Fix graph scrolling"));
+        assert!(substring_match_ranges("Fix graph scrolling", "fgs").is_none());
+
+        let multi = ParsedSubstringQuery::new("fix scroll").unwrap();
+        assert!(multi.matches("Fix graph scrolling"));
+        assert!(!multi.matches("Fix graph"));
+
+        let cjk = ParsedSubstringQuery::new("图谱 滚动").unwrap();
+        assert!(cjk.matches("feat: 修复图谱滚动条"));
+        assert!(!cjk.matches("feat: 修复滚动条"));
+        let expected = 12..24;
+        assert_eq!(
+            substring_match_ranges("feat: 修复图谱滚动条", "图谱 滚动"),
+            Some(vec![expected])
+        );
     }
 
     #[test]

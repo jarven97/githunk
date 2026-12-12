@@ -765,12 +765,13 @@ pub(super) fn fitted_commit_text(
     });
 
     let subject_ranges = if !search_query.is_empty() {
-        githunk_git_core::fuzzy_match_ranges(subject, search_query).unwrap_or_default()
+        githunk_git_core::substring_match_ranges(subject, search_query).unwrap_or_default()
     } else {
         Vec::new()
     };
     let author_ranges = if !search_query.is_empty() {
-        githunk_git_core::fuzzy_match_ranges(&commit.author_name, search_query).unwrap_or_default()
+        githunk_git_core::substring_match_ranges(&commit.author_name, search_query)
+            .unwrap_or_default()
     } else {
         Vec::new()
     };

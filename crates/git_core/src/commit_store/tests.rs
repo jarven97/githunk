@@ -433,8 +433,9 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
     };
 
     assert_eq!(matching_commit_indexes(&history, "GRAPH"), [0]);
-    assert_eq!(matching_commit_indexes(&history, "fgs"), [0]);
+    assert!(matching_commit_indexes(&history, "fgs").is_empty());
     assert_eq!(matching_commit_indexes(&history, "fix scr"), [0]);
+    assert_eq!(matching_commit_indexes(&history, "ada scroll"), [0]);
     assert_eq!(matching_commit_indexes(&history, "v1.2"), [0]);
     assert_eq!(matching_commit_indexes(&history, "feat/login"), [1]);
     assert_eq!(matching_commit_indexes(&history, "lovelace"), [0]);
@@ -443,6 +444,50 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
     assert_eq!(matching_commit_indexes(&history, &oid.to_uppercase()), [0]);
     assert!(matching_commit_indexes(&history, "not-a-hash").is_empty());
     assert!(matching_commit_indexes(&history, "   ").is_empty());
+}
+
+#[test]
+fn short_hash_search_does_not_match_scattered_letters_in_subjects_or_refs() {
+    let target_oid = parse_oid("deadbee0123456789abcdef0123456789abcdef0").unwrap();
+    let history = CommitHistory {
+        head: Some(target_oid),
+        commits: vec![
+            CommitInfo {
+                oid: target_oid,
+                parents: SmallVec::new(),
+                author_name: "Ada Lovelace".into(),
+                author_email: "ada@example.com".into(),
+                authored_at: "2026-12-06T00:00:00Z".into(),
+                subject: "feat: exact target commit".into(),
+                body: Default::default(),
+                refs: vec!["HEAD -> main".into()].into(),
+            },
+            CommitInfo {
+                oid: [0x11; 20],
+                parents: SmallVec::new(),
+                author_name: "Grace Hopper".into(),
+                author_email: "grace@example.com".into(),
+                authored_at: "2026-12-06T00:00:00Z".into(),
+                subject: "update head before render".into(),
+                body: Default::default(),
+                refs: Default::default(),
+            },
+            CommitInfo {
+                oid: [0x22; 20],
+                parents: SmallVec::new(),
+                author_name: "Linus Torvalds".into(),
+                author_email: "torvalds@example.com".into(),
+                authored_at: "2026-12-06T00:00:00Z".into(),
+                subject: "Merge branch 'release-20260113-fix-table-cache-v3-dev'".into(),
+                body: Default::default(),
+                refs: vec!["release-20260113-fix-table-cache-v3-dev".into()].into(),
+            },
+        ],
+        truncated: false,
+    };
+
+    assert_eq!(matching_commit_indexes(&history, "deadbee"), [0]);
+    assert!(matching_commit_indexes(&history, "a1b2c3d").is_empty());
 }
 
 #[test]

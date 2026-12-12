@@ -1898,97 +1898,17 @@ fn find_case_insensitive_substring(haystack: &str, needle_lower: &str) -> Option
 }
 
 fn fuzzy_match_score(haystack: &str, needle_lower: &str) -> Option<i32> {
-    fuzzy_match_inner(haystack, needle_lower, false).map(|(score, _)| score)
+    fuzzy_match_with_ranges(haystack, needle_lower).map(|(score, _)| score)
 }
 
 fn fuzzy_match_with_ranges(haystack: &str, needle_lower: &str) -> Option<(i32, Vec<Range<usize>>)> {
-    fuzzy_match_inner(haystack, needle_lower, true)
-}
-
-fn fuzzy_match_inner(
-    haystack: &str,
-    needle_lower: &str,
-    collect_ranges: bool,
-) -> Option<(i32, Vec<Range<usize>>)> {
-    if haystack.is_ascii() && needle_lower.is_ascii() {
-        let needle = needle_lower.as_bytes();
-        if needle.len() < 2 {
-            return None;
-        }
-        let hay = haystack.as_bytes();
-        if needle.len() > hay.len() {
-            return None;
-        }
-        let mut ranges: Vec<Range<usize>> = Vec::new();
-        let mut needle_ix = 0usize;
-        let mut prev_match_ix: Option<usize> = None;
-        let mut prev_was_sep = true;
-        let mut score = 20i32;
-
-        for (idx, &b) in hay.iter().enumerate() {
-            if b.to_ascii_lowercase() == needle[needle_ix] {
-                if prev_was_sep {
-                    score += 12;
-                }
-                if prev_match_ix.is_some_and(|prev| prev + 1 == idx) {
-                    score += 10;
-                }
-                if collect_ranges {
-                    if let Some(last) = ranges.last_mut()
-                        && last.end == idx
-                    {
-                        last.end = idx + 1;
-                    } else {
-                        ranges.push(idx..idx + 1);
-                    }
-                }
-                prev_match_ix = Some(idx);
-                needle_ix += 1;
-                if needle_ix == needle.len() {
-                    return Some((score.min(75), ranges));
-                }
-            }
-            prev_was_sep = is_word_separator(b as char);
-        }
+    if needle_lower.chars().count() < 2 {
         return None;
     }
-
-    let needle_chars: Vec<char> = needle_lower.chars().collect();
-    if needle_chars.len() < 2 {
-        return None;
-    }
-    let mut ranges = if collect_ranges {
-        Vec::with_capacity(needle_chars.len())
-    } else {
-        Vec::new()
-    };
-    let mut needle_ix = 0usize;
-    let mut prev_match_char_ix: Option<usize> = None;
-    let mut prev_was_sep = true;
-    let mut score = 20i32;
-
-    for (char_ix, (byte_idx, ch)) in haystack.char_indices().enumerate() {
-        let lower = ch.to_lowercase().next().unwrap_or(ch);
-        if lower == needle_chars[needle_ix] {
-            if prev_was_sep {
-                score += 12;
-            }
-            if prev_match_char_ix.is_some_and(|prev| prev + 1 == char_ix) {
-                score += 10;
-            }
-            if collect_ranges {
-                ranges.push(byte_idx..(byte_idx + ch.len_utf8()));
-            }
-            prev_match_char_ix = Some(char_ix);
-            needle_ix += 1;
-            if needle_ix == needle_chars.len() {
-                return Some((score.min(75), merge_ranges(ranges)));
-            }
-        }
-        prev_was_sep = is_word_separator(ch);
-    }
-
-    None
+    let (raw_score, ranges) =
+        githunk_git_core::fuzzy_match_score_and_ranges(haystack, needle_lower)?;
+    let normalized_score = (20 + raw_score / 4).clamp(18, 75);
+    Some((normalized_score, ranges))
 }
 
 fn merge_ranges(mut ranges: Vec<Range<usize>>) -> Vec<Range<usize>> {
