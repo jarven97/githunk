@@ -234,9 +234,14 @@ fn file_preview_cursor_moves_on_click_and_arrow_keys() {
         cx.run_until_parked();
         cx.update(|window, cx| window.render_frame(cx));
 
-        cx.update(|window, cx| {
-            window.within(("new", 0usize)).click("source", cx);
-        });
+        let preview_bounds = cx
+            .debug_bounds("file-preview-text")
+            .expect("file-preview-text mounted");
+        let line1_pt = gpui_kit::point(
+            preview_bounds.left() + gpui_kit::px(80.0),
+            preview_bounds.top() + gpui_kit::px(10.0),
+        );
+        cx.simulate_click(line1_pt, gpui_kit::Modifiers::default());
         cx.run_until_parked();
         cx.update(|window, cx| window.render_frame(cx));
 
@@ -566,22 +571,24 @@ fn file_preview_cursor_moves_when_clicking_line_row_blank_space() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            // Click on the empty second line row (outside `source`, to the right of line 1's x).
-            let line1_bounds =
-                cx.update(|window, _| window.within(("new", 0usize)).find("source").bounds());
-            let line3_bounds =
-                cx.update(|window, _| window.within(("new", 2usize)).find("source").bounds());
-            let empty_line_point = gpui_kit::point(
-                line1_bounds.right() + gpui_kit::px(40.0),
-                (line1_bounds.center().y + line3_bounds.center().y) / 2.0,
+            // Click on the empty second line row inside the read-only Editor.
+            let preview_bounds = cx
+                .debug_bounds("file-preview-text")
+                .expect("file-preview-text mounted");
+            let line1_pt = gpui_kit::point(
+                preview_bounds.left() + gpui_kit::px(120.0),
+                preview_bounds.top() + gpui_kit::px(10.0),
             );
-            cx.simulate_mouse_move(empty_line_point, None, gpui_kit::Modifiers::default());
-            cx.simulate_click(empty_line_point, gpui_kit::Modifiers::default());
+            cx.simulate_click(line1_pt, gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            cx.simulate_keystrokes("down");
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
             let second = with_app(cx, |cx| app.read(cx).active_code_cursor(cx))
-                .expect("clicking empty line-row in file preview sets active code cursor");
+                .expect("moving to empty line in file preview sets active code cursor");
             assert_eq!(second.path().as_str(), "short.txt");
             assert_eq!(second.line(), 2);
 

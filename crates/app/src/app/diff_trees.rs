@@ -983,6 +983,25 @@ impl GitHunk {
     }
 
     pub(crate) fn select_path(&mut self, path: PathBuf, staged: bool, cx: &mut Context<Self>) {
+        self.select_path_inner(path, staged, false, cx);
+    }
+
+    pub(crate) fn select_path_preserving_diff(
+        &mut self,
+        path: PathBuf,
+        staged: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_path_inner(path, staged, true, cx);
+    }
+
+    fn select_path_inner(
+        &mut self,
+        path: PathBuf,
+        staged: bool,
+        preserve_diff: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.reset_blame_view();
         self.reset_code_pointer_state();
         self.review.active_popover = None;
@@ -991,7 +1010,9 @@ impl GitHunk {
         self.file_tree_diff.file_history_expanded_oid = None;
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
-                if staged {
+                if preserve_diff {
+                    tab.select_preserving_diff(path, staged);
+                } else if staged {
                     tab.select_staged(path);
                 } else {
                     tab.select(path);
@@ -1206,6 +1227,110 @@ impl GitHunk {
         editor
     }
 
+    pub(crate) fn ensure_file_preview_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorState> {
+        if let Some(editor) = self.file_tree_diff.file_preview_editor.clone() {
+            return editor;
+        }
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .line_number(true)
+                .soft_wrap(false)
+                .searchable(true)
+                .context_menu(false)
+        });
+        self.file_tree_diff.file_preview_editor = Some(editor.clone());
+        editor
+    }
+
+    pub(crate) fn sync_file_preview_editor_state(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<EditorState>> {
+        if self.file_tree_diff.diff_blame_enabled {
+            return None;
+        }
+        let tab = self.active_tab()?;
+        let (key, path, text) = {
+            let tab_ref = tab.read(cx);
+            if tab_ref.center_view() != CenterView::FilePreview {
+                return None;
+            }
+            let preview = tab_ref.file_preview()?;
+            match &preview.content {
+                githunk_git_core::RepoFilePreviewContent::Text {
+                    text, is_markdown, ..
+                } if !(*is_markdown && self.file_tree_diff.diff_markdown_preview) => (
+                    (
+                        tab_ref.id,
+                        tab_ref.active_worktree.clone(),
+                        preview.path.clone(),
+                        text.as_ptr() as usize,
+                        text.len(),
+                    ),
+                    preview.path.clone(),
+                    text.clone(),
+                ),
+                _ => return None,
+            }
+        };
+        let editor = self.ensure_file_preview_editor(window, cx);
+        if self.file_tree_diff.file_preview_editor_key.as_ref() != Some(&key) {
+            let lang = ui::detect_conflict_language(&path).unwrap_or_else(|| "plain".to_owned());
+            let display_text = ensure_display_trailing_newline(text.as_str()).into_owned();
+            editor.update(cx, |input, cx| {
+                input.set_highlighter(lang, cx);
+                input.set_value(display_text, window, cx);
+            });
+            self.file_tree_diff.file_preview_editor_key = Some(key);
+        }
+        Some(editor)
+    }
+
+    pub(crate) fn is_showing_file_preview_editor(&self, cx: &App) -> bool {
+        if self.file_tree_diff.diff_blame_enabled {
+            return false;
+        }
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let tab_ref = tab.read(cx);
+        if tab_ref.center_view() != CenterView::FilePreview {
+            return false;
+        }
+        tab_ref.file_preview().is_some_and(|preview| {
+            matches!(
+                preview.content,
+                githunk_git_core::RepoFilePreviewContent::Text { is_markdown, .. }
+                    if !(is_markdown && self.file_tree_diff.diff_markdown_preview)
+            )
+        })
+    }
+
+    pub(crate) fn file_preview_selected_line_range(
+        &self,
+        path: &str,
+        cx: &App,
+    ) -> Option<DiffLineRange> {
+        let editor = self.file_tree_diff.file_preview_editor.as_ref()?;
+        let state = editor.read(cx);
+        let range = state.selected_range();
+        if range.is_empty() {
+            return None;
+        }
+        let text = state.value();
+        let (lo, hi) = super::code_context_menu::byte_range_to_line_range(
+            text.as_ref(),
+            range.start,
+            range.end,
+        );
+        Some(DiffLineRange::new(path.to_string(), DiffSide::Modified, lo, hi))
+    }
+
     pub(crate) fn sync_conflict_editor_state(
         &mut self,
         tab_id: u64,
@@ -1234,6 +1359,7 @@ impl GitHunk {
         let initial_result = model.live_result();
         self.file_tree_diff.conflict_model_key = Some(key);
         self.file_tree_diff.conflict_model = Some(model);
+        self.file_tree_diff.conflict_inline_editing = false;
         self.file_tree_diff.conflict_result_last_synced = initial_result.clone();
         self.file_tree_diff.conflict_current_scroll = ui::ConflictPaneScroll::new();
         self.file_tree_diff.conflict_incoming_scroll = ui::ConflictPaneScroll::new();
@@ -1258,7 +1384,7 @@ impl GitHunk {
             self.file_tree_diff.conflict_result_last_synced = text.clone();
             let textarea = self.ensure_conflict_result_textarea(window, cx);
             textarea.update(cx, |input, cx| {
-                input.set_value(text, window, cx);
+                input.replace_all(text, window, cx);
             });
         }
     }
@@ -1310,90 +1436,116 @@ impl GitHunk {
         cx: &mut Context<Self>,
     ) {
         if let Some(model) = self.file_tree_diff.conflict_model.as_mut() {
-            model.manual_override = None;
+            model.clear_manual_override();
             self.sync_conflict_textarea_from_model(window, cx);
             cx.notify();
         }
     }
 
+    pub(crate) fn conflict_undo(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let changed = self
+            .file_tree_diff
+            .conflict_model
+            .as_mut()
+            .is_some_and(ui::ThreeWayConflictModel::undo);
+        if changed {
+            self.sync_conflict_textarea_from_model(window, cx);
+            cx.notify();
+        }
+        changed
+    }
+
+    pub(crate) fn conflict_redo(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let changed = self
+            .file_tree_diff
+            .conflict_model
+            .as_mut()
+            .is_some_and(ui::ThreeWayConflictModel::redo);
+        if changed {
+            self.sync_conflict_textarea_from_model(window, cx);
+            cx.notify();
+        }
+        changed
+    }
+
+    pub(crate) fn save_active_resolved_conflict(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let (target, change_is_conflict, is_submodule_diff, busy) = {
+            let tab_ref = tab.read(cx);
+            let target = tab_ref.active_diff_target();
+            let change_is_conflict = matches!(target, Some(ActiveDiff::Worktree { .. }))
+                && tab_ref.selected_change().is_some_and(|c| c.is_conflict());
+            let is_submodule_diff = tab_ref.diff().is_some_and(|d| d.submodule.is_some());
+            (target, change_is_conflict, is_submodule_diff, tab_ref.busy.is_some())
+        };
+        let Some(ActiveDiff::Worktree { path }) = target else {
+            return false;
+        };
+        if !change_is_conflict || is_submodule_diff {
+            return false;
+        }
+        if busy {
+            return true;
+        }
+        if let Some(model) = self.file_tree_diff.conflict_model.as_ref() {
+            if model.is_ready_to_save() {
+                let content = model.live_result();
+                self.save_and_stage_resolved_conflict(path, content, cx);
+            } else {
+                let diff_state = self.diff_state(&tab, cx);
+                self.conflict_step_unresolved(&diff_state, true, cx);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn toggle_conflict_inline_editing(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.file_tree_diff.conflict_inline_editing = !self.file_tree_diff.conflict_inline_editing;
+        if self.file_tree_diff.conflict_inline_editing {
+            let editor = self.ensure_conflict_result_textarea(window, cx);
+            let focus = editor.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        } else {
+            let focus = self.file_tree_diff.conflict_focus_handle.clone();
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn conflict_step_unresolved(
         &mut self,
-        diff_state: &Entity<DiffState>,
+        _diff_state: &Entity<DiffState>,
         forward: bool,
         cx: &mut Context<Self>,
     ) {
         let mode = self.file_tree_diff.conflict_view_mode;
-        if mode == settings::ConflictViewMode::Inline {
-            let target_line = {
-                let state_ref = diff_state.read(cx);
-                let file = state_ref.files().first().filter(|f| {
-                    f.status() == gpui_kit::component::diff::DiffFileStatus::Conflicted
-                });
-                file.and_then(|file| {
-                    let path = file.path().clone();
-                    let unresolved: Vec<usize> = (0..file.conflicts().len())
-                        .filter(|&ix| state_ref.conflict_resolution(&path, ix).is_none())
-                        .collect();
-                    if unresolved.is_empty() {
-                        return None;
-                    }
-                    let current = self
-                        .file_tree_diff
-                        .conflict_model
-                        .as_ref()
-                        .and_then(|m| m.active_hunk);
-                    let next_ix = match current {
-                        None => {
-                            if forward {
-                                unresolved[0]
-                            } else {
-                                *unresolved.last().unwrap()
-                            }
-                        }
-                        Some(cur) => {
-                            if forward {
-                                unresolved
-                                    .iter()
-                                    .copied()
-                                    .find(|&ix| ix > cur)
-                                    .unwrap_or(unresolved[0])
-                            } else {
-                                unresolved
-                                    .iter()
-                                    .copied()
-                                    .rev()
-                                    .find(|&ix| ix < cur)
-                                    .unwrap_or(*unresolved.last().unwrap())
-                            }
-                        }
-                    };
-                    let start_line = file
-                        .conflicts()
-                        .get(next_ix)
-                        .map(|c| c.lines().start)
-                        .unwrap_or(1);
-                    Some((next_ix, path, start_line))
-                })
-            };
-            if let Some((next_ix, path, line)) = target_line {
-                if let Some(model) = self.file_tree_diff.conflict_model.as_mut() {
-                    model.active_hunk = Some(next_ix);
-                }
-                let pos = gpui_kit::component::diff::DiffLinePosition::new(
-                    path,
-                    gpui_kit::component::diff::DiffSide::Modified,
-                    line.max(1),
-                );
-                diff_state.update(cx, |s, cx| s.scroll_to_line(pos, cx));
-                cx.notify();
-            }
-        } else if let Some(hunk_ix) = self
+        if let Some(hunk_ix) = self
             .file_tree_diff
             .conflict_model
             .as_mut()
             .and_then(|model| model.next_unresolved(forward))
         {
-            if let Some(model) = self.file_tree_diff.conflict_model.as_ref() {
+            if mode == settings::ConflictViewMode::Inline {
+                self.file_tree_diff.conflict_inline_editing = false;
+                if let Some(model) = self.file_tree_diff.conflict_model.as_ref() {
+                    let show_base = self.file_tree_diff.conflict_show_base;
+                    if let Some(row) =
+                        ui::conflict_inline_row_index_for_hunk(model, show_base, hunk_ix)
+                    {
+                        self.file_tree_diff
+                            .conflict_current_scroll
+                            .vertical
+                            .scroll_to_item(row, ScrollStrategy::Center);
+                    }
+                }
+            } else if let Some(model) = self.file_tree_diff.conflict_model.as_ref() {
                 let show_base = self.file_tree_diff.conflict_show_base;
                 if let Some(row) = ui::conflict_row_index_for_hunk(
                     model,
@@ -1423,8 +1575,9 @@ impl GitHunk {
     }
 
     pub(crate) fn is_showing_structured_conflict(&self, cx: &App) -> bool {
-        if self.file_tree_diff.conflict_view_mode == settings::ConflictViewMode::Inline
-            || self.file_tree_diff.conflict_model.is_none()
+        if self.file_tree_diff.conflict_model.is_none()
+            || (self.file_tree_diff.conflict_view_mode == settings::ConflictViewMode::Inline
+                && self.file_tree_diff.conflict_inline_editing)
         {
             return false;
         }
@@ -2425,8 +2578,7 @@ impl GitHunk {
                         .cloned(),
                 }
             }
-            CenterView::FilePreview => Some(self.file_tree_diff.file_preview_diff_state.clone()),
-            CenterView::Graph => None,
+            CenterView::FilePreview | CenterView::Graph => None,
         }
     }
 
@@ -2445,8 +2597,7 @@ impl GitHunk {
                     _ => Some(self.diff_state(&tab, cx)),
                 }
             }
-            CenterView::FilePreview => Some(self.file_tree_diff.file_preview_diff_state.clone()),
-            CenterView::Graph => None,
+            CenterView::FilePreview | CenterView::Graph => None,
         }
     }
 
@@ -2655,6 +2806,12 @@ impl GitHunk {
     pub(crate) fn active_code_cursor(&self, cx: &App) -> Option<DiffLinePosition> {
         let tab = self.active_tab()?.read(cx);
         let path = self.active_code_file_path(cx)?;
+        if self.is_showing_file_preview_editor(cx)
+            && let Some(editor) = self.file_tree_diff.file_preview_editor.as_ref()
+        {
+            let line = editor.read(cx).cursor_position().line as usize + 1;
+            return Some(DiffLinePosition::new(path, DiffSide::Modified, line));
+        }
         self.file_tree_diff
             .code_cursors
             .peek(&(tab.id, tab.active_worktree.clone(), path))
@@ -2891,6 +3048,13 @@ impl GitHunk {
         if !self.is_showing_text_diff(cx) {
             return;
         }
+        if self.is_showing_file_preview_editor(cx) {
+            if let Some(editor) = self.sync_file_preview_editor_state(window, cx) {
+                editor.read(cx).focus_handle(cx).focus(window, cx);
+                window.dispatch_action(Box::new(gpui_kit::component::input::Search), cx);
+            }
+            return;
+        }
         if self.is_showing_structured_conflict(cx) {
             if let Some(editor) = self.file_tree_diff.conflict_result_textarea.as_ref()
                 && editor.read(cx).focus_handle(cx).is_focused(window)
@@ -3068,6 +3232,10 @@ impl GitHunk {
     }
 
     pub(crate) fn toggle_diff_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_showing_file_preview_editor(cx) {
+            self.open_diff_search(window, cx);
+            return;
+        }
         if self.search_inputs.diff_search.is_any_open() {
             self.close_all_diff_searches(window, cx);
         } else {
@@ -3630,11 +3798,7 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        self.file_tree_diff
-            .file_preview_diff_state
-            .update(cx, |state, cx| {
-                state.set_files(Vec::new(), cx);
-            });
+        self.file_tree_diff.file_preview_editor_key = None;
         let Some((id, context, worktree, generation, preview_generation)) =
             tab.update(cx, |tab, cx| {
                 let context = tab.snapshot.as_ref()?.context.clone();
@@ -3662,20 +3826,8 @@ impl GitHunk {
                 githunk_executor::GitExecutorPool::DiffAndMetadata,
                 &slot,
                 move || {
-                    let preview =
-                        githunk_git_core::load_repo_file_content(&context, &path_for_load)
-                            .map_err(|err| err.to_string())?;
-                    let diff_files = match &preview.content {
-                        githunk_git_core::RepoFilePreviewContent::Text { text, .. } => {
-                            let display_text = ensure_display_trailing_newline(text.as_str());
-                            vec![apply_extra_language_override(DiffFile::unchanged(
-                                path_for_load.display().to_string(),
-                                display_text.as_ref(),
-                            ))]
-                        }
-                        _ => Vec::new(),
-                    };
-                    Ok::<_, String>((preview, diff_files))
+                    githunk_git_core::load_repo_file_content(&context, &path_for_load)
+                        .map_err(|err| err.to_string())
                 },
             )
             .await
@@ -3686,17 +3838,13 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
-                let mut applied_files = None;
                 current.update(cx, |tab, cx| {
                     if tab.generation != generation || tab.active_worktree != worktree {
                         return;
                     }
                     match result {
-                        Ok((preview, diff_files)) => {
+                        Ok(preview) => {
                             tab.apply_file_preview(preview_generation, preview);
-                            if tab.file_preview_path() == Some(path.as_path()) {
-                                applied_files = Some(diff_files);
-                            }
                         }
                         Err(error) => {
                             tab.error = Some(error);
@@ -3704,14 +3852,6 @@ impl GitHunk {
                     }
                     cx.notify();
                 });
-                if let Some(files) = applied_files {
-                    app.file_tree_diff
-                        .file_preview_diff_state
-                        .update(cx, |state, cx| {
-                            state.set_mode(DiffMode::Unified, cx);
-                            state.set_files(files, cx);
-                        });
-                }
                 cx.notify();
             });
         })

@@ -543,7 +543,48 @@ impl GitHunk {
         let path_buf = tab.read(cx).file_preview_path()?.to_path_buf();
         let path = path_buf.display().to_string();
 
-        let state_entity = self.file_tree_diff.file_preview_diff_state.clone();
+        if !self.file_tree_diff.diff_blame_enabled
+            && let Some(editor) = self.file_tree_diff.file_preview_editor.clone()
+        {
+            editor.read(cx).focus_handle(cx).focus(window, cx);
+            let (selected_text, selected_range, cursor_line, full_text) = {
+                let state = editor.read(cx);
+                (
+                    state.selected_value().to_string(),
+                    state.selected_range(),
+                    state.cursor_position().line as usize + 1,
+                    state.value(),
+                )
+            };
+            let has_selection = !selected_text.is_empty() && !selected_range.is_empty();
+            let (lo, hi) = if has_selection {
+                byte_range_to_line_range(full_text.as_ref(), selected_range.start, selected_range.end)
+            } else {
+                let line = cursor_line.max(1);
+                (line, line)
+            };
+            let normalized_range = Some(DiffLineRange::new(path.clone(), DiffSide::Modified, lo, hi));
+            let range_label = Some(format_line_range_label(lo, hi));
+            let line_ref = Some(format_line_reference(&path, lo, hi));
+            let copy_text = if has_selection {
+                Some(selected_text)
+            } else {
+                full_text
+                    .lines()
+                    .nth(lo.saturating_sub(1))
+                    .map(str::to_string)
+            };
+            return Some(PreviewContextMenuSnapshot {
+                path: Some(path),
+                target: normalized_range,
+                range_label,
+                copy_text,
+                copy_is_selection: has_selection,
+                line_ref,
+                can_open_default: true,
+            });
+        }
+
         let active_selection = self.active_code_selection_range(cx);
         let hovered = self
             .file_tree_diff
@@ -558,7 +599,6 @@ impl GitHunk {
         if let Some(target) = context_target.as_ref()
             && !target.preserve_selection
         {
-            state_entity.update(cx, |state, cx| state.set_selected_lines(None, cx));
             let pos = DiffLinePosition::new(
                 target.range.path().clone(),
                 DiffSide::Modified,
@@ -566,12 +606,7 @@ impl GitHunk {
             );
             self.set_code_cursor(pos, cx);
         }
-        state_entity.read(cx).focus_handle(cx).focus(window, cx);
 
-        let (selected_text, files) = {
-            let s = state_entity.read(cx);
-            (s.selected_text(cx), s.files().to_vec())
-        };
         let normalized_range = context_target.as_ref().map(|t| {
             let lo = t.range.start().min(t.range.end()).max(1);
             let hi = t.range.start().max(t.range.end()).max(lo);
@@ -584,28 +619,59 @@ impl GitHunk {
             .as_ref()
             .map(|r| format_line_reference(&path, r.start(), r.end()));
 
-        let copy_is_selection = context_target
-            .as_ref()
-            .is_some_and(|t| t.preserve_selection)
-            && !selected_text.is_empty();
-        let copy_text = if copy_is_selection {
-            Some(selected_text)
-        } else {
-            normalized_range
-                .as_ref()
-                .and_then(|r| diff_line_text_at(&files, &path, DiffSide::Modified, r.start()))
-        };
+        let preview_text = tab.read(cx).file_preview().and_then(|p| match &p.content {
+            githunk_git_core::RepoFilePreviewContent::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        let copy_text = normalized_range.as_ref().and_then(|r| {
+            let text = preview_text.as_deref()?;
+            let lo = r.start().saturating_sub(1);
+            let hi = r.end().saturating_sub(1);
+            let lines: Vec<&str> = text
+                .lines()
+                .enumerate()
+                .filter(|(ix, _)| *ix >= lo && *ix <= hi)
+                .map(|(_, line)| line)
+                .collect();
+            (!lines.is_empty()).then(|| lines.join("\n"))
+        });
 
         Some(PreviewContextMenuSnapshot {
             path: Some(path),
             target: normalized_range,
             range_label,
             copy_text,
-            copy_is_selection,
+            copy_is_selection: false,
             line_ref,
             can_open_default: true,
         })
     }
+}
+
+pub(crate) fn byte_range_to_line_range(text: &str, start: usize, end: usize) -> (usize, usize) {
+    let len = text.len();
+    let start = start.min(len);
+    let end = end.min(len).max(start);
+    let mut start_floor = start;
+    while start_floor > 0 && !text.is_char_boundary(start_floor) {
+        start_floor -= 1;
+    }
+    let mut end_floor = end;
+    while end_floor > 0 && !text.is_char_boundary(end_floor) {
+        end_floor -= 1;
+    }
+    let start_line = text[..start_floor].bytes().filter(|&b| b == b'\n').count() + 1;
+    let effective_end =
+        if end_floor > start_floor && text.as_bytes().get(end_floor - 1) == Some(&b'\n') {
+            end_floor - 1
+        } else {
+            end_floor
+        };
+    let end_line = text[..effective_end].bytes().filter(|&b| b == b'\n').count() + 1;
+    (start_line, end_line.max(start_line))
+}
+
+impl GitHunk {
 
     pub(crate) fn build_preview_context_menu(
         &mut self,

@@ -1203,7 +1203,7 @@ impl GitHunk {
                     if app.file_tree_diff.conflict_advance_after_resolve {
                         app.file_tree_diff.conflict_advance_after_resolve = false;
                         if let Some(next_path) = first_conflict {
-                            app.select_path(next_path, false, cx);
+                            app.select_path_preserving_diff(next_path, false, cx);
                         } else {
                             app.load_active_diff(current.clone(), cx);
                         }

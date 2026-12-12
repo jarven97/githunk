@@ -404,6 +404,7 @@ pub(crate) type ConflictApplyAllCallback =
 pub(crate) struct ConflictViewLayer {
     pub(crate) mode: crate::settings::ConflictViewMode,
     pub(crate) show_base: bool,
+    pub(crate) inline_editing: bool,
     pub(crate) remaining_conflicted_files: usize,
     pub(crate) model: Option<crate::ui::ThreeWayConflictModel>,
     pub(crate) result_textarea: Entity<gpui_kit::component::input::EditorState>,
@@ -413,6 +414,9 @@ pub(crate) struct ConflictViewLayer {
     pub(crate) incoming_scroll: crate::ui::ConflictPaneScroll,
     pub(crate) on_set_mode: ConflictModeCallback,
     pub(crate) on_toggle_show_base: DiffClickCallback,
+    pub(crate) on_toggle_inline_editing: crate::ui::ConflictActionCallback,
+    pub(crate) on_undo: crate::ui::ConflictActionCallback,
+    pub(crate) on_redo: crate::ui::ConflictActionCallback,
     pub(crate) on_step_unresolved: ConflictStepCallback,
     pub(crate) on_toggle_side: crate::ui::ConflictHunkSideCallback,
     pub(crate) on_set_choice: crate::ui::ConflictHunkChoiceCallback,
@@ -674,7 +678,6 @@ pub(crate) fn render_diff(
         .map(|c| c.mode)
         .unwrap_or(crate::settings::ConflictViewMode::Inline);
     let showing_structured_conflict = is_conflict_view
-        && conflict_mode != crate::settings::ConflictViewMode::Inline
         && conflict.as_ref().and_then(|c| c.model.as_ref()).is_some();
     let showing_markdown_preview =
         has_diff && has_markdown && markdown_preview_active && !is_conflict_view;
@@ -881,6 +884,12 @@ pub(crate) fn render_diff(
                         ),
                 )
                 .when(showing_structured_conflict, |bar| {
+                    let inline_editing = layer.inline_editing;
+                    let on_toggle_inline_edit = layer.on_toggle_inline_editing.clone();
+                    let on_undo = layer.on_undo.clone();
+                    let on_redo = layer.on_redo.clone();
+                    let can_undo = layer.model.as_ref().is_some_and(|m| m.can_undo());
+                    let can_redo = layer.model.as_ref().is_some_and(|m| m.can_redo());
                     bar.child(
                         Button::new("conflict-toggle-base")
                             .debug_selector(|| "conflict-toggle-base".into())
@@ -894,6 +903,56 @@ pub(crate) fn render_diff(
                             .on_click(move |event, window, cx| {
                                 on_toggle_base(event, window, cx);
                             }),
+                    )
+                    .when(
+                        conflict_mode == crate::settings::ConflictViewMode::Inline,
+                        |bar| {
+                            bar.child(
+                                Button::new("conflict-toggle-inline-edit")
+                                    .debug_selector(|| "conflict-toggle-inline-edit".into())
+                                    .label(if inline_editing {
+                                        crate::t!("conflict.back_to_hunks").to_string()
+                                    } else {
+                                        crate::t!("conflict.edit_inline").to_string()
+                                    })
+                                    .when(inline_editing, |b| b.secondary())
+                                    .when(!inline_editing, |b| b.ghost())
+                                    .toggled(inline_editing)
+                                    .compact()
+                                    .disabled(busy)
+                                    .on_click(move |event, window, cx| {
+                                        on_toggle_inline_edit(event, window, cx);
+                                    }),
+                            )
+                        },
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_0p5()
+                            .child(
+                                Button::new("conflict-undo")
+                                    .debug_selector(|| "conflict-undo".into())
+                                    .label(crate::t!("conflict.undo").to_string())
+                                    .ghost()
+                                    .compact()
+                                    .disabled(busy || !can_undo)
+                                    .on_click(move |event, window, cx| {
+                                        on_undo(event, window, cx);
+                                    }),
+                            )
+                            .child(
+                                Button::new("conflict-redo")
+                                    .debug_selector(|| "conflict-redo".into())
+                                    .label(crate::t!("conflict.redo").to_string())
+                                    .ghost()
+                                    .compact()
+                                    .disabled(busy || !can_redo)
+                                    .on_click(move |event, window, cx| {
+                                        on_redo(event, window, cx);
+                                    }),
+                            ),
                     )
                 })
                 .when(total_conflicts > 0, |bar| {
@@ -1120,6 +1179,7 @@ pub(crate) fn render_diff(
                 path: selected_path.as_deref(),
                 mode: layer.mode,
                 show_base: layer.show_base,
+                inline_editing: layer.inline_editing,
                 busy,
                 model,
                 result_textarea: &layer.result_textarea,
@@ -1134,6 +1194,7 @@ pub(crate) fn render_diff(
                 on_toggle_side: layer.on_toggle_side.clone(),
                 on_set_choice: layer.on_set_choice.clone(),
                 on_sync_result_from_choices: layer.on_sync_result_from_choices.clone(),
+                on_toggle_inline_editing: layer.on_toggle_inline_editing.clone(),
                 on_click_line: layer.on_click_line.clone(),
                 on_select_word: layer.on_select_word.clone(),
                 on_line_context_menu: layer.on_line_context_menu.clone(),

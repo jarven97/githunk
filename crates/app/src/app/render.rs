@@ -1248,13 +1248,27 @@ impl GitHunk {
                         .image_view
                         .sync_key(ui::image_view_key_for_side(side));
                 }
-                let diff_state = self.file_tree_diff.file_preview_diff_state.clone();
-                let key = self.file_preview_center_cache_key(&tab, &diff_state, window, cx);
+                let preview_editor = self.sync_file_preview_editor_state(window, cx);
+                let diff_state = self.file_tree_diff.empty_diff_state.clone();
+                let key = self.file_preview_center_cache_key(
+                    &tab,
+                    preview_editor.as_ref(),
+                    window,
+                    cx,
+                );
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
                 let view = self.file_tree_diff.diff_center_view.clone();
                 view.update(cx, |view, cx| {
-                    view.sync(key, diff_state, None, search_left, search_right, None, cx);
+                    view.sync(
+                        key,
+                        diff_state,
+                        preview_editor,
+                        search_left,
+                        search_right,
+                        None,
+                        cx,
+                    );
                 });
                 view.cached(gpui_kit::StyleRefinement::default().size_full())
                     .into_any_element()
@@ -1275,7 +1289,8 @@ impl GitHunk {
             )
         };
         let markdown_rendered = self.file_tree_diff.diff_markdown_preview;
-        let diff_state = self.file_tree_diff.file_preview_diff_state.clone();
+        let editor_state = self.file_tree_diff.file_preview_editor.clone();
+        let empty_diff_state = self.file_tree_diff.empty_diff_state.clone();
         let colors = cx.theme().colors;
         let showing_text_source = preview.as_ref().is_some_and(|p| {
             matches!(
@@ -1284,6 +1299,7 @@ impl GitHunk {
                     if !(is_markdown && markdown_rendered)
             )
         });
+        let blame_enabled = self.file_tree_diff.diff_blame_enabled;
         if let Some(githunk_git_core::RepoFilePreviewContent::Image(side)) =
             preview.as_ref().map(|p| &p.content)
         {
@@ -1292,12 +1308,12 @@ impl GitHunk {
                 .sync_key(ui::image_view_key_for_side(side));
         }
         let (span_highlights, mut decorations, search_overlays, search_open) =
-            if showing_text_source {
-                self.prepare_code_search(&diff_state, None, colors, cx)
+            if showing_text_source && blame_enabled {
+                self.prepare_code_search(&empty_diff_state, None, colors, cx)
             } else {
                 (Vec::new(), Vec::new(), Vec::new(), false)
             };
-        if showing_text_source && let Some(cursor) = self.active_code_cursor(cx) {
+        if showing_text_source && blame_enabled && let Some(cursor) = self.active_code_cursor(cx) {
             decorations.insert(
                 0,
                 DiffDecoration::new(DiffLineRange::new(
@@ -1310,7 +1326,12 @@ impl GitHunk {
             );
         }
         let selected_range = if showing_text_source {
-            self.active_code_selection_range(cx)
+            if blame_enabled {
+                self.active_code_selection_range(cx)
+            } else {
+                path.as_ref()
+                    .and_then(|p| self.file_preview_selected_line_range(&p.display().to_string(), cx))
+            }
         } else {
             None
         };
@@ -1322,7 +1343,7 @@ impl GitHunk {
                 preview: preview.as_ref(),
                 error: error.as_deref(),
                 markdown_rendered,
-                diff_state,
+                editor_state,
                 search_open,
                 span_highlights,
                 decorations,
@@ -1345,22 +1366,6 @@ impl GitHunk {
                     move |_, window, cx| {
                         app.update(cx, |app, cx| app.toggle_diff_search(window, cx))
                             .ok();
-                    }
-                }),
-                on_text_hover: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |pos, _, cx| {
-                        app.update(cx, |app, _| app.record_diff_text_hover(pos))
-                            .ok();
-                    }
-                }),
-                on_line_click: std::rc::Rc::new({
-                    let app = app_weak.clone();
-                    move |pos, window, cx| {
-                        app.update(cx, |app, cx| {
-                            app.record_diff_line_click(pos, window, cx)
-                        })
-                        .ok();
                     }
                 }),
                 pointer: Self::code_pointer_callbacks(
@@ -1733,11 +1738,14 @@ impl GitHunk {
 
         std::mem::discriminant(&ftd.conflict_view_mode).hash(&mut h);
         ftd.conflict_show_base.hash(&mut h);
+        ftd.conflict_inline_editing.hash(&mut h);
         ftd.conflict_model_key.hash(&mut h);
         if let Some(model) = ftd.conflict_model.as_ref() {
             model.id.hash(&mut h);
             model.active_hunk.hash(&mut h);
             model.is_ready_to_save().hash(&mut h);
+            model.can_undo().hash(&mut h);
+            model.can_redo().hash(&mut h);
             model
                 .manual_override
                 .as_ref()
@@ -1825,7 +1833,7 @@ impl GitHunk {
     fn file_preview_center_cache_key(
         &self,
         tab: &Entity<RepoTab>,
-        diff_state: &Entity<DiffState>,
+        preview_editor: Option<&Entity<EditorState>>,
         window: &Window,
         cx: &App,
     ) -> u64 {
@@ -1875,14 +1883,14 @@ impl GitHunk {
             0u8.hash(&mut h);
         }
 
-        let ds = diff_state.read(cx);
-        diff_state.entity_id().hash(&mut h);
-        ds.files().len().hash(&mut h);
-        if let Some(sel) = ds.selected_lines() {
-            sel.path().hash(&mut h);
-            std::mem::discriminant(&sel.side()).hash(&mut h);
-            sel.start().hash(&mut h);
-            sel.end().hash(&mut h);
+        if let Some(editor) = preview_editor {
+            1u8.hash(&mut h);
+            editor.entity_id().hash(&mut h);
+            let sel = editor.read(cx).selected_range();
+            sel.start.hash(&mut h);
+            sel.end.hash(&mut h);
+        } else {
+            0u8.hash(&mut h);
         }
 
         let ftd = &self.file_tree_diff;
@@ -2064,9 +2072,8 @@ impl GitHunk {
             let worktree = tab.read(cx).active_worktree.clone();
             self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
         }
-        let showing_structured_conflict = is_text_conflict
-            && self.file_tree_diff.conflict_view_mode != settings::ConflictViewMode::Inline
-            && self.file_tree_diff.conflict_model.is_some();
+        let showing_structured_conflict =
+            is_text_conflict && self.file_tree_diff.conflict_model.is_some();
         let (span_highlights, mut decorations, search_overlays, search_open) =
             if showing_structured_conflict
                 && let Some(model) = self.file_tree_diff.conflict_model.as_ref()
@@ -2117,6 +2124,7 @@ impl GitHunk {
             ui::ConflictViewLayer {
                 mode: self.file_tree_diff.conflict_view_mode,
                 show_base: self.file_tree_diff.conflict_show_base,
+                inline_editing: self.file_tree_diff.conflict_inline_editing,
                 remaining_conflicted_files,
                 model: self.file_tree_diff.conflict_model.clone(),
                 result_textarea,
@@ -2136,6 +2144,33 @@ impl GitHunk {
                     move |_, _, cx| {
                         app.update(cx, |app, cx| app.toggle_conflict_show_base(cx))
                             .ok();
+                    }
+                }),
+                on_toggle_inline_editing: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.toggle_conflict_inline_editing(window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_undo: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.conflict_undo(window, cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_redo: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.conflict_redo(window, cx);
+                        })
+                        .ok();
                     }
                 }),
                 on_step_unresolved: std::rc::Rc::new({
@@ -4438,6 +4473,21 @@ impl Render for GitHunk {
             }))
             .on_action(cx.listener(|app, _: &CodeCursorDown, window, cx| {
                 if !app.step_code_cursor(1, window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &SaveResolvedConflict, _, cx| {
+                if !app.save_active_resolved_conflict(cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ConflictUndo, window, cx| {
+                if !app.conflict_undo(window, cx) {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|app, _: &ConflictRedo, window, cx| {
+                if !app.conflict_redo(window, cx) {
                     cx.propagate();
                 }
             }))

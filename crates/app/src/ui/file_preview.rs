@@ -5,16 +5,14 @@ use githunk_file_tree::file_icon_for_path;
 use githunk_git_core::{RepoFilePreview, RepoFilePreviewContent};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{
-    Diff, DiffDecoration, DiffLinePosition, DiffLineRange, DiffSpanHighlight, DiffState,
-    DiffTextPosition,
-};
+use gpui_kit::component::diff::{DiffDecoration, DiffLineRange, DiffSpanHighlight};
+use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Entity, MouseButton, Window, div};
+use gpui_kit::{AnyElement, App, ClickEvent, Entity, Window, div};
 
 use crate::ui::diff_viewer::CodePointerCallbacks;
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_single_image_view};
@@ -24,7 +22,7 @@ pub(crate) struct FilePreviewProps<'a> {
     pub(crate) preview: Option<&'a RepoFilePreview>,
     pub(crate) error: Option<&'a str>,
     pub(crate) markdown_rendered: bool,
-    pub(crate) diff_state: Entity<DiffState>,
+    pub(crate) editor_state: Option<Entity<EditorState>>,
     pub(crate) search_open: bool,
     pub(crate) span_highlights: Vec<DiffSpanHighlight>,
     pub(crate) decorations: Vec<DiffDecoration>,
@@ -37,14 +35,10 @@ pub(crate) struct FilePreviewProps<'a> {
 
 pub(crate) type PreviewClickCallback = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub(crate) type PreviewPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
-pub(crate) type PreviewTextHoverCallback = Rc<dyn Fn(&DiffTextPosition, &mut Window, &mut App)>;
-pub(crate) type PreviewLineClickCallback = Rc<dyn Fn(&DiffLinePosition, &mut Window, &mut App)>;
 
 pub(crate) struct FilePreviewCallbacks {
     pub(crate) on_toggle_markdown_rendered: PreviewClickCallback,
     pub(crate) on_toggle_search: PreviewClickCallback,
-    pub(crate) on_text_hover: PreviewTextHoverCallback,
-    pub(crate) on_line_click: PreviewLineClickCallback,
     pub(crate) pointer: CodePointerCallbacks,
     pub(crate) on_copy_path: PreviewPathCallback,
     pub(crate) on_open_default: PreviewPathCallback,
@@ -157,41 +151,10 @@ pub(crate) fn render_file_preview(
                         colors,
                         cx,
                     )
-                } else {
-                    let on_text_hover = callbacks.on_text_hover.clone();
-                    let on_line_click = callbacks.on_line_click.clone();
-                    let pointer = callbacks.pointer.clone();
-                    let on_line_hover = pointer.on_line_hover.clone();
-                    let on_hover_exit = pointer.on_hover_exit.clone();
-                    let on_mouse_down = pointer.on_mouse_down.clone();
-                    let on_mouse_up = pointer.on_mouse_up.clone();
-                    let on_mouse_up_out = pointer.on_mouse_up.clone();
-                    let on_context_menu = pointer.on_context_menu.clone();
-                    let mut diff_el = Diff::new(&props.diff_state)
-                        .size_full()
-                        .border_0()
-                        .text_cursor(gpui_kit::CursorStyle::IBeam)
-                        .header_visible(false)
-                        .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::Simple)
-                        .span_highlights(props.span_highlights)
-                        .decorations(props.decorations);
-                    let spacer_bounds = crate::ui::diff_viewer::new_bottom_spacer_bounds();
-                    if let Some(spacer) = crate::ui::diff_viewer::bottom_spacer_annotation(
-                        props.diff_state.read(cx).files(),
-                    ) {
-                        let spacer_bounds_for_ann = spacer_bounds.clone();
-                        diff_el = diff_el.annotations([spacer]).render_annotation(
-                            move |_, window, cx| {
-                                crate::ui::diff_viewer::render_bottom_spacer(
-                                    "file-preview",
-                                    cx.theme().colors.background,
-                                    spacer_bounds_for_ann.clone(),
-                                    window,
-                                    cx,
-                                )
-                            },
-                        );
-                    }
+                } else if let Some(editor_state) = props.editor_state.as_ref() {
+                    let theme = cx.theme();
+                    let font_size = (theme.font_size - gpui_kit::px(1.0)).max(gpui_kit::px(12.0));
+                    let on_context_menu = callbacks.pointer.on_context_menu.clone();
                     let surface = div()
                         .id("file-preview-text")
                         .debug_selector(|| "file-preview-text".into())
@@ -204,43 +167,15 @@ pub(crate) fn render_file_preview(
                         .h_full()
                         .overflow_hidden()
                         .bg(colors.background)
-                        .on_hover(move |hovered, window, cx| {
-                            if !*hovered {
-                                on_hover_exit(window, cx);
-                            }
-                        })
-                        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                            on_mouse_down(event.modifiers.shift, window, cx);
-                        })
-                        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
-                            on_mouse_up(true, window, cx);
-                        })
-                        .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
-                            on_mouse_up_out(false, window, cx);
-                        })
                         .child(
-                            diff_el
-                                .on_text_hover(move |pos, _, window, cx| {
-                                    if let Some(pos) = pos {
-                                        on_text_hover(pos, window, cx);
-                                    }
-                                })
-                                .on_line_hover(move |pos, window, cx| {
-                                    on_line_hover(pos, window, cx);
-                                })
-                                .on_line_click(move |pos, _, window, cx| {
-                                    on_line_click(pos, window, cx);
-                                }),
-                        )
-                        .child(crate::ui::diff_viewer::render_bottom_spacer_border_mask(
-                            "file-preview",
-                            spacer_bounds,
-                            colors.background,
-                            None,
-                            callbacks.on_request_redraw.clone(),
-                        ))
-                        .child(crate::ui::diff_viewer::selection_auto_scroll(false, 0.5))
-                        .children(props.search_overlays);
+                            Editor::new(editor_state)
+                                .readonly(true)
+                                .appearance(false)
+                                .bordered(false)
+                                .size_full()
+                                .font_family(theme.mono_font_family.clone())
+                                .text_size(font_size),
+                        );
                     if let Some(build_menu) = on_context_menu {
                         use gpui_kit::component::menu::ContextMenuExt as _;
                         surface
@@ -249,6 +184,14 @@ pub(crate) fn render_file_preview(
                     } else {
                         surface.into_any_element()
                     }
+                } else {
+                    div()
+                        .flex_1()
+                        .p_6()
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .child(crate::t!("preview.loading").to_string())
+                        .into_any_element()
                 }
             }
             RepoFilePreviewContent::Image(side) => {
@@ -367,18 +310,14 @@ pub(crate) fn render_file_preview(
                         .file_history
                         .as_ref()
                         .map(|h| (h.open, h.on_toggle.clone()));
-                    let selection_history = props
-                        .selected_range
-                        .clone()
-                        .or_else(|| props.diff_state.read(cx).selected_lines())
-                        .and_then(|range| {
-                            let lo = range.start().min(range.end());
-                            let hi = range.start().max(range.end());
-                            props
-                                .file_history
-                                .as_ref()
-                                .map(|h| (lo, hi, h.on_open_selection.clone()))
-                        });
+                    let selection_history = props.selected_range.clone().and_then(|range| {
+                        let lo = range.start().min(range.end());
+                        let hi = range.start().max(range.end());
+                        props
+                            .file_history
+                            .as_ref()
+                            .map(|h| (lo, hi, h.on_open_selection.clone()))
+                    });
                     header
                         .when_some(selection_history, |header, (lo, hi, on_open_selection)| {
                             header.child(
