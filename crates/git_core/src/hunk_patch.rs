@@ -228,6 +228,31 @@ pub fn build_hunk_patch(parsed: &ParsedPatch, hunk_index: usize) -> Option<Strin
     Some(out)
 }
 
+/// Zero-allocation check for whether `start_line..=end_line` on `side` selects
+/// at least one added or removed line (matching `build_line_selection_patch(...).is_some()`).
+pub fn has_line_selection_changes(
+    parsed: &ParsedPatch,
+    side: PatchSelectionSide,
+    start_line: usize,
+    end_line: usize,
+) -> bool {
+    let lo = start_line.min(end_line);
+    let hi = start_line.max(end_line);
+    parsed.hunks.iter().any(|hunk| {
+        hunk.lines.iter().any(|line| match line.kind {
+            PatchLineKind::Added => {
+                side == PatchSelectionSide::Modified
+                    && line.new_line.is_some_and(|l| l >= lo && l <= hi)
+            }
+            PatchLineKind::Removed => {
+                side == PatchSelectionSide::Original
+                    && line.old_line.is_some_and(|l| l >= lo && l <= hi)
+            }
+            PatchLineKind::Context | PatchLineKind::NoNewline => false,
+        })
+    })
+}
+
 /// Builds a valid unified patch containing only the changed lines within
 /// `start_line..=end_line` (inclusive, 1-based) on `side`.
 pub fn build_line_selection_patch(
@@ -475,6 +500,20 @@ mod tests {
 
         let patch = git_diff_text(dir.path(), false);
         let parsed = parse_single_file_patch(&patch).unwrap();
+
+        // Context-only selection reports false; changed line selection reports true.
+        assert!(!has_line_selection_changes(
+            &parsed,
+            PatchSelectionSide::Modified,
+            1,
+            2
+        ));
+        assert!(has_line_selection_changes(
+            &parsed,
+            PatchSelectionSide::Modified,
+            4,
+            4
+        ));
 
         // Stage ONLY line 4 ("add_2").
         let line_patch = build_line_selection_patch(

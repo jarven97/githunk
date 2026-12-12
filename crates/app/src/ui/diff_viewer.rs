@@ -1569,7 +1569,6 @@ fn render_hunk_action_bar(
     }
     let hunk_idx = active_hunk_index.min(total_hunks - 1);
     let active_hunk = &parsed.hunks[hunk_idx];
-    let hunk_patch = githunk_git_core::build_hunk_patch(&parsed, hunk_idx)?;
 
     let path_str = selected_path
         .map(|p| p.display().to_string())
@@ -1611,36 +1610,7 @@ fn render_hunk_action_bar(
         };
         let lo = range.start().min(range.end());
         let hi = range.start().max(range.end());
-        if change_is_staged {
-            let unstage_p = githunk_git_core::build_line_selection_patch(
-                &parsed,
-                side,
-                lo,
-                hi,
-                githunk_git_core::PartialPatchMode::Reverse,
-            )?;
-            Some((lo, hi, Some(unstage_p), None))
-        } else {
-            let stage_p = githunk_git_core::build_line_selection_patch(
-                &parsed,
-                side,
-                lo,
-                hi,
-                githunk_git_core::PartialPatchMode::Forward,
-            );
-            let discard_p = githunk_git_core::build_line_selection_patch(
-                &parsed,
-                side,
-                lo,
-                hi,
-                githunk_git_core::PartialPatchMode::Reverse,
-            );
-            if stage_p.is_none() && discard_p.is_none() {
-                None
-            } else {
-                Some((lo, hi, stage_p, discard_p))
-            }
-        }
+        githunk_git_core::has_line_selection_changes(&parsed, side, lo, hi).then_some((side, lo, hi))
     });
 
     let on_select_prev = on_select_hunk.clone();
@@ -1653,8 +1623,6 @@ fn render_hunk_action_bar(
     let on_stage_lines = on_stage_patch.clone();
     let on_unstage_lines = on_unstage_patch.clone();
     let on_discard_lines = on_discard_patch.clone();
-    let hunk_patch_for_stage = hunk_patch.clone();
-    let hunk_patch_for_discard = hunk_patch;
     let heading = active_hunk.heading.clone();
 
     Some(
@@ -1750,7 +1718,7 @@ fn render_hunk_action_bar(
                 bar.child(div().flex_1())
             })
             .when(change_is_staged, |bar| {
-                let p = hunk_patch_for_stage.clone();
+                let parsed_unstage = Arc::clone(&parsed);
                 bar.child(
                     Button::new("diff-unstage-hunk")
                         .debug_selector(|| "diff-unstage-hunk".into())
@@ -1758,12 +1726,18 @@ fn render_hunk_action_bar(
                         .secondary()
                         .compact()
                         .disabled(busy)
-                        .on_click(move |_, window, cx| on_unstage_hunk(p.clone(), window, cx)),
+                        .on_click(move |_, window, cx| {
+                            if let Some(p) =
+                                githunk_git_core::build_hunk_patch(&parsed_unstage, hunk_idx)
+                            {
+                                on_unstage_hunk(p, window, cx);
+                            }
+                        }),
                 )
             })
             .when(!change_is_staged, |bar| {
-                let p_stage = hunk_patch_for_stage;
-                let p_discard = hunk_patch_for_discard;
+                let parsed_stage = Arc::clone(&parsed);
+                let parsed_discard = Arc::clone(&parsed);
                 bar.child(
                     Button::new("diff-stage-hunk")
                         .debug_selector(|| "diff-stage-hunk".into())
@@ -1771,7 +1745,13 @@ fn render_hunk_action_bar(
                         .secondary()
                         .compact()
                         .disabled(busy)
-                        .on_click(move |_, window, cx| on_stage_hunk(p_stage.clone(), window, cx)),
+                        .on_click(move |_, window, cx| {
+                            if let Some(p) =
+                                githunk_git_core::build_hunk_patch(&parsed_stage, hunk_idx)
+                            {
+                                on_stage_hunk(p, window, cx);
+                            }
+                        }),
                 )
                 .child(
                     Button::new("diff-discard-hunk")
@@ -1781,60 +1761,81 @@ fn render_hunk_action_bar(
                         .compact()
                         .disabled(busy)
                         .on_click(move |_, window, cx| {
-                            on_discard_hunk(p_discard.clone(), window, cx)
+                            if let Some(p) =
+                                githunk_git_core::build_hunk_patch(&parsed_discard, hunk_idx)
+                            {
+                                on_discard_hunk(p, window, cx);
+                            }
                         }),
                 )
             })
-            .when_some(line_selection, |bar, (lo, hi, primary_p, discard_p)| {
+            .when_some(line_selection, |bar, (side, lo, hi)| {
                 if change_is_staged {
-                    bar.when_some(primary_p, |bar, p| {
-                        bar.child(
-                            Button::new("diff-unstage-lines")
-                                .debug_selector(|| "diff-unstage-lines".into())
-                                .label(
-                                    crate::t!("diff.unstage_lines", start = lo, end = hi)
-                                        .to_string(),
-                                )
-                                .primary()
-                                .compact()
-                                .disabled(busy)
-                                .on_click(move |_, window, cx| {
-                                    on_unstage_lines(p.clone(), window, cx)
-                                }),
-                        )
-                    })
+                    let parsed_unstage = Arc::clone(&parsed);
+                    bar.child(
+                        Button::new("diff-unstage-lines")
+                            .debug_selector(|| "diff-unstage-lines".into())
+                            .label(
+                                crate::t!("diff.unstage_lines", start = lo, end = hi).to_string(),
+                            )
+                            .primary()
+                            .compact()
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| {
+                                if let Some(p) = githunk_git_core::build_line_selection_patch(
+                                    &parsed_unstage,
+                                    side,
+                                    lo,
+                                    hi,
+                                    githunk_git_core::PartialPatchMode::Reverse,
+                                ) {
+                                    on_unstage_lines(p, window, cx);
+                                }
+                            }),
+                    )
                 } else {
-                    bar.when_some(primary_p, |bar, p| {
-                        bar.child(
-                            Button::new("diff-stage-lines")
-                                .debug_selector(|| "diff-stage-lines".into())
-                                .label(
-                                    crate::t!("diff.stage_lines", start = lo, end = hi).to_string(),
-                                )
-                                .primary()
-                                .compact()
-                                .disabled(busy)
-                                .on_click(move |_, window, cx| {
-                                    on_stage_lines(p.clone(), window, cx)
-                                }),
-                        )
-                    })
-                    .when_some(discard_p, |bar, p| {
-                        bar.child(
-                            Button::new("diff-discard-lines")
-                                .debug_selector(|| "diff-discard-lines".into())
-                                .label(
-                                    crate::t!("diff.discard_lines", start = lo, end = hi)
-                                        .to_string(),
-                                )
-                                .ghost()
-                                .compact()
-                                .disabled(busy)
-                                .on_click(move |_, window, cx| {
-                                    on_discard_lines(p.clone(), window, cx)
-                                }),
-                        )
-                    })
+                    let parsed_stage = Arc::clone(&parsed);
+                    let parsed_discard = Arc::clone(&parsed);
+                    bar.child(
+                        Button::new("diff-stage-lines")
+                            .debug_selector(|| "diff-stage-lines".into())
+                            .label(crate::t!("diff.stage_lines", start = lo, end = hi).to_string())
+                            .primary()
+                            .compact()
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| {
+                                if let Some(p) = githunk_git_core::build_line_selection_patch(
+                                    &parsed_stage,
+                                    side,
+                                    lo,
+                                    hi,
+                                    githunk_git_core::PartialPatchMode::Forward,
+                                ) {
+                                    on_stage_lines(p, window, cx);
+                                }
+                            }),
+                    )
+                    .child(
+                        Button::new("diff-discard-lines")
+                            .debug_selector(|| "diff-discard-lines".into())
+                            .label(
+                                crate::t!("diff.discard_lines", start = lo, end = hi).to_string(),
+                            )
+                            .ghost()
+                            .compact()
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| {
+                                if let Some(p) = githunk_git_core::build_line_selection_patch(
+                                    &parsed_discard,
+                                    side,
+                                    lo,
+                                    hi,
+                                    githunk_git_core::PartialPatchMode::Reverse,
+                                ) {
+                                    on_discard_lines(p, window, cx);
+                                }
+                            }),
+                    )
                 }
             })
             .into_any_element(),
