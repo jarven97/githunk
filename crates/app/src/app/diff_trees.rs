@@ -3971,8 +3971,41 @@ pub(crate) fn load_comparison_changes_diff(
 
 pub(crate) fn combine_change_diffs(
     target: &ActiveDiff,
-    diffs: Vec<FileDiff>,
+    mut diffs: Vec<FileDiff>,
 ) -> Result<(FileDiff, Vec<DiffFile>), String> {
+    if diffs.len() == 1 {
+        let mut diff = diffs.pop().expect("single diff");
+        let mut fingerprint = std::collections::hash_map::DefaultHasher::new();
+        std::hash::Hasher::write(
+            &mut fingerprint,
+            target.path().as_os_str().as_encoded_bytes(),
+        );
+        std::hash::Hasher::write(&mut fingerprint, diff.path.as_os_str().as_encoded_bytes());
+        std::hash::Hasher::write(&mut fingerprint, &[0]);
+        std::hash::Hasher::write(&mut fingerprint, diff.patch.as_bytes());
+        if diff.full_patch.is_empty() {
+            diff.full_patch = Arc::clone(&diff.patch);
+        }
+        let parse_source = if diff.full_patch.trim().is_empty() {
+            diff.patch.as_str()
+        } else {
+            diff.full_patch.as_str()
+        };
+        let files = if parse_source.trim().is_empty() {
+            Vec::new()
+        } else {
+            let display_patch = strip_no_newline_markers_for_display(parse_source);
+            DiffFile::parse(display_patch.as_ref())
+                .map_err(|error| t!("commit.cannot_parse_diff", error = error).to_string())?
+                .into_iter()
+                .map(apply_extra_language_override)
+                .collect()
+        };
+        diff.path = target.path().to_path_buf();
+        diff.fingerprint = std::hash::Hasher::finish(&fingerprint);
+        diff.conflict_stages = None;
+        return Ok((diff, files));
+    }
     let mut patch = String::new();
     let mut full_patch = String::new();
     let mut rows = Vec::new();
