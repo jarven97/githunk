@@ -72,6 +72,8 @@ pub enum SnapshotError {
 pub enum HistoryError {
     #[error(transparent)]
     Cli(#[from] CliError),
+    #[error(transparent)]
+    Git(#[from] gix::Error),
     #[error("invalid commit record from git log")]
     InvalidRecord,
 }

@@ -1,4 +1,5 @@
 mod compact;
+mod gix_walk;
 mod parser;
 mod visibility;
 
@@ -9,13 +10,10 @@ pub use visibility::{HistoryVisibility, VisibilityTarget};
 
 #[cfg(test)]
 use crate::status::ChangeKind;
-use parser::attach_stash_refs;
 pub(crate) use parser::parse_commit_files;
 pub(crate) use parser::parse_oid;
 #[cfg(test)]
-use parser::{HistoryParser, normalize_stash_commits, parse_commit, topologically_order};
-#[cfg(not(test))]
-use parser::{HistoryParser, normalize_stash_commits, topologically_order};
+use parser::{HistoryParser, parse_commit};
 #[cfg(test)]
 use std::collections::HashMap;
 
@@ -105,11 +103,6 @@ pub const fn next_history_window(current: usize) -> Option<usize> {
         None
     }
 }
-
-/// Compact `git log` format omitting `%b` (commit body) so 100k+ commit
-/// repositories do not stream and retain tens of megabytes of unused commit
-/// bodies in memory. Individual commit bodies are read on demand via `gix`.
-const HISTORY_FORMAT: &str = "--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%D%x1e";
 
 pub fn load_history(context: &RepoContext, cli: &GitCli) -> Result<CommitHistory, HistoryError> {
     let empty = HistoryVisibility::default();
@@ -258,159 +251,22 @@ fn resolve_head_oid_fast(
 
 fn load_history_single_ref(
     context: &RepoContext,
-    cli: &GitCli,
+    _cli: &GitCli,
     limit: Option<usize>,
     reference: &str,
 ) -> Result<CommitHistory, HistoryError> {
-    let Some(head) = resolve_head_oid_fast(context, cli)? else {
-        return Ok(CommitHistory::default());
-    };
-    let limit_arg = limit.map(|limit| limit.to_string());
-    let mut args = vec![
-        "log",
-        "--no-color",
-        "--no-show-signature",
-        HISTORY_FORMAT,
-        reference,
-    ];
-    if let Some(limit_arg) = limit_arg.as_deref() {
-        args.push("-n");
-        args.push(limit_arg);
-    }
-    let mut parser = HistoryParser::default();
-    cli.stream_stdout(&context.work_dir, &args, |chunk| parser.push(chunk))?;
-    let raw_commits = parser.finish()?;
-    let truncated = limit.is_some_and(|limit| raw_commits.len() >= limit);
-    let commits = normalize_stash_commits(raw_commits, Some(head));
-    let mut ordered = topologically_order(commits);
-    ordered.shrink_to_fit();
-    Ok(CommitHistory {
-        head: Some(head),
-        commits: ordered,
-        truncated,
-    })
+    gix_walk::load_history_single_ref_gix(context, limit, reference)
 }
 
 fn load_history_limited(
     context: &RepoContext,
-    cli: &GitCli,
+    _cli: &GitCli,
     known_head: Option<[u8; 20]>,
     limit: Option<usize>,
     visibility: &HistoryVisibility,
     local_branches_only: bool,
 ) -> Result<CommitHistory, HistoryError> {
-    let head = match known_head {
-        Some(head) => head,
-        None => match crate::open_repo_cached(&context.work_dir)
-            .ok()
-            .and_then(|repo| {
-                repo.head_id()
-                    .ok()
-                    .and_then(|id| id.detach().as_slice().try_into().ok())
-            }) {
-            Some(head) => head,
-            None => {
-                let output = cli.output_unchecked(
-                    &context.work_dir,
-                    &["rev-parse", "--verify", "HEAD"],
-                    None,
-                )?;
-                if !output.status.success() {
-                    return Ok(CommitHistory::default());
-                }
-                let head_text = String::from_utf8_lossy(&output.stdout);
-                parse_oid(head_text.trim()).ok_or(HistoryError::InvalidRecord)?
-            }
-        },
-    };
-    let stash_entries = if visibility.solo.is_empty() {
-        load_stash_reflog_entries(context)
-    } else {
-        Vec::new()
-    };
-    let limit_arg = limit.map(|limit| limit.to_string());
-    // `--all` walks every reference; `--exclude` filters must precede `--all`
-    // or `--remotes=...` so git applies them to the ref walk that follows.
-    let mut owned_args = vec![
-        "log".to_owned(),
-        "--no-color".to_owned(),
-        "--no-show-signature".to_owned(),
-        HISTORY_FORMAT.to_owned(),
-    ];
-    if !visibility.solo.is_empty() {
-        for hidden in &visibility.hidden {
-            owned_args.push(hidden.exclude_arg());
-        }
-        for solo in &visibility.solo {
-            owned_args.push(solo.ref_arg());
-        }
-    } else if !visibility.hidden.is_empty() {
-        let head_branch = crate::open_repo_cached(&context.work_dir)
-            .ok()
-            .and_then(|repo| {
-                repo.head_name()
-                    .ok()
-                    .flatten()
-                    .map(|name| name.shorten().to_string())
-            })
-            .or_else(|| {
-                cli.output_unchecked(
-                    &context.work_dir,
-                    &["symbolic-ref", "--quiet", "--short", "HEAD"],
-                    None,
-                )
-                .ok()
-                .filter(|out| out.status.success())
-                .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-            });
-        if let Some(head_branch) = head_branch
-            && visibility
-                .hidden
-                .contains(&VisibilityTarget::LocalBranch(head_branch))
-        {
-            owned_args.push("--exclude=HEAD".to_owned());
-        }
-        for hidden in &visibility.hidden {
-            owned_args.push(hidden.exclude_arg());
-        }
-        owned_args.push("--all".to_owned());
-    } else if local_branches_only {
-        owned_args.push("--branches".to_owned());
-        owned_args.push("HEAD".to_owned());
-    } else {
-        owned_args.push("--all".to_owned());
-    }
-    if !stash_entries.is_empty() {
-        let mut seen_stash_hex = HashSet::with_capacity(stash_entries.len());
-        for (hex, _, _) in &stash_entries {
-            if seen_stash_hex.insert(hex.clone()) {
-                owned_args.push(hex.clone());
-            }
-        }
-    }
-    if let Some(limit_arg) = limit_arg {
-        owned_args.push("-n".to_owned());
-        owned_args.push(limit_arg);
-    }
-    let args = owned_args.iter().map(String::as_str).collect::<Vec<_>>();
-    // Stream the log instead of buffering it: on a repository with tens of
-    // thousands of commits the raw output is tens of megabytes, and parsing
-    // while git writes overlaps the two.
-    let mut parser = HistoryParser::default();
-    cli.stream_stdout(&context.work_dir, &args, |chunk| parser.push(chunk))?;
-    let mut raw_commits = parser.finish()?;
-    let truncated = limit.is_some_and(|limit| raw_commits.len() >= limit);
-    if !stash_entries.is_empty() {
-        attach_stash_refs(&mut raw_commits, &stash_entries);
-    }
-    let commits = normalize_stash_commits(raw_commits, Some(head));
-    let mut ordered = topologically_order(commits);
-    ordered.shrink_to_fit();
-    Ok(CommitHistory {
-        head: Some(head),
-        commits: ordered,
-        truncated,
-    })
+    gix_walk::load_history_limited_gix(context, known_head, limit, visibility, local_branches_only)
 }
 
 /// Reads `.git/logs/refs/stash` directly in-process instead of spawning a

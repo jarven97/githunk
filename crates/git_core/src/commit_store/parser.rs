@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use smallvec::SmallVec;
 
-use super::{CommitInfo, CommitRefs, CompactAuthor, CompactBody, CompactSubject, CompactTimestamp};
+use super::{CommitInfo, CompactAuthor, CompactSubject};
+#[cfg(test)]
+use super::{CommitRefs, CompactBody, CompactTimestamp};
 use crate::error::HistoryError;
 use crate::status::{ChangeKind, FileChange};
 
@@ -99,6 +101,7 @@ pub(super) fn normalize_stash_commits(
 
 /// Incremental `HISTORY_FORMAT` parser. Records are separated by `\x1e` and a
 /// chunk boundary can land anywhere, including inside a record.
+#[cfg(test)]
 #[derive(Default)]
 pub(super) struct HistoryParser {
     pending: Vec<u8>,
@@ -109,7 +112,7 @@ pub(super) struct HistoryParser {
     error: Option<HistoryError>,
 }
 
-fn intern_author(
+pub(super) fn intern_author(
     authors: &mut HashMap<u64, SmallVec<[CompactAuthor; 1]>>,
     name: &str,
     email: &str,
@@ -130,7 +133,11 @@ fn intern_author(
     interned
 }
 
-fn seal_subject_chunk(commits: &mut [CommitInfo], chunk_start: usize, subject_buf: &mut String) {
+pub(super) fn seal_subject_chunk(
+    commits: &mut [CommitInfo],
+    chunk_start: usize,
+    subject_buf: &mut String,
+) {
     if chunk_start >= commits.len() || subject_buf.is_empty() {
         subject_buf.clear();
         return;
@@ -145,7 +152,7 @@ fn seal_subject_chunk(commits: &mut [CommitInfo], chunk_start: usize, subject_bu
     }
 }
 
-fn push_subject_to_arena(
+pub(super) fn push_subject_to_arena(
     commits: &mut [CommitInfo],
     chunk_start: &mut usize,
     subject_buf: &mut String,
@@ -166,6 +173,7 @@ fn push_subject_to_arena(
     CompactSubject::from_arena(CompactSubject::empty_arena(), start, subject.len() as u32)
 }
 
+#[cfg(test)]
 impl HistoryParser {
     pub(super) fn push(&mut self, chunk: &[u8]) {
         if self.error.is_some() {
@@ -368,6 +376,7 @@ pub(super) fn parse_commit(record: &str) -> Result<CommitInfo, HistoryError> {
     )
 }
 
+#[cfg(test)]
 pub(super) fn parse_commit_with_interner(
     record: &str,
     intern: &mut impl FnMut(&str, &str) -> CompactAuthor,

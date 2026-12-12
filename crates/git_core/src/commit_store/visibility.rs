@@ -18,21 +18,21 @@ impl VisibilityTarget {
         }
     }
 
-    pub(super) fn ref_arg(&self) -> String {
+    pub(super) fn matches_ref_name(&self, ref_name: &str) -> bool {
         match self {
-            Self::LocalBranch(name) => format!("refs/heads/{name}"),
-            Self::RemoteBranch(name) => format!("refs/remotes/{name}"),
-            Self::Remote(name) => format!("--remotes={name}"),
-            Self::Tag(name) => format!("refs/tags/{name}"),
-        }
-    }
-
-    pub(super) fn exclude_arg(&self) -> String {
-        match self {
-            Self::LocalBranch(name) => format!("--exclude=refs/heads/{name}"),
-            Self::RemoteBranch(name) => format!("--exclude=refs/remotes/{name}"),
-            Self::Remote(name) => format!("--exclude=refs/remotes/{name}/*"),
-            Self::Tag(name) => format!("--exclude=refs/tags/{name}"),
+            Self::LocalBranch(name) => ref_name
+                .strip_prefix("refs/heads/")
+                .is_some_and(|branch| branch == name),
+            Self::RemoteBranch(name) => ref_name
+                .strip_prefix("refs/remotes/")
+                .is_some_and(|branch| branch == name),
+            Self::Remote(name) => ref_name
+                .strip_prefix("refs/remotes/")
+                .and_then(|rest| rest.strip_prefix(name.as_str()))
+                .is_some_and(|rest| rest.starts_with('/')),
+            Self::Tag(name) => ref_name
+                .strip_prefix("refs/tags/")
+                .is_some_and(|tag| tag == name),
         }
     }
 
@@ -45,7 +45,9 @@ impl VisibilityTarget {
     ) -> bool {
         match self {
             Self::LocalBranch(name) => branches.iter().any(|branch| branch.as_ref() == name),
-            Self::RemoteBranch(name) => remote_branches.iter().any(|branch| branch.as_ref() == name),
+            Self::RemoteBranch(name) => {
+                remote_branches.iter().any(|branch| branch.as_ref() == name)
+            }
             Self::Remote(name) => {
                 remotes.iter().any(|remote| remote.name == *name)
                     || remote_branches.iter().any(|branch| {
