@@ -558,12 +558,17 @@ impl GitHunk {
             };
             let has_selection = !selected_text.is_empty() && !selected_range.is_empty();
             let (lo, hi) = if has_selection {
-                byte_range_to_line_range(full_text.as_ref(), selected_range.start, selected_range.end)
+                byte_range_to_line_range(
+                    full_text.as_ref(),
+                    selected_range.start,
+                    selected_range.end,
+                )
             } else {
                 let line = cursor_line.max(1);
                 (line, line)
             };
-            let normalized_range = Some(DiffLineRange::new(path.clone(), DiffSide::Modified, lo, hi));
+            let normalized_range =
+                Some(DiffLineRange::new(path.clone(), DiffSide::Modified, lo, hi));
             let range_label = Some(format_line_range_label(lo, hi));
             let line_ref = Some(format_line_reference(&path, lo, hi));
             let copy_text = if has_selection {
@@ -667,12 +672,15 @@ pub(crate) fn byte_range_to_line_range(text: &str, start: usize, end: usize) -> 
         } else {
             end_floor
         };
-    let end_line = text[..effective_end].bytes().filter(|&b| b == b'\n').count() + 1;
+    let end_line = text[..effective_end]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count()
+        + 1;
     (start_line, end_line.max(start_line))
 }
 
 impl GitHunk {
-
     pub(crate) fn build_preview_context_menu(
         &mut self,
         menu: PopupMenu,

@@ -787,4 +787,3 @@ pub(super) fn build_sidebar_context_menu(
 pub(super) fn default_submodule_commit_message(relative: &Path) -> String {
     format!("update submodule {}", relative.display())
 }
-

@@ -103,12 +103,17 @@ impl GitHunk {
         snapshot: RepoSnapshot,
         cx: &mut Context<Self>,
     ) {
-        let existing = snapshot.context.parent_stack.is_empty().then(|| {
-            self.repository_tabs().find(|tab| {
-                let tab = tab.read(cx);
-                tab.id != id && tab.owns_repository(&snapshot.context.common_dir)
+        let existing = snapshot
+            .context
+            .parent_stack
+            .is_empty()
+            .then(|| {
+                self.repository_tabs().find(|tab| {
+                    let tab = tab.read(cx);
+                    tab.id != id && tab.owns_repository(&snapshot.context.common_dir)
+                })
             })
-        }).flatten();
+            .flatten();
         if let Some(existing) = existing {
             let existing_id = existing.read(cx).id;
             if let Some(placeholder_index) = self.app_tab_index(AppTabId::Repository(id)) {
