@@ -411,12 +411,13 @@ pub(crate) fn render(
                 working_tree_selected,
             ) = {
                 let tab = tab.read(cx);
+                let (working_tree_change_count, merge_head) = tab.graph_wip_display();
                 (
                     tab.id,
                     tab.active_worktree.clone(),
                     tab.ref_slot_metadata(),
-                    tab.changes().len(),
-                    tab.merge_head(),
+                    working_tree_change_count,
+                    merge_head,
                     (tab.selected_commit().is_none() && tab.comparison_target().is_none())
                         || matches!(
                             tab.comparison_target(),

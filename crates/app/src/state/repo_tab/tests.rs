@@ -1735,6 +1735,122 @@ fn entering_submodule_preserves_parent_history_for_instant_return() {
 }
 
 #[test]
+fn commit_keeps_wip_row_placeholder_until_new_history_arrives() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-wip"));
+    let old_head = [0x11; 20];
+    let new_head = [0x22; 20];
+
+    let mut dirty = snapshot("/repo-wip", "a.rs");
+    dirty.head = Some(old_head);
+    tab.apply_snapshot(dirty);
+
+    let history = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid: old_head,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-10T00:00:00Z".into(),
+            subject: "initial".into(),
+            body: Default::default(),
+            refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+        }],
+        head: Some(old_head),
+        truncated: false,
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
+    assert!(layout.wip_row.is_some());
+    tab.apply_history(history, layout);
+    assert_eq!(tab.graph_wip_display(), (1, None));
+
+    // Commit completes: HEAD advances and working tree is now clean, while the
+    // new commit has not been loaded into history yet.
+    let mut committed = snapshot("/repo-wip", "a.rs");
+    committed.head = Some(new_head);
+    committed.changes.clear();
+    tab.apply_snapshot(committed);
+
+    assert!(tab.history_needs_load());
+    assert!(
+        tab.graph_layout().is_some_and(|l| l.wip_row.is_some()),
+        "stale graph layout should keep its WIP lane until refreshed history arrives"
+    );
+    assert_eq!(
+        tab.graph_wip_display(),
+        (1, None),
+        "graph WIP display should hold the placeholder row until new history replaces it"
+    );
+
+    // Once refreshed history arrives with the new solid commit, WIP clears cleanly.
+    let next_history = CommitHistory {
+        commits: vec![
+            githunk_git_core::CommitInfo {
+                oid: new_head,
+                parents: [old_head].into_iter().collect(),
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-10T00:01:00Z".into(),
+                subject: "second".into(),
+                body: Default::default(),
+                refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+            },
+            githunk_git_core::CommitInfo {
+                oid: old_head,
+                parents: Default::default(),
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-10T00:00:00Z".into(),
+                subject: "initial".into(),
+                body: Default::default(),
+                refs: Default::default(),
+            },
+        ],
+        head: Some(new_head),
+        truncated: false,
+    };
+    let next_layout =
+        crate::app::layout_history_graph_with_colors(&next_history, true, false, None, None);
+    tab.apply_history(next_history, next_layout);
+    assert_eq!(tab.graph_wip_display(), (0, None));
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_none()));
+}
+
+#[test]
+fn discarding_changes_without_head_change_removes_wip_immediately() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-discard"));
+    let head = [0x33; 20];
+
+    let mut dirty = snapshot("/repo-discard", "a.rs");
+    dirty.head = Some(head);
+    tab.apply_snapshot(dirty);
+
+    let history = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid: head,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-10T00:00:00Z".into(),
+            subject: "initial".into(),
+            body: Default::default(),
+            refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+        }],
+        head: Some(head),
+        truncated: false,
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
+    tab.apply_history(history, layout);
+
+    let mut clean = snapshot("/repo-discard", "a.rs");
+    clean.head = Some(head);
+    clean.changes.clear();
+    tab.apply_snapshot(clean);
+
+    assert_eq!(tab.graph_wip_display(), (0, None));
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_none()));
+}
+
+#[test]
 fn repointing_head_in_place_allocates_new_history_arc_for_cache_invalidation() {
     let mut tab = RepoTab::new(1, PathBuf::from("/repo-switch"));
     let oid = [0x44; 20];

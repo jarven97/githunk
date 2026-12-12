@@ -335,6 +335,7 @@ impl RepoTab {
     pub(crate) fn finish_history_load(&mut self) {
         let review = self.review_mut();
         review.history_loading = false;
+        review.pending_commit_wip = None;
         review.history_generation += 1;
     }
 
@@ -595,6 +596,7 @@ impl RepoTab {
         let history_is_complete = history.is_complete();
         let review = self.review_mut();
         review.history_loaded = true;
+        review.pending_commit_wip = None;
         review.history_head = history.head;
         review.history_refs = refs_fingerprint;
         review.loaded_history_visibility = Some(review.history_visibility.clone());
