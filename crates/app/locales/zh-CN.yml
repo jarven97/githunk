@@ -1158,7 +1158,7 @@ review.comment_update: 更新批注
 review.comment_edit: 编辑批注
 review.comment_resolve: 标记已解决
 review.comment_unresolve: 重新打开
-review.comments_empty: "暂无审阅批注，拖拽行号或点击下方按钮对光标所在行添加。"
+review.comments_empty: "暂无批注。在代码中右键单行或选区即可添加。"
 review.update_existing: 更新原评审记录
 review.save_as_new: 另存为新评审
 review.restored_badge: 历史回放

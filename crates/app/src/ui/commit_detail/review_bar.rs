@@ -1,22 +1,19 @@
 use std::rc::Rc;
 
-use githunk_review_ledger::{ReviewCategory, ReviewComment, ReviewSeverity, ReviewVerdict};
+use githunk_review_ledger::{ReviewComment, ReviewSeverity, ReviewVerdict};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _, DropdownButton};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, ElementId, Entity, Window, div, relative, rems};
 
-use crate::app::review::{ReviewCommentFilter, category_label, severity_label, verdict_label};
+use crate::app::review::{ReviewCommentFilter, verdict_label};
 
 pub(crate) type ReviewVerdictCallback = Rc<dyn Fn(ReviewVerdict, &mut App)>;
-pub(crate) type ReviewSeverityCallback = Rc<dyn Fn(ReviewSeverity, &mut App)>;
-pub(crate) type ReviewCategoryCallback = Rc<dyn Fn(ReviewCategory, &mut App)>;
 pub(crate) type ReviewFilterCallback = Rc<dyn Fn(ReviewCommentFilter, &mut App)>;
 pub(crate) type ReviewBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 pub(crate) type ReviewStringCallback = Rc<dyn Fn(String, &mut App)>;
@@ -28,12 +25,6 @@ pub(crate) struct ReviewBarProps {
     pub(crate) collapsed: bool,
     pub(crate) verdict: ReviewVerdict,
     pub(crate) summary_input: Entity<TextareaState>,
-    pub(crate) comment_input: Entity<TextareaState>,
-    pub(crate) pending_label: Option<String>,
-    pub(crate) pending_in_popover: bool,
-    pub(crate) add_target_label: Option<String>,
-    pub(crate) pending_severity: ReviewSeverity,
-    pub(crate) pending_category: ReviewCategory,
     pub(crate) blockers: usize,
     pub(crate) majors: usize,
     pub(crate) suggestions: usize,
@@ -47,7 +38,6 @@ pub(crate) struct ReviewBarProps {
     pub(crate) has_content: bool,
     pub(crate) is_editing_record: bool,
     pub(crate) update_existing_record: bool,
-    pub(crate) is_editing_comment: bool,
     pub(crate) finish_tab_active: bool,
     pub(crate) comment_filter: ReviewCommentFilter,
     pub(crate) annotations_visible: bool,
@@ -59,11 +49,6 @@ pub(crate) struct ReviewBarCallbacks {
     pub(crate) on_set_finish_tab: ReviewBoolCallback,
     pub(crate) on_set_filter: ReviewFilterCallback,
     pub(crate) on_set_verdict: ReviewVerdictCallback,
-    pub(crate) on_set_severity: ReviewSeverityCallback,
-    pub(crate) on_set_category: ReviewCategoryCallback,
-    pub(crate) on_save_comment: ReviewWindowActionCallback,
-    pub(crate) on_cancel_comment: ReviewActionCallback,
-    pub(crate) on_begin_comment: ReviewWindowActionCallback,
     pub(crate) on_jump_comment: ReviewStringWindowCallback,
     pub(crate) on_edit_comment: ReviewStringWindowCallback,
     pub(crate) on_toggle_resolved: ReviewStringCallback,
@@ -76,23 +61,6 @@ pub(crate) struct ReviewBarCallbacks {
     pub(crate) on_save: ReviewWindowActionCallback,
     pub(crate) on_toggle_annotations_visible: ReviewActionCallback,
 }
-
-const SEVERITIES: [ReviewSeverity; 4] = [
-    ReviewSeverity::Blocker,
-    ReviewSeverity::Major,
-    ReviewSeverity::Suggestion,
-    ReviewSeverity::Note,
-];
-
-const CATEGORIES: [ReviewCategory; 7] = [
-    ReviewCategory::Bug,
-    ReviewCategory::Security,
-    ReviewCategory::Performance,
-    ReviewCategory::Design,
-    ReviewCategory::Style,
-    ReviewCategory::Test,
-    ReviewCategory::General,
-];
 
 pub(crate) fn render_review_bar_pane_parts(
     props: ReviewBarProps,
@@ -207,7 +175,7 @@ pub(crate) fn render_review_bar_pane_parts(
     } else {
         crate::t!("review.comments_tab").to_string()
     };
-    let show_finish = props.finish_tab_active && props.pending_label.is_none();
+    let show_finish = props.finish_tab_active;
     let on_tab = callbacks.on_set_finish_tab.clone();
     let tab_bar = div()
         .flex_shrink_0()
@@ -266,138 +234,6 @@ fn render_comments_tab(
     cx: &App,
 ) -> AnyElement {
     let colors = cx.theme().colors;
-
-    let add_label = match props.add_target_label.as_deref() {
-        Some(target) => format!("{} · {target}", crate::t!("review.comment_add")),
-        None => crate::t!("review.comment_add").to_string(),
-    };
-    let on_begin_comment = callbacks.on_begin_comment.clone();
-    let add_button = Button::new("review-bar-add-comment")
-        .debug_selector(|| "review-bar-add-comment".into())
-        .secondary()
-        .compact()
-        .w_full()
-        .icon(Icon::new(AssetIconName::Plus).size_3())
-        .label(add_label)
-        .on_click(move |_, window, cx| on_begin_comment(window, cx));
-
-    let composer = (!props.pending_in_popover)
-        .then(|| props.pending_label.as_ref())
-        .flatten()
-        .map(|label| {
-        let on_sev = callbacks.on_set_severity.clone();
-        let sev_dropdown = DropdownButton::new("review-sev-dropdown")
-            .outline()
-            .xsmall()
-            .button(
-                Button::new("review-sev-btn")
-                    .xsmall()
-                    .label(severity_label(props.pending_severity)),
-            )
-            .dropdown_menu(move |menu, _, _| {
-                SEVERITIES.into_iter().fold(menu, |menu, severity| {
-                    let cb = on_sev.clone();
-                    menu.item(
-                        PopupMenuItem::new(severity_label(severity))
-                            .on_click(move |_, _, cx| cb(severity, cx)),
-                    )
-                })
-            });
-
-        let on_cat = callbacks.on_set_category.clone();
-        let cat_dropdown = DropdownButton::new("review-cat-dropdown")
-            .outline()
-            .xsmall()
-            .button(
-                Button::new("review-cat-btn")
-                    .xsmall()
-                    .label(category_label(props.pending_category)),
-            )
-            .dropdown_menu(move |menu, _, _| {
-                CATEGORIES.into_iter().fold(menu, |menu, category| {
-                    let cb = on_cat.clone();
-                    menu.item(
-                        PopupMenuItem::new(category_label(category))
-                            .on_click(move |_, _, cx| cb(category, cx)),
-                    )
-                })
-            });
-
-        let on_cancel = callbacks.on_cancel_comment.clone();
-        let on_save = callbacks.on_save_comment.clone();
-        let save_label = if props.is_editing_comment {
-            crate::t!("review.comment_update").to_string()
-        } else {
-            crate::t!("review.comment_add").to_string()
-        };
-
-        div()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .p_2()
-            .rounded_md()
-            .border_1()
-            .border_color(colors.info.opacity(0.45))
-            .bg(colors.background.opacity(0.75))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(colors.muted_foreground)
-                            .truncate()
-                            .child(label.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(sev_dropdown)
-                            .child(cat_dropdown),
-                    ),
-            )
-            .child(
-                div()
-                    .id("review-comment-input")
-                    .h(rems(3.5))
-                    .w_full()
-                    .child(
-                        Textarea::new(&props.comment_input)
-                            .aria_label(crate::t!("review.comment_label").to_string())
-                            .h_full()
-                            .w_full(),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_1p5()
-                    .child(
-                        Button::new("review-comment-cancel")
-                            .compact()
-                            .label(crate::t!("review.comment_cancel").to_string())
-                            .ghost()
-                            .on_click(move |_, _, cx| on_cancel(cx)),
-                    )
-                    .child(
-                        Button::new("review-comment-save")
-                            .compact()
-                            .label(save_label)
-                            .primary()
-                            .on_click(move |_, window, cx| on_save(window, cx)),
-                    ),
-            )
-    });
 
     let filters = [
         (
@@ -605,8 +441,6 @@ fn render_comments_tab(
         .flex()
         .flex_col()
         .gap_2()
-        .child(add_button)
-        .children(composer)
         .children(filter_bar)
         .child(list_body)
         .into_any_element()
