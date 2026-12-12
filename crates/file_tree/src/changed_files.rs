@@ -925,7 +925,7 @@ pub fn render_change_section_header(
         );
     }
 
-    let header = div()
+    div()
         .id(SharedString::from(format!(
             "section-pane-header:{}",
             section.id()
@@ -966,8 +966,7 @@ pub fn render_change_section_header(
                 .child(count.to_string()),
         )
         .child(actions)
-        .into_any_element();
-    header
+        .into_any_element()
 }
 
 pub fn render_change_section_body(

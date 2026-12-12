@@ -44,7 +44,7 @@ pub(crate) struct FilePreviewCallbacks {
     pub(crate) on_open_default: PreviewPathCallback,
     pub(crate) on_close: PreviewClickCallback,
     pub(crate) image_view: ImageViewCallbacks,
-    pub(crate) on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
+    pub(crate) on_request_redraw: Option<super::RedrawCallback>,
 }
 
 pub(crate) fn render_file_preview(

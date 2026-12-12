@@ -27,6 +27,8 @@ pub(crate) const MONO_FONT_FAMILY: &str = "Menlo";
 #[cfg(not(target_os = "macos"))]
 pub(crate) const MONO_FONT_FAMILY: &str = "Consolas";
 
+pub(crate) type RedrawCallback = std::rc::Rc<dyn Fn(&mut gpui_kit::App)>;
+
 pub(crate) use command_palette::{
     COMMAND_PALETTE_MRU_LIMIT, CommandPaletteAction, CommandPaletteExternalApp,
     CommandPaletteOpenTab, CommandPaletteRepoSnapshot, CommandPaletteSnapshot,
