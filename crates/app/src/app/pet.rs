@@ -179,6 +179,7 @@ const PET_ACTIVITY_REFRESH_DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub(crate) fn scan_pet_activity_with_cache(
     cli: &GitCli,
+    cache_dir: Option<&Path>,
     open_paths: &[PathBuf],
     recent_paths: &[PathBuf],
     scope_repo: Option<&PathBuf>,
@@ -230,10 +231,11 @@ pub(crate) fn scan_pet_activity_with_cache(
         let cached_scan = reusable_repos.and_then(|map| map.get(&context.common_dir));
         let outcome = githunk_activity::scanner::scan_repo_headers_or_cached(
             cli,
+            cache_dir,
             &context,
             &prefs.branch_scope,
             prefs.use_mailmap,
-            cached_scan.map(|scan| scan.refs_fingerprint),
+            cached_scan.map(Arc::as_ref),
         );
         match outcome.result {
             Ok(Some(fresh_scan)) => {
@@ -334,6 +336,7 @@ impl GitHunk {
             .activity
             .to_activity_preferences();
         let cli = self.cli.clone();
+        let cache_dir = self.activity_cache_dir.clone();
         let cache = self.pet_activity_cache.clone();
         self.pet_activity_scan_gen = self.pet_activity_scan_gen.wrapping_add(1);
         let scan_gen = self.pet_activity_scan_gen;
@@ -350,6 +353,7 @@ impl GitHunk {
                 .spawn(async move {
                     scan_pet_activity_with_cache(
                         &cli,
+                        Some(cache_dir.as_path()),
                         &open_paths,
                         &recent_paths,
                         scope_repo.as_ref(),

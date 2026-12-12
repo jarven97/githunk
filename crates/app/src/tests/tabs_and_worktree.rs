@@ -2664,12 +2664,18 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
     let cli = githunk_git_core::GitCli::default();
     let prefs = crate::settings::ActivitySettings::default().to_activity_preferences();
 
+    let cache_dir = std::env::temp_dir().join(format!(
+        "githunk-pet-hdr-cache-{}-{}",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
     let open_paths = vec![repo_a.path.clone(), repo_b.path.clone()];
     let empty_cache = crate::app::pet::PetActivityHeaderCache::default();
 
-    // First scan populates both repositories.
+    // First scan populates both repositories and writes .hdr disk caches.
     let (summary_1, cache_1, rescanned_1) = crate::app::pet::scan_pet_activity_with_cache(
         &cli,
+        Some(cache_dir.as_path()),
         &open_paths,
         &[],
         None,
@@ -2677,10 +2683,16 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
         &empty_cache,
     );
     assert_eq!(rescanned_1, 2, "initial scan must scan both repositories");
+    assert_eq!(
+        githunk_activity::cache::line_stats_cache_summary(&cache_dir).files,
+        2,
+        "initial scan should persist header cache files for both repositories"
+    );
 
     // Second scan with no ref changes hits cache for both repositories (0 rescans).
     let (summary_2, cache_2, rescanned_2) = crate::app::pet::scan_pet_activity_with_cache(
         &cli,
+        Some(cache_dir.as_path()),
         &open_paths,
         &[],
         None,
@@ -2693,7 +2705,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
     );
     assert_eq!(summary_2, summary_1);
 
-    // Commit in repo_a only: only repo_a should be rescanned; repo_b stays cached.
+    // Commit in repo_a only: only repo_a should be updated incrementally; repo_b stays cached.
     std::fs::write(repo_a.path.join("extra.txt"), "hello\n").unwrap();
     cli.run(&repo_a.path, &["add", "extra.txt"]).unwrap();
     cli.run(&repo_a.path, &["commit", "-m", "New commit in A"])
@@ -2701,6 +2713,7 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
 
     let (summary_3, _cache_3, rescanned_3) = crate::app::pet::scan_pet_activity_with_cache(
         &cli,
+        Some(cache_dir.as_path()),
         &open_paths,
         &[],
         None,
@@ -2719,6 +2732,20 @@ fn pet_activity_header_cache_skips_unchanged_repos_and_rescans_only_modified_rep
         total(&summary_1) + 1,
         "updated summary must include the new commit from repo_a"
     );
+
+    // Simulated cold start with an empty in-memory cache reuses disk .hdr caches.
+    let (summary_cold, _cache_cold, _) = crate::app::pet::scan_pet_activity_with_cache(
+        &cli,
+        Some(cache_dir.as_path()),
+        &open_paths,
+        &[],
+        None,
+        &prefs,
+        &empty_cache,
+    );
+    assert_eq!(summary_cold, summary_3);
+
+    let _ = fs::remove_dir_all(&cache_dir);
 }
 
 #[gpui_kit::test]

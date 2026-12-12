@@ -4,14 +4,17 @@ use std::path::{Path, PathBuf};
 use chrono::{Local, NaiveDate, TimeZone};
 use githunk_git_core::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
-    ActivityRepoStatus, CommitLineStats, GitCli, RepoActivityHeaderScan, RepoContext,
-    compute_activity_refs_fingerprint, load_activity_commits_summary, read_configured_user_emails,
-    resolve_activity_repositories, scan_repo_activity_headers, scan_repo_line_stats_for_oids,
+    ActivityRepoStatus, CommitLineStats, GitCli, IncrementalHeaderScanOutcome,
+    RepoActivityHeaderScan, RepoContext, load_activity_commits_summary,
+    read_configured_user_emails, resolve_activity_repositories,
+    scan_repo_activity_headers_incremental, scan_repo_line_stats_for_oids,
     scan_repo_line_stats_since,
 };
 use githunk_review_ledger::{LocalReviewStore, ReviewQuery, ReviewRecord, ReviewRecordSource};
 
-use crate::cache::{load_line_stats_cache, save_line_stats_cache};
+use crate::cache::{
+    load_headers_cache, load_line_stats_cache, save_headers_cache, save_line_stats_cache,
+};
 use crate::model::DayCommitRef;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -101,24 +104,48 @@ pub fn resolve_repos_and_self_emails(
 
 pub fn scan_repo_headers_or_cached(
     cli: &GitCli,
+    cache_dir: Option<&Path>,
     context: &RepoContext,
     scope: &ActivityBranchScope,
     use_mailmap: bool,
-    cached_fingerprint: Option<u64>,
+    cached_scan: Option<&RepoActivityHeaderScan>,
 ) -> RepoHeaderTaskOutcome {
-    if let Some(expected_fp) = cached_fingerprint
-        && let Ok(current_fp) = compute_activity_refs_fingerprint(context, scope)
-        && current_fp == expected_fp
-    {
-        return RepoHeaderTaskOutcome {
-            common_dir: context.common_dir.clone(),
-            result: Ok(None),
-        };
-    }
+    let disk_scan = if cached_scan.is_none() {
+        cache_dir.and_then(|dir| load_headers_cache(dir, &context.common_dir, scope, use_mailmap))
+    } else {
+        None
+    };
+    let loaded_from_disk = disk_scan.is_some();
+    let base_scan = cached_scan.or(disk_scan.as_ref());
 
-    let result = scan_repo_activity_headers(context, cli, scope, use_mailmap)
-        .map(Some)
-        .map_err(|error| error.to_string());
+    let result = match scan_repo_activity_headers_incremental(
+        context,
+        cli,
+        scope,
+        use_mailmap,
+        base_scan,
+    ) {
+        Ok(IncrementalHeaderScanOutcome::Unchanged) => {
+            if loaded_from_disk {
+                Ok(disk_scan)
+            } else {
+                Ok(None)
+            }
+        }
+        Ok(IncrementalHeaderScanOutcome::Updated(fresh_scan)) => {
+            if let Some(dir) = cache_dir
+                && let Err(error) = save_headers_cache(dir, scope, use_mailmap, &fresh_scan)
+            {
+                log::warn!(
+                    "Failed to save activity headers cache for {}: {error}",
+                    context.common_dir.display()
+                );
+            }
+            Ok(Some(fresh_scan))
+        }
+        Err(error) => Err(error.to_string()),
+    };
+
     RepoHeaderTaskOutcome {
         common_dir: context.common_dir.clone(),
         result,

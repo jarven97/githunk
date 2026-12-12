@@ -5,12 +5,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use githunk_git_core::{ActivityBranchScope, CommitLineStats, RepoActivityHeaderScan};
+use githunk_git_core::{
+    ActivityBranchScope, ActivityCommitRecord, CommitLineStats, RawActivityAuthor,
+    RepoActivityHeaderScan,
+};
 use sha2::{Digest, Sha256};
 
 const CACHE_MAGIC: &[u8; 8] = b"GHACT001";
+const HEADERS_CACHE_MAGIC: &[u8; 8] = b"GHHDR001";
 const HEADER_BYTES: usize = 16;
 const RECORD_BYTES: usize = 32;
+const COMMIT_HEADER_RECORD_BYTES: usize = 41;
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -43,7 +48,7 @@ pub fn default_activity_cache_dir() -> PathBuf {
     base.join("cache").join("activity")
 }
 
-pub fn repo_cache_file_path(cache_dir: &Path, common_dir: &Path) -> PathBuf {
+fn repo_cache_key_prefix(common_dir: &Path) -> String {
     let mut hasher = Sha256::new();
     hasher.update(common_dir.to_string_lossy().as_bytes());
     let digest = hasher.finalize();
@@ -51,7 +56,15 @@ pub fn repo_cache_file_path(cache_dir: &Path, common_dir: &Path) -> PathBuf {
     for byte in &digest[..8] {
         prefix.push_str(&format!("{byte:02x}"));
     }
-    cache_dir.join(format!("{prefix}.bin"))
+    prefix
+}
+
+pub fn repo_cache_file_path(cache_dir: &Path, common_dir: &Path) -> PathBuf {
+    cache_dir.join(format!("{}.bin", repo_cache_key_prefix(common_dir)))
+}
+
+pub fn repo_headers_cache_file_path(cache_dir: &Path, common_dir: &Path) -> PathBuf {
+    cache_dir.join(format!("{}.hdr", repo_cache_key_prefix(common_dir)))
 }
 
 pub fn load_line_stats_cache(
@@ -140,6 +153,215 @@ pub fn save_line_stats_cache(
     Ok(())
 }
 
+pub fn load_headers_cache(
+    cache_dir: &Path,
+    common_dir: &Path,
+    scope: &ActivityBranchScope,
+    use_mailmap: bool,
+) -> Option<RepoActivityHeaderScan> {
+    let path = repo_headers_cache_file_path(cache_dir, common_dir);
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return None,
+        Err(error) => {
+            log::warn!(
+                "Could not open activity headers cache {}: {error}",
+                path.display()
+            );
+            return None;
+        }
+    };
+    let mut bytes = Vec::new();
+    if let Err(error) = file.read_to_end(&mut bytes) {
+        log::warn!(
+            "Could not read activity headers cache {}: {error}",
+            path.display()
+        );
+        return None;
+    }
+    decode_headers_bytes(&bytes, common_dir, scope, use_mailmap)
+}
+
+fn read_bytes<'a>(cursor: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
+    if cursor.len() < len {
+        return None;
+    }
+    let (head, rest) = cursor.split_at(len);
+    *cursor = rest;
+    Some(head)
+}
+
+fn read_u8(cursor: &mut &[u8]) -> Option<u8> {
+    read_bytes(cursor, 1).map(|b| b[0])
+}
+
+fn read_u32(cursor: &mut &[u8]) -> Option<u32> {
+    let b = read_bytes(cursor, 4)?;
+    Some(u32::from_le_bytes(b.try_into().ok()?))
+}
+
+fn read_u64(cursor: &mut &[u8]) -> Option<u64> {
+    let b = read_bytes(cursor, 8)?;
+    Some(u64::from_le_bytes(b.try_into().ok()?))
+}
+
+fn read_str<'a>(cursor: &mut &'a [u8]) -> Option<&'a str> {
+    let len = read_u32(cursor)? as usize;
+    let raw = read_bytes(cursor, len)?;
+    std::str::from_utf8(raw).ok()
+}
+
+fn decode_headers_bytes(
+    bytes: &[u8],
+    common_dir: &Path,
+    expected_scope: &ActivityBranchScope,
+    expected_mailmap: bool,
+) -> Option<RepoActivityHeaderScan> {
+    let mut cursor = bytes;
+    if read_bytes(&mut cursor, 8)? != HEADERS_CACHE_MAGIC {
+        return None;
+    }
+    let use_mailmap = match read_u8(&mut cursor)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    if use_mailmap != expected_mailmap {
+        return None;
+    }
+    let scope = match read_u8(&mut cursor)? {
+        0 => ActivityBranchScope::LocalBranchesAndHead,
+        1 => ActivityBranchScope::HeadOnly,
+        2 => ActivityBranchScope::AllRefs,
+        3 => ActivityBranchScope::SingleRef(read_str(&mut cursor)?.to_owned()),
+        _ => return None,
+    };
+    if &scope != expected_scope {
+        return None;
+    }
+    let refs_fingerprint = read_u64(&mut cursor)?;
+
+    let tip_count = read_u32(&mut cursor)? as usize;
+    let tip_bytes = read_bytes(&mut cursor, tip_count.checked_mul(20)?)?;
+    let mut tip_oids = Vec::with_capacity(tip_count);
+    for chunk in tip_bytes.chunks_exact(20) {
+        tip_oids.push(chunk.try_into().ok()?);
+    }
+
+    let author_count = read_u32(&mut cursor)? as usize;
+    let mut authors = Vec::with_capacity(author_count);
+    for _ in 0..author_count {
+        let name: Arc<str> = Arc::from(read_str(&mut cursor)?);
+        let email: Arc<str> = Arc::from(read_str(&mut cursor)?);
+        authors.push(RawActivityAuthor { name, email });
+    }
+
+    let commit_count = read_u32(&mut cursor)? as usize;
+    let commit_bytes = read_bytes(
+        &mut cursor,
+        commit_count.checked_mul(COMMIT_HEADER_RECORD_BYTES)?,
+    )?;
+    if !cursor.is_empty() {
+        return None;
+    }
+    let mut commits = Vec::with_capacity(commit_count);
+    let author_len = authors.len() as u32;
+    for chunk in commit_bytes.chunks_exact(COMMIT_HEADER_RECORD_BYTES) {
+        let oid: [u8; 20] = chunk[0..20].try_into().ok()?;
+        let author_ix = u32::from_le_bytes(chunk[20..24].try_into().ok()?);
+        if author_ix >= author_len {
+            return None;
+        }
+        let authored_ts = i64::from_le_bytes(chunk[24..32].try_into().ok()?);
+        let committed_ts = i64::from_le_bytes(chunk[32..40].try_into().ok()?);
+        let is_merge = match chunk[40] {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        commits.push(ActivityCommitRecord {
+            oid,
+            author_ix,
+            authored_ts,
+            committed_ts,
+            is_merge,
+        });
+    }
+
+    Some(RepoActivityHeaderScan {
+        common_dir: common_dir.to_path_buf(),
+        refs_fingerprint,
+        tip_oids,
+        authors,
+        commits,
+    })
+}
+
+pub fn save_headers_cache(
+    cache_dir: &Path,
+    scope: &ActivityBranchScope,
+    use_mailmap: bool,
+    scan: &RepoActivityHeaderScan,
+) -> io::Result<()> {
+    let path = repo_headers_cache_file_path(cache_dir, &scan.common_dir);
+    let parent = path.parent().unwrap_or(cache_dir);
+    fs::create_dir_all(parent)?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "Cache path has no file name"))?;
+    let (temp_path, mut file) = create_unique_file(parent, file_name, "tmp")?;
+    let temp = TempFileGuard::new(temp_path);
+
+    let est_size = 64
+        + scan.tip_oids.len() * 20
+        + scan.authors.len() * 48
+        + scan.commits.len() * COMMIT_HEADER_RECORD_BYTES;
+    let mut buffer = Vec::with_capacity(est_size);
+    buffer.extend_from_slice(HEADERS_CACHE_MAGIC);
+    buffer.push(u8::from(use_mailmap));
+    match scope {
+        ActivityBranchScope::LocalBranchesAndHead => buffer.push(0),
+        ActivityBranchScope::HeadOnly => buffer.push(1),
+        ActivityBranchScope::AllRefs => buffer.push(2),
+        ActivityBranchScope::SingleRef(name) => {
+            buffer.push(3);
+            buffer.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            buffer.extend_from_slice(name.as_bytes());
+        }
+    }
+    buffer.extend_from_slice(&scan.refs_fingerprint.to_le_bytes());
+
+    buffer.extend_from_slice(&(scan.tip_oids.len() as u32).to_le_bytes());
+    for oid in &scan.tip_oids {
+        buffer.extend_from_slice(oid);
+    }
+
+    buffer.extend_from_slice(&(scan.authors.len() as u32).to_le_bytes());
+    for author in &scan.authors {
+        let name_bytes = author.name.as_bytes();
+        let email_bytes = author.email.as_bytes();
+        buffer.extend_from_slice(&(name_bytes.len() as u32).to_le_bytes());
+        buffer.extend_from_slice(name_bytes);
+        buffer.extend_from_slice(&(email_bytes.len() as u32).to_le_bytes());
+        buffer.extend_from_slice(email_bytes);
+    }
+
+    buffer.extend_from_slice(&(scan.commits.len() as u32).to_le_bytes());
+    for commit in &scan.commits {
+        buffer.extend_from_slice(&commit.oid);
+        buffer.extend_from_slice(&commit.author_ix.to_le_bytes());
+        buffer.extend_from_slice(&commit.authored_ts.to_le_bytes());
+        buffer.extend_from_slice(&commit.committed_ts.to_le_bytes());
+        buffer.push(u8::from(commit.is_merge));
+    }
+
+    file.write_all(&buffer)?;
+    file.sync_all()?;
+    drop(file);
+    replace_file(&temp.path, &path)?;
+    Ok(())
+}
+
 pub fn clear_line_stats_cache(cache_dir: &Path) -> io::Result<usize> {
     let entries = match fs::read_dir(cache_dir) {
         Ok(entries) => entries,
@@ -150,7 +372,10 @@ pub fn clear_line_stats_cache(cache_dir: &Path) -> io::Result<usize> {
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) == Some("bin") {
+        if matches!(
+            path.extension().and_then(|ext| ext.to_str()),
+            Some("bin" | "hdr")
+        ) {
             fs::remove_file(&path)?;
             removed += 1;
         }
@@ -166,7 +391,8 @@ pub fn line_stats_cache_summary(cache_dir: &Path) -> DiskCacheSummary {
     let mut summary = DiskCacheSummary::default();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("bin") {
+        let ext = path.extension().and_then(|ext| ext.to_str());
+        if !matches!(ext, Some("bin" | "hdr")) {
             continue;
         }
         let Ok(meta) = entry.metadata() else {
@@ -175,7 +401,7 @@ pub fn line_stats_cache_summary(cache_dir: &Path) -> DiskCacheSummary {
         let bytes = meta.len();
         summary.files += 1;
         summary.total_bytes = summary.total_bytes.saturating_add(bytes);
-        if bytes >= HEADER_BYTES as u64 {
+        if ext == Some("bin") && bytes >= HEADER_BYTES as u64 {
             summary.commits += ((bytes - HEADER_BYTES as u64) / RECORD_BYTES as u64) as usize;
         }
     }
@@ -323,5 +549,105 @@ impl TempFileGuard {
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_temp_dir(label: &str) -> PathBuf {
+        let id = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "githunk-activity-cache-{label}-{}-{id}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn headers_cache_roundtrips_and_validates_scope_and_mailmap() {
+        let cache_dir = unique_temp_dir("hdr-roundtrip");
+        let common_dir = PathBuf::from("/tmp/example-repo/.git");
+        let scan = RepoActivityHeaderScan {
+            common_dir: common_dir.clone(),
+            refs_fingerprint: 0xdead_beef_cafe_babe,
+            tip_oids: vec![[1u8; 20], [2u8; 20]],
+            authors: vec![
+                RawActivityAuthor {
+                    name: Arc::from("Alice"),
+                    email: Arc::from("alice@example.com"),
+                },
+                RawActivityAuthor {
+                    name: Arc::from("Bob"),
+                    email: Arc::from("bob@example.com"),
+                },
+            ],
+            commits: vec![
+                ActivityCommitRecord {
+                    oid: [9u8; 20],
+                    author_ix: 0,
+                    authored_ts: 1_700_000_000,
+                    committed_ts: 1_700_000_010,
+                    is_merge: false,
+                },
+                ActivityCommitRecord {
+                    oid: [8u8; 20],
+                    author_ix: 1,
+                    authored_ts: 1_700_000_100,
+                    committed_ts: 1_700_000_120,
+                    is_merge: true,
+                },
+            ],
+        };
+
+        save_headers_cache(
+            &cache_dir,
+            &ActivityBranchScope::LocalBranchesAndHead,
+            true,
+            &scan,
+        )
+        .unwrap();
+
+        let loaded = load_headers_cache(
+            &cache_dir,
+            &common_dir,
+            &ActivityBranchScope::LocalBranchesAndHead,
+            true,
+        )
+        .expect("saved headers cache must load");
+        assert_eq!(loaded.common_dir, common_dir);
+        assert_eq!(loaded.refs_fingerprint, scan.refs_fingerprint);
+        assert_eq!(loaded.tip_oids, scan.tip_oids);
+        assert_eq!(loaded.authors, scan.authors);
+        assert_eq!(loaded.commits, scan.commits);
+
+        // Mismatched scope or mailmap must not load
+        assert!(
+            load_headers_cache(&cache_dir, &common_dir, &ActivityBranchScope::HeadOnly, true)
+                .is_none()
+        );
+        assert!(
+            load_headers_cache(
+                &cache_dir,
+                &common_dir,
+                &ActivityBranchScope::LocalBranchesAndHead,
+                false
+            )
+            .is_none()
+        );
+
+        // Summary and clear include .hdr files
+        let summary = line_stats_cache_summary(&cache_dir);
+        assert_eq!(summary.files, 1);
+        assert!(summary.total_bytes > 0);
+        assert_eq!(summary.commits, 0);
+
+        let removed = clear_line_stats_cache(&cache_dir).unwrap();
+        assert_eq!(removed, 1);
+        assert_eq!(line_stats_cache_summary(&cache_dir).files, 0);
+
+        let _ = fs::remove_dir_all(&cache_dir);
     }
 }

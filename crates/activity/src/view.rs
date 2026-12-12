@@ -664,41 +664,40 @@ impl ActivityView {
 
             // Phase A: Fast headers across repositories (bounded concurrency)
             let concurrency = scan_concurrency();
-            let cached_fps: HashMap<PathBuf, Option<u64>> = view_weak
-                .update(cx, |view, _| {
-                    ready
-                        .iter()
-                        .map(|(ctx, _)| {
-                            let fp = view
-                                .memory_cache
-                                .get_headers(&ctx.common_dir, &scope, use_mailmap, 0)
-                                .map(|scan| scan.refs_fingerprint)
-                                .or_else(|| {
-                                    // Retrieve stored fingerprint regardless of comparison
-                                    view.memory_cache.get_headers_fingerprint(
-                                        &ctx.common_dir,
-                                        &scope,
-                                        use_mailmap,
-                                    )
-                                });
-                            (ctx.common_dir.clone(), fp)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let cached_scans: HashMap<PathBuf, Arc<githunk_git_core::RepoActivityHeaderScan>> =
+                view_weak
+                    .update(cx, |view, _| {
+                        ready
+                            .iter()
+                            .filter_map(|(ctx, _)| {
+                                view.memory_cache
+                                    .get_headers_any_fp_arc(&ctx.common_dir, &scope, use_mailmap)
+                                    .map(|scan| (ctx.common_dir.clone(), scan))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
 
             let bg = cx.background_executor().clone();
             let header_tasks = ready
                 .iter()
                 .map(|(context, _)| {
                     let cli = cli.clone();
+                    let cache_dir = cache_dir.clone();
                     let context = context.clone();
                     let scope = scope.clone();
-                    let fp = cached_fps.get(&context.common_dir).copied().flatten();
+                    let cached_scan = cached_scans.get(&context.common_dir).cloned();
                     let bg = bg.clone();
                     async move {
                         bg.spawn(async move {
-                            scan_repo_headers_or_cached(&cli, &context, &scope, use_mailmap, fp)
+                            scan_repo_headers_or_cached(
+                                &cli,
+                                Some(cache_dir.as_path()),
+                                &context,
+                                &scope,
+                                use_mailmap,
+                                cached_scan.as_deref(),
+                            )
                         })
                         .await
                     }
