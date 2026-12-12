@@ -434,6 +434,14 @@ impl ActivityView {
         self.refresh(false, cx);
     }
 
+    /// Marks a repository's cached activity data stale without starting a
+    /// background scan. Used when the Activity view is hidden so the next
+    /// `refresh_if_needed` call rescans lazily once the user returns to it.
+    pub fn mark_repo_dirty(&mut self, common_dir: &Path) {
+        self.memory_cache.invalidate_repo(common_dir);
+        self.scan_dirty = true;
+    }
+
     pub fn clear_caches(&mut self, cx: &mut Context<Self>) {
         self.memory_cache.clear();
         self.scan_dirty = true;
@@ -3281,6 +3289,62 @@ mod tests {
         window
             .update(cx, |view, _window, _cx| {
                 assert_eq!(view.scan_generation, 2);
+            })
+            .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn mark_repo_dirty_defers_rescan_until_refresh_if_needed(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        let sources = Arc::new(Mutex::new(ActivityRepoSnapshotInput {
+            open_paths: vec![PathBuf::from("/tmp/repo-a")],
+            recent_paths: Vec::new(),
+        }));
+        let pref_saves = Rc::new(Cell::new(0));
+        let host = test_host(sources, pref_saves);
+        let temp_dir = std::env::temp_dir().join("githunk-activity-view-test-dirty");
+        let window = cx.add_window(|window, cx| {
+            ActivityView::new(
+                ActivityPreferences::default(),
+                temp_dir.join("cache"),
+                temp_dir.join("reviews"),
+                ActivityLabels::english_defaults(),
+                host,
+                window,
+                cx,
+            )
+        });
+
+        window
+            .update(cx, |view, _window, cx| {
+                view.refresh_if_needed(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |view, _window, _cx| {
+                assert_eq!(view.scan_generation, 1);
+                assert!(!view.scan_dirty);
+                view.mark_repo_dirty(Path::new("/tmp/repo-a/.git"));
+                assert_eq!(view.scan_generation, 1);
+                assert!(view.scan_dirty);
+            })
+            .unwrap();
+
+        window
+            .update(cx, |view, _window, cx| {
+                view.refresh_if_needed(cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+
+        window
+            .update(cx, |view, _window, _cx| {
+                assert_eq!(view.scan_generation, 2);
+                assert!(!view.scan_dirty);
             })
             .unwrap();
     }
