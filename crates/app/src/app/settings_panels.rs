@@ -210,8 +210,10 @@ impl GitHunk {
             view.update(cx, |view, cx| view.set_labels(labels, window, cx));
         }
         let pet_labels = Self::pet_labels();
+        let pet_interaction_labels = Self::pet_interaction_labels();
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.set_labels(pet_labels, cx);
+            ctrl.set_interaction_labels(pet_interaction_labels, cx);
         });
         self.save_settings();
         cx.notify();

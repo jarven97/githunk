@@ -134,6 +134,26 @@ pet.event.branch_switch: New branch, new vibes!
 pet.event.conflict: Whoa, merge conflict!
 pet.event.level_up: Leveled up!
 pet.event.unlock: New reward unlocked!
+pet.event.stash: Tucked away safely in stash!
+pet.event.tag: Shiny new tag stamped!
+pet.action.feed_treat: Feed a treat
+pet.action.do_trick: Do a trick
+pet.action.chase_cursor: Chase cursor
+pet.feed.cat: Nom nom~ dried fish!
+pet.feed.dog: Crunch crunch~ bone treat!
+pet.feed.fox: Sweet forest berry~
+pet.feed.shiba: Yum! Happy shiba crunch~
+pet.feed.dino: Chomp! Crunchy leaf snack~
+pet.feed.full: So full~ happy tummy!
+pet.trick.cat: Ta-da! 360° backflip!
+pet.trick.dog: Reporting for duty! Woof!
+pet.trick.fox: Tail whirl! Whoosh~
+pet.trick.shiba: Confused shiba head tilt~
+pet.trick.dino: Mini flame roar! Rawr~
+pet.touch.belly_tickle: Hehe, that tickles!
+pet.touch.tail_poke: Hey! Watch the tail!
+pet.chase.start: Ooh, laser dot! Chase!
+pet.chase.stop: Phew, taking a breather~
 pet.preview.idle: Idle
 pet.preview.busy: Busy
 pet.preview.celebrate: Celebrate
