@@ -368,6 +368,8 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) wt_pane_stack: Entity<ui::AccordionPaneStackState>,
     pub(crate) cd_pane_stack: Entity<ui::AccordionPaneStackState>,
     pub(crate) diff_center_view: Entity<render::DiffCenterView>,
+    pub(crate) unstaged_section_view: Entity<render::ChangedFilesSectionView>,
+    pub(crate) staged_section_view: Entity<render::ChangedFilesSectionView>,
     pub(crate) _tree_subscription: Subscription,
     pub(crate) _tree_observer: Subscription,
     pub(crate) _unstaged_tree_subscription: Subscription,
@@ -590,7 +592,23 @@ impl FileTreeDiffState {
         let cd_pane_stack = cx.new(|_| ui::AccordionPaneStackState::default());
         cx.observe(&cd_pane_stack, |_, _, cx| cx.notify()).detach();
         let app_weak = cx.weak_entity();
-        let diff_center_view = cx.new(|_| render::DiffCenterView::new(app_weak));
+        let diff_center_view = cx.new(|_| render::DiffCenterView::new(app_weak.clone()));
+        let unstaged_section_view = cx.new(|cx| {
+            render::ChangedFilesSectionView::new(
+                app_weak.clone(),
+                ui::ChangeSection::Unstaged,
+                unstaged_file_tree.clone(),
+                cx,
+            )
+        });
+        let staged_section_view = cx.new(|cx| {
+            render::ChangedFilesSectionView::new(
+                app_weak,
+                ui::ChangeSection::Staged,
+                staged_file_tree.clone(),
+                cx,
+            )
+        });
         Self {
             file_tree,
             unstaged_file_tree,
@@ -667,6 +685,8 @@ impl FileTreeDiffState {
             wt_pane_stack,
             cd_pane_stack,
             diff_center_view,
+            unstaged_section_view,
+            staged_section_view,
             _tree_subscription,
             _tree_observer,
             _unstaged_tree_subscription,
