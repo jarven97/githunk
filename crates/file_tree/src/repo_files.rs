@@ -44,6 +44,7 @@ pub struct RepoFilesProps<'a> {
     pub search_input: Entity<InputState>,
     pub view: FileTreeView,
     pub busy: bool,
+    pub refreshing: bool,
     pub labels: Rc<RepoFilesLabels>,
 }
 
@@ -209,10 +210,16 @@ pub fn render_repo_files(
                 )
                 .child(
                     Button::new("repo-files-refresh")
-                        .icon(Icon::new(AssetIconName::RefreshCw))
+                        .when(!props.refreshing, |b| {
+                            b.icon(Icon::new(AssetIconName::RefreshCw))
+                        })
+                        .when(props.refreshing, |b| {
+                            b.loading(true)
+                                .loading_icon(Icon::new(AssetIconName::RefreshCw))
+                        })
                         .small()
                         .ghost()
-                        .disabled(props.busy)
+                        .disabled(props.busy || props.refreshing)
                         .tooltip(labels.refresh.clone())
                         .accessibility_label(labels.refresh.clone())
                         .on_click(move |_, _, cx| on_refresh(cx)),
@@ -407,11 +414,13 @@ pub fn render_repo_files(
                                 }),
                             )
                             .separator()
-                            .item(PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
-                                let on_copy = on_copy.clone();
-                                let path = menu_path.clone();
-                                move |_, _, cx| on_copy(path.clone(), cx)
-                            }))
+                            .item(
+                                PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                                    let on_copy = on_copy.clone();
+                                    let path = menu_path.clone();
+                                    move |_, _, cx| on_copy(path.clone(), cx)
+                                }),
+                            )
                         }
                     })
                     .size_full(),

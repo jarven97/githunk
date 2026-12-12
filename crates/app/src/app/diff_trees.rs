@@ -3913,6 +3913,11 @@ impl GitHunk {
         };
         let operation_generation = tab.update(cx, |tab, cx| {
             tab.busy = Some(busy_label);
+            tab.active_toolbar_op = Some(if skip {
+                state::ActiveToolbarOperation::SkipRebase
+            } else {
+                state::ActiveToolbarOperation::ContinueRebase
+            });
             tab.error = None;
             tab.generation += 1;
             cx.notify();
@@ -4202,6 +4207,11 @@ impl GitHunk {
         };
         let operation_generation = tab.update(cx, |tab, cx| {
             tab.busy = Some(t!("bisect.marking").to_string());
+            tab.active_toolbar_op = Some(match mark {
+                githunk_git_core::BisectMark::Good => state::ActiveToolbarOperation::BisectGood,
+                githunk_git_core::BisectMark::Bad => state::ActiveToolbarOperation::BisectBad,
+                githunk_git_core::BisectMark::Skip => state::ActiveToolbarOperation::BisectSkip,
+            });
             tab.error = None;
             tab.generation += 1;
             cx.notify();
@@ -4269,6 +4279,7 @@ impl GitHunk {
         };
         let operation_generation = tab.update(cx, |tab, cx| {
             tab.busy = Some(t!("bisect.resetting").to_string());
+            tab.active_toolbar_op = Some(state::ActiveToolbarOperation::BisectReset);
             tab.error = None;
             tab.generation += 1;
             cx.notify();
@@ -4334,6 +4345,7 @@ impl GitHunk {
             .map(|oid| githunk_git_core::oid_hex(&oid)[..7].to_owned())
             .unwrap_or_else(|| "HEAD".to_owned());
         let busy = tab_ref.busy.is_some();
+        let active_op = tab_ref.active_toolbar_op;
         let colors = cx.theme().colors;
         let detail = self.graph_ui.bisect_last_message.clone();
         Some(
@@ -4373,6 +4385,7 @@ impl GitHunk {
                         .label(t!("bisect.good").to_string())
                         .secondary()
                         .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::BisectGood))
                         .disabled(busy)
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.bisect_mark_active(githunk_git_core::BisectMark::Good, cx);
@@ -4383,6 +4396,7 @@ impl GitHunk {
                         .label(t!("bisect.bad").to_string())
                         .danger()
                         .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::BisectBad))
                         .disabled(busy)
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.bisect_mark_active(githunk_git_core::BisectMark::Bad, cx);
@@ -4393,6 +4407,7 @@ impl GitHunk {
                         .label(t!("bisect.skip").to_string())
                         .ghost()
                         .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::BisectSkip))
                         .disabled(busy)
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.bisect_mark_active(githunk_git_core::BisectMark::Skip, cx);
@@ -4403,6 +4418,7 @@ impl GitHunk {
                         .label(t!("bisect.reset").to_string())
                         .ghost()
                         .compact()
+                        .loading(active_op == Some(state::ActiveToolbarOperation::BisectReset))
                         .disabled(busy)
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.bisect_reset_active(cx);

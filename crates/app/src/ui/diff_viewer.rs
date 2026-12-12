@@ -314,6 +314,8 @@ pub(crate) struct DiffViewerProps {
     pub(crate) removed: u32,
     pub(crate) diff_state: Entity<DiffState>,
     pub(crate) busy: bool,
+    pub(crate) staging_selected: bool,
+    pub(crate) saving_resolved: bool,
     pub(crate) viewed: bool,
     pub(crate) submodule: Option<SubmoduleDiff>,
     pub(crate) submodule_exists: bool,
@@ -567,6 +569,8 @@ pub(crate) fn render_diff(
         removed,
         diff_state,
         busy,
+        staging_selected,
+        saving_resolved,
         viewed,
         submodule,
         submodule_exists,
@@ -922,6 +926,7 @@ pub(crate) fn render_diff(
                     .label(crate::t!("conflict.save_and_stage").to_string())
                     .primary()
                     .compact()
+                    .loading(saving_resolved)
                     .disabled(busy || !all_resolved)
                     .on_click(move |event, window, cx| {
                         if let (Some(path), Some(text)) = (save_path.clone(), resolved_text.clone())
@@ -1751,6 +1756,7 @@ pub(crate) fn render_diff(
                                         crate::t!("diff.stage").to_string()
                                     })
                                     .primary()
+                                    .loading(staging_selected)
                                     .disabled(busy || !has_change)
                                     .on_click(move |event, window, cx| {
                                         on_stage_selected(event, window, cx)
@@ -5547,6 +5553,8 @@ mod tests {
                             removed: 1,
                             diff_state: self.diff_state.clone(),
                             busy: false,
+                            staging_selected: false,
+                            saving_resolved: false,
                             viewed: false,
                             submodule: None,
                             submodule_exists: false,
@@ -5786,6 +5794,8 @@ mod tests {
                             removed: 1,
                             diff_state: self.diff_state.clone(),
                             busy: false,
+                            staging_selected: false,
+                            saving_resolved: false,
                             viewed: false,
                             submodule: None,
                             submodule_exists: false,

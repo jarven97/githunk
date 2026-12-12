@@ -21,6 +21,8 @@ pub(crate) struct CommitBoxProps<'a> {
     pub(crate) push_after_commit: bool,
     pub(crate) staged: usize,
     pub(crate) busy: bool,
+    pub(crate) committing: bool,
+    pub(crate) aborting_merge: bool,
     pub(crate) collapsed: bool,
     pub(crate) merge_in_progress: bool,
 }
@@ -207,68 +209,66 @@ pub(crate) fn render_pane_parts(
         .bg(colors.sidebar)
         .text_color(colors.sidebar_foreground)
         .child(presets_row)
+        .child(
+            div()
+                .id("commit-summary")
+                .debug_selector(|| "commit-summary".into())
+                .test_support()
+                .flex_shrink_0()
+                .w_full()
                 .child(
-                    div()
-                        .id("commit-summary")
-                        .debug_selector(|| "commit-summary".into())
-                        .test_support()
-                        .flex_shrink_0()
+                    Input::new(props.commit_summary_input)
+                        .aria_label(crate::t!("commit.summary_label").to_string())
                         .w_full()
-                        .child(
-                            Input::new(props.commit_summary_input)
-                                .aria_label(crate::t!("commit.summary_label").to_string())
-                                .w_full()
-                                .suffix(
-                                    div().text_color(counter_color).child(remaining.to_string()),
-                                ),
-                        ),
+                        .suffix(div().text_color(counter_color).child(remaining.to_string())),
+                ),
+        )
+        .child(
+            div()
+                .id("commit-message")
+                .debug_selector(|| "commit-message".into())
+                .test_support()
+                .flex_1()
+                .min_h(rems(3.0))
+                .w_full()
+                .child(
+                    Textarea::new(props.commit_input)
+                        .aria_label(crate::t!("commit.description_label").to_string())
+                        .h(relative(1.))
+                        .w_full(),
+                ),
+        )
+        .child(
+            div()
+                .min_h_4()
+                .flex_shrink_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_3()
+                .gap_y_1()
+                .child(
+                    Checkbox::new(("no-verify", id))
+                        .label(crate::t!("commit.no_verify").to_string())
+                        .checked(props.no_verify)
+                        .disabled(props.busy)
+                        .on_change(on_no_verify_change),
                 )
                 .child(
-                    div()
-                        .id("commit-message")
-                        .debug_selector(|| "commit-message".into())
-                        .test_support()
-                        .flex_1()
-                        .min_h(rems(3.0))
-                        .w_full()
-                        .child(
-                            Textarea::new(props.commit_input)
-                                .aria_label(crate::t!("commit.description_label").to_string())
-                                .h(relative(1.))
-                                .w_full(),
-                        ),
+                    Checkbox::new(("amend", id))
+                        .label(crate::t!("commit.amend").to_string())
+                        .checked(props.amend)
+                        .disabled(props.busy || !props.can_amend)
+                        .on_change(on_amend_change),
                 )
                 .child(
-                    div()
-                        .min_h_4()
-                        .flex_shrink_0()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_x_3()
-                        .gap_y_1()
-                        .child(
-                            Checkbox::new(("no-verify", id))
-                                .label(crate::t!("commit.no_verify").to_string())
-                                .checked(props.no_verify)
-                                .disabled(props.busy)
-                                .on_change(on_no_verify_change),
-                        )
-                        .child(
-                            Checkbox::new(("amend", id))
-                                .label(crate::t!("commit.amend").to_string())
-                                .checked(props.amend)
-                                .disabled(props.busy || !props.can_amend)
-                                .on_change(on_amend_change),
-                        )
-                        .child(
-                            Checkbox::new(("push-after-commit", id))
-                                .label(crate::t!("commit.push_after_commit").to_string())
-                                .checked(props.push_after_commit)
-                                .disabled(props.busy)
-                                .on_change(on_push_after_commit_change),
-                        ),
-                )
+                    Checkbox::new(("push-after-commit", id))
+                        .label(crate::t!("commit.push_after_commit").to_string())
+                        .checked(props.push_after_commit)
+                        .disabled(props.busy)
+                        .on_change(on_push_after_commit_change),
+                ),
+        )
         .child(if props.merge_in_progress {
             div()
                 .flex_shrink_0()
@@ -280,6 +280,7 @@ pub(crate) fn render_pane_parts(
                     Button::new(("commit", id))
                         .label(crate::t!("commit.commit_and_merge").to_string())
                         .primary()
+                        .loading(props.committing)
                         .disabled(!props.can_commit)
                         .w_full()
                         .on_click(on_commit),
@@ -288,6 +289,7 @@ pub(crate) fn render_pane_parts(
                     Button::new(("abort-merge", id))
                         .label(crate::t!("conflict.abort_merge").to_string())
                         .danger()
+                        .loading(props.aborting_merge)
                         .disabled(props.busy)
                         .w_full()
                         .on_click(on_abort_merge),
@@ -297,6 +299,7 @@ pub(crate) fn render_pane_parts(
             Button::new(("commit", id))
                 .label(action)
                 .primary()
+                .loading(props.committing)
                 .disabled(!props.can_commit)
                 .flex_shrink_0()
                 .w_full()
