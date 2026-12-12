@@ -6,11 +6,12 @@ use crate::painter::Affine2D;
 use crate::{
     ACTIVE_TICK_INTERVAL, BubbleHorizontalAlign, CURSOR_AVOID_RADIUS_PX, CURSOR_LOOK_RADIUS_PX,
     IDLE_TICK_INTERVAL, PetAccessory, PetAchievement, PetActivityDay, PetActivitySummary,
-    PetBondState, PetBondTier, PetDailyJournal, PetFacing, PetFocusState, PetFocusStatus,
-    PetGitEvent, PetHabitatMode, PetInteractionLabels, PetMicroAction, PetMood, PetMotion,
-    PetPhysicsState, PetPointerReleaseOutcome, PetRuntimeState, PetSettings, PetSpecies, PetStage,
-    PetTouchZone, PetWanderZone, Spring1D, bubble_horizontal_align, compute_achievement_progress,
-    compute_pet_growth, detect_touch_zone, evaluate_rig,
+    PetBondState, PetBondTier, PetCompanionLabels, PetDailyJournal, PetFacing, PetFocusState,
+    PetFocusStatus, PetGitEvent, PetHabitatMode, PetInteractionLabels, PetLabels, PetMicroAction,
+    PetMood, PetMotion, PetPhysicsState, PetPointerReleaseOutcome, PetRepoAlertState,
+    PetReviewVerdict, PetRuntimeState, PetSettings, PetSpecies, PetStage, PetTouchZone,
+    PetWanderZone, PetWorkspaceContext, Spring1D, bubble_horizontal_align,
+    compute_achievement_progress, compute_pet_growth, detect_touch_zone, evaluate_rig,
 };
 
 fn date(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -1364,4 +1365,107 @@ fn legacy_v1_pet_settings_json_deserializes_with_v3_defaults() {
     assert!(!parsed.reduced_motion);
     assert_eq!(parsed.bond, PetBondState::default());
     assert_eq!(parsed.journal, PetDailyJournal::default());
+}
+
+#[test]
+fn typing_pulse_is_throttled_and_honors_setting_and_sleep() {
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::default();
+    let mut settings = PetSettings::default();
+
+    assert!(rt.notify_typing_pulse(&settings, PetMood::Chill, now));
+    assert_eq!(rt.motion, PetMotion::Typing);
+
+    // Within 250ms throttle window, duplicate pulse is ignored.
+    assert!(!rt.notify_typing_pulse(&settings, PetMood::Chill, now + Duration::from_millis(100)));
+
+    // After 250ms, pulse succeeds.
+    assert!(rt.notify_typing_pulse(&settings, PetMood::Chill, now + Duration::from_millis(300)));
+
+    // Disabled setting or Sleepy mood blocks typing pulse.
+    assert!(!rt.notify_typing_pulse(&settings, PetMood::Sleepy, now + Duration::from_secs(2)));
+    settings.typing_accompaniment = false;
+    assert!(!rt.notify_typing_pulse(&settings, PetMood::Chill, now + Duration::from_secs(3)));
+}
+
+#[test]
+fn workspace_context_dirty_backlog_cooldown_and_clean_celebration() {
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::default();
+    let settings = PetSettings::default();
+    let clabels = PetCompanionLabels::default();
+
+    let dirty_ctx = PetWorkspaceContext {
+        repo_name: "githunk".into(),
+        alert_state: PetRepoAlertState::Normal,
+        conflict_count: 0,
+        dirty_count: 16,
+        review_viewed: 0,
+        review_total: 0,
+    };
+    assert!(rt.sync_workspace_context(dirty_ctx.clone(), &settings, &clabels, PetMood::Chill, now));
+    assert_eq!(
+        rt.active_speech_bubble(now),
+        Some(clabels.dirty_backlog_reminder.as_ref())
+    );
+
+    // Clear bubble and test 30-min cooldown suppresses re-remind on same repo.
+    rt.speech_bubble = None;
+    let later = now + Duration::from_secs(60);
+    let mut dirty_ctx_17 = dirty_ctx;
+    dirty_ctx_17.dirty_count = 17;
+    assert!(rt.sync_workspace_context(dirty_ctx_17, &settings, &clabels, PetMood::Chill, later));
+    assert_eq!(rt.active_speech_bubble(later), None);
+
+    // Cleaning working tree triggers clean celebration bubble.
+    let clean_ctx = PetWorkspaceContext {
+        repo_name: "githunk".into(),
+        alert_state: PetRepoAlertState::Normal,
+        conflict_count: 0,
+        dirty_count: 0,
+        review_viewed: 0,
+        review_total: 0,
+    };
+    assert!(rt.sync_workspace_context(clean_ctx, &settings, &clabels, PetMood::Chill, later));
+    assert_eq!(
+        rt.active_speech_bubble(later),
+        Some(clabels.workspace_clean.as_ref())
+    );
+}
+
+#[test]
+fn conventional_commit_prefix_and_extended_git_events_work() {
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::default();
+    let labels = PetLabels::english_defaults();
+    let clabels = PetCompanionLabels::default();
+
+    rt.trigger_commit_with_summary(
+        "fix(pet): prevent stutter",
+        &labels,
+        &clabels,
+        PetMood::OnFire,
+        now,
+    );
+    assert_eq!(rt.motion, PetMotion::Celebrate);
+    assert_eq!(
+        rt.active_speech_bubble(now),
+        Some(clabels.commit_fix.as_ref())
+    );
+
+    rt.trigger_git_event(
+        PetGitEvent::ReviewSubmitted(PetReviewVerdict::Approved),
+        Some(clabels.event_review_approved.to_string()),
+        PetMood::Chill,
+        now + Duration::from_secs(3),
+    );
+    assert!(rt.show_lgtm_stamp(now + Duration::from_secs(3)));
+
+    rt.trigger_git_event(
+        PetGitEvent::TerminalCommandFinished,
+        Some(clabels.event_terminal_done.to_string()),
+        PetMood::Chill,
+        now + Duration::from_secs(6),
+    );
+    assert_eq!(rt.motion, PetMotion::Alert);
 }

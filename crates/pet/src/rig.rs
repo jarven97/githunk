@@ -503,6 +503,51 @@ pub fn evaluate_rig(
             paw_r_offset = (0.04, -0.08);
             tail_angle = -0.45;
         }
+        PetMotion::Typing => {
+            let tap = (elapsed_secs * 18.0).sin();
+            body_offset.1 += 0.015;
+            head_offset.1 += 0.015 + tap.abs() * 0.012;
+            head_tilt += tap * 0.04;
+            eye_style = EyeStyle::Sparkle;
+            mouth_style = MouthStyle::HappySmile;
+            paw_l_offset = (0.03, -0.06 + tap * 0.035);
+            paw_r_offset = (0.05, -0.06 - tap * 0.035);
+            tail_angle = tail_sin * 0.36;
+        }
+        PetMotion::Focusing => {
+            body_offset.1 += 0.03;
+            body_scale = (1.03 + breath * 0.018, 0.96 - breath * 0.016);
+            head_offset.1 += 0.02 + breath * 0.005;
+            head_tilt = 0.05;
+            eye_style = EyeStyle::Cool;
+            mouth_style = MouthStyle::HappySmile;
+            paw_l_offset = (0.02, 0.01);
+            paw_r_offset = (0.04, 0.01);
+            tail_angle = tail_sin * 0.12;
+        }
+        PetMotion::EdgePerch => {
+            body_tilt = 0.16;
+            body_offset = (0.05, 0.01);
+            head_tilt = -0.10;
+            head_offset = (0.04, -0.01);
+            eye_style = EyeStyle::Sparkle;
+            mouth_style = MouthStyle::CatW;
+            paw_l_offset = (0.04, -0.04);
+            paw_r_offset = (0.06, -0.02);
+            tail_angle = tail_sin * 0.28;
+        }
+        PetMotion::Alert => {
+            let pop = (elapsed_secs * 12.0).sin().abs();
+            body_offset.1 -= pop * 0.045;
+            ear_l_angle += 0.32;
+            ear_r_angle += 0.32;
+            eye_style = EyeStyle::Startled;
+            mouth_style = MouthStyle::SurprisedO;
+            eyebrow_lift = 0.24;
+            paw_l_offset = (-0.03, -0.09);
+            paw_r_offset = (0.03, -0.09);
+            tail_angle = 0.35;
+        }
     }
 
     // Clamp extreme scale distortions so limbs never invert

@@ -8,7 +8,9 @@ use gpui_kit::{
     point, px, rgb, size,
 };
 
-use crate::model::{PetAccessory, PetMood, PetScene, PetSpecies, PetStage, PetWeather};
+use crate::model::{
+    PetAccessory, PetMood, PetRepoAlertState, PetScene, PetSpecies, PetStage, PetWeather,
+};
 use crate::physics::PetPhysicsState;
 use crate::rig::{EvaluatedRig, evaluate_rig};
 use crate::runtime::{PetFacing, PetMicroAction, PetMotion, PetToy};
@@ -36,6 +38,9 @@ pub struct PetRenderParams {
     pub toy_rel_offset: Option<(f32, f32)>,
     pub treat_progress: Option<f32>,
     pub trick_progress: f32,
+    pub alert_state: PetRepoAlertState,
+    pub show_lgtm_stamp: bool,
+    pub reduced_motion: bool,
 }
 
 impl Default for PetRenderParams {
@@ -62,6 +67,9 @@ impl Default for PetRenderParams {
             toy_rel_offset: None,
             treat_progress: None,
             trick_progress: 0.0,
+            alert_state: PetRepoAlertState::Normal,
+            show_lgtm_stamp: false,
+            reduced_motion: false,
         }
     }
 }
