@@ -118,7 +118,7 @@ pub(super) fn paint_wip_connector_line(
     }
     let from = point(wip_x, head_top_y);
     let to = point(head_x, head_center_y);
-    match plan_bend_draw(from, to, graph_metrics, false, vis_left, vis_right) {
+    match plan_bend_draw(from, to, graph_metrics, true, vis_left, vis_right) {
         BendDraw::Skip => {}
         BendDraw::HorizontalBridge { left, right, y } => {
             paint_dashed_horizontal_line(

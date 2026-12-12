@@ -3558,6 +3558,33 @@ fn wip_row_picks_unoccupied_lane_when_head_lane_is_busy_above_head() {
     );
 }
 
+#[test]
+fn wip_connector_bend_enters_head_horizontally_at_head_center_y() {
+    let metrics = GraphMetrics::new(px(36.0), px(16.0));
+    let wip_x = px(80.0);
+    let head_x = px(32.0);
+    let head_top_y = px(180.0);
+    let head_center_y = px(198.0);
+    let bend_draw = plan_bend_draw(
+        point(wip_x, head_top_y),
+        point(head_x, head_center_y),
+        metrics,
+        true,
+        px(0.0),
+        px(300.0),
+    );
+    match bend_draw {
+        BendDraw::ClippedPath { from, bend, to } => {
+            assert_eq!(from, point(wip_x, head_top_y));
+            assert_eq!(bend.start.x, wip_x);
+            assert_eq!(bend.control, point(wip_x, head_center_y));
+            assert_eq!(bend.end.y, head_center_y);
+            assert_eq!(to, point(head_x, head_center_y));
+        }
+        other => panic!("expected ClippedPath, got {other:?}"),
+    }
+}
+
 #[gpui_kit::test]
 fn ref_slot_tooltip_deduplicates_same_name_remote_and_separates_multiple_branches_with_newlines(
     cx: &mut gpui_kit::TestAppContext,
