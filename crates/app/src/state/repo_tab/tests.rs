@@ -2453,3 +2453,70 @@ fn merge_conflict_with_unseen_merge_head_suppresses_wip_row_until_history_arrive
     assert_eq!(tab.graph_wip_display(), (1, Some(merge_head_oid)));
     assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
 }
+
+#[test]
+fn stashing_dirty_head_keeps_head_commit_pinned_on_lane_zero() {
+    let head_oid = [0x71; 20];
+    let merge_oid = [0x72; 20];
+    let other_oid = [0x73; 20];
+    let base_oid = [0x74; 20];
+    let stash_oid = [0x75; 20];
+
+    let commit = |oid: [u8; 20], parents: &[[u8; 20]], refs: &[&str]| githunk_git_core::CommitInfo {
+        oid,
+        parents: parents.iter().copied().collect(),
+        author_name: "Alice".into(),
+        author_email: "alice@example.com".into(),
+        authored_at: "2026-12-11T00:00:00Z".into(),
+        subject: "commit".into(),
+        body: Default::default(),
+        refs: refs.iter().map(|r| (*r).to_owned()).collect(),
+    };
+
+    // Before stashing: dirty working tree on HEAD, with other commits and a merge above HEAD.
+    let before_history = CommitHistory {
+        commits: vec![
+            commit(merge_oid, &[other_oid, head_oid], &["main"]),
+            commit(other_oid, &[base_oid], &[]),
+            commit(head_oid, &[base_oid], &["HEAD -> feature"]),
+            commit(base_oid, &[], &[]),
+        ],
+        head: Some(head_oid),
+        truncated: false,
+    };
+    let before_layout =
+        crate::app::layout_history_graph_with_colors(&before_history, true, true, None, None);
+    assert_eq!(before_layout.wip_row.as_ref().map(|r| r.lane), Some(0));
+    assert_eq!(
+        before_layout.rows[2].lane, 0,
+        "HEAD should sit on lane 0 while dirty"
+    );
+
+    // After stashing: working tree is clean and a new stash sits above HEAD.
+    let after_history = CommitHistory {
+        commits: vec![
+            commit(stash_oid, &[head_oid], &["refs/stash"]),
+            commit(merge_oid, &[other_oid, head_oid], &["main"]),
+            commit(other_oid, &[base_oid], &[]),
+            commit(head_oid, &[base_oid], &["HEAD -> feature"]),
+            commit(base_oid, &[], &[]),
+        ],
+        head: Some(head_oid),
+        truncated: false,
+    };
+    let after_layout =
+        crate::app::layout_history_graph_with_colors(&after_history, true, false, None, None);
+    assert!(after_layout.wip_row.is_none());
+    assert_eq!(
+        after_layout.rows[0].lane, 0,
+        "newest stash on HEAD should take lane 0 when clean"
+    );
+    assert_eq!(
+        after_layout.rows[3].lane, 0,
+        "HEAD must stay pinned on lane 0 after stashing instead of jumping right"
+    );
+    assert_ne!(
+        after_layout.rows[1].lane, 0,
+        "other commits above HEAD must stay off lane 0"
+    );
+}
