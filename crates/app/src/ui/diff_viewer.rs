@@ -281,6 +281,10 @@ pub(crate) fn render_bottom_spacer_border_mask(
     .into_any_element()
 }
 
+pub(crate) fn is_split_added_single_file(mode: DiffMode, files: &[DiffFile]) -> bool {
+    mode == DiffMode::Split && matches!(files, [file] if file.status() == DiffFileStatus::Added)
+}
+
 pub(crate) struct DiffViewerProps {
     pub(crate) selected_path: Option<PathBuf>,
     pub(crate) has_diff: bool,
@@ -909,9 +913,13 @@ pub(crate) fn render_diff(
                     DiffFileStatus::Unchanged | DiffFileStatus::Conflicted
                 )
             });
+        let split_added_left_filler = is_split_added_single_file(mode, diff_state.read(cx).files());
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
             .border_0()
+            .when(split_added_left_filler, |d| {
+                d.bg(gpui_kit::transparent_black())
+            })
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
             .hunk_separator(DiffHunkSeparator::Simple)
@@ -980,6 +988,23 @@ pub(crate) fn render_diff(
             .min_w_0()
             .min_h_0()
             .h_full()
+            .when(split_added_left_filler, |container| {
+                container.child(
+                    div()
+                        .debug_selector(|| "diff-split-added-left-backdrop".into())
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .flex_row()
+                        .child(
+                            div()
+                                .w(relative(split_ratio))
+                                .h_full()
+                                .bg(colors.sidebar),
+                        )
+                        .child(div().flex_1().h_full().bg(colors.background)),
+                )
+            })
             .child(
                 diff_element
                     .on_text_hover(move |pos, _, window, cx| {
@@ -5181,5 +5206,36 @@ mod tests {
             super::bottom_spacer_border_mask_x_range(px(0.0), sb, px(0.0), sb, sb),
             None
         );
+    }
+
+    #[test]
+    fn split_added_single_file_enables_non_white_left_backdrop_only_for_added_split_diffs() {
+        let added_diff = githunk_review_model::diff_engine::diff_blobs_with_presence(
+            Path::new("src/new_file.rs"),
+            None,
+            Some(b"fn hello() {}\n".as_slice()),
+        )
+        .unwrap();
+        let added_files = DiffFile::parse(&added_diff.patch).unwrap();
+        assert!(super::is_split_added_single_file(
+            DiffMode::Split,
+            &added_files
+        ));
+        assert!(!super::is_split_added_single_file(
+            DiffMode::Unified,
+            &added_files
+        ));
+
+        let modified_diff = githunk_git_core::diff_contents(
+            Path::new("src/existing.rs"),
+            b"old\n",
+            b"new\n",
+        )
+        .unwrap();
+        let modified_files = DiffFile::parse(&modified_diff.patch).unwrap();
+        assert!(!super::is_split_added_single_file(
+            DiffMode::Split,
+            &modified_files
+        ));
     }
 }
