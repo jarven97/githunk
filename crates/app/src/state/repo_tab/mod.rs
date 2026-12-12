@@ -550,6 +550,22 @@ impl RepoTab {
             && !self.has_unsaved_commit_draft()
     }
 
+    /// Unified source of truth for the titlebar loading progress bar: covers
+    /// explicit Git mutations (`busy`), user-initiated refreshes, repository
+    /// bootstrap/worktree loads, ref/worktree scans, commit history loads, and
+    /// full-repo file tree scans, while keeping silent background watcher
+    /// refreshes (`refreshing && !manual_refreshing`) unobtrusive.
+    pub(crate) fn shows_titlebar_progress(&self) -> bool {
+        self.busy.is_some()
+            || self.manual_refreshing
+            || self.loading
+            || self.working_tree_loading
+            || self.local_refs_loading
+            || self.remote_refs_loading
+            || self.history_loading()
+            || self.repo_files_loading()
+    }
+
     /// Releases heavy in-memory repository state (snapshot, snapshot cache,
     /// history/graph/diff review caches) while preserving lightweight identity
     /// and layout metadata so the tab can be transparently reloaded on focus.

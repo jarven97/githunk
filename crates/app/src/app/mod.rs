@@ -1017,6 +1017,7 @@ pub(crate) struct TitlebarProgressState {
     pub(crate) active: bool,
     pub(crate) progress: f32,
     pub(crate) opacity: f32,
+    pub(crate) frame_tick: u32,
     pub(crate) finishing: bool,
     pub(crate) generation: u64,
 }
@@ -1491,7 +1492,7 @@ impl GitHunk {
             .iter()
             .filter_map(|app_tab| {
                 let repo = app_tab.repository.as_ref()?.read(cx);
-                Some((repo.id, repo.busy.is_some() || repo.manual_refreshing))
+                Some((repo.id, repo.shows_titlebar_progress()))
             })
             .collect();
         self.titlebar_progress
@@ -1539,6 +1540,7 @@ impl GitHunk {
                                 {
                                     return false;
                                 }
+                                state.frame_tick = state.frame_tick.wrapping_add(1);
                                 state.opacity = (state.opacity + 0.14).min(1.0);
                                 let remaining = (0.92 - state.progress).max(0.0);
                                 let step = (remaining * 0.028).max(0.0012);
@@ -1577,6 +1579,7 @@ impl GitHunk {
                             if state.generation != generation || !state.finishing {
                                 return false;
                             }
+                            state.frame_tick = state.frame_tick.wrapping_add(1);
                             if state.progress < 1.0 {
                                 state.opacity = (state.opacity + 0.25).min(1.0);
                                 let step = ((1.0 - state.progress) * 0.45).max(0.08);

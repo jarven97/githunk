@@ -131,6 +131,14 @@ impl GitHunk {
         cx.notify();
     }
 
+    pub(crate) fn set_progress_pet(&mut self, pet: settings::ProgressPet, cx: &mut Context<Self>) {
+        if self.settings_form.settings.progress_pet != pet {
+            self.settings_form.settings.progress_pet = pet;
+            self.save_settings();
+            cx.notify();
+        }
+    }
+
     pub(crate) fn set_language(
         &mut self,
         language: LanguagePreference,

@@ -3159,10 +3159,10 @@ impl Render for GitHunk {
             .unwrap_or((false, None, false, false, false));
         self.sync_all_titlebar_progress(cx);
         let active_repo_tab_id = self.active_tab().map(|tab| tab.read(cx).id);
-        let (nprogress_active, nprogress_value, nprogress_opacity) = active_repo_tab_id
+        let (nprogress_active, nprogress_value, nprogress_opacity, nprogress_frame) = active_repo_tab_id
             .and_then(|id| self.titlebar_progress.get(&id))
-            .map(|state| (state.active, state.progress, state.opacity))
-            .unwrap_or((false, 0.0, 0.0));
+            .map(|state| (state.active, state.progress, state.opacity, state.frame_tick))
+            .unwrap_or((false, 0.0, 0.0, 0));
         let active = self.active_app_tab().map(|tab| tab.id);
         let repo_tab_count = self
             .tab_state
@@ -4084,24 +4084,7 @@ impl Render for GitHunk {
                     .ghost()
                     .size_8()
                     .p_0()
-                    .when(!nprogress_active, |btn| {
-                        btn.icon(Icon::new(AssetIconName::Settings))
-                    })
-                    .when(nprogress_active, |btn| {
-                        btn.child(
-                            div()
-                                .id("titlebar-nprogress-spinner")
-                                .debug_selector(|| "titlebar-nprogress-spinner".into())
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    gpui_kit::component::spinner::Spinner::new()
-                                        .icon(Icon::new(AssetIconName::Settings))
-                                        .color(colors.primary),
-                                ),
-                        )
-                    })
+                    .icon(Icon::new(AssetIconName::Settings))
                     .tooltip(t!("settings.title").to_string())
                     .accessibility_label(t!("settings.title").to_string())
                     .on_click(cx.listener(|app, _: &ClickEvent, _, cx| app.open_settings(cx))),
@@ -4127,6 +4110,8 @@ impl Render for GitHunk {
                 bar.child(render_titlebar_nprogress_bar(
                     nprogress_value,
                     nprogress_opacity,
+                    nprogress_frame,
+                    self.settings_form.settings.progress_pet,
                     colors.primary,
                 ))
             });
@@ -4711,6 +4696,7 @@ impl Render for GitHunk {
                                     .as_ref()
                                     .expect("settings_view_state initialized"),
                                 current_theme: self.settings_form.settings.theme,
+                                current_progress_pet: self.settings_form.settings.progress_pet,
                                 current_language: self.settings_form.settings.language,
                                 branch_grouping_rules,
                                 custom_commands,
@@ -4735,6 +4721,13 @@ impl Render for GitHunk {
                                     let app = app_entity.clone();
                                     move |pref, cx| {
                                         app.update(cx, |app, cx| app.set_theme(pref, cx)).ok();
+                                    }
+                                }),
+                                on_set_progress_pet: std::rc::Rc::new({
+                                    let app = app_entity.clone();
+                                    move |pet, cx| {
+                                        app.update(cx, |app, cx| app.set_progress_pet(pet, cx))
+                                            .ok();
                                     }
                                 }),
                                 on_set_language: std::rc::Rc::new({
@@ -5463,35 +5456,164 @@ impl Render for GitHunk {
 fn render_titlebar_nprogress_bar(
     progress: f32,
     opacity: f32,
+    frame_tick: u32,
+    pet: crate::settings::ProgressPet,
     primary: gpui_kit::Hsla,
 ) -> gpui_kit::AnyElement {
+    let clamped_opacity = opacity.clamp(0.0, 1.0);
     div()
         .id("titlebar-nprogress-bar")
         .debug_selector(|| "titlebar-nprogress-bar".into())
         .absolute()
         .left_0()
         .right_0()
-        .bottom_0()
+        .bottom(px(1.0))
         .h(px(2.0))
-        .opacity(opacity.clamp(0.0, 1.0))
+        .opacity(clamped_opacity)
         .child(
             div()
                 .relative()
                 .h_full()
                 .w(relative(progress.clamp(0.0, 1.0)))
                 .rounded_r_full()
-                .bg(primary.opacity(0.85))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .right_0()
-                        .w(px(24.0))
-                        .max_w_full()
-                        .rounded_r_full()
-                        .bg(primary),
-                ),
+                .bg(primary)
+                .when(pet != crate::settings::ProgressPet::None, |fill| {
+                    fill.child(
+                        div()
+                            .id("titlebar-nprogress-pet")
+                            .debug_selector(|| "titlebar-nprogress-pet".into())
+                            .absolute()
+                            .right(px(0.0))
+                            .bottom(px(2.0))
+                            .w(px(16.0))
+                            .h(px(16.0))
+                            .child(render_progress_pet_canvas(
+                                pet,
+                                frame_tick,
+                                primary.opacity(clamped_opacity),
+                            )),
+                    )
+                }),
         )
         .into_any_element()
+}
+
+#[inline(never)]
+fn render_progress_pet_canvas(
+    pet: crate::settings::ProgressPet,
+    frame_tick: u32,
+    color: gpui_kit::Hsla,
+) -> gpui_kit::AnyElement {
+    let stride = (frame_tick / 7) % 2;
+    gpui_kit::canvas(
+        move |_, _, _| {},
+        move |bounds, _, window, _| {
+            let x0 = f32::from(bounds.left());
+            let y0 = f32::from(bounds.top());
+            let w = f32::from(bounds.size.width);
+            let h = f32::from(bounds.size.height);
+            let pt = |nx: f32, ny: f32| gpui_kit::point(px(x0 + nx * w), px(y0 + ny * h));
+            let bob = if stride == 1 { -0.05 } else { 0.0 };
+
+            match pet {
+                crate::settings::ProgressPet::Cat => {
+                    let mut body = gpui_kit::PathBuilder::fill();
+                    body.move_to(pt(0.08, 0.42 + bob));
+                    body.line_to(pt(0.22, 0.56 + bob));
+                    body.line_to(pt(0.62, 0.54 + bob));
+                    body.line_to(pt(0.68, 0.34 + bob));
+                    body.line_to(pt(0.66, 0.16 + bob));
+                    body.line_to(pt(0.75, 0.28 + bob));
+                    body.line_to(pt(0.84, 0.16 + bob));
+                    body.line_to(pt(0.88, 0.36 + bob));
+                    body.line_to(pt(0.95, 0.44 + bob));
+                    body.line_to(pt(0.84, 0.56 + bob));
+                    if stride == 0 {
+                        body.line_to(pt(0.88, 0.88));
+                        body.line_to(pt(0.76, 0.88));
+                        body.line_to(pt(0.68, 0.68 + bob));
+                        body.line_to(pt(0.38, 0.68 + bob));
+                        body.line_to(pt(0.20, 0.88));
+                        body.line_to(pt(0.10, 0.86));
+                        body.line_to(pt(0.24, 0.62 + bob));
+                    } else {
+                        body.line_to(pt(0.74, 0.88));
+                        body.line_to(pt(0.64, 0.88));
+                        body.line_to(pt(0.64, 0.68 + bob));
+                        body.line_to(pt(0.42, 0.68 + bob));
+                        body.line_to(pt(0.38, 0.88));
+                        body.line_to(pt(0.28, 0.88));
+                        body.line_to(pt(0.24, 0.62 + bob));
+                    }
+                    body.line_to(pt(0.06, 0.50 + bob));
+                    body.close();
+                    if let Ok(path) = body.build() {
+                        window.paint_path(path, color);
+                    }
+                }
+                crate::settings::ProgressPet::Dog => {
+                    let mut body = gpui_kit::PathBuilder::fill();
+                    body.move_to(pt(0.08, 0.38 + bob));
+                    body.line_to(pt(0.18, 0.34 + bob));
+                    body.line_to(pt(0.24, 0.52 + bob));
+                    body.line_to(pt(0.60, 0.50 + bob));
+                    body.line_to(pt(0.66, 0.28 + bob));
+                    body.line_to(pt(0.72, 0.20 + bob));
+                    body.line_to(pt(0.82, 0.28 + bob));
+                    body.line_to(pt(0.96, 0.38 + bob));
+                    body.line_to(pt(0.94, 0.50 + bob));
+                    body.line_to(pt(0.80, 0.52 + bob));
+                    if stride == 0 {
+                        body.line_to(pt(0.86, 0.88));
+                        body.line_to(pt(0.74, 0.88));
+                        body.line_to(pt(0.68, 0.66 + bob));
+                        body.line_to(pt(0.38, 0.66 + bob));
+                        body.line_to(pt(0.18, 0.88));
+                        body.line_to(pt(0.08, 0.84));
+                        body.line_to(pt(0.22, 0.60 + bob));
+                    } else {
+                        body.line_to(pt(0.72, 0.88));
+                        body.line_to(pt(0.62, 0.88));
+                        body.line_to(pt(0.62, 0.66 + bob));
+                        body.line_to(pt(0.42, 0.66 + bob));
+                        body.line_to(pt(0.36, 0.88));
+                        body.line_to(pt(0.26, 0.88));
+                        body.line_to(pt(0.22, 0.60 + bob));
+                    }
+                    body.close();
+                    if let Ok(path) = body.build() {
+                        window.paint_path(path, color);
+                    }
+                }
+                crate::settings::ProgressPet::Rocket => {
+                    let mut rocket = gpui_kit::PathBuilder::fill();
+                    rocket.move_to(pt(0.30, 0.34));
+                    rocket.line_to(pt(0.72, 0.34));
+                    rocket.line_to(pt(0.96, 0.52));
+                    rocket.line_to(pt(0.72, 0.70));
+                    rocket.line_to(pt(0.30, 0.70));
+                    rocket.line_to(pt(0.18, 0.84));
+                    rocket.line_to(pt(0.24, 0.64));
+                    rocket.line_to(pt(0.24, 0.40));
+                    rocket.line_to(pt(0.18, 0.20));
+                    rocket.close();
+                    if let Ok(path) = rocket.build() {
+                        window.paint_path(path, color);
+                    }
+                    let mut flame = gpui_kit::PathBuilder::fill();
+                    let flame_tip_x = if stride == 0 { 0.02 } else { 0.09 };
+                    flame.move_to(pt(0.22, 0.43));
+                    flame.line_to(pt(flame_tip_x, 0.52));
+                    flame.line_to(pt(0.22, 0.61));
+                    flame.close();
+                    if let Ok(path) = flame.build() {
+                        window.paint_path(path, color.opacity(0.75));
+                    }
+                }
+                crate::settings::ProgressPet::None => {}
+            }
+        },
+    )
+    .size_full()
+    .into_any_element()
 }

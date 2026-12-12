@@ -3,7 +3,7 @@ use std::rc::Rc;
 use crate::app::SettingsSection;
 use crate::settings::{
     ActivityBranchScopePreference, ActivityDateBasisPreference, ActivitySettings,
-    ActivityWeekStartPreference, LanguagePreference, ThemePreference,
+    ActivityWeekStartPreference, LanguagePreference, ProgressPet, ThemePreference,
 };
 use githunk_activity::cache::DiskCacheSummary;
 use githunk_activity::format_bytes_human;
@@ -49,6 +49,7 @@ pub(crate) struct AuthorAliasGroupRowProps {
 pub(crate) struct SettingsProps<'a> {
     pub(crate) settings_state: &'a Entity<SettingsState>,
     pub(crate) current_theme: ThemePreference,
+    pub(crate) current_progress_pet: ProgressPet,
     pub(crate) current_language: LanguagePreference,
     pub(crate) branch_grouping_rules: Vec<BranchGroupingRuleRowProps>,
     pub(crate) custom_commands: Vec<CustomCommandRowProps>,
@@ -61,6 +62,7 @@ pub(crate) struct SettingsProps<'a> {
 }
 
 pub(crate) type SetThemeCallback = Rc<dyn Fn(ThemePreference, &mut App)>;
+pub(crate) type SetProgressPetCallback = Rc<dyn Fn(ProgressPet, &mut App)>;
 pub(crate) type SetLanguageCallback = Rc<dyn Fn(LanguagePreference, &mut Window, &mut App)>;
 pub(crate) type SetSettingsSectionCallback = Rc<dyn Fn(SettingsSection, &mut App)>;
 pub(crate) type SetActivityBranchScopeCallback =
@@ -79,6 +81,7 @@ pub(crate) struct SettingsCallbacks {
     #[allow(dead_code)]
     pub(crate) on_set_section: SetSettingsSectionCallback,
     pub(crate) on_set_theme: SetThemeCallback,
+    pub(crate) on_set_progress_pet: SetProgressPetCallback,
     pub(crate) on_set_language: SetLanguageCallback,
     pub(crate) on_add_branch_rule: WindowActionCallback,
     pub(crate) on_remove_branch_rule: RemoveItemCallback,
@@ -283,6 +286,7 @@ pub(crate) fn render(
 ) -> impl IntoElement {
     let colors = cx.theme().colors;
     let current_theme = props.current_theme;
+    let current_progress_pet = props.current_progress_pet;
     let current_language = props.current_language;
     let sidebar_width = rems(14.).to_pixels(window.rem_size());
 
@@ -386,6 +390,66 @@ pub(crate) fn render(
                     "外观".to_owned(),
                     "深色".to_owned(),
                     "浅色".to_owned(),
+                ]),
+            )
+    };
+
+    let progress_pet_group = {
+        let on_set_pet = callbacks.on_set_progress_pet.clone();
+        SettingGroup::new()
+            .title(crate::t!("settings.progress_pet").to_string())
+            .description(crate::t!("settings.progress_pet.description").to_string())
+            .item(
+                SettingItem::render(move |_, _, _| {
+                    let pet_button = |id: &'static str, label: String, pet: ProgressPet| {
+                        let selected = current_progress_pet == pet;
+                        let cb = on_set_pet.clone();
+                        Button::new(id)
+                            .label(label)
+                            .when(selected, |button| button.secondary())
+                            .when(!selected, |button| button.ghost())
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(move |_, _, cx| cb(pet, cx))
+                    };
+                    h_flex()
+                        .id("settings-progress-pet-options")
+                        .flex_wrap()
+                        .gap_2()
+                        .children([
+                            pet_button(
+                                "settings-progress-pet-cat",
+                                crate::t!("settings.progress_pet.cat").to_string(),
+                                ProgressPet::Cat,
+                            ),
+                            pet_button(
+                                "settings-progress-pet-dog",
+                                crate::t!("settings.progress_pet.dog").to_string(),
+                                ProgressPet::Dog,
+                            ),
+                            pet_button(
+                                "settings-progress-pet-rocket",
+                                crate::t!("settings.progress_pet.rocket").to_string(),
+                                ProgressPet::Rocket,
+                            ),
+                            pet_button(
+                                "settings-progress-pet-none",
+                                crate::t!("settings.progress_pet.none").to_string(),
+                                ProgressPet::None,
+                            ),
+                        ])
+                })
+                .keywords([
+                    crate::t!("settings.progress_pet").to_string(),
+                    "pet".to_owned(),
+                    "cat".to_owned(),
+                    "dog".to_owned(),
+                    "rocket".to_owned(),
+                    "progress".to_owned(),
+                    "宠物".to_owned(),
+                    "小猫".to_owned(),
+                    "小狗".to_owned(),
+                    "火箭".to_owned(),
                 ]),
             )
     };
@@ -740,6 +804,7 @@ pub(crate) fn render(
         .default_open(true)
         .resettable(false)
         .group(appearance_group)
+        .group(progress_pet_group)
         .group(language_group)
         .group(branch_grouping_group)
         .group(custom_commands_group)
