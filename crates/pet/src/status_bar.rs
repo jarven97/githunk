@@ -29,6 +29,11 @@ pub struct StatusBarPetCallbacks {
     pub on_do_trick: StatusBarActionFn,
     pub on_undock: StatusBarActionFn,
     pub on_throw_toy: StatusBarActionFn,
+    pub on_start_focus_25: StatusBarActionFn,
+    pub on_start_focus_50: StatusBarActionFn,
+    pub on_toggle_focus_pause: StatusBarActionFn,
+    pub on_stop_focus: StatusBarActionFn,
+    pub on_toggle_quiet_mode: StatusBarActionFn,
     pub on_open_card: StatusBarActionFn,
     pub on_open_settings: StatusBarActionFn,
     pub on_hide: StatusBarActionFn,
@@ -131,6 +136,51 @@ impl Render for PetStatusBarView {
                 move |_, cx| {
                     c.update(cx, |this, cx| {
                         this.throw_toy(cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_start_focus_25: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.start_focus_session(25, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_start_focus_50: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.start_focus_session(50, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_toggle_focus_pause: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.toggle_focus_pause(cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_stop_focus: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.stop_focus_session(cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_toggle_quiet_mode: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.toggle_quiet_mode(cx);
                     })
                     .ok();
                 }
@@ -348,6 +398,11 @@ pub fn render_status_bar_pet_slot(
     let on_do_trick = callbacks.on_do_trick;
     let on_undock = callbacks.on_undock;
     let on_throw_toy = callbacks.on_throw_toy;
+    let on_start_focus_25 = callbacks.on_start_focus_25;
+    let on_start_focus_50 = callbacks.on_start_focus_50;
+    let on_toggle_focus_pause = callbacks.on_toggle_focus_pause;
+    let on_stop_focus = callbacks.on_stop_focus;
+    let on_toggle_quiet_mode = callbacks.on_toggle_quiet_mode;
     let on_open_card = callbacks.on_open_card;
     let on_open_settings = callbacks.on_open_settings;
     let on_hide = callbacks.on_hide;
@@ -357,6 +412,18 @@ pub fn render_status_bar_pet_slot(
     let label_do_trick = ilabels.action_do_trick.clone();
     let label_undock = labels.action_undock.clone();
     let label_throw_toy = labels.action_throw_toy.clone();
+    let label_menu_focus = clabels.menu_focus.clone();
+    let label_focus_25 = clabels.action_focus_25.clone();
+    let label_focus_50 = clabels.action_focus_50.clone();
+    let label_focus_pause = if runtime.focus.status == PetFocusStatus::Paused {
+        clabels.action_focus_resume.clone()
+    } else {
+        clabels.action_focus_pause.clone()
+    };
+    let label_focus_stop = clabels.action_focus_stop.clone();
+    let focus_active = runtime.focus.is_active();
+    let label_quiet_mode = clabels.action_quiet_mode.clone();
+    let quiet_mode = settings.quiet_mode;
     let label_open_card = labels.action_open_card.clone();
     let label_open_settings = labels.action_open_settings.clone();
     let label_hide = labels.action_hide.clone();
@@ -405,14 +472,23 @@ pub fn render_status_bar_pet_slot(
                 on_scroll_tickle(delta_y, window, cx);
                 cx.stop_propagation();
             })
-            .context_menu(move |menu, _window, _cx| {
+            .context_menu(move |menu, window, cx| {
                 let on_feed_treat = on_feed_treat.clone();
                 let on_do_trick = on_do_trick.clone();
                 let on_undock = on_undock.clone();
                 let on_throw_toy = on_throw_toy.clone();
+                let on_start_focus_25 = on_start_focus_25.clone();
+                let on_start_focus_50 = on_start_focus_50.clone();
+                let on_toggle_focus_pause = on_toggle_focus_pause.clone();
+                let on_stop_focus = on_stop_focus.clone();
+                let on_toggle_quiet_mode = on_toggle_quiet_mode.clone();
                 let on_open_card = on_open_card.clone();
                 let on_open_settings = on_open_settings.clone();
                 let on_hide = on_hide.clone();
+                let l_f25 = label_focus_25.clone();
+                let l_f50 = label_focus_50.clone();
+                let l_fpause = label_focus_pause.clone();
+                let l_fstop = label_focus_stop.clone();
                 menu.item(PopupMenuItem::new(label_feed_treat.clone()).on_click(
                     move |_, window, cx| {
                         on_feed_treat(window, cx);
@@ -423,6 +499,43 @@ pub fn render_status_bar_pet_slot(
                         on_do_trick(window, cx);
                     }),
                 )
+                .item(
+                    PopupMenuItem::new(label_throw_toy.clone()).on_click(move |_, window, cx| {
+                        on_throw_toy(window, cx);
+                    }),
+                )
+                .submenu(label_menu_focus.clone(), window, cx, move |sub, _, _| {
+                    let f25 = on_start_focus_25.clone();
+                    let f50 = on_start_focus_50.clone();
+                    let fpause = on_toggle_focus_pause.clone();
+                    let fstop = on_stop_focus.clone();
+                    let sub = sub
+                        .item(
+                            PopupMenuItem::new(l_f25.clone()).on_click(move |_, window, cx| {
+                                f25(window, cx);
+                            }),
+                        )
+                        .item(
+                            PopupMenuItem::new(l_f50.clone()).on_click(move |_, window, cx| {
+                                f50(window, cx);
+                            }),
+                        );
+                    if focus_active {
+                        sub.separator()
+                            .item(PopupMenuItem::new(l_fpause.clone()).on_click(
+                                move |_, window, cx| {
+                                    fpause(window, cx);
+                                },
+                            ))
+                            .item(PopupMenuItem::new(l_fstop.clone()).on_click(
+                                move |_, window, cx| {
+                                    fstop(window, cx);
+                                },
+                            ))
+                    } else {
+                        sub
+                    }
+                })
                 .separator()
                 .item(
                     PopupMenuItem::new(label_undock.clone()).on_click(move |_, window, cx| {
@@ -430,10 +543,13 @@ pub fn render_status_bar_pet_slot(
                     }),
                 )
                 .item(
-                    PopupMenuItem::new(label_throw_toy.clone()).on_click(move |_, window, cx| {
-                        on_throw_toy(window, cx);
-                    }),
+                    PopupMenuItem::new(label_quiet_mode.clone())
+                        .checked(quiet_mode)
+                        .on_click(move |_, window, cx| {
+                            on_toggle_quiet_mode(window, cx);
+                        }),
                 )
+                .separator()
                 .item(
                     PopupMenuItem::new(label_open_card.clone()).on_click(move |_, window, cx| {
                         on_open_card(window, cx);
