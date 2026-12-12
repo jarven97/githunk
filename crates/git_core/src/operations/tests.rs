@@ -2812,7 +2812,7 @@ fn pull_with_mode_fetches_only_current_upstream_branch_and_supports_renamed_upst
     let bare = TestRepo::new(false);
     std::fs::remove_dir_all(&bare.0).unwrap();
     std::fs::create_dir_all(&bare.0).unwrap();
-    cli.run(&bare.0, &["init", "--bare", "-q"]).unwrap();
+    cli.run(&bare.0, &["init", "--bare", "-q", "-b", "main"]).unwrap();
 
     // Seed upstream repo with `main`, `other`, and `remote-feat`.
     let seed = TestRepo::new(true);
@@ -2853,6 +2853,8 @@ fn pull_with_mode_fetches_only_current_upstream_branch_and_supports_renamed_upst
         &[
             "clone",
             "-q",
+            "-b",
+            &default_branch,
             bare.0.to_str().unwrap(),
             local.0.to_str().unwrap(),
         ],

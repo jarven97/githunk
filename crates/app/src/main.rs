@@ -113,6 +113,7 @@ fn create_main_window(
         cx.primary_display()
             .map(|display| display.visible_bounds().size),
     );
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,

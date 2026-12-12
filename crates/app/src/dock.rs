@@ -63,6 +63,7 @@ pub(crate) fn apply_runtime_app_icon() {
 }
 
 #[cfg(not(target_os = "macos"))]
+#[allow(dead_code)]
 pub(crate) fn apply_runtime_app_icon() {}
 
 /// Formats recent repository paths in most-recently-used order (most recent first),
