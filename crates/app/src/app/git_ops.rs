@@ -1429,50 +1429,112 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let Some(context) = tab.read(cx).snapshot.as_ref().map(|s| s.context.clone()) else {
-            return;
+        let (tab_id, context, worktree) = {
+            let tab_ref = tab.read(cx);
+            let Some(context) = tab_ref.snapshot.as_ref().map(|s| s.context.clone()) else {
+                return;
+            };
+            (tab_ref.id, context, tab_ref.active_worktree.clone())
         };
-        match githunk_git_core::ignore_pattern(&context, &pattern) {
-            Ok(()) => {
-                tab.update(cx, |tab, cx| {
-                    tab.notice = Some(t!("files.ignored_pattern", pattern = pattern).to_string());
-                    cx.notify();
-                });
-                self.suppress_watcher_after_internal_op();
-                self.refresh_tab(tab, cx);
-            }
-            Err(error) => {
-                tab.update(cx, |tab, cx| {
-                    tab.error = Some(error.to_string());
-                    cx.notify();
-                });
-            }
-        }
+        let app = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let pattern_for_op = pattern.clone();
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::ignore_pattern(&context, &pattern_for_op)
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(tab_id, cx) else {
+                    return;
+                };
+                if current.read(cx).active_worktree != worktree {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        current.update(cx, |tab, cx| {
+                            tab.notice =
+                                Some(t!("files.ignored_pattern", pattern = pattern).to_string());
+                            cx.notify();
+                        });
+                        app.suppress_watcher_after_internal_op();
+                        app.refresh_tab(current, cx);
+                    }
+                    Err(error) => {
+                        current.update(cx, |tab, cx| {
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                        });
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn delete_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let Some(context) = tab.read(cx).snapshot.as_ref().map(|s| s.context.clone()) else {
-            return;
+        let (tab_id, context, worktree) = {
+            let tab_ref = tab.read(cx);
+            let Some(context) = tab_ref.snapshot.as_ref().map(|s| s.context.clone()) else {
+                return;
+            };
+            (tab_ref.id, context, tab_ref.active_worktree.clone())
         };
-        match githunk_git_core::delete_worktree_file(&context, &path) {
-            Ok(()) => {
-                tab.update(cx, |tab, cx| {
-                    tab.notice = Some(t!("files.deleted_file").to_string());
-                    cx.notify();
-                });
-                self.suppress_watcher_after_internal_op();
-                self.refresh_tab(tab, cx);
-            }
-            Err(error) => {
-                tab.update(cx, |tab, cx| {
-                    tab.error = Some(error.to_string());
-                    cx.notify();
-                });
-            }
-        }
+        let app = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || {
+                    githunk_executor::MutationGate::global().with_write(&context.common_dir, || {
+                        githunk_git_core::delete_worktree_file(&context, &path)
+                    })
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let Some(current) = app.repository_tab(tab_id, cx) else {
+                    return;
+                };
+                if current.read(cx).active_worktree != worktree {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        current.update(cx, |tab, cx| {
+                            tab.notice = Some(t!("files.deleted_file").to_string());
+                            cx.notify();
+                        });
+                        app.suppress_watcher_after_internal_op();
+                        app.refresh_tab(current, cx);
+                    }
+                    Err(error) => {
+                        current.update(cx, |tab, cx| {
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                        });
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn open_worktree_path_default(
@@ -1484,27 +1546,50 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let worktree = tab.read(cx).active_worktree.clone();
-        let abs = match githunk_git_core::resolve_worktree_open_target(&worktree, &path) {
-            Ok(abs) => abs,
-            Err(error) => {
-                tab.update(cx, |tab, cx| {
-                    tab.error = Some(error.to_string());
-                    cx.notify();
-                });
-                return;
-            }
+        let (tab_id, worktree) = {
+            let tab_ref = tab.read(cx);
+            (tab_ref.id, tab_ref.active_worktree.clone())
         };
-        let mut cmd = std::process::Command::new("open");
-        if reveal_in_finder {
-            cmd.arg("-R");
-        }
-        if let Err(error) = cmd.arg("--").arg(&abs).spawn() {
-            tab.update(cx, |tab, cx| {
-                tab.error = Some(error.to_string());
-                cx.notify();
-            });
-        }
+        let app = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let worktree_for_op = worktree.clone();
+            let Some(result) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::Interactive,
+                move || -> Result<(), String> {
+                    let abs =
+                        githunk_git_core::resolve_worktree_open_target(&worktree_for_op, &path)
+                            .map_err(|error| error.to_string())?;
+                    let mut cmd = std::process::Command::new("open");
+                    if reveal_in_finder {
+                        cmd.arg("-R");
+                    }
+                    cmd.arg("--")
+                        .arg(&abs)
+                        .spawn()
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            if let Err(error) = result {
+                app.update(cx, |app, cx| {
+                    if let Some(current) = app.repository_tab(tab_id, cx)
+                        && current.read(cx).active_worktree == worktree
+                    {
+                        current.update(cx, |tab, cx| {
+                            tab.error = Some(error);
+                            cx.notify();
+                        });
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn copy_worktree_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
