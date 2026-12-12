@@ -18,8 +18,9 @@ impl GitHunk {
             return;
         };
         tab.update(cx, |tab, _| tab.set_commit_author_filter(identities));
-        if !identities.is_empty()
-            && tab.read(cx).history_is_truncated()
+        if identities.is_empty() {
+            self.maybe_shrink_history_window(tab, cx);
+        } else if tab.read(cx).history_is_truncated()
             && tab.update(cx, |tab, _| tab.request_full_history())
         {
             self.load_history(tab, cx);
@@ -400,7 +401,8 @@ impl GitHunk {
                 cx.notify();
             });
             self.sync_file_tree(cx);
-            self.load_active_diff(tab, cx);
+            self.load_active_diff(tab.clone(), cx);
+            self.maybe_shrink_history_window(tab, cx);
         }
         cx.notify();
     }
@@ -657,6 +659,7 @@ impl GitHunk {
     /// its history, in which case the caller can start the working-tree scan
     /// immediately instead of waiting for [`Self::after_history_first_page`].
     pub(crate) fn load_history(&mut self, tab: Entity<RepoTab>, cx: &mut Context<Self>) -> bool {
+        let top_row = self.commit_graph_top_row();
         let Some((
             id,
             context,
@@ -671,6 +674,9 @@ impl GitHunk {
             use_fast_first_page,
             pinned_colors,
         )) = tab.update(cx, |tab, _| {
+            if tab.can_shrink_history_window(top_row) {
+                tab.reset_history_target_for_refresh();
+            }
             let snapshot = tab.snapshot.as_ref()?;
             let context = snapshot.context.clone();
             let head = snapshot.head;
@@ -1186,16 +1192,39 @@ impl GitHunk {
         false
     }
 
+    fn commit_graph_top_row(&self) -> usize {
+        (self.graph_ui.commit_graph_offset_y.max(0.0)
+            / self.graph_ui.commit_graph_row_height.max(1.0)) as usize
+    }
+
+    pub(crate) fn maybe_shrink_history_window(
+        &mut self,
+        tab: Entity<RepoTab>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let top_row = self.commit_graph_top_row();
+        if tab.read(cx).can_shrink_history_window(top_row)
+            && tab.update(cx, |tab, _| tab.request_shrink_to_initial_window())
+        {
+            return self.load_history(tab, cx);
+        }
+        false
+    }
+
     fn escalate_truncated_history_for_search(
         &mut self,
         tab: &Entity<RepoTab>,
         query: &str,
         cx: &mut Context<Self>,
     ) {
-        if !query.trim().is_empty()
-            && tab.read(cx).history_is_truncated()
-            && tab.update(cx, |tab, _| tab.request_full_history())
-        {
+        if query.trim().is_empty() {
+            return;
+        }
+        let tab_ref = tab.read(cx);
+        if tab_ref.commit_search_matches_specific_oid_in_window(query) {
+            return;
+        }
+        if tab_ref.history_is_truncated() && tab.update(cx, |tab, _| tab.request_full_history()) {
             self.load_history(tab.clone(), cx);
         }
     }
@@ -1264,7 +1293,11 @@ impl GitHunk {
             self.search_inputs.commit_search_last_synced_query = query.clone();
             let oid = tab.update(cx, |tab, _| tab.set_commit_search_query(query.clone()));
             self.activate_commit_search_match(tab.clone(), oid, cx);
-            self.escalate_truncated_history_for_search(&tab, &query, cx);
+            if query.trim().is_empty() {
+                self.maybe_shrink_history_window(tab, cx);
+            } else {
+                self.escalate_truncated_history_for_search(&tab, &query, cx);
+            }
             return;
         }
         let use_async = history
