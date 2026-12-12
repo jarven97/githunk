@@ -71,7 +71,7 @@ use crate::state::repo_tab::{
     ActiveDiff, CenterView, CommitAuthor, Comparison, RepoTab, SidebarGroup,
 };
 use crate::workspaces::{self, WorkspaceColor, WorkspaceStore};
-use githunk_review_model::layout_graph_with_wip_and_colors;
+use githunk_review_model::{layout_graph_with_head_and_colors, layout_graph_with_wip_and_colors};
 
 use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CodeCursorDown,
@@ -1358,12 +1358,22 @@ pub(crate) fn layout_history_graph_with_colors(
             commit.refs.as_slice(),
         )
     });
-    layout_graph_with_wip_and_colors(
-        commits,
-        !complete,
-        (!wip_parents.is_empty()).then_some(wip_parents.as_slice()),
-        pinned_colors,
-    )
+    if wip_parents.is_empty() {
+        layout_graph_with_head_and_colors(
+            commits,
+            history.head,
+            !complete,
+            false,
+            pinned_colors,
+        )
+    } else {
+        layout_graph_with_wip_and_colors(
+            commits,
+            !complete,
+            Some(wip_parents.as_slice()),
+            pinned_colors,
+        )
+    }
 }
 
 impl GitHunk {
