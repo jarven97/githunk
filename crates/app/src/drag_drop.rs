@@ -121,7 +121,7 @@ impl<V: Render> DropTarget<V> {
                 && ctrl.settings.habitat == githunk_pet::PetHabitatMode::FreeRoam;
             let pointer_tracking = ctrl.runtime.is_pointer_tracking();
             let suppress_floating_capture = pressed_button.is_some() && !pointer_tracking;
-            let should_track = if pointer_tracking {
+            let should_track = if pointer_tracking || ctrl.runtime.cursor_chase {
                 true
             } else if roaming {
                 let rem_scale = ctrl.rem_scale.max(0.5);
