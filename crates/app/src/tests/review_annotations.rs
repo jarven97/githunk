@@ -1,0 +1,512 @@
+use githunk_review_ledger::{ReviewCategory, ReviewSeverity};
+use gpui_kit::component::ThemeColor;
+use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
+
+use super::*;
+use crate::app::review::{ActiveReviewPopover, CommentSelection, ReviewPopoverMode};
+use crate::ui::{ReviewAnnotationData, build_review_decorations, build_review_gutter_markers};
+
+fn make_annotation(
+    id: &str,
+    line: usize,
+    end_line: usize,
+    severity: ReviewSeverity,
+    resolved: bool,
+) -> ReviewAnnotationData {
+    ReviewAnnotationData {
+        id: id.to_string(),
+        path: "src/app.rs".to_string(),
+        side: DiffSide::Modified,
+        line,
+        end_line,
+        severity,
+        category: ReviewCategory::General,
+        resolved,
+        body: format!("Comment {id}"),
+    }
+}
+
+fn review_commit_repo() -> TestRepo {
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    fs::create_dir_all(repo.path.join("src")).expect("create src dir");
+    fs::write(
+        repo.path.join("src/app.rs"),
+        "fn l1() {}\nfn l2() {}\nfn l3() {}\nfn l4() {}\nfn l5() {}\nfn l6() {}\n",
+    )
+    .expect("write src/app.rs");
+    cli.run(&repo.path, &["add", "."]).expect("stage clean");
+    cli.output(
+        &repo.path,
+        &[
+            "-c",
+            "user.name=GitHunk Tests",
+            "-c",
+            "user.email=githunk@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Reviewable multi-line commit",
+        ],
+        None,
+    )
+    .expect("commit reviewable file");
+    reload_test_repo(&mut repo);
+    repo
+}
+
+#[test]
+fn review_gutter_markers_cover_every_line_aggregate_overlaps_and_rank_severity() {
+    let data = vec![
+        make_annotation("a", 2, 4, ReviewSeverity::Note, false),
+        make_annotation("b", 3, 5, ReviewSeverity::Blocker, false),
+        make_annotation("c", 3, 3, ReviewSeverity::Major, true),
+    ];
+
+    let (markers, groups) = build_review_gutter_markers(&data, true, None);
+    let lines: Vec<usize> = markers.iter().map(|m| m.position().line()).collect();
+    assert_eq!(lines, vec![2, 3, 4, 5]);
+
+    let l3 = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3);
+    assert_eq!(groups[&l3].len(), 3);
+    let l2 = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 2);
+    assert_eq!(groups[&l2].len(), 1);
+    let l4 = DiffLinePosition::new("src/app.rs", DiffSide::Modified, 4);
+    assert_eq!(groups[&l4].len(), 2);
+
+    // When hidden and no popover is open, no markers are produced.
+    let (hidden_markers, hidden_groups) = build_review_gutter_markers(&data, false, None);
+    assert!(hidden_markers.is_empty());
+    assert!(hidden_groups.is_empty());
+
+    // An open compose popover on an uncommented line adds a marker anchor there.
+    let compose_anchor = ActiveReviewPopover {
+        anchor: DiffLinePosition::new("src/app.rs", DiffSide::Modified, 6),
+        mode: ReviewPopoverMode::Compose,
+    };
+    let (compose_markers, compose_groups) =
+        build_review_gutter_markers(&data, false, Some(&compose_anchor));
+    assert_eq!(compose_markers.len(), 1);
+    assert_eq!(compose_markers[0].position(), &compose_anchor.anchor);
+    assert!(compose_groups[&compose_anchor.anchor].is_empty());
+}
+
+#[test]
+fn review_decorations_are_empty_at_rest_and_highlight_only_open_popover() {
+    let colors = ThemeColor::default();
+    let data = vec![
+        make_annotation("a", 2, 4, ReviewSeverity::Major, false),
+        make_annotation("b", 6, 6, ReviewSeverity::Blocker, false),
+    ];
+
+    // Resting state must not tint any code lines.
+    assert!(build_review_decorations(&data, None, None, colors).is_empty());
+
+    // View popover on L3 highlights only the comment(s) covering L3 (L2..=L4).
+    let active_view = ActiveReviewPopover {
+        anchor: DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3),
+        mode: ReviewPopoverMode::View,
+    };
+    let decos = build_review_decorations(&data, Some(&active_view), None, colors);
+    assert_eq!(decos.len(), 1);
+    assert_eq!(decos[0].range().start(), 2);
+    assert_eq!(decos[0].range().end(), 4);
+}
+
+#[test]
+fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
+    with_test_context(
+        "review_multiline_comment_marks_every_line_and_popover_causes_zero_shift",
+        |cx| {
+            let repo = review_commit_repo();
+            let oid = repo.history.head.expect("head oid");
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            app.update(cx, |app, cx| {
+                app.select_commit(oid, cx);
+                app.select_commit_path(PathBuf::from("src/app.rs"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Add a multi-line comment on L2..=L4 through the UI composer flow.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.begin_review_comment(
+                        CommentSelection {
+                            path: "src/app.rs".to_string(),
+                            side: Some("modified".to_string()),
+                            start_line: Some(2),
+                            end_line: Some(4),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+                window.render_frame(cx);
+            });
+
+            assert!(cx.debug_bounds("review-popover-content").is_some());
+            cx.update(|window, cx| window.input("Multi-line issue", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            let save_bounds = cx
+                .debug_bounds("review-popover-save")
+                .expect("popover save button visible");
+            cx.simulate_click(save_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Popover closes after save and every covered line L2, L3, L4 has a gutter marker.
+            assert!(cx.debug_bounds("review-popover-content").is_none());
+            with_app(cx, |cx| {
+                let app = app.read(cx);
+                let key = app.review_context(cx).expect("review context").key;
+                let comments = &app.review.drafts[&key].comments;
+                assert_eq!(comments.len(), 1, "comment should be saved: {comments:?}");
+                assert_eq!(comments[0].start_line, Some(2));
+                assert_eq!(comments[0].end_line, Some(4));
+            });
+            assert!(cx.debug_bounds("review-gutter-marker-mod-1").is_none());
+            assert!(
+                cx.debug_bounds("review-gutter-marker-mod-2").is_some(),
+                "expected mod-2; mod-3={:?}, mod-4={:?}",
+                cx.debug_bounds("review-gutter-marker-mod-3"),
+                cx.debug_bounds("review-gutter-marker-mod-4")
+            );
+            assert!(cx.debug_bounds("review-gutter-marker-mod-3").is_some());
+            assert!(cx.debug_bounds("review-gutter-marker-mod-4").is_some());
+            assert!(cx.debug_bounds("review-gutter-marker-mod-5").is_none());
+
+            // Hover `+` add-annotation button must no longer exist.
+            assert!(
+                cx.update(|window, _| window.try_find(("add-annotation", 0usize)).is_none()),
+                "hover add-annotation button should be removed"
+            );
+
+            // Record Y-position of line 5 before opening popover.
+            let line5_y_before = cx
+                .update(|window, _| window.within(("new", 4usize)).find("source").bounds())
+                .origin
+                .y;
+
+            // Click marker on line 3 to open floating View Popover.
+            let marker3 = cx
+                .debug_bounds("review-gutter-marker-mod-3")
+                .expect("marker on line 3");
+            cx.simulate_click(marker3.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(cx.debug_bounds("review-popover-content").is_some());
+            let line5_y_after = cx
+                .update(|window, _| window.within(("new", 4usize)).find("source").bounds())
+                .origin
+                .y;
+            assert_eq!(
+                line5_y_before, line5_y_after,
+                "opening floating review popover must not shift code lines vertically"
+            );
+
+            let comment_id = with_app(cx, |cx| {
+                let app = app.read(cx);
+                let key = app.review_context(cx).expect("review context").key;
+                app.review.drafts[&key].comments[0].id.clone()
+            });
+
+            // Toggle resolved from inside the floating Popover.
+            let resolve_bounds = cx.update(|window, _| {
+                window
+                    .find(gpui_kit::ElementId::Name(
+                        format!("review-popover-resolve:{comment_id}").into(),
+                    ))
+                    .bounds()
+            });
+            cx.simulate_click(resolve_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(with_app(cx, |cx| {
+                let app = app.read(cx);
+                let key = app.review_context(cx).expect("review context").key;
+                app.review.drafts[&key].comments[0].resolved
+            }));
+
+            // Edit from inside the floating Popover.
+            let edit_bounds = cx.update(|window, _| {
+                window
+                    .find(gpui_kit::ElementId::Name(
+                        format!("review-popover-edit:{comment_id}").into(),
+                    ))
+                    .bounds()
+            });
+            cx.simulate_click(edit_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            cx.update(|window, cx| window.input(" (edited)", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            let update_bounds = cx
+                .debug_bounds("review-popover-save")
+                .expect("update save button");
+            cx.simulate_click(update_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(with_app(cx, |cx| {
+                let app = app.read(cx);
+                let key = app.review_context(cx).expect("review context").key;
+                app.review.drafts[&key].comments[0]
+                    .body
+                    .contains("(edited)")
+            }));
+
+            // Reopen marker and delete comment from inside Popover.
+            let marker2 = cx
+                .debug_bounds("review-gutter-marker-mod-2")
+                .expect("marker on line 2");
+            cx.simulate_click(marker2.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            let delete_bounds = cx.update(|window, _| {
+                window
+                    .find(gpui_kit::ElementId::Name(
+                        format!("review-popover-delete:{comment_id}").into(),
+                    ))
+                    .bounds()
+            });
+            cx.simulate_click(delete_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(cx.debug_bounds("review-popover-content").is_none());
+            assert!(cx.debug_bounds("review-gutter-marker-mod-2").is_none());
+            assert!(cx.debug_bounds("review-gutter-marker-mod-3").is_none());
+            assert!(cx.debug_bounds("review-gutter-marker-mod-4").is_none());
+        },
+    );
+}
+
+#[test]
+fn review_drag_selection_immediately_opens_composer_popover_and_cmd_a_does_not() {
+    with_test_context(
+        "review_drag_selection_immediately_opens_composer_popover_and_cmd_a_does_not",
+        |cx| {
+            let repo = review_commit_repo();
+            let oid = repo.history.head.expect("head oid");
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            app.update(cx, |app, cx| {
+                app.select_commit(oid, cx);
+                app.select_commit_path(PathBuf::from("src/app.rs"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Focus diff and press Cmd+A (select_all) -> must NOT open compose popover.
+            cx.update(|window, cx| {
+                window.within(("new", 0usize)).click("source", cx);
+                window.press(
+                    if cfg!(target_os = "macos") {
+                        "cmd-a"
+                    } else {
+                        "ctrl-a"
+                    },
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(
+                cx.debug_bounds("review-popover-content").is_none(),
+                "select_all must not trigger comment composer"
+            );
+
+            // Single-line gutter click only moves cursor without opening composer.
+            cx.update(|window, cx| window.click(("line", 0usize), cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(cx.debug_bounds("review-popover-content").is_none());
+            assert_eq!(
+                with_app(cx, |cx| app.read(cx).active_code_cursor(cx)),
+                Some(DiffLinePosition::new("src/app.rs", DiffSide::Modified, 1))
+            );
+
+            // Dragging across gutter lines 1..=3 immediately opens compose Popover.
+            cx.update(|window, cx| window.drag_to(("line", 0usize), ("line", 2usize), cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(
+                cx.debug_bounds("review-popover-content").is_some(),
+                "dragging line numbers must immediately open floating compose popover"
+            );
+            assert!(cx.debug_bounds("review-popover-input").is_some());
+
+            cx.update(|window, cx| window.input("Dragged range comment", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            let save_bounds = cx.debug_bounds("review-popover-save").expect("save button");
+            cx.simulate_click(save_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(cx.debug_bounds("review-gutter-marker-mod-1").is_some());
+            assert!(cx.debug_bounds("review-gutter-marker-mod-2").is_some());
+            assert!(cx.debug_bounds("review-gutter-marker-mod-3").is_some());
+            with_app(cx, |cx| {
+                let app = app.read(cx);
+                let key = app.review_context(cx).expect("review context").key;
+                let saved = &app.review.drafts[&key].comments[0];
+                assert_eq!(saved.start_line, Some(1));
+                assert_eq!(saved.end_line, Some(3));
+            });
+        },
+    );
+}
+
+#[test]
+fn review_bar_add_button_defaults_to_cursor_line_and_opens_code_popover() {
+    with_test_context(
+        "review_bar_add_button_defaults_to_cursor_line_and_opens_code_popover",
+        |cx| {
+            let repo = review_commit_repo();
+            let oid = repo.history.head.expect("head oid");
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            app.update(cx, |app, cx| {
+                app.select_commit(oid, cx);
+                app.select_commit_path(PathBuf::from("src/app.rs"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Click code line 3 to place active cursor on L3.
+            cx.update(|window, cx| {
+                window.within(("new", 2usize)).click("source", cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert_eq!(
+                with_app(cx, |cx| app.read(cx).active_code_cursor(cx)),
+                Some(DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3))
+            );
+
+            // Click right-side ReviewBar Add Comment button -> opens floating Popover on L3.
+            let add_btn = cx
+                .debug_bounds("review-bar-add-comment")
+                .expect("review bar add button");
+            cx.simulate_click(add_btn.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(cx.debug_bounds("review-popover-content").is_some());
+            assert!(
+                cx.update(|window, _| window.try_find("review-comment-input").is_none()),
+                "line comment composer should open beside code, not inline in ReviewBar"
+            );
+
+            cx.update(|window, cx| window.input("Cursor anchored comment", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            let save_bounds = cx.debug_bounds("review-popover-save").expect("save button");
+            cx.simulate_click(save_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            let saved_id = with_app(cx, |cx| {
+                let app = app.read(cx);
+                let key = app.review_context(cx).expect("review context").key;
+                let saved = &app.review.drafts[&key].comments[0];
+                assert_eq!(saved.start_line, Some(3));
+                assert_eq!(saved.end_line, Some(3));
+                saved.id.clone()
+            });
+
+            // Clicking comment card in ReviewBar jumps to line 3 and opens floating View Popover.
+            cx.update(|window, cx| {
+                window.click(
+                    gpui_kit::ElementId::Name(format!("review-nav-comment:{saved_id}").into()),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(cx.debug_bounds("review-popover-content").is_some());
+        },
+    );
+}
+
+#[test]
+fn review_blame_view_shows_gutter_markers_left_of_line_numbers() {
+    with_test_context(
+        "review_blame_view_shows_gutter_markers_left_of_line_numbers",
+        |cx| {
+            let repo = review_commit_repo();
+            let oid = repo.history.head.expect("head oid");
+            let (app, cx) = mount_repo(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            app.update(cx, |app, cx| {
+                app.select_commit(oid, cx);
+                app.select_commit_path(PathBuf::from("src/app.rs"), cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Save a comment spanning L2..=L3 before enabling Blame view.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.begin_review_comment(
+                        CommentSelection {
+                            path: "src/app.rs".to_string(),
+                            side: Some("modified".to_string()),
+                            start_line: Some(2),
+                            end_line: Some(3),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+                window.render_frame(cx);
+            });
+            cx.update(|window, cx| window.input("Blame view comment", cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            let save_bounds = cx.debug_bounds("review-popover-save").expect("save button");
+            cx.simulate_click(save_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // Enable Blame view.
+            app.update(cx, |app, cx| app.toggle_diff_blame(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(cx.debug_bounds("idea-blame-view").is_some());
+
+            let marker2 = cx
+                .debug_bounds("review-gutter-marker-mod-2")
+                .expect("blame marker on line 2");
+            let marker3 = cx
+                .debug_bounds("review-gutter-marker-mod-3")
+                .expect("blame marker on line 3");
+            let code2 = cx
+                .debug_bounds("idea-blame-code-1")
+                .expect("blame code on row 1 (line 2)");
+            assert!(
+                marker2.right() <= code2.left(),
+                "blame marker ({marker2:?}) should sit to the left of code/line numbers ({code2:?})"
+            );
+            assert!(marker3.top() > marker2.top());
+
+            cx.simulate_click(marker2.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            assert!(cx.debug_bounds("review-popover-content").is_some());
+        },
+    );
+}

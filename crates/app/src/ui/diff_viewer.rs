@@ -10,20 +10,21 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffConflictResolution, DiffDecoration, DiffFile, DiffFileStatus,
-    DiffHunkSeparator, DiffLinePosition, DiffLineRange, DiffMode, DiffSide, DiffSpanHighlight,
-    DiffState,
-    DiffTextPosition,
+    DiffGutterMarker, DiffHunkSeparator, DiffLinePosition, DiffLineRange, DiffMode, DiffSide,
+    DiffSpanHighlight, DiffState, DiffTextPosition,
 };
+use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable as _, Sizable as _, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, ClickEvent, Element, ElementId, Entity, GlobalElementId,
-    InputEvent as _, InspectorElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Position, ScrollDelta, ScrollEvent, SharedString, Style, Window,
-    div, point, px, relative, size,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Element, ElementId, Entity, Focusable,
+    GlobalElementId, InputEvent as _, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Position, ScrollDelta, ScrollEvent, SharedString,
+    Style, Window, div, point, px, relative, rems, size,
 };
 
 use crate::ui::image_viewer::{ImageViewCallbacks, ImageViewState, render_image_diff_view};
@@ -426,25 +427,47 @@ pub(crate) struct ReviewAnnotationData {
     pub(crate) end_line: usize,
     pub(crate) severity: ReviewSeverity,
     pub(crate) category: ReviewCategory,
+    pub(crate) resolved: bool,
     pub(crate) body: String,
 }
 
-pub(crate) type AddAnnotationCallback = Rc<dyn Fn(&DiffLineRange, &mut Window, &mut App)>;
-pub(crate) type DeleteAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
-pub(crate) type ToggleAnnotationsVisibleCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+#[derive(Clone)]
+pub(crate) struct ReviewPopoverComposerData {
+    pub(crate) target_label: String,
+    pub(crate) comment_input: Entity<TextareaState>,
+    pub(crate) severity: ReviewSeverity,
+    pub(crate) category: ReviewCategory,
+    pub(crate) is_editing: bool,
+    pub(crate) pending_range: Option<DiffLineRange>,
+}
 
+pub(crate) type ToggleReviewPopoverCallback =
+    Rc<dyn Fn(DiffLinePosition, bool, &mut Window, &mut App)>;
+pub(crate) type BeginLineCommentCallback = Rc<dyn Fn(DiffLinePosition, &mut Window, &mut App)>;
+pub(crate) type EditAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub(crate) type ToggleResolvedAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub(crate) type DeleteAnnotationCallback = Rc<dyn Fn(String, &mut Window, &mut App)>;
+pub(crate) type SetReviewSeverityCallback = Rc<dyn Fn(ReviewSeverity, &mut Window, &mut App)>;
+pub(crate) type SetReviewCategoryCallback = Rc<dyn Fn(ReviewCategory, &mut Window, &mut App)>;
+pub(crate) type SaveReviewCommentCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type CancelReviewCommentCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Clone)]
 pub(crate) struct ReviewDiffLayer {
     pub(crate) annotations: Vec<ReviewAnnotationData>,
     pub(crate) annotations_visible: bool,
-    pub(crate) on_add: AddAnnotationCallback,
+    pub(crate) active_popover: Option<crate::app::review::ActiveReviewPopover>,
+    pub(crate) composer: Option<ReviewPopoverComposerData>,
+    pub(crate) on_toggle_popover: ToggleReviewPopoverCallback,
+    pub(crate) on_begin_line_comment: BeginLineCommentCallback,
+    pub(crate) on_edit: EditAnnotationCallback,
+    pub(crate) on_toggle_resolved: ToggleResolvedAnnotationCallback,
     pub(crate) on_delete: DeleteAnnotationCallback,
-    pub(crate) on_toggle_visible: ToggleAnnotationsVisibleCallback,
+    pub(crate) on_set_severity: SetReviewSeverityCallback,
+    pub(crate) on_set_category: SetReviewCategoryCallback,
+    pub(crate) on_save_comment: SaveReviewCommentCallback,
+    pub(crate) on_cancel_comment: CancelReviewCommentCallback,
 }
-
-type ReviewAnnotationParts = (
-    Vec<DiffAnnotation>,
-    HashMap<ElementId, ReviewAnnotationData>,
-);
 
 pub(crate) type DiffModeCallback = Rc<dyn Fn(Entity<DiffState>, DiffMode, &mut Window, &mut App)>;
 pub(crate) type DiffInlineModeCallback =
@@ -913,6 +936,7 @@ pub(crate) fn render_diff(
         render_idea_blame_container(
             selected_path.as_deref(),
             blame_layer,
+            review.as_ref(),
             &span_highlights,
             &decorations,
             search_overlays,
@@ -947,25 +971,40 @@ pub(crate) fn render_diff(
             .hunk_separator(DiffHunkSeparator::Simple)
             .span_highlights(span_highlights);
 
-        let mut annotations = Vec::new();
-        let mut annotation_meta: HashMap<ElementId, ReviewAnnotationData> = HashMap::new();
-        let mut review_delete: Option<DeleteAnnotationCallback> = None;
-        let mut review_toggle_visible: Option<ToggleAnnotationsVisibleCallback> = None;
-
         if let Some(layer) = review {
-            decorations.extend(build_review_decorations(&layer.annotations, colors));
-            if layer.annotations_visible {
-                let (rev_anns, rev_ann_meta) = build_review_annotations(layer.annotations);
-                annotations.extend(rev_anns);
-                annotation_meta = rev_ann_meta;
-            }
-            review_delete = Some(layer.on_delete.clone());
-            review_toggle_visible = Some(layer.on_toggle_visible.clone());
-            let on_add = layer.on_add.clone();
-            diff_element = diff_element.on_add_annotation(move |range, window, cx| {
-                on_add(range, window, cx);
-            });
+            decorations.extend(build_review_decorations(
+                &layer.annotations,
+                layer.active_popover.as_ref(),
+                layer.composer.as_ref(),
+                colors,
+            ));
+            let (mut markers, groups) = build_review_gutter_markers(
+                &layer.annotations,
+                layer.annotations_visible,
+                layer.active_popover.as_ref(),
+            );
+            // Reserve a constant marker lane width throughout review mode so
+            // opening the first comment composer never shifts code horizontally.
+            markers.push(DiffGutterMarker::new(
+                "__review-lane-reserve",
+                DiffLinePosition::new("", DiffSide::Modified, 1),
+            ));
+            let layer_rc = Rc::new(layer);
+            let groups_rc = Rc::new(groups);
+            diff_element = diff_element.gutter_markers(markers).render_gutter_marker(
+                move |marker, window, cx| {
+                    let pos = marker.position();
+                    let Some(group) = groups_rc.get(pos) else {
+                        return div().into_any_element();
+                    };
+                    let row_height =
+                        window.rem_size() * (f32::from(cx.theme().mono_font_size) / 16.) * 1.6;
+                    render_review_gutter_popover(pos, group, &layer_rc, row_height, cx.theme().colors, cx)
+                },
+            );
         }
+
+        let mut annotations = Vec::new();
         if let Some(spacer) = bottom_spacer_annotation(diff_state.read(cx).files()) {
             annotations.push(spacer);
         }
@@ -983,18 +1022,6 @@ pub(crate) fn render_diff(
                             cx.theme().colors.background,
                             spacer_bounds_for_ann.clone(),
                             window,
-                            cx,
-                        );
-                    }
-                    if let (Some(on_delete), Some(on_toggle_visible)) =
-                        (review_delete.as_ref(), review_toggle_visible.as_ref())
-                    {
-                        let data = annotation_meta.get(annotation.id());
-                        return render_review_annotation(
-                            annotation,
-                            data,
-                            on_delete,
-                            on_toggle_visible,
                             cx,
                         );
                     }
@@ -2397,6 +2424,7 @@ pub(crate) fn render_blame_annotation(
 pub(crate) fn render_idea_blame_container(
     path: Option<&Path>,
     blame: &BlameViewLayer,
+    review: Option<&ReviewDiffLayer>,
     span_highlights: &[DiffSpanHighlight],
     _decorations: &[DiffDecoration],
     search_overlays: Vec<AnyElement>,
@@ -2410,6 +2438,7 @@ pub(crate) fn render_idea_blame_container(
             path,
             file_blame,
             blame,
+            review,
             span_highlights,
             search_overlays,
             colors,
@@ -2626,6 +2655,7 @@ pub(crate) fn render_idea_blame_view(
     path: &Path,
     file_blame: &Arc<githunk_git_core::FileBlame>,
     blame: &BlameViewLayer,
+    review: Option<&ReviewDiffLayer>,
     span_highlights: &[DiffSpanHighlight],
     search_overlays: Vec<AnyElement>,
     colors: ThemeColor,
@@ -2633,6 +2663,23 @@ pub(crate) fn render_idea_blame_view(
 ) -> AnyElement {
     let path_str = SharedString::from(path.display().to_string());
     let line_count = file_blame.lines.len();
+    let review_layer_arc = review.map(|layer| Rc::new(layer.clone()));
+    let review_groups = review.map(|layer| {
+        let (_, groups) = build_review_gutter_markers(
+            &layer.annotations,
+            layer.annotations_visible,
+            layer.active_popover.as_ref(),
+        );
+        Rc::new(
+            groups
+                .into_iter()
+                .filter(|(pos, _)| {
+                    pos.path() == &path_str && pos.side() == DiffSide::Modified
+                })
+                .map(|(pos, group)| (pos.line(), group))
+                .collect::<HashMap<usize, Vec<ReviewAnnotationData>>>(),
+        )
+    });
     let highlight_oid = active_blame_highlight_oid(blame);
     let selected_line = blame
         .expanded_line
@@ -2735,6 +2782,8 @@ pub(crate) fn render_idea_blame_view(
     let cursor_line_no = blame.cursor_line;
     let scroll_handle = blame.scroll_handle.clone();
     let blame_gutter_width = cx.theme().mono_font_size * 19.5 * crate::app::current_ui_zoom(cx);
+    let review_layer_for_rows = review_layer_arc.clone();
+    let review_groups_for_rows = review_groups.clone();
 
     div()
         .debug_selector(|| "idea-blame-view".into())
@@ -2843,6 +2892,7 @@ pub(crate) fn render_idea_blame_view(
                                         entry.line,
                                     );
                                     let pos_for_code = pos.clone();
+                                    let pos_for_marker = pos.clone();
                                     let on_toggle = on_toggle_line.clone();
                                     let on_click_code = on_click_code_line.clone();
                                     let tooltip = row.tooltip.clone();
@@ -2997,6 +3047,50 @@ pub(crate) fn render_idea_blame_view(
                                                             bar.bg(colors.primary)
                                                         }),
                                                 )
+                                                .when_some(
+                                                    review_layer_for_rows.as_ref(),
+                                                    |el, review_layer| {
+                                                        let group = review_groups_for_rows
+                                                            .as_ref()
+                                                            .and_then(|map| {
+                                                                map.get(&entry.line)
+                                                            });
+                                                        el.child(
+                                                            div()
+                                                                .id((
+                                                                    "blame-review-marker-slot",
+                                                                    ix,
+                                                                ))
+                                                                .w(row_height)
+                                                                .h_full()
+                                                                .flex_shrink_0()
+                                                                .flex()
+                                                                .items_center()
+                                                                .justify_center()
+                                                                .on_mouse_down(
+                                                                    MouseButton::Left,
+                                                                    |_, _, cx| {
+                                                                        cx.stop_propagation()
+                                                                    },
+                                                                )
+                                                                .when_some(
+                                                                    group,
+                                                                    |slot, group| {
+                                                                        slot.child(
+                                                                            render_review_gutter_popover(
+                                                                                &pos_for_marker,
+                                                                                group,
+                                                                                review_layer,
+                                                                                row_height,
+                                                                                colors,
+                                                                                cx,
+                                                                            ),
+                                                                        )
+                                                                    },
+                                                                ),
+                                                        )
+                                                    },
+                                                )
                                                 .child(
                                                     div()
                                                         .w(line_number_width)
@@ -3056,32 +3150,131 @@ fn format_blame_date(unix_secs: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}")
 }
 
-fn build_review_decorations(
+const REVIEW_SEVERITIES: [ReviewSeverity; 4] = [
+    ReviewSeverity::Blocker,
+    ReviewSeverity::Major,
+    ReviewSeverity::Suggestion,
+    ReviewSeverity::Note,
+];
+
+const REVIEW_CATEGORIES: [ReviewCategory; 7] = [
+    ReviewCategory::Bug,
+    ReviewCategory::Security,
+    ReviewCategory::Performance,
+    ReviewCategory::Design,
+    ReviewCategory::Style,
+    ReviewCategory::Test,
+    ReviewCategory::General,
+];
+
+fn review_severity_rank(severity: ReviewSeverity) -> u8 {
+    match severity {
+        ReviewSeverity::Blocker => 4,
+        ReviewSeverity::Major => 3,
+        ReviewSeverity::Suggestion => 2,
+        ReviewSeverity::Note => 1,
+    }
+}
+
+pub(crate) fn build_review_decorations(
     data: &[ReviewAnnotationData],
+    active_popover: Option<&crate::app::review::ActiveReviewPopover>,
+    composer: Option<&ReviewPopoverComposerData>,
     colors: ThemeColor,
 ) -> Vec<DiffDecoration> {
+    let Some(active) = active_popover else {
+        return Vec::new();
+    };
+    if active.mode == crate::app::review::ReviewPopoverMode::Compose {
+        return composer
+            .and_then(|c| c.pending_range.clone())
+            .map(|range| DiffDecoration::new(range).with_background(colors.info.opacity(0.14)))
+            .into_iter()
+            .collect();
+    }
+    let anchor = &active.anchor;
     data.iter()
+        .filter(|item| {
+            let start = item.line.min(item.end_line).max(1);
+            let end = item.line.max(item.end_line).max(start);
+            item.path == anchor.path().as_str()
+                && item.side == anchor.side()
+                && anchor.line() >= start
+                && anchor.line() <= end
+        })
         .map(|item| {
             let start = item.line.min(item.end_line).max(1);
             let end = item.line.max(item.end_line).max(start);
-            let accent = review_severity_color(item.severity, colors);
-            DiffDecoration::new(DiffLineRange::new(item.path.clone(), item.side, start, end))
-                .with_background(accent.opacity(0.14))
+            let accent = if item.resolved {
+                colors.muted_foreground
+            } else {
+                review_severity_color(item.severity, colors)
+            };
+            DiffDecoration::new(DiffLineRange::new(
+                item.path.clone(),
+                item.side,
+                start,
+                end,
+            ))
+            .with_background(accent.opacity(0.14))
         })
         .collect()
 }
 
-fn build_review_annotations(data: Vec<ReviewAnnotationData>) -> ReviewAnnotationParts {
-    let mut annotations = Vec::with_capacity(data.len());
-    let mut annotation_meta = HashMap::new();
-    for item in data {
-        let ann_id = ElementId::Name(format!("review-comment:{}", item.id).into());
-        let anchor_line = item.end_line.max(item.line);
-        let position = DiffLinePosition::new(item.path.clone(), item.side, anchor_line);
-        annotations.push(DiffAnnotation::line(ann_id.clone(), position));
-        annotation_meta.insert(ann_id, item);
+pub(crate) fn build_review_gutter_markers(
+    data: &[ReviewAnnotationData],
+    annotations_visible: bool,
+    active_popover: Option<&crate::app::review::ActiveReviewPopover>,
+) -> (
+    Vec<DiffGutterMarker>,
+    HashMap<DiffLinePosition, Vec<ReviewAnnotationData>>,
+) {
+    let mut groups: HashMap<DiffLinePosition, Vec<ReviewAnnotationData>> = HashMap::new();
+    if annotations_visible {
+        for item in data {
+            let start = item.line.min(item.end_line).max(1);
+            let end = item.line.max(item.end_line).max(start);
+            for line in start..=end {
+                let pos = DiffLinePosition::new(item.path.clone(), item.side, line);
+                groups.entry(pos).or_default().push(item.clone());
+            }
+        }
     }
-    (annotations, annotation_meta)
+    if let Some(active) = active_popover {
+        groups.entry(active.anchor.clone()).or_default();
+    }
+    let mut keys: Vec<DiffLinePosition> = groups.keys().cloned().collect();
+    keys.sort_by(|a, b| {
+        let side_rank = |side: DiffSide| match side {
+            DiffSide::Original => 0u8,
+            DiffSide::Modified => 1u8,
+        };
+        a.path()
+            .as_str()
+            .cmp(b.path().as_str())
+            .then_with(|| side_rank(a.side()).cmp(&side_rank(b.side())))
+            .then_with(|| a.line().cmp(&b.line()))
+    });
+    let markers = keys
+        .into_iter()
+        .map(|pos| {
+            let count = groups.get(&pos).map(Vec::len).unwrap_or(0);
+            let side_tag = match pos.side() {
+                DiffSide::Original => "orig",
+                DiffSide::Modified => "mod",
+            };
+            let id = ElementId::Name(
+                format!("review-marker:{}:{side_tag}:{}", pos.path(), pos.line()).into(),
+            );
+            let label = if count > 0 {
+                format!("L{} ({count})", pos.line())
+            } else {
+                format!("L{}", pos.line())
+            };
+            DiffGutterMarker::new(id, pos).with_label(label)
+        })
+        .collect();
+    (markers, groups)
 }
 
 fn review_severity_color(severity: ReviewSeverity, colors: ThemeColor) -> gpui_kit::Hsla {
@@ -3093,87 +3286,437 @@ fn review_severity_color(severity: ReviewSeverity, colors: ThemeColor) -> gpui_k
     }
 }
 
-fn render_review_annotation(
-    annotation: &DiffAnnotation,
-    data: Option<&ReviewAnnotationData>,
-    on_delete: &DeleteAnnotationCallback,
-    on_toggle_visible: &ToggleAnnotationsVisibleCallback,
+fn render_review_gutter_popover(
+    pos: &DiffLinePosition,
+    comments: &[ReviewAnnotationData],
+    layer: &Rc<ReviewDiffLayer>,
+    row_height: Pixels,
+    colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
-    let _ = annotation;
-    let colors = cx.theme().colors;
-    let Some(data) = data else {
-        return div().into_any_element();
+    let side_tag = match pos.side() {
+        DiffSide::Original => "orig",
+        DiffSide::Modified => "mod",
     };
-    let accent = review_severity_color(data.severity, colors);
-    let on_delete = on_delete.clone();
-    let on_toggle_visible = on_toggle_visible.clone();
-    let id = data.id.clone();
-    let hide_id = id.clone();
-    let delete_id = id.clone();
-    let range_label = if data.end_line > data.line {
-        format!("L{}–L{}", data.line, data.end_line)
+    let is_open = layer
+        .active_popover
+        .as_ref()
+        .is_some_and(|active| &active.anchor == pos);
+    let active_mode = layer.active_popover.as_ref().map(|active| active.mode);
+    let tint = if comments.is_empty() {
+        colors.primary
+    } else if let Some(highest) = comments
+        .iter()
+        .filter(|c| !c.resolved)
+        .max_by_key(|c| review_severity_rank(c.severity))
+    {
+        review_severity_color(highest.severity, colors)
     } else {
-        format!("L{}", data.line)
+        colors.muted_foreground
     };
+
+    let marker_count = comments.len();
+    let selector = format!("review-gutter-marker-{side_tag}-{}", pos.line());
+    let trigger = Button::new(ElementId::Name(
+        format!("review-gutter-btn:{}:{side_tag}:{}", pos.path(), pos.line()).into(),
+    ))
+    .debug_selector(move || selector.clone())
+    .ghost()
+    .p_0()
+    .size(row_height)
+    .rounded_xs()
+    .child(
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Icon::new(AssetIconName::MessageSquare)
+                    .size_3()
+                    .text_color(tint),
+            )
+            .when(marker_count > 1, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .right(px(0.0))
+                        .bottom(px(0.0))
+                        .px(px(2.0))
+                        .rounded_xs()
+                        .bg(tint)
+                        .text_color(colors.primary_foreground)
+                        .text_size(px(8.0))
+                        .line_height(px(9.0))
+                        .child(marker_count.to_string()),
+                )
+            }),
+    );
+
+    let on_toggle_popover = layer.on_toggle_popover.clone();
+    let pos_for_open = pos.clone();
+    let pos_for_content = pos.clone();
+    let layer_for_content = Rc::clone(layer);
+    let comments_for_content: Vec<ReviewAnnotationData> = comments.to_vec();
+    let popover_id = ElementId::Name(
+        format!("review-gutter-popover:{}:{side_tag}:{}", pos.path(), pos.line()).into(),
+    );
+    let compose_focus = (is_open
+        && active_mode == Some(crate::app::review::ReviewPopoverMode::Compose))
+    .then(|| {
+        layer
+            .composer
+            .as_ref()
+            .map(|c| c.comment_input.read(cx).focus_handle(cx))
+    })
+    .flatten();
+
+    let mut popover = Popover::new(popover_id)
+        .anchor(Anchor::TopLeft)
+        .offset(px(6.0))
+        .arrow(true)
+        .overlay_closable(true)
+        .open(is_open)
+        .on_open_change(move |open, window, cx| {
+            on_toggle_popover(pos_for_open.clone(), *open, window, cx);
+        })
+        .trigger(trigger);
+    if let Some(handle) = compose_focus {
+        popover = popover.track_focus(&handle);
+    }
+    popover
+        .content(move |_, _, cx| {
+            let colors = cx.theme().colors;
+            let show_compose = layer_for_content.active_popover.as_ref().is_some_and(|active| {
+                active.mode == crate::app::review::ReviewPopoverMode::Compose
+            });
+            if show_compose && let Some(composer) = layer_for_content.composer.as_ref() {
+                return render_review_compose_popover_body(
+                    composer,
+                    &layer_for_content,
+                    colors,
+                );
+            }
+            render_review_view_popover_body(
+                &pos_for_content,
+                &comments_for_content,
+                &layer_for_content,
+                colors,
+            )
+        })
+        .into_any_element()
+}
+
+fn render_review_view_popover_body(
+    pos: &DiffLinePosition,
+    comments: &[ReviewAnnotationData],
+    layer: &Rc<ReviewDiffLayer>,
+    colors: ThemeColor,
+) -> AnyElement {
+    let on_begin_line = layer.on_begin_line_comment.clone();
+    let on_toggle_popover = layer.on_toggle_popover.clone();
+    let pos_for_add = pos.clone();
+    let pos_for_close = pos.clone();
+
     div()
-        .mx_2()
-        .my_1()
-        .p_2()
-        .rounded_md()
-        .border_1()
-        .border_color(accent.opacity(0.5))
-        .bg(colors.sidebar)
+        .debug_selector(|| "review-popover-content".into())
+        .w(rems(22.0))
         .flex()
         .flex_col()
-        .gap_1()
+        .gap_2()
         .child(
             div()
                 .flex()
                 .items_center()
+                .justify_between()
                 .gap_2()
                 .child(
-                    Tag::new()
-                        .text_color(accent)
-                        .child(crate::app::review::severity_label(data.severity)),
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(colors.foreground)
+                        .child(format!("L{}", pos.line())),
                 )
                 .child(
                     div()
-                        .text_xs()
-                        .text_color(colors.muted_foreground)
-                        .child(crate::app::review::category_label(data.category)),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .font_family(crate::ui::MONO_FONT_FAMILY)
-                        .text_color(colors.muted_foreground)
-                        .child(range_label),
-                )
-                .child(div().flex_1())
-                .child(
-                    Button::new(format!("review-hide:{hide_id}"))
-                        .icon(Icon::new(AssetIconName::EyeOff))
-                        .ghost()
-                        .compact()
-                        .tooltip(crate::t!("review.hide_annotations").to_string())
-                        .on_click(move |_, window, cx| on_toggle_visible(window, cx)),
-                )
-                .child(
-                    Button::new(format!("review-delete:{delete_id}"))
-                        .icon(Icon::new(AssetIconName::Trash))
-                        .ghost()
-                        .compact()
-                        .tooltip(crate::t!("review.comment_delete").to_string())
-                        .on_click(move |_, window, cx| on_delete(id.clone(), window, cx)),
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            Button::new("review-popover-add-here")
+                                .debug_selector(|| "review-popover-add-here".into())
+                                .xsmall()
+                                .secondary()
+                                .icon(Icon::new(AssetIconName::Plus).size_3())
+                                .label(crate::t!("review.comment_add").to_string())
+                                .on_click(move |_, window, cx| {
+                                    on_begin_line(pos_for_add.clone(), window, cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("review-popover-close")
+                                .xsmall()
+                                .ghost()
+                                .icon(Icon::new(AssetIconName::Close).size_3())
+                                .on_click(move |_, window, cx| {
+                                    on_toggle_popover(pos_for_close.clone(), false, window, cx);
+                                }),
+                        ),
                 ),
         )
         .child(
             div()
-                .text_sm()
-                .text_color(colors.foreground)
-                .whitespace_normal()
-                .child(data.body.clone()),
+                .id("review-popover-comments-scroll")
+                .max_h(rems(16.0))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .children(comments.iter().map(|item| {
+                    let accent = if item.resolved {
+                        colors.muted_foreground
+                    } else {
+                        review_severity_color(item.severity, colors)
+                    };
+                    let range_label = if item.end_line > item.line {
+                        format!("L{}–L{}", item.line, item.end_line)
+                    } else {
+                        format!("L{}", item.line)
+                    };
+                    let id_resolve = item.id.clone();
+                    let id_edit = item.id.clone();
+                    let id_delete = item.id.clone();
+                    let on_resolve = layer.on_toggle_resolved.clone();
+                    let on_edit = layer.on_edit.clone();
+                    let on_delete = layer.on_delete.clone();
+                    let resolve_tip = if item.resolved {
+                        crate::t!("review.comment_unresolve").to_string()
+                    } else {
+                        crate::t!("review.comment_resolve").to_string()
+                    };
+
+                    div()
+                        .p_2()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(accent.opacity(0.4))
+                        .bg(colors.sidebar.opacity(if item.resolved { 0.45 } else { 0.85 }))
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .child(
+                                    Tag::new()
+                                        .small()
+                                        .text_color(accent)
+                                        .child(crate::app::review::severity_label(item.severity)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(crate::app::review::category_label(item.category)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_family(crate::ui::MONO_FONT_FAMILY)
+                                        .text_color(colors.muted_foreground)
+                                        .child(range_label),
+                                )
+                                .child(div().flex_1())
+                                .child(
+                                    Button::new(ElementId::Name(
+                                        format!("review-popover-resolve:{}", item.id).into(),
+                                    ))
+                                    .debug_selector({
+                                        let id = item.id.clone();
+                                        move || format!("review-popover-resolve-{id}")
+                                    })
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(Icon::new(AssetIconName::Check).size_3())
+                                    .tooltip(resolve_tip)
+                                    .on_click(move |_, window, cx| {
+                                        on_resolve(id_resolve.clone(), window, cx);
+                                    }),
+                                )
+                                .child(
+                                    Button::new(ElementId::Name(
+                                        format!("review-popover-edit:{}", item.id).into(),
+                                    ))
+                                    .debug_selector({
+                                        let id = item.id.clone();
+                                        move || format!("review-popover-edit-{id}")
+                                    })
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(Icon::new(AssetIconName::Pencil).size_3())
+                                    .tooltip(crate::t!("review.comment_edit").to_string())
+                                    .on_click(move |_, window, cx| {
+                                        on_edit(id_edit.clone(), window, cx);
+                                    }),
+                                )
+                                .child(
+                                    Button::new(ElementId::Name(
+                                        format!("review-popover-delete:{}", item.id).into(),
+                                    ))
+                                    .debug_selector({
+                                        let id = item.id.clone();
+                                        move || format!("review-popover-delete-{id}")
+                                    })
+                                    .xsmall()
+                                    .ghost()
+                                    .icon(Icon::new(AssetIconName::Trash).size_3())
+                                    .tooltip(crate::t!("review.comment_delete").to_string())
+                                    .on_click(move |_, window, cx| {
+                                        on_delete(id_delete.clone(), window, cx);
+                                    }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(if item.resolved {
+                                    colors.muted_foreground
+                                } else {
+                                    colors.foreground
+                                })
+                                .whitespace_normal()
+                                .child(item.body.clone()),
+                        )
+                        .into_any_element()
+                })),
+        )
+        .into_any_element()
+}
+
+fn render_review_compose_popover_body(
+    composer: &ReviewPopoverComposerData,
+    layer: &Rc<ReviewDiffLayer>,
+    colors: ThemeColor,
+) -> AnyElement {
+    let on_cancel_top = layer.on_cancel_comment.clone();
+    let on_cancel_btn = layer.on_cancel_comment.clone();
+    let on_save = layer.on_save_comment.clone();
+    let save_label = if composer.is_editing {
+        crate::t!("review.comment_update").to_string()
+    } else {
+        crate::t!("review.comment_add").to_string()
+    };
+
+    div()
+        .debug_selector(|| "review-popover-content".into())
+        .w(rems(22.0))
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .text_color(colors.foreground)
+                        .truncate()
+                        .child(composer.target_label.clone()),
+                )
+                .child(
+                    Button::new("review-popover-compose-close")
+                        .xsmall()
+                        .ghost()
+                        .icon(Icon::new(AssetIconName::Close).size_3())
+                        .on_click(move |_, window, cx| on_cancel_top(window, cx)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap_1()
+                .children(REVIEW_SEVERITIES.into_iter().map(|severity| {
+                    let on_set = layer.on_set_severity.clone();
+                    let active = composer.severity == severity;
+                    let accent = review_severity_color(severity, colors);
+                    Button::new(ElementId::Name(format!("review-popover-sev:{severity:?}").into()))
+                        .xsmall()
+                        .when(active, |b| b.secondary())
+                        .when(!active, |b| b.ghost())
+                        .selected(active)
+                        .on_click(move |_, window, cx| on_set(severity, window, cx))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(div().size(px(6.0)).rounded_full().bg(accent))
+                                .child(crate::app::review::severity_label(severity)),
+                        )
+                })),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap_1()
+                .children(REVIEW_CATEGORIES.into_iter().map(|category| {
+                    let on_set = layer.on_set_category.clone();
+                    let active = composer.category == category;
+                    Button::new(ElementId::Name(format!("review-popover-cat:{category:?}").into()))
+                        .xsmall()
+                        .when(active, |b| b.secondary())
+                        .when(!active, |b| b.ghost())
+                        .selected(active)
+                        .label(crate::app::review::category_label(category))
+                        .on_click(move |_, window, cx| on_set(category, window, cx))
+                })),
+        )
+        .child(
+            div()
+                .id("review-popover-input")
+                .debug_selector(|| "review-popover-input".into())
+                .h(rems(4.5))
+                .w_full()
+                .child(
+                    Textarea::new(&composer.comment_input)
+                        .aria_label(crate::t!("review.comment_label").to_string())
+                        .h_full()
+                        .w_full(),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_1p5()
+                .child(
+                    Button::new("review-popover-cancel")
+                        .debug_selector(|| "review-popover-cancel".into())
+                        .compact()
+                        .ghost()
+                        .label(crate::t!("review.comment_cancel").to_string())
+                        .on_click(move |_, window, cx| on_cancel_btn(window, cx)),
+                )
+                .child(
+                    Button::new("review-popover-save")
+                        .debug_selector(|| "review-popover-save".into())
+                        .compact()
+                        .primary()
+                        .label(save_label)
+                        .on_click(move |_, window, cx| on_save(window, cx)),
+                ),
         )
         .into_any_element()
 }

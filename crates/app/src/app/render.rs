@@ -1532,7 +1532,6 @@ impl GitHunk {
     }
 
     fn review_diff_layer(&self, cx: &mut Context<Self>) -> Option<ui::ReviewDiffLayer> {
-        use gpui_kit::component::diff::DiffSide;
         let context = self.review_context(cx)?;
         let comments = self
             .review
@@ -1562,27 +1561,85 @@ impl GitHunk {
                     end_line,
                     severity: comment.severity,
                     category: comment.category,
+                    resolved: comment.resolved,
                     body: comment.body.clone(),
                 })
             })
             .collect();
-        let on_add: ui::AddAnnotationCallback = std::rc::Rc::new({
+        let composer = self
+            .review
+            .active_popover
+            .as_ref()
+            .filter(|active| active.mode == review::ReviewPopoverMode::Compose)
+            .and_then(|_| {
+                let comment_input = self.review.comment_input.clone()?;
+                let pending = self.review.pending.as_ref()?;
+                let target_label = match (pending.start_line, pending.end_line) {
+                    (Some(start), Some(end)) if end > start => format!("L{start}–L{end}"),
+                    (Some(start), _) => format!("L{start}"),
+                    _ => crate::t!("review.comment_file_level").to_string(),
+                };
+                let pending_range = pending.start_line.map(|start| {
+                    let side = match pending.side.as_deref() {
+                        Some("original") => DiffSide::Original,
+                        _ => DiffSide::Modified,
+                    };
+                    let end = pending.end_line.unwrap_or(start).max(start);
+                    DiffLineRange::new(
+                        pending.path.clone(),
+                        side,
+                        start.max(1) as usize,
+                        end.max(1) as usize,
+                    )
+                });
+                Some(ui::ReviewPopoverComposerData {
+                    target_label: format!("{} · {target_label}", pending.path),
+                    comment_input,
+                    severity: self.review.pending_severity,
+                    category: self.review.pending_category,
+                    is_editing: self.review.editing_comment_id.is_some(),
+                    pending_range,
+                })
+            });
+        let on_toggle_popover: ui::ToggleReviewPopoverCallback = std::rc::Rc::new({
             let app = app_weak.clone();
-            move |range, window, cx| {
-                let side = match range.side() {
+            move |pos, open, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.toggle_review_gutter_popover(pos, open, window, cx);
+                })
+                .ok();
+            }
+        });
+        let on_begin_line_comment: ui::BeginLineCommentCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |pos, window, cx| {
+                let side = match pos.side() {
                     DiffSide::Original => "original",
                     DiffSide::Modified => "modified",
                 };
+                let line = pos.line() as u32;
                 let selection = crate::app::review::CommentSelection {
-                    path: range.path().to_string(),
+                    path: pos.path().to_string(),
                     side: Some(side.to_string()),
-                    start_line: Some(range.start() as u32),
-                    end_line: Some(range.end() as u32),
+                    start_line: Some(line),
+                    end_line: Some(line),
                 };
-                app.update(cx, |app, cx| {
-                    app.begin_review_comment(selection, window, cx)
-                })
-                .ok();
+                app.update(cx, |app, cx| app.begin_review_comment(selection, window, cx))
+                    .ok();
+            }
+        });
+        let on_edit: ui::EditAnnotationCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |id, window, cx| {
+                app.update(cx, |app, cx| app.begin_edit_review_comment(id, window, cx))
+                    .ok();
+            }
+        });
+        let on_toggle_resolved: ui::ToggleResolvedAnnotationCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |id, _window, cx| {
+                app.update(cx, |app, cx| app.toggle_review_comment_resolved(id, cx))
+                    .ok();
             }
         });
         let on_delete: ui::DeleteAnnotationCallback = std::rc::Rc::new({
@@ -1592,19 +1649,47 @@ impl GitHunk {
                     .ok();
             }
         });
-        let on_toggle_visible: ui::ToggleAnnotationsVisibleCallback = std::rc::Rc::new({
+        let on_set_severity: ui::SetReviewSeverityCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |severity, _window, cx| {
+                app.update(cx, |app, cx| app.set_pending_severity(severity, cx))
+                    .ok();
+            }
+        });
+        let on_set_category: ui::SetReviewCategoryCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |category, _window, cx| {
+                app.update(cx, |app, cx| app.set_pending_category(category, cx))
+                    .ok();
+            }
+        });
+        let on_save_comment: ui::SaveReviewCommentCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |window, cx| {
+                app.update(cx, |app, cx| app.save_review_comment(window, cx))
+                    .ok();
+            }
+        });
+        let on_cancel_comment: ui::CancelReviewCommentCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |_window, cx| {
-                app.update(cx, |app, cx| app.toggle_annotations_visible(cx))
-                    .ok();
+                app.update(cx, |app, cx| app.cancel_review_comment(cx)).ok();
             }
         });
         Some(ui::ReviewDiffLayer {
             annotations,
             annotations_visible: self.review.annotations_visible,
-            on_add,
+            active_popover: self.review.active_popover.clone(),
+            composer,
+            on_toggle_popover,
+            on_begin_line_comment,
+            on_edit,
+            on_toggle_resolved,
             on_delete,
-            on_toggle_visible,
+            on_set_severity,
+            on_set_category,
+            on_save_comment,
+            on_cancel_comment,
         })
     }
 
@@ -1659,10 +1744,17 @@ impl GitHunk {
                 app.update(cx, |app, cx| app.cancel_review_comment(cx)).ok();
             }
         });
-        let on_jump_comment: ui::ReviewStringCallback = std::rc::Rc::new({
+        let on_begin_comment: ui::ReviewWindowActionCallback = std::rc::Rc::new({
             let app = app_weak.clone();
-            move |path, cx| {
-                app.update(cx, |app, cx| app.jump_to_review_comment(path, cx))
+            move |window, cx| {
+                app.update(cx, |app, cx| app.begin_review_comment_from_panel(window, cx))
+                    .ok();
+            }
+        });
+        let on_jump_comment: ui::ReviewStringWindowCallback = std::rc::Rc::new({
+            let app = app_weak.clone();
+            move |id, window, cx| {
+                app.update(cx, |app, cx| app.jump_to_review_comment(id, window, cx))
                     .ok();
             }
         });
@@ -1747,6 +1839,8 @@ impl GitHunk {
             summary_input: state.summary_input,
             comment_input: state.comment_input,
             pending_label: state.pending_label,
+            pending_in_popover: state.pending_in_popover,
+            add_target_label: state.add_target_label,
             pending_severity: state.pending_severity,
             pending_category: state.pending_category,
             blockers: state.blockers,
@@ -1779,6 +1873,7 @@ impl GitHunk {
                 on_set_category,
                 on_save_comment,
                 on_cancel_comment,
+                on_begin_comment,
                 on_jump_comment,
                 on_edit_comment,
                 on_toggle_resolved,
@@ -3028,6 +3123,7 @@ impl Render for GitHunk {
         self.sync_commit_search_input(window, cx);
         self.sync_sidebar_search_input(window, cx);
         self.sync_review_summary(window, cx);
+        self.sync_pending_review_popover(window, cx);
         let sidebar_host = self.sidebar_host.clone();
         ui::sidebar::sync(
             &self.sidebar_view,
@@ -4444,6 +4540,10 @@ impl Render for GitHunk {
                     .sidebar_view
                     .update(cx, |view, cx| view.dismiss_context_menu(cx));
                 if dismissed {
+                    return;
+                }
+                if app.review.active_popover.is_some() || app.review.pending.is_some() {
+                    app.close_review_popover(cx);
                     return;
                 }
                 if app.is_showing_text_diff(cx) {

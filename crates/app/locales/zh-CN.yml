@@ -1152,12 +1152,12 @@ review.comment_update: 更新批注
 review.comment_edit: 编辑批注
 review.comment_resolve: 标记已解决
 review.comment_unresolve: 重新打开
-review.comments_empty: "暂无审阅批注，点击 Diff 代码行即可添加。"
+review.comments_empty: "暂无审阅批注，拖拽行号或点击下方按钮对光标所在行添加。"
 review.update_existing: 更新原评审记录
 review.save_as_new: 另存为新评审
 review.restored_badge: 历史回放
-review.hide_annotations: 隐藏行内批注
-review.show_annotations: 显示行内批注
+review.hide_annotations: 隐藏批注图标
+review.show_annotations: 显示批注图标
 review.preview_markdown: 预览 Markdown
 review.preview_title: "审阅预览 · %{name}"
 zoom.in: 放大界面

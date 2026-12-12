@@ -119,6 +119,8 @@ impl GitHunk {
 
     pub(crate) fn show_graph(&mut self, cx: &mut Context<Self>) {
         self.reset_blame_view();
+        self.review.active_popover = None;
+        self.review.pending_jump_popover = None;
         ui::clear_diff_viewer_caches();
         self.file_tree_diff
             .file_preview_diff_state
@@ -142,6 +144,8 @@ impl GitHunk {
         // Any selection made from the graph replaces a sidebar jump that was
         // still waiting for its row to be loaded.
         self.graph_ui.pending_reveal = None;
+        self.review.active_popover = None;
+        self.review.pending_jump_popover = None;
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 tab.select_commit_single(oid);
@@ -357,6 +361,8 @@ impl GitHunk {
     }
 
     pub(crate) fn select_working_tree(&mut self, cx: &mut Context<Self>) {
+        self.review.active_popover = None;
+        self.review.pending_jump_popover = None;
         if let Some(tab) = self.active_tab() {
             tab.update(cx, |tab, cx| {
                 tab.clear_commit_selection();
@@ -417,6 +423,8 @@ impl GitHunk {
     }
 
     pub(crate) fn select_commit_for_comparison(&mut self, oid: [u8; 20], cx: &mut Context<Self>) {
+        self.review.active_popover = None;
+        self.review.pending_jump_popover = None;
         let Some(tab) = self.active_tab() else {
             return;
         };
