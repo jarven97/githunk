@@ -1510,6 +1510,8 @@ impl GitHunk {
             return;
         }
         self.reset_tab_cancel_token(tab_id);
+        self.file_tree_diff.file_tree_revision = None;
+        self.file_tree_diff.commit_file_tree_revision = None;
         let action = if parent_stack.is_empty() {
             "switch-worktree"
         } else {
