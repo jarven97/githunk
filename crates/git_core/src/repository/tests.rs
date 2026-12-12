@@ -1127,3 +1127,33 @@ fn remote_and_tag_refs_stamp_skips_remote_scan_on_local_ops_and_invalidates_on_t
     assert_ne!(after_tag.remote_and_tag_refs_stamp, Some(initial_rt_stamp));
     assert_eq!(after_tag.tags, vec!["v1.0".to_owned(), "v2.0".to_owned()]);
 }
+
+#[test]
+fn snapshot_refresh_timings_reports_scoped_local_only_and_full_modes() {
+    let (temp, cli) = initialized_repo("refresh-timings");
+    let (initial, full_timings) =
+        load_snapshot_with_parents_with_timings(&temp.0, Vec::new(), &cli).unwrap();
+    assert!(full_timings.full_reload);
+    assert!(!full_timings.remote_tags_skipped);
+    assert!(full_timings.format_breakdown().starts_with("mode=full, "));
+
+    std::fs::write(temp.0.join("tracked.txt"), "edited\n").unwrap();
+    let (_, wt_timings) =
+        refresh_snapshot_scoped_with_timings(&initial, WatchScope::WORKTREE_FILES, false, &cli)
+            .unwrap();
+    assert!(!wt_timings.full_reload);
+    assert!(wt_timings.remote_tags_skipped);
+    assert!(
+        wt_timings
+            .format_breakdown()
+            .contains("mode=scoped, refs=0ms[local-only]")
+    );
+
+    cli.run(&temp.0, &["branch", "topic"]).unwrap();
+    let (_, local_ref_timings) =
+        refresh_snapshot_scoped_with_timings(&initial, WatchScope::REFS_OR_HEAD, false, &cli)
+            .unwrap();
+    assert!(!local_ref_timings.full_reload);
+    assert!(local_ref_timings.remote_tags_skipped);
+    assert!(local_ref_timings.format_breakdown().contains("[local-only]"));
+}

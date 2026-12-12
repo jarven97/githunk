@@ -6,6 +6,7 @@ pub use crate::remote::RemoteInfo;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Instant;
 
 pub use refs::{
     LocalRefsSnapshot, RemoteAndTagRefsSnapshot, load_local_refs, load_remote_and_tag_refs,
@@ -37,6 +38,43 @@ pub struct StashInfo {
     pub oid: [u8; 20],
     pub reference: String,
     pub subject: String,
+}
+
+/// Sub-stage duration breakdown (in milliseconds) captured during snapshot
+/// loading or incremental refresh so performance logs can attribute latency
+/// across refs, working-tree status, stashes, submodules, and worktrees.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SnapshotRefreshTimings {
+    pub full_reload: bool,
+    pub refs_ms: u64,
+    pub remote_tags_skipped: bool,
+    pub status_ms: u64,
+    pub stashes_ms: u64,
+    pub submodules_ms: u64,
+    pub worktrees_ms: u64,
+}
+
+impl SnapshotRefreshTimings {
+    pub fn format_breakdown(&self) -> String {
+        let mode = if self.full_reload {
+            "full"
+        } else {
+            "scoped"
+        };
+        let refs_tag = if self.remote_tags_skipped {
+            "[local-only]"
+        } else {
+            ""
+        };
+        format!(
+            "mode={mode}, refs={}ms{refs_tag}, status={}ms, stashes={}ms, submodules={}ms, worktrees={}ms",
+            self.refs_ms,
+            self.status_ms,
+            self.stashes_ms,
+            self.submodules_ms,
+            self.worktrees_ms,
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -276,9 +314,23 @@ pub fn load_snapshot_with_parents(
     parent_stack: Vec<PathBuf>,
     cli: &GitCli,
 ) -> Result<RepoSnapshot, SnapshotError> {
+    let (snapshot, _) = load_snapshot_with_parents_with_timings(path, parent_stack, cli)?;
+    Ok(snapshot)
+}
+
+pub fn load_snapshot_with_parents_with_timings(
+    path: impl AsRef<std::path::Path>,
+    parent_stack: Vec<PathBuf>,
+    cli: &GitCli,
+) -> Result<(RepoSnapshot, SnapshotRefreshTimings), SnapshotError> {
+    let refs_started = Instant::now();
     let context = RepoContext::open_with_parents(path, parent_stack)?;
     let snapshot = snapshot_refs(context)?;
-    load_working_tree_snapshot(snapshot, cli)
+    let refs_ms = refs_started.elapsed().as_millis() as u64;
+    let (snapshot, mut timings) = load_working_tree_snapshot_with_timings(snapshot, cli, true)?;
+    timings.full_reload = true;
+    timings.refs_ms = refs_ms;
+    Ok((snapshot, timings))
 }
 
 /// Fills in the working-tree half of a snapshot whose refs were already read.
@@ -301,10 +353,20 @@ pub fn load_working_tree_snapshot(
 }
 
 pub fn load_working_tree_snapshot_with_options(
-    mut snapshot: RepoSnapshot,
+    snapshot: RepoSnapshot,
     cli: &GitCli,
     scan_other_worktrees: bool,
 ) -> Result<RepoSnapshot, SnapshotError> {
+    let (snapshot, _) =
+        load_working_tree_snapshot_with_timings(snapshot, cli, scan_other_worktrees)?;
+    Ok(snapshot)
+}
+
+fn load_working_tree_snapshot_with_timings(
+    mut snapshot: RepoSnapshot,
+    cli: &GitCli,
+    scan_other_worktrees: bool,
+) -> Result<(RepoSnapshot, SnapshotRefreshTimings), SnapshotError> {
     let work_dir = snapshot.context.work_dir.clone();
     let repo = crate::open_repo_cached(&work_dir)?;
     let branch_tips = &snapshot.branch_tips;
@@ -315,30 +377,44 @@ pub fn load_working_tree_snapshot_with_options(
     // a repository wait for two full disk sweeps instead of one. The repository
     // handle is not `Sync`, so each thread opens its own; that costs a few
     // milliseconds and buys back the whole second scan.
-    let (changes, stash_list, submodule_list, mut worktree_list) = std::thread::scope(|scope| {
+    let (
+        (changes, status_ms),
+        (stash_list, stashes_ms),
+        (submodule_list, submodules_ms),
+        (mut worktree_list, worktrees_ms),
+    ) = std::thread::scope(|scope| {
         let status_dir = work_dir.clone();
         let status = scope.spawn(move || {
+            let t = Instant::now();
             let repo = crate::open_repo_cached(&status_dir)?;
-            crate::status::list_changes_smart(&repo, cli, &status_dir)
+            let res = crate::status::list_changes_smart(&repo, cli, &status_dir)?;
+            Ok::<_, SnapshotError>((res, t.elapsed().as_millis() as u64))
         });
-        let submodule_list = scope.spawn(|| submodules(&work_dir));
+        let submodule_list = scope.spawn(|| {
+            let t = Instant::now();
+            let res = submodules(&work_dir)?;
+            Ok::<_, SnapshotError>((res, t.elapsed().as_millis() as u64))
+        });
         let worktree_dir = work_dir.clone();
         let worktree_list = scope.spawn(move || {
-            worktrees_with_options(
+            let t = Instant::now();
+            let res = worktrees_with_options(
                 &worktree_dir,
                 cli,
                 branch_tips,
                 branch_upstreams,
                 scan_other_worktrees,
                 None,
-            )
+            )?;
+            Ok::<_, SnapshotError>((res, t.elapsed().as_millis() as u64))
         });
-        let stash_list = stashes(&repo, cli, &work_dir);
+        let stash_started = Instant::now();
+        let stash_list = stashes(&repo, cli, &work_dir)?;
+        let stashes_ms = stash_started.elapsed().as_millis() as u64;
         let changes = match status.join() {
             Ok(result) => result?,
             Err(_) => return Err(SnapshotError::StatusTaskPanicked),
         };
-        let stash_list = stash_list?;
         let submodule_list = match submodule_list.join() {
             Ok(result) => result?,
             Err(_) => return Err(SnapshotError::StatusTaskPanicked),
@@ -347,7 +423,9 @@ pub fn load_working_tree_snapshot_with_options(
             Ok(result) => result?,
             Err(_) => return Err(SnapshotError::StatusTaskPanicked),
         };
-        Ok::<_, SnapshotError>((changes, stash_list, submodule_list, worktree_list))
+        Ok::<_, SnapshotError>(
+            (changes, (stash_list, stashes_ms), submodule_list, worktree_list),
+        )
     })?;
     // The worktree scan counted the other checkouts; the one on screen is
     // counted by the status above, which knows the list rather than just its
@@ -370,7 +448,16 @@ pub fn load_working_tree_snapshot_with_options(
     snapshot.worktrees = worktree_list;
     snapshot.submodules = submodule_list;
     snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
-    Ok(snapshot)
+    let timings = SnapshotRefreshTimings {
+        full_reload: false,
+        refs_ms: 0,
+        remote_tags_skipped: false,
+        status_ms,
+        stashes_ms,
+        submodules_ms,
+        worktrees_ms,
+    };
+    Ok((snapshot, timings))
 }
 
 /// Incrementally refreshes an existing [`RepoSnapshot`] according to `scope`,
@@ -383,11 +470,24 @@ pub fn refresh_snapshot_scoped(
     scan_other_worktrees: bool,
     cli: &GitCli,
 ) -> Result<RepoSnapshot, SnapshotError> {
+    let (snapshot, _) =
+        refresh_snapshot_scoped_with_timings(previous, scope, scan_other_worktrees, cli)?;
+    Ok(snapshot)
+}
+
+pub fn refresh_snapshot_scoped_with_timings(
+    previous: &RepoSnapshot,
+    scope: WatchScope,
+    scan_other_worktrees: bool,
+    cli: &GitCli,
+) -> Result<(RepoSnapshot, SnapshotRefreshTimings), SnapshotError> {
     let work_dir = previous.context.work_dir.clone();
     // Ultra-fast path: ordinary working-tree file edit with no metadata change.
     if scope.is_worktree_files_only() && !scan_other_worktrees {
+        let status_started = Instant::now();
         let repo = crate::open_repo_cached(&work_dir)?;
         let changes = crate::status::list_changes_smart(&repo, cli, &work_dir)?;
+        let status_ms = status_started.elapsed().as_millis() as u64;
         let mut snapshot = previous.clone();
         let current_changes = changes.len();
         if let Some(current) = snapshot
@@ -402,7 +502,16 @@ pub fn refresh_snapshot_scoped(
         snapshot.bisect_in_progress = is_bisect_in_progress(&snapshot.context.git_dir);
         snapshot.changes = changes;
         snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
-        return Ok(snapshot);
+        let timings = SnapshotRefreshTimings {
+            full_reload: false,
+            refs_ms: 0,
+            remote_tags_skipped: true,
+            status_ms,
+            stashes_ms: 0,
+            submodules_ms: 0,
+            worktrees_ms: 0,
+        };
+        return Ok((snapshot, timings));
     }
 
     let refresh_refs = scope.intersects(
@@ -410,15 +519,20 @@ pub fn refresh_snapshot_scoped(
             .union(WatchScope::CONFIG)
             .union(WatchScope::WORKTREES_META),
     );
+    let mut refs_ms = 0u64;
+    let mut remote_tags_skipped = !refresh_refs;
     let mut snapshot = if refresh_refs {
+        let refs_started = Instant::now();
         let current_remote_tag_stamp = git_remote_and_tag_refs_stamp(&previous.context);
         let mut fresh = if previous.remote_and_tag_refs_stamp.is_some()
             && current_remote_tag_stamp == previous.remote_and_tag_refs_stamp
         {
+            remote_tags_skipped = true;
             snapshot_local_refs_preserving_remote_and_tags(previous)?
         } else {
             snapshot_refs(previous.context.clone())?
         };
+        refs_ms = refs_started.elapsed().as_millis() as u64;
         fresh.stashes = previous.stashes.clone();
         fresh.worktrees = previous.worktrees.clone();
         fresh.submodules = previous.submodules.clone();
@@ -445,56 +559,89 @@ pub fn refresh_snapshot_scoped(
     let branch_upstreams = &snapshot.branch_upstreams;
     let repo = crate::open_repo_cached(&work_dir)?;
 
-    let (changes, stash_list, submodule_list, worktree_list) = std::thread::scope(|scope| {
+    let (
+        (changes, status_ms),
+        (stash_list, stashes_ms),
+        (submodule_list, submodules_ms),
+        (worktree_list, worktrees_ms),
+    ) = std::thread::scope(|scope| {
         let status_handle = refresh_changes.then(|| {
             let status_dir = work_dir.clone();
             scope.spawn(move || {
+                let t = Instant::now();
                 let repo = crate::open_repo_cached(&status_dir)?;
-                crate::status::list_changes_smart(&repo, cli, &status_dir)
+                let res = crate::status::list_changes_smart(&repo, cli, &status_dir)?;
+                Ok::<_, SnapshotError>((res, t.elapsed().as_millis() as u64))
             })
         });
-        let submodule_handle = refresh_submodules.then(|| scope.spawn(|| submodules(&work_dir)));
+        let submodule_handle = refresh_submodules.then(|| {
+            scope.spawn(|| {
+                let t = Instant::now();
+                let res = submodules(&work_dir)?;
+                Ok::<_, SnapshotError>((res, t.elapsed().as_millis() as u64))
+            })
+        });
         let worktree_handle = refresh_worktrees.then(|| {
             let worktree_dir = work_dir.clone();
             let prev_counts_ref = &prev_counts;
             scope.spawn(move || {
-                worktrees_with_options(
+                let t = Instant::now();
+                let res = worktrees_with_options(
                     &worktree_dir,
                     cli,
                     branch_tips,
                     branch_upstreams,
                     scan_other_worktrees,
                     Some(prev_counts_ref),
-                )
+                )?;
+                Ok::<_, SnapshotError>((res, t.elapsed().as_millis() as u64))
             })
         });
-        let stash_list = if refresh_stashes {
-            Some(stashes(&repo, cli, &work_dir)?)
+        let (stash_list, stashes_ms) = if refresh_stashes {
+            let t = Instant::now();
+            (
+                Some(stashes(&repo, cli, &work_dir)?),
+                t.elapsed().as_millis() as u64,
+            )
         } else {
-            None
+            (None, 0)
         };
-        let changes = match status_handle {
+        let (changes, status_ms) = match status_handle {
             Some(handle) => match handle.join() {
-                Ok(result) => Some(result?),
+                Ok(result) => {
+                    let (res, ms) = result?;
+                    (Some(res), ms)
+                }
                 Err(_) => return Err(SnapshotError::StatusTaskPanicked),
             },
-            None => None,
+            None => (None, 0),
         };
-        let submodule_list = match submodule_handle {
+        let (submodule_list, submodules_ms) = match submodule_handle {
             Some(handle) => match handle.join() {
-                Ok(result) => Some(result?),
+                Ok(result) => {
+                    let (res, ms) = result?;
+                    (Some(res), ms)
+                }
                 Err(_) => return Err(SnapshotError::StatusTaskPanicked),
             },
-            None => None,
+            None => (None, 0),
         };
-        let worktree_list = match worktree_handle {
+        let (worktree_list, worktrees_ms) = match worktree_handle {
             Some(handle) => match handle.join() {
-                Ok(result) => Some(result?),
+                Ok(result) => {
+                    let (res, ms) = result?;
+                    (Some(res), ms)
+                }
                 Err(_) => return Err(SnapshotError::StatusTaskPanicked),
             },
-            None => None,
+            None => (None, 0),
         };
-        Ok::<_, SnapshotError>((changes, stash_list, submodule_list, worktree_list))
+        Ok::<_, SnapshotError>((
+            (changes, status_ms),
+            (stash_list, stashes_ms),
+            (submodule_list, submodules_ms),
+            (worktree_list, worktrees_ms),
+        ))
     })?;
 
     if let Some(changes) = changes {
@@ -521,7 +668,16 @@ pub fn refresh_snapshot_scoped(
     snapshot.rebase_in_progress = crate::rewrite::rebase_in_progress(&snapshot.context);
     snapshot.bisect_in_progress = is_bisect_in_progress(&snapshot.context.git_dir);
     snapshot.sidebar_fingerprint = sidebar_fingerprint(&snapshot);
-    Ok(snapshot)
+    let timings = SnapshotRefreshTimings {
+        full_reload: false,
+        refs_ms,
+        remote_tags_skipped,
+        status_ms,
+        stashes_ms,
+        submodules_ms,
+        worktrees_ms,
+    };
+    Ok((snapshot, timings))
 }
 
 fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {

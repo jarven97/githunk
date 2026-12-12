@@ -53,7 +53,7 @@ use githunk_git_core::{
     commit_url_from_remote, create_branch, create_tag, delete_branch, delete_remote_branch,
     delete_tag, edit_remote, fetch_remote, head_commit_message, load_commit_files,
     load_commit_pair_files, load_commit_patch, load_history_at_head_with_visibility,
-    load_history_page_with_visibility, load_history_with_visibility, load_snapshot_with_parents,
+    load_history_page_with_visibility, load_history_with_visibility,
     load_working_tree_snapshot_with_options, merge_branch, pull, pull_branch, pull_with_mode, push,
     push_branch,
     remove_remote, remove_worktree, rename_branch, reset_commit, revert_commit, rewrite,

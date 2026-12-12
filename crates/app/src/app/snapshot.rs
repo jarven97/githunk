@@ -16,6 +16,10 @@ enum RefreshSnapshotOutcome {
         snapshot: Box<RepoSnapshot>,
         git_stamp: Option<u64>,
         meta_stamp: Option<u64>,
+        queue_ms: u64,
+        lock_ms: u64,
+        stamp_ms: u64,
+        timings: githunk_git_core::SnapshotRefreshTimings,
     },
 }
 
@@ -992,6 +996,7 @@ impl GitHunk {
                     if cancel.is_cancelled() {
                         return None;
                     }
+                    let queue_ms = started.elapsed().as_millis() as u64;
                     // Always gate on the active repository's own `common_dir` rather
                     // than `tab.common_dir`: submodules have an independent git dir
                     // under `.git/modules/...` and must not block on a parent repo
@@ -1008,69 +1013,81 @@ impl GitHunk {
                             .map(|ctx| ctx.common_dir)
                             .unwrap_or_else(|_| path.clone())
                     };
+                    let lock_started = Instant::now();
                     let run_refresh = || {
-                            let mut effective_scope = scope;
-                            if let (Some(probe), Some(prev)) =
-                                (auto_refresh_probe, previous_snapshot.as_ref())
-                                && prev.context.work_dir == path
+                        let lock_ms = lock_started.elapsed().as_millis() as u64;
+                        let mut stamp_ms = 0u64;
+                        let mut effective_scope = scope;
+                        if let (Some(probe), Some(prev)) =
+                            (auto_refresh_probe, previous_snapshot.as_ref())
+                            && prev.context.work_dir == path
+                        {
+                            let stamp_started = Instant::now();
+                            let current_meta_stamp =
+                                githunk_git_core::git_metadata_stamp(&prev.context);
+                            let current_git_stamp =
+                                githunk_git_core::git_index_and_metadata_stamp(&prev.context);
+                            stamp_ms += stamp_started.elapsed().as_millis() as u64;
+                            if probe.watcher_active
+                                && probe.prev_git_stamp.is_some()
+                                && current_git_stamp == probe.prev_git_stamp
                             {
-                                let current_meta_stamp =
-                                    githunk_git_core::git_metadata_stamp(&prev.context);
-                                let current_git_stamp =
-                                    githunk_git_core::git_index_and_metadata_stamp(&prev.context);
-                                if probe.watcher_active
-                                    && probe.prev_git_stamp.is_some()
-                                    && current_git_stamp == probe.prev_git_stamp
-                                {
-                                    return Ok::<
-                                        RefreshSnapshotOutcome,
-                                        githunk_git_core::SnapshotError,
-                                    >(
-                                        RefreshSnapshotOutcome::Unchanged {
-                                            git_stamp: current_git_stamp,
-                                            meta_stamp: current_meta_stamp,
-                                        },
-                                    );
-                                }
-                                if !scan_other_worktrees
-                                    && probe.prev_meta_stamp.is_some()
-                                    && current_meta_stamp == probe.prev_meta_stamp
-                                {
-                                    effective_scope =
-                                        Some(githunk_git_core::WatchScope::WORKTREE_FILES);
-                                }
+                                return Ok::<
+                                    RefreshSnapshotOutcome,
+                                    githunk_git_core::SnapshotError,
+                                >(
+                                    RefreshSnapshotOutcome::Unchanged {
+                                        git_stamp: current_git_stamp,
+                                        meta_stamp: current_meta_stamp,
+                                    },
+                                );
                             }
-                            let snapshot = match (previous_snapshot, effective_scope) {
-                                (Some(prev), Some(watch_scope))
-                                    if prev.context.work_dir == path =>
-                                {
-                                    githunk_git_core::refresh_snapshot_scoped(
-                                        &prev,
-                                        watch_scope,
-                                        scan_other_worktrees,
-                                        &cli,
-                                    )?
-                                }
-                                (Some(prev), None)
-                                    if !scan_other_worktrees && prev.context.work_dir == path =>
-                                {
-                                    githunk_git_core::refresh_snapshot_scoped(
-                                        &prev,
-                                        githunk_git_core::WatchScope::ALL,
-                                        false,
-                                        &cli,
-                                    )?
-                                }
-                                _ => load_snapshot_with_parents(&path, parent_stack, &cli)?,
-                            };
-                            let git_stamp =
-                                githunk_git_core::git_index_and_metadata_stamp(&snapshot.context);
-                            let meta_stamp =
-                                githunk_git_core::git_metadata_stamp(&snapshot.context);
+                            if !scan_other_worktrees
+                                && probe.prev_meta_stamp.is_some()
+                                && current_meta_stamp == probe.prev_meta_stamp
+                            {
+                                effective_scope =
+                                    Some(githunk_git_core::WatchScope::WORKTREE_FILES);
+                            }
+                        }
+                        let (snapshot, timings) = match (previous_snapshot, effective_scope) {
+                            (Some(prev), Some(watch_scope)) if prev.context.work_dir == path => {
+                                githunk_git_core::refresh_snapshot_scoped_with_timings(
+                                    &prev,
+                                    watch_scope,
+                                    scan_other_worktrees,
+                                    &cli,
+                                )?
+                            }
+                            (Some(prev), None)
+                                if !scan_other_worktrees && prev.context.work_dir == path =>
+                            {
+                                githunk_git_core::refresh_snapshot_scoped_with_timings(
+                                    &prev,
+                                    githunk_git_core::WatchScope::ALL,
+                                    false,
+                                    &cli,
+                                )?
+                            }
+                            _ => githunk_git_core::load_snapshot_with_parents_with_timings(
+                                &path,
+                                parent_stack,
+                                &cli,
+                            )?,
+                        };
+                        let post_stamp_started = Instant::now();
+                        let git_stamp =
+                            githunk_git_core::git_index_and_metadata_stamp(&snapshot.context);
+                        let meta_stamp = githunk_git_core::git_metadata_stamp(&snapshot.context);
+                        stamp_ms += post_stamp_started.elapsed().as_millis() as u64;
                         Ok(RefreshSnapshotOutcome::Snapshot {
                             snapshot: Box::new(snapshot),
                             git_stamp,
                             meta_stamp,
+                            queue_ms,
+                            lock_ms,
+                            stamp_ms,
+                            timings,
                         })
                     };
                     if has_live_snapshot && !invalidate_generation && !show_progress {
@@ -1157,6 +1174,10 @@ impl GitHunk {
                             snapshot: mut_snapshot,
                             git_stamp,
                             meta_stamp,
+                            queue_ms,
+                            lock_ms,
+                            stamp_ms,
+                            timings,
                         }) => {
                             let mut snapshot = *mut_snapshot;
                             snapshot
@@ -1177,10 +1198,14 @@ impl GitHunk {
                                     "repo",
                                     "refresh-snapshot",
                                     format!(
-                                        "{} (branch={}, changes={})",
+                                        "{} (branch={}, changes={}, queue={}ms, lock={}ms, stamp={}ms, {})",
                                         refresh_path.display(),
                                         snapshot.branch,
-                                        snapshot.changes.len()
+                                        snapshot.changes.len(),
+                                        queue_ms,
+                                        lock_ms,
+                                        stamp_ms,
+                                        timings.format_breakdown(),
                                     ),
                                     started,
                                 );
