@@ -90,6 +90,33 @@ pub fn paint_back_stage_fx(
         ctx.raw_oval(window, 0.50, 0.80, 0.12, 0.088, ctx.col(0xFFFBEB, 0.88));
     }
 
+    // Soft pastel rainbow arc easter egg (push success / storm cleared)
+    if params.show_rainbow && !params.reduced_motion {
+        let pulse = 0.44 + 0.12 * (params.elapsed_secs * 2.4).sin();
+        let bands: [(f32, u32); 4] = [
+            (0.00, 0xFDA4AF),
+            (0.024, 0xFDE68A),
+            (0.048, 0x86EFAC),
+            (0.072, 0x93C5FD),
+        ];
+        for (inset, hex) in bands {
+            ctx.stroke_cubic(
+                window,
+                (0.08 + inset, 0.56),
+                &[(
+                    (0.20 + inset, 0.10 + inset),
+                    (0.80 - inset, 0.10 + inset),
+                    (0.92 - inset, 0.56),
+                )],
+                0.022,
+                ctx.col(hex, pulse),
+            );
+        }
+        let tw = 0.026 + 0.008 * (params.elapsed_secs * 4.5).sin();
+        paint_sparkle(ctx, window, 0.18, 0.24, tw, ctx.col(0xFEF08A, 0.85));
+        paint_sparkle(ctx, window, 0.82, 0.24, tw * 0.85, ctx.col(0xE0E7FF, 0.85));
+    }
+
     // Legend golden aura & LevelUp burst ring
     if params.motion == PetMotion::LevelUp {
         let p = (params.elapsed_secs * 2.0) % 1.0;

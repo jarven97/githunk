@@ -62,6 +62,10 @@ impl Render for PetGrowthCardView {
         let today_str = chrono::Local::now().format("%Y-%m-%d").to_string();
         let achievements =
             compute_achievement_progress(&ctrl.activity_summary, &ctrl.settings, &ctrl.growth);
+        let now = Instant::now();
+        let show_rainbow = ctrl.runtime.is_rainbow_active(now)
+            && !ctrl.settings.quiet_mode
+            && !ctrl.settings.reduced_motion;
 
 
         let callbacks = PetGrowthCardCallbacks {
@@ -125,6 +129,7 @@ impl Render for PetGrowthCardView {
             &today_str,
             &achievements,
             self.atlas_open,
+            show_rainbow,
             ctrl.runtime.motion,
             ctrl.runtime.micro_action,
             &ctrl.runtime.physics,
@@ -989,6 +994,7 @@ fn render_pet_growth_card_v3(
     today_str: &str,
     achievements: &[PetAchievementProgress],
     atlas_open: bool,
+    show_rainbow: bool,
     motion: PetMotion,
     micro_action: PetMicroAction,
     physics: &PetPhysicsState,
@@ -1109,6 +1115,7 @@ fn render_pet_growth_card_v3(
         micro_action,
         facing: PetFacing::Right,
         accessory: settings.accessory,
+        show_rainbow,
         is_dark_theme: is_dark,
         physics: physics.clone(),
         elapsed_secs,

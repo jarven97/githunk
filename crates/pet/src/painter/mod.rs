@@ -40,6 +40,7 @@ pub struct PetRenderParams {
     pub trick_progress: f32,
     pub alert_state: PetRepoAlertState,
     pub show_lgtm_stamp: bool,
+    pub show_rainbow: bool,
     pub reduced_motion: bool,
 }
 
@@ -69,6 +70,7 @@ impl Default for PetRenderParams {
             trick_progress: 0.0,
             alert_state: PetRepoAlertState::Normal,
             show_lgtm_stamp: false,
+            show_rainbow: false,
             reduced_motion: false,
         }
     }

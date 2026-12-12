@@ -38,9 +38,10 @@ pub use rig::{EvaluatedRig, EyeStyle, MouthStyle, evaluate_rig};
 pub use runtime::{
     ACTIVE_TICK_INTERVAL, AMBIENT_FX_TICK_INTERVAL, BubbleHorizontalAlign, CURSOR_AVOID_RADIUS_PX,
     DOCK_DRAG_OUT_THRESHOLD_PX, DOCK_SNAP_BOTTOM_PX, IDLE_TICK_INTERVAL, PET_COMBO_WINDOW,
-    PetBubbleAction, PetFacing, PetMicroAction, PetMotion, PetPointerReleaseOutcome,
-    PetRuntimeState, PetToy, PetTreat, ROAM_PET_BASE_H_PX, ROAM_PET_BASE_W_PX,
-    bubble_horizontal_align, detect_touch_zone,
+    PetBubbleAction, PetFacing, PetGreetingSlot, PetMicroAction, PetMotion,
+    PetPointerReleaseOutcome, PetRuntimeState, PetToy, PetTreat, RAINBOW_DURATION,
+    ROAM_PET_BASE_H_PX, ROAM_PET_BASE_W_PX, bubble_horizontal_align, detect_greeting_slot,
+    detect_touch_zone,
 };
 pub use sprites::{PetSpriteParams, render_minimal_busy_indicator, render_pet_canvas};
 pub use status_bar::{PetStatusBarView, StatusBarPetCallbacks, render_status_bar_pet_slot};

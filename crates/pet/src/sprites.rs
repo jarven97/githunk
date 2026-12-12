@@ -33,6 +33,7 @@ pub struct PetSpriteParams {
     pub trick_progress: f32,
     pub alert_state: PetRepoAlertState,
     pub show_lgtm_stamp: bool,
+    pub show_rainbow: bool,
     pub reduced_motion: bool,
 }
 
@@ -62,6 +63,7 @@ impl Default for PetSpriteParams {
             trick_progress: 0.0,
             alert_state: PetRepoAlertState::Normal,
             show_lgtm_stamp: false,
+            show_rainbow: false,
             reduced_motion: false,
         }
     }
@@ -136,6 +138,7 @@ pub fn render_pet_canvas(params: PetSpriteParams) -> AnyElement {
         trick_progress: params.trick_progress,
         alert_state: params.alert_state,
         show_lgtm_stamp: params.show_lgtm_stamp,
+        show_rainbow: params.show_rainbow,
         reduced_motion: params.reduced_motion,
     });
 

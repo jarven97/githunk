@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use chrono::Local;
+use chrono::{Local, Timelike};
 use gpui_kit::{Context, EventEmitter, Task};
 
 use crate::growth::compute_pet_growth;
@@ -323,6 +323,21 @@ impl PetController {
         self.runtime
             .sync_weather_mode(self.settings.weather_mode, now);
 
+        let greeted = if self.window_visible && self.settings.species.is_visible() && !modal_open {
+            let local_now = Local::now();
+            let date_str = local_now.date_naive().format("%Y-%m-%d").to_string();
+            self.runtime.maybe_trigger_time_greeting(
+                &date_str,
+                local_now.hour(),
+                local_now.minute(),
+                &self.companion_labels,
+                self.growth.mood,
+                now,
+            )
+        } else {
+            false
+        };
+
         if self.effective_tick_interval().is_some() {
             self.ensure_ticker(cx);
         }
@@ -339,6 +354,7 @@ impl PetController {
             || prev_label != self.runtime.busy_label
             || prev_modal_open != self.modal_open
             || cursor_chase_cancelled
+            || greeted
             || window_size_changed
             || rem_scale_changed
         {
@@ -423,6 +439,7 @@ impl PetController {
                         let prev_had_bubble = this.runtime.speech_bubble.is_some();
                         let prev_had_toy = this.runtime.active_toy.is_some();
                         let prev_had_treat = this.runtime.active_treat.is_some();
+                        let prev_had_rainbow = this.runtime.rainbow_until.is_some();
                         let prev_focus_secs = this.runtime.focus.remaining_secs.ceil() as u32;
                         let prev_focus_status = this.runtime.focus.status;
                         let prev_animating = this.runtime.is_visually_animating();
@@ -437,6 +454,18 @@ impl PetController {
                             this.modal_open,
                             now,
                         );
+                        if !this.modal_open && this.settings.species.is_visible() {
+                            let local_now = Local::now();
+                            let date_str = local_now.date_naive().format("%Y-%m-%d").to_string();
+                            this.runtime.maybe_trigger_time_greeting(
+                                &date_str,
+                                local_now.hour(),
+                                local_now.minute(),
+                                &this.companion_labels,
+                                this.growth.mood,
+                                now,
+                            );
+                        }
                         let mut focus_completed = false;
                         if let Some(mins) = this.runtime.pending_focus_completed_minutes.take() {
                             focus_completed = true;
@@ -483,7 +512,8 @@ impl PetController {
                             || prev_scene != this.runtime.active_scene
                             || prev_had_bubble != this.runtime.speech_bubble.is_some()
                             || prev_had_toy != this.runtime.active_toy.is_some()
-                            || prev_had_treat != this.runtime.active_treat.is_some();
+                            || prev_had_treat != this.runtime.active_treat.is_some()
+                            || prev_had_rainbow != this.runtime.rainbow_until.is_some();
                         if should_notify {
                             cx.notify();
                         }
