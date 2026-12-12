@@ -424,6 +424,101 @@ impl DiffSearchState {
         }
     }
 
+    /// Syncs `side_lines` directly from a structured [`crate::ui::ThreeWayConflictModel`]
+    /// so Current (`DiffSide::Original`) and Incoming (`DiffSide::Modified`) panes
+    /// support independent search, word-occurrence highlighting, and `Cmd/Ctrl+D`.
+    pub(crate) fn sync_for_conflict_model(
+        &mut self,
+        path: &str,
+        model: &crate::ui::ThreeWayConflictModel,
+    ) {
+        let fp = model.id ^ 0xC0DF_1C70_5EA2_C401;
+        let mode = DiffMode::Split;
+        if self.file_fingerprint == fp && self.last_mode == mode {
+            return;
+        }
+        self.file_fingerprint = fp;
+        self.last_mode = mode;
+
+        let shared_path: gpui_kit::SharedString = path.to_owned().into();
+        let mut original = Vec::new();
+        let mut modified = Vec::new();
+        for seg in &model.segments {
+            match seg {
+                crate::ui::ConflictSegment::Common {
+                    lines,
+                    current_start_line,
+                    incoming_start_line,
+                } => {
+                    for (offset, line) in lines.iter().enumerate() {
+                        original.push((
+                            DiffLinePosition::new(
+                                shared_path.clone(),
+                                DiffSide::Original,
+                                current_start_line + offset,
+                            ),
+                            line.clone(),
+                        ));
+                        modified.push((
+                            DiffLinePosition::new(
+                                shared_path.clone(),
+                                DiffSide::Modified,
+                                incoming_start_line + offset,
+                            ),
+                            line.clone(),
+                        ));
+                    }
+                }
+                crate::ui::ConflictSegment::Conflict(hunk) => {
+                    for (offset, line) in hunk.current_lines.iter().enumerate() {
+                        original.push((
+                            DiffLinePosition::new(
+                                shared_path.clone(),
+                                DiffSide::Original,
+                                hunk.current_start_line + offset,
+                            ),
+                            line.clone(),
+                        ));
+                    }
+                    for (offset, line) in hunk.incoming_lines.iter().enumerate() {
+                        modified.push((
+                            DiffLinePosition::new(
+                                shared_path.clone(),
+                                DiffSide::Modified,
+                                hunk.incoming_start_line + offset,
+                            ),
+                            line.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        self.side_lines = SideLinesCache { original, modified };
+        self.selection_term.clear();
+        self.selection_side = None;
+        self.selection_matches.clear();
+        self.clear_multi_selected_storage();
+        self.multi_cursor = None;
+        self.last_pointer_pos = None;
+        self.viewport_anchor_line = None;
+        self.clamp_open_sides_for_mode(mode);
+        self.recompute_open_sides(mode, &[]);
+        self.bump_highlights_revision();
+    }
+
+    pub(crate) fn select_word_in_conflict(
+        &mut self,
+        path: &str,
+        side: DiffSide,
+        line: usize,
+        byte_offset: usize,
+        word: &str,
+    ) -> bool {
+        let pos = DiffLinePosition::new(path.to_owned(), side, line);
+        self.record_pointer_position(pos, byte_offset);
+        self.sync_selection_text(word, Some(side), DiffMode::Split, &[])
+    }
+
     fn recompute_open_sides(&mut self, mode: DiffMode, files: &[DiffFile]) {
         if self.left.open {
             self.recompute_search_side(DiffSide::Original, mode, files);

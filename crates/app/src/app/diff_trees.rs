@@ -1207,8 +1207,8 @@ impl GitHunk {
         self.file_tree_diff.conflict_model_key = Some(key);
         self.file_tree_diff.conflict_model = Some(model);
         self.file_tree_diff.conflict_result_last_synced = initial_result.clone();
-        self.file_tree_diff.conflict_current_scroll = ScrollHandle::new();
-        self.file_tree_diff.conflict_incoming_scroll = ScrollHandle::new();
+        self.file_tree_diff.conflict_current_scroll = ui::ConflictPaneScroll::new();
+        self.file_tree_diff.conflict_incoming_scroll = ui::ConflictPaneScroll::new();
         let lang = ui::detect_conflict_language(&diff.path).unwrap_or_else(|| "plain".to_owned());
         let editor = self.ensure_conflict_result_textarea(window, cx);
         editor.update(cx, |input, cx| {
@@ -1359,9 +1359,139 @@ impl GitHunk {
                 diff_state.update(cx, |s, cx| s.scroll_to_line(pos, cx));
                 cx.notify();
             }
-        } else if let Some(model) = self.file_tree_diff.conflict_model.as_mut()
-            && model.next_unresolved(forward).is_some()
+        } else if let Some(hunk_ix) = self
+            .file_tree_diff
+            .conflict_model
+            .as_mut()
+            .and_then(|model| model.next_unresolved(forward))
         {
+            if let Some(model) = self.file_tree_diff.conflict_model.as_ref() {
+                let show_base = self.file_tree_diff.conflict_show_base;
+                if let Some(row) = ui::conflict_row_index_for_hunk(
+                    model,
+                    ui::ConflictSide::Current,
+                    show_base,
+                    hunk_ix,
+                ) {
+                    self.file_tree_diff
+                        .conflict_current_scroll
+                        .vertical
+                        .scroll_to_item(row, ScrollStrategy::Center);
+                }
+                if let Some(row) = ui::conflict_row_index_for_hunk(
+                    model,
+                    ui::ConflictSide::Incoming,
+                    show_base,
+                    hunk_ix,
+                ) {
+                    self.file_tree_diff
+                        .conflict_incoming_scroll
+                        .vertical
+                        .scroll_to_item(row, ScrollStrategy::Center);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn is_showing_structured_conflict(&self, cx: &App) -> bool {
+        if self.file_tree_diff.conflict_view_mode == settings::ConflictViewMode::Inline
+            || self.file_tree_diff.conflict_model.is_none()
+        {
+            return false;
+        }
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let tab_ref = tab.read(cx);
+        if tab_ref.center_view() != CenterView::Diff {
+            return false;
+        }
+        let is_worktree = tab_ref.selected_commit().is_none()
+            && tab_ref.comparison_target().is_none()
+            && tab_ref.selected_commits().is_empty();
+        is_worktree && tab_ref.selected_change().is_some_and(|c| c.is_conflict())
+    }
+
+    pub(crate) fn active_conflict_path(&self, cx: &App) -> Option<String> {
+        self.active_tab()
+            .and_then(|tab| tab.read(cx).selected_change().map(|c| c.path.display().to_string()))
+    }
+
+    pub(crate) fn scroll_conflict_side_to_line(
+        &self,
+        side: gpui_kit::component::diff::DiffSide,
+        line: usize,
+    ) {
+        let Some(model) = self.file_tree_diff.conflict_model.as_ref() else {
+            return;
+        };
+        let (conflict_side, scroll) = match side {
+            gpui_kit::component::diff::DiffSide::Original => (
+                ui::ConflictSide::Current,
+                &self.file_tree_diff.conflict_current_scroll.vertical,
+            ),
+            gpui_kit::component::diff::DiffSide::Modified => (
+                ui::ConflictSide::Incoming,
+                &self.file_tree_diff.conflict_incoming_scroll.vertical,
+            ),
+        };
+        if let Some(row) = ui::conflict_row_index_for_line(
+            model,
+            conflict_side,
+            self.file_tree_diff.conflict_show_base,
+            line,
+        ) {
+            scroll.scroll_to_item(row, ScrollStrategy::Center);
+        }
+    }
+
+    pub(crate) fn conflict_click_line(
+        &mut self,
+        side: ui::ConflictSide,
+        line: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.active_conflict_path(cx) else {
+            return;
+        };
+        let diff_side = match side {
+            ui::ConflictSide::Current => gpui_kit::component::diff::DiffSide::Original,
+            ui::ConflictSide::Incoming => gpui_kit::component::diff::DiffSide::Modified,
+        };
+        let pos = gpui_kit::component::diff::DiffLinePosition::new(path, diff_side, line);
+        self.search_inputs
+            .diff_search
+            .record_clicked_position(pos, DiffMode::Split);
+    }
+
+    pub(crate) fn conflict_select_word(
+        &mut self,
+        side: ui::ConflictSide,
+        line: usize,
+        byte_offset: usize,
+        word: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = self.active_conflict_path(cx) else {
+            return;
+        };
+        if let Some(model) = self.file_tree_diff.conflict_model.as_ref() {
+            self.search_inputs
+                .diff_search
+                .sync_for_conflict_model(&path, model);
+        }
+        let diff_side = match side {
+            ui::ConflictSide::Current => gpui_kit::component::diff::DiffSide::Original,
+            ui::ConflictSide::Incoming => gpui_kit::component::diff::DiffSide::Modified,
+        };
+        if self.search_inputs.diff_search.select_word_in_conflict(
+            &path,
+            diff_side,
+            line,
+            byte_offset,
+            &word,
+        ) {
             cx.notify();
         }
     }
@@ -2315,6 +2445,80 @@ impl GitHunk {
         if !self.is_showing_text_diff(cx) {
             return;
         }
+        if self.is_showing_structured_conflict(cx) {
+            if let Some(editor) = self.file_tree_diff.conflict_result_textarea.as_ref()
+                && editor.read(cx).focus_handle(cx).is_focused(window)
+            {
+                window.dispatch_action(Box::new(gpui_kit::component::input::Search), cx);
+                return;
+            }
+            if let (Some(path), Some(model)) = (
+                self.active_conflict_path(cx),
+                self.file_tree_diff.conflict_model.as_ref(),
+            ) {
+                self.search_inputs
+                    .diff_search
+                    .sync_for_conflict_model(&path, model);
+                let preferred_side = self
+                    .focused_diff_search_side(window, cx)
+                    .or_else(|| {
+                        self.search_inputs
+                            .diff_search
+                            .last_pointer_pos
+                            .as_ref()
+                            .map(|(p, _)| p.side())
+                    })
+                    .unwrap_or(self.search_inputs.diff_search.active_side);
+                let target_side = self
+                    .search_inputs
+                    .diff_search
+                    .resolve_target_side(preferred_side, DiffMode::Split);
+                self.search_inputs.diff_search.active_side = target_side;
+                self.search_inputs
+                    .diff_search
+                    .side_state_mut(target_side)
+                    .open = true;
+                let seed = self.search_inputs.diff_search.selection_term.clone();
+                if !seed.is_empty() {
+                    self.search_inputs
+                        .diff_search
+                        .side_state_mut(target_side)
+                        .query = seed.clone();
+                    let input = match target_side {
+                        gpui_kit::component::diff::DiffSide::Original => {
+                            &self.search_inputs.diff_search_left_input
+                        }
+                        gpui_kit::component::diff::DiffSide::Modified => {
+                            &self.search_inputs.diff_search_right_input
+                        }
+                    };
+                    input.update(cx, |input, cx| input.set_value(seed, window, cx));
+                }
+                self.search_inputs
+                    .diff_search
+                    .recompute_search_side(target_side, DiffMode::Split, &[]);
+                if let Some(pos) = self
+                    .search_inputs
+                    .diff_search
+                    .side_state(target_side)
+                    .active_match_position()
+                {
+                    self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
+                    self.scroll_conflict_side_to_line(pos.side(), pos.line());
+                }
+                let target_input = match target_side {
+                    gpui_kit::component::diff::DiffSide::Original => {
+                        self.search_inputs.diff_search_left_input.clone()
+                    }
+                    gpui_kit::component::diff::DiffSide::Modified => {
+                        self.search_inputs.diff_search_right_input.clone()
+                    }
+                };
+                Self::focus_and_select_all_input(target_input, window, cx);
+                cx.notify();
+                return;
+            }
+        }
         let patch = self.active_diff_patch(cx);
         let blame_enabled = self.file_tree_diff.diff_blame_enabled;
         let target_side = if let Some(state) = self.active_diff_state(cx) {
@@ -2542,6 +2746,30 @@ impl GitHunk {
             gpui_kit::component::diff::DiffSide::Modified => 1,
         };
         self.search_inputs.diff_search_pending[side_ix] = false;
+        if self.is_showing_structured_conflict(cx)
+            && let (Some(path), Some(model)) = (
+                self.active_conflict_path(cx),
+                self.file_tree_diff.conflict_model.as_ref(),
+            )
+        {
+            self.search_inputs
+                .diff_search
+                .sync_for_conflict_model(&path, model);
+            self.search_inputs
+                .diff_search
+                .recompute_search_side(side, DiffMode::Split, &[]);
+            if let Some(pos) = self
+                .search_inputs
+                .diff_search
+                .side_state(side)
+                .active_match_position()
+            {
+                self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
+                self.scroll_conflict_side_to_line(pos.side(), pos.line());
+            }
+            cx.notify();
+            return;
+        }
         let patch = self.active_diff_patch(cx);
         let blame_enabled = self.file_tree_diff.diff_blame_enabled;
         if let Some(state) = self.active_diff_state(cx) {
@@ -2607,7 +2835,9 @@ impl GitHunk {
             .step_search_side(side, forward)
         {
             self.search_inputs.diff_search.viewport_anchor_line = Some(pos.line());
-            if self.file_tree_diff.diff_blame_enabled {
+            if self.is_showing_structured_conflict(cx) {
+                self.scroll_conflict_side_to_line(pos.side(), pos.line());
+            } else if self.file_tree_diff.diff_blame_enabled {
                 self.file_tree_diff
                     .blame_scroll
                     .scroll_to_item(pos.line().saturating_sub(1), ScrollStrategy::Center);
@@ -2632,6 +2862,30 @@ impl GitHunk {
 
     pub(crate) fn diff_select_next_occurrence(&mut self, cx: &mut Context<Self>) {
         if !self.is_showing_text_diff(cx) {
+            return;
+        }
+        if self.is_showing_structured_conflict(cx)
+            && let (Some(path), Some(model)) = (
+                self.active_conflict_path(cx),
+                self.file_tree_diff.conflict_model.as_ref(),
+            )
+        {
+            self.search_inputs
+                .diff_search
+                .sync_for_conflict_model(&path, model);
+            let selected = self.search_inputs.diff_search.selection_term.clone();
+            let (changed, scroll_pos) = self.search_inputs.diff_search.select_next_occurrence(
+                &selected,
+                None,
+                DiffMode::Split,
+                &[],
+            );
+            if changed {
+                if let Some(pos) = scroll_pos {
+                    self.scroll_conflict_side_to_line(pos.side(), pos.line());
+                }
+                cx.notify();
+            }
             return;
         }
         let patch = self.active_diff_patch(cx);

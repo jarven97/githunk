@@ -492,6 +492,20 @@ impl GitHunk {
                 &diff_files,
             );
         }
+        self.build_code_search_overlays(diff_mode, colors, cx)
+    }
+
+    pub(crate) fn build_code_search_overlays(
+        &mut self,
+        diff_mode: DiffMode,
+        colors: gpui_kit::component::ThemeColor,
+        cx: &mut Context<Self>,
+    ) -> (
+        Vec<gpui_kit::component::diff::DiffSpanHighlight>,
+        Vec<gpui_kit::component::diff::DiffDecoration>,
+        Vec<AnyElement>,
+        bool,
+    ) {
         let (spans, decos) = self.search_inputs.diff_search.build_highlights(colors);
         let (has_left, has_right) = self.search_inputs.diff_search.available_sides();
         let app_weak = cx.weak_entity();
@@ -933,8 +947,6 @@ impl GitHunk {
                         .image_view
                         .sync_key(ui::image_view_key_for_diff(img_diff));
                 }
-                let (span_highlights, decorations, search_overlays, search_open) =
-                    self.prepare_code_search(&diff_state, active_patch, colors, cx);
                 let change_is_conflict = change.as_ref().is_some_and(|c| c.is_conflict());
                 let remaining_conflicted_files = tab
                     .read(cx)
@@ -949,6 +961,26 @@ impl GitHunk {
                     let worktree = tab.read(cx).active_worktree.clone();
                     self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
                 }
+                let showing_structured_conflict = is_worktree
+                    && change_is_conflict
+                    && self.file_tree_diff.conflict_view_mode
+                        != settings::ConflictViewMode::Inline
+                    && self.file_tree_diff.conflict_model.is_some();
+                let (span_highlights, decorations, search_overlays, search_open) =
+                    if showing_structured_conflict
+                        && let Some(model) = self.file_tree_diff.conflict_model.as_ref()
+                    {
+                        let conflict_path = selected_path
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default();
+                        self.search_inputs
+                            .diff_search
+                            .sync_for_conflict_model(&conflict_path, model);
+                        self.build_code_search_overlays(DiffMode::Split, colors, cx)
+                    } else {
+                        self.prepare_code_search(&diff_state, active_patch, colors, cx)
+                    };
                 let conflict_result_textarea = (is_worktree && change_is_conflict)
                     .then(|| self.ensure_conflict_result_textarea(window, cx));
                 let image_view = self.file_tree_diff.image_view.clone();
@@ -1018,6 +1050,22 @@ impl GitHunk {
                             move |_, window, cx| {
                                 app.update(cx, |app, cx| {
                                     app.conflict_sync_result_from_choices(window, cx)
+                                })
+                                .ok();
+                            }
+                        }),
+                        on_click_line: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |side, line, _, cx| {
+                                app.update(cx, |app, cx| app.conflict_click_line(side, line, cx))
+                                    .ok();
+                            }
+                        }),
+                        on_select_word: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |side, line, byte_offset, word, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.conflict_select_word(side, line, byte_offset, word, cx)
                                 })
                                 .ok();
                             }
