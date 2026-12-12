@@ -913,6 +913,9 @@ impl Render for PetFloatingWindowView {
             trick_progress: ctrl.runtime.trick_progress,
             alert_state: ctrl.runtime.workspace.alert_state,
             show_lgtm_stamp: ctrl.runtime.show_lgtm_stamp(now),
+            show_rainbow: ctrl.runtime.is_rainbow_active(now)
+                && !ctrl.settings.quiet_mode
+                && !ctrl.settings.reduced_motion,
             reduced_motion: ctrl.settings.reduced_motion,
         });
 
@@ -1357,6 +1360,9 @@ pub fn render_pet_roam_overlay_with_toy(
         trick_progress: runtime.trick_progress,
         alert_state: runtime.workspace.alert_state,
         show_lgtm_stamp: runtime.show_lgtm_stamp(now),
+        show_rainbow: runtime.is_rainbow_active(now)
+            && !settings.quiet_mode
+            && !settings.reduced_motion,
         reduced_motion: settings.reduced_motion,
     });
 

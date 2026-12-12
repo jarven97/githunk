@@ -1702,3 +1702,240 @@ fn edge_perch_toy_rally_and_quiet_mode_behave_as_designed() {
     );
     assert!(q_rt.target_norm.is_none());
 }
+
+#[test]
+fn time_greeting_slot_boundaries_and_deduplication_work() {
+    use crate::{PetGreetingSlot, detect_greeting_slot};
+
+    assert_eq!(detect_greeting_slot(5, 59), None);
+    assert_eq!(detect_greeting_slot(6, 0), Some(PetGreetingSlot::Morning));
+    assert_eq!(detect_greeting_slot(9, 30), Some(PetGreetingSlot::Morning));
+    assert_eq!(detect_greeting_slot(9, 31), None);
+    assert_eq!(detect_greeting_slot(13, 29), None);
+    assert_eq!(
+        detect_greeting_slot(13, 30),
+        Some(PetGreetingSlot::Afternoon)
+    );
+    assert_eq!(
+        detect_greeting_slot(14, 30),
+        Some(PetGreetingSlot::Afternoon)
+    );
+    assert_eq!(detect_greeting_slot(14, 31), None);
+    assert_eq!(detect_greeting_slot(23, 29), None);
+    assert_eq!(
+        detect_greeting_slot(23, 30),
+        Some(PetGreetingSlot::LateNight)
+    );
+    assert_eq!(detect_greeting_slot(0, 0), Some(PetGreetingSlot::LateNight));
+    assert_eq!(detect_greeting_slot(3, 0), Some(PetGreetingSlot::LateNight));
+    assert_eq!(detect_greeting_slot(3, 1), None);
+
+    let now = Instant::now();
+    let clabels = PetCompanionLabels::default();
+    let mut rt = PetRuntimeState::default();
+
+    // First morning greeting triggers once.
+    assert!(rt.maybe_trigger_time_greeting("2026-12-11", 8, 15, &clabels, PetMood::Chill, now,));
+    assert_eq!(
+        rt.active_speech_bubble(now),
+        Some(clabels.greeting_morning.as_ref())
+    );
+
+    // Same day + same slot is deduplicated.
+    assert!(!rt.maybe_trigger_time_greeting(
+        "2026-12-11",
+        8,
+        45,
+        &clabels,
+        PetMood::Chill,
+        now + Duration::from_secs(10),
+    ));
+
+    // Different slot on the same day triggers.
+    assert!(rt.maybe_trigger_time_greeting(
+        "2026-12-11",
+        14,
+        0,
+        &clabels,
+        PetMood::Chill,
+        now + Duration::from_secs(20),
+    ));
+    assert_eq!(
+        rt.active_speech_bubble(now + Duration::from_secs(20)),
+        Some(clabels.greeting_afternoon.as_ref())
+    );
+
+    // Next day resets deduplication for Morning.
+    assert!(rt.maybe_trigger_time_greeting(
+        "2026-12-12",
+        7,
+        0,
+        &clabels,
+        PetMood::Chill,
+        now + Duration::from_secs(30),
+    ));
+
+    // Suppressed under quiet_mode, busy, or Sleepy/Hibernate.
+    rt.quiet_mode = true;
+    assert!(!rt.maybe_trigger_time_greeting(
+        "2026-12-13",
+        8,
+        0,
+        &clabels,
+        PetMood::Chill,
+        now + Duration::from_secs(40),
+    ));
+    rt.quiet_mode = false;
+    rt.is_busy = true;
+    assert!(!rt.maybe_trigger_time_greeting(
+        "2026-12-13",
+        8,
+        0,
+        &clabels,
+        PetMood::Chill,
+        now + Duration::from_secs(40),
+    ));
+    rt.is_busy = false;
+    assert!(!rt.maybe_trigger_time_greeting(
+        "2026-12-13",
+        8,
+        0,
+        &clabels,
+        PetMood::Sleepy,
+        now + Duration::from_secs(40),
+    ));
+}
+
+#[test]
+fn smart_auto_weather_reacts_to_git_events_and_triggers_rainbow() {
+    use crate::{PetWeather, PetWeatherMode, RAINBOW_DURATION};
+
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    rt.sync_weather_mode(PetWeatherMode::Auto, now);
+
+    // MergeConflict turns Auto weather Rainy.
+    rt.trigger_git_event(PetGitEvent::MergeConflict, None, PetMood::Chill, now);
+    assert_eq!(rt.weather, PetWeather::Rainy);
+    assert!(!rt.is_rainbow_active(now));
+
+    // ConflictResolved clears rain to Sunny and activates rainbow.
+    let resolved_at = now + Duration::from_secs(2);
+    rt.trigger_git_event(
+        PetGitEvent::ConflictResolved,
+        None,
+        PetMood::Chill,
+        resolved_at,
+    );
+    assert_eq!(rt.weather, PetWeather::Sunny);
+    assert!(rt.is_rainbow_active(resolved_at));
+    assert!(!rt.is_rainbow_active(resolved_at + RAINBOW_DURATION + Duration::from_secs(1)));
+
+    // Two consecutive OperationFailed events trigger Rainy, and PushSuccess clears it.
+    let fail1 = resolved_at + Duration::from_secs(20);
+    rt.trigger_git_event(PetGitEvent::OperationFailed, None, PetMood::Chill, fail1);
+    assert_eq!(rt.weather, PetWeather::Sunny);
+    rt.trigger_git_event(
+        PetGitEvent::OperationFailed,
+        None,
+        PetMood::Chill,
+        fail1 + Duration::from_secs(1),
+    );
+    assert_eq!(rt.weather, PetWeather::Rainy);
+
+    rt.trigger_git_event(
+        PetGitEvent::PushSuccess,
+        None,
+        PetMood::OnFire,
+        fail1 + Duration::from_secs(2),
+    );
+    assert_eq!(rt.weather, PetWeather::Sunny);
+
+    // Fixed weather mode ignores Auto overrides.
+    let mut fixed = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    fixed.sync_weather_mode(PetWeatherMode::Snowy, now);
+    fixed.trigger_git_event(PetGitEvent::MergeConflict, None, PetMood::Chill, now);
+    assert_eq!(fixed.weather, PetWeather::Snowy);
+    fixed.trigger_git_event(
+        PetGitEvent::ConflictResolved,
+        None,
+        PetMood::Chill,
+        resolved_at,
+    );
+    assert_eq!(fixed.weather, PetWeather::Snowy);
+
+    // Weighted auto weather reflects winter snow, OnFire sun, and failure rain biases.
+    let mut w_winter = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    w_winter.set_rng_seed(0x9E37_79B9_7F4A_7C15);
+    let mut w_summer = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    w_summer.set_rng_seed(0x9E37_79B9_7F4A_7C15);
+    let mut w_fire = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    w_fire.set_rng_seed(0x9E37_79B9_7F4A_7C15);
+    let mut w_fail = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    w_fail.set_rng_seed(0x9E37_79B9_7F4A_7C15);
+    w_fail.workspace.alert_state = PetRepoAlertState::Conflict;
+
+    let mut snowy_winter = 0usize;
+    let mut snowy_summer = 0usize;
+    let mut sunny_on_fire = 0usize;
+    let mut rainy_after_fail = 0usize;
+    for _ in 0..400 {
+        if w_winter.pick_weighted_auto_weather(1, PetMood::Chill, now) == PetWeather::Snowy {
+            snowy_winter += 1;
+        }
+        if w_summer.pick_weighted_auto_weather(7, PetMood::Chill, now) == PetWeather::Snowy {
+            snowy_summer += 1;
+        }
+        if w_fire.pick_weighted_auto_weather(7, PetMood::OnFire, now) == PetWeather::Sunny {
+            sunny_on_fire += 1;
+        }
+        if w_fail.pick_weighted_auto_weather(7, PetMood::Chill, now) == PetWeather::Rainy {
+            rainy_after_fail += 1;
+        }
+    }
+    assert!(snowy_winter > snowy_summer);
+    assert!(sunny_on_fire > 200);
+    assert!(rainy_after_fail > 150);
+}
+
+#[gpui_kit::test]
+fn growth_card_v3_toggles_achievement_atlas_panel(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::{AppContext as _, VisualTestContext};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+
+    let settings = PetSettings {
+        species: PetSpecies::Cat,
+        ..Default::default()
+    };
+    let controller = cx.new(|_| {
+        crate::PetController::new(
+            settings,
+            crate::PetGrowthSnapshot::default(),
+            crate::PetLabels::english_defaults(),
+        )
+    });
+
+    let ctrl_for_win = controller.clone();
+    let window = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| crate::PetGrowthCardView::new(ctrl_for_win, cx));
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+
+    assert!(vcx.debug_bounds("activity-pet-growth-card").is_some());
+    assert!(vcx.debug_bounds("activity-pet-focus-btn").is_some());
+    assert!(vcx.debug_bounds("activity-pet-atlas-btn").is_some());
+    assert!(vcx.debug_bounds("activity-pet-atlas-panel").is_none());
+
+    // Clicking the atlas button expands the collapsible Achievement Atlas panel.
+    let atlas_btn = vcx
+        .debug_bounds("activity-pet-atlas-btn")
+        .expect("atlas button should be laid out");
+    vcx.simulate_click(atlas_btn.center(), gpui_kit::Modifiers::default());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("activity-pet-atlas-panel").is_some());
+}

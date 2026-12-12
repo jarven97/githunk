@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use chrono::{Local, Timelike};
+use chrono::{Datelike, Local, Timelike};
 
 use crate::model::{
     PetBondTier, PetCompanionLabels, PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode,
@@ -39,6 +39,7 @@ pub const TYPING_DURATION: Duration = Duration::from_millis(1_500);
 pub const TYPING_THROTTLE: Duration = Duration::from_millis(250);
 pub const ALERT_DURATION: Duration = Duration::from_millis(1_800);
 pub const LGTM_STAMP_DURATION: Duration = Duration::from_millis(2_400);
+pub const RAINBOW_DURATION: Duration = Duration::from_secs(12);
 pub const DIRTY_REMIND_COOLDOWN: Duration = Duration::from_secs(30 * 60);
 pub const DIRTY_REMIND_THRESHOLD: usize = 15;
 
@@ -56,6 +57,26 @@ pub enum PetFacing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetBubbleAction {
     OpenTerminal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PetGreetingSlot {
+    Morning,
+    Afternoon,
+    LateNight,
+}
+
+pub fn detect_greeting_slot(hour: u32, minute: u32) -> Option<PetGreetingSlot> {
+    let mins = hour * 60 + minute;
+    if (6 * 60..=9 * 60 + 30).contains(&mins) {
+        Some(PetGreetingSlot::Morning)
+    } else if (13 * 60 + 30..=14 * 60 + 30).contains(&mins) {
+        Some(PetGreetingSlot::Afternoon)
+    } else if mins >= 23 * 60 + 30 || mins <= 3 * 60 {
+        Some(PetGreetingSlot::LateNight)
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,10 +208,16 @@ pub struct PetRuntimeState {
     pub speech_bubble: Option<(String, Instant)>,
     pub pending_bubble_action: Option<PetBubbleAction>,
     pub weather: PetWeather,
+    weather_mode: PetWeatherMode,
     pub next_weather_at: Option<Instant>,
     pub lightning_flash_until: Option<Instant>,
     next_lightning_at: Option<Instant>,
     pub thunder_cower_until: Option<Instant>,
+    pub rainbow_until: Option<Instant>,
+    pub recent_positive_until: Option<Instant>,
+    pub consecutive_failures: u8,
+    auto_weather_override: bool,
+    last_greeting_slot: Option<(String, PetGreetingSlot)>,
     pub active_scene: PetScene,
     pub scene_until: Option<Instant>,
     pub micro_action: PetMicroAction,
@@ -259,10 +286,16 @@ impl PetRuntimeState {
             speech_bubble: None,
             pending_bubble_action: None,
             weather: PetWeather::Sunny,
+            weather_mode: PetWeatherMode::Auto,
             next_weather_at: None,
             lightning_flash_until: None,
             next_lightning_at: None,
             thunder_cower_until: None,
+            rainbow_until: None,
+            recent_positive_until: None,
+            consecutive_failures: 0,
+            auto_weather_override: false,
+            last_greeting_slot: None,
             active_scene: PetScene::None,
             scene_until: None,
             micro_action: PetMicroAction::None,
@@ -304,6 +337,7 @@ impl PetRuntimeState {
 
     pub fn from_settings(settings: &PetSettings) -> Self {
         let mut state = Self::new(settings.habitat, settings.roam_pos);
+        state.weather_mode = settings.weather_mode;
         if let Some(fixed) = settings.weather_mode.fixed_weather() {
             state.weather = fixed;
         }
@@ -338,6 +372,54 @@ impl PetRuntimeState {
 
     pub fn is_thunder_cowering(&self, now: Instant) -> bool {
         self.thunder_cower_until.is_some_and(|until| now < until)
+    }
+
+    pub fn is_rainbow_active(&self, now: Instant) -> bool {
+        self.rainbow_until.is_some_and(|until| now < until)
+    }
+
+    pub fn trigger_rainbow(&mut self, duration: Duration, now: Instant) {
+        if !self.quiet_mode && !self.reduced_motion {
+            self.rainbow_until = Some(now + duration);
+        }
+    }
+
+    pub fn maybe_trigger_time_greeting(
+        &mut self,
+        date_str: &str,
+        hour: u32,
+        minute: u32,
+        clabels: &PetCompanionLabels,
+        mood: PetMood,
+        now: Instant,
+    ) -> bool {
+        if self.quiet_mode
+            || self.is_busy
+            || self.dragging
+            || mood.is_sleep_state()
+            || self.active_scene == PetScene::NightSleep
+            || self.active_speech_bubble(now).is_some()
+        {
+            return false;
+        }
+        let Some(slot) = detect_greeting_slot(hour, minute) else {
+            return false;
+        };
+        if self
+            .last_greeting_slot
+            .as_ref()
+            .is_some_and(|(d, s)| d == date_str && *s == slot)
+        {
+            return false;
+        }
+        self.last_greeting_slot = Some((date_str.to_owned(), slot));
+        let msg = match slot {
+            PetGreetingSlot::Morning => clabels.greeting_morning.to_string(),
+            PetGreetingSlot::Afternoon => clabels.greeting_afternoon.to_string(),
+            PetGreetingSlot::LateNight => clabels.greeting_late_night.to_string(),
+        };
+        self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
+        true
     }
 
     /// Resolves effective motion strictly following priority:
@@ -419,9 +501,11 @@ impl PetRuntimeState {
     }
 
     pub fn sync_weather_mode(&mut self, mode: PetWeatherMode, now: Instant) {
+        self.weather_mode = mode;
         match mode.fixed_weather() {
             Some(fixed) => {
                 self.weather = fixed;
+                self.auto_weather_override = false;
                 self.next_weather_at = None;
                 if fixed == PetWeather::Thunder && self.next_lightning_at.is_none() {
                     self.schedule_next_lightning(now);
@@ -449,13 +533,36 @@ impl PetRuntimeState {
         self.next_lightning_at = Some(now + Duration::from_secs_f32(secs));
     }
 
-    fn pick_random_weather(&mut self) -> PetWeather {
-        let r = self.next_f32();
-        if r < 0.45 {
+    pub fn pick_weighted_auto_weather(
+        &mut self,
+        month: u32,
+        mood: PetMood,
+        now: Instant,
+    ) -> PetWeather {
+        let mut w_sunny = 0.45f32;
+        let mut w_rainy = 0.27f32;
+        let mut w_snowy = 0.18f32;
+        let w_thunder = 0.10f32;
+
+        if matches!(month, 12 | 1 | 2) {
+            w_snowy += 0.30;
+        }
+        if mood == PetMood::OnFire || self.recent_positive_until.is_some_and(|u| now < u) {
+            w_sunny += 0.35;
+        }
+        if self.workspace.alert_state == PetRepoAlertState::Conflict
+            || self.consecutive_failures >= 2
+        {
+            w_rainy += 0.40;
+        }
+
+        let total = w_sunny + w_rainy + w_snowy + w_thunder;
+        let r = self.next_f32() * total;
+        if r < w_sunny {
             PetWeather::Sunny
-        } else if r < 0.72 {
+        } else if r < w_sunny + w_rainy {
             PetWeather::Rainy
-        } else if r < 0.90 {
+        } else if r < w_sunny + w_rainy + w_snowy {
             PetWeather::Snowy
         } else {
             PetWeather::Thunder
@@ -982,6 +1089,52 @@ impl PetRuntimeState {
                 self.physics.trigger_ear_twitch(false);
             }
         }
+        if self.weather_mode == PetWeatherMode::Auto {
+            match event {
+                PetGitEvent::PushSuccess | PetGitEvent::ReviewAllViewed => {
+                    self.recent_positive_until = Some(now + Duration::from_secs(180));
+                    self.consecutive_failures = 0;
+                    if matches!(self.weather, PetWeather::Rainy | PetWeather::Thunder) {
+                        self.weather = PetWeather::Sunny;
+                        self.auto_weather_override = false;
+                    }
+                    if !self.quiet_mode && !self.reduced_motion && self.next_f32() < 0.20 {
+                        self.rainbow_until = Some(now + RAINBOW_DURATION);
+                    }
+                }
+                PetGitEvent::MergeConflict => {
+                    self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                    self.weather = PetWeather::Rainy;
+                    self.auto_weather_override = true;
+                }
+                PetGitEvent::OperationFailed => {
+                    self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                    if self.consecutive_failures >= 2 {
+                        self.weather = PetWeather::Rainy;
+                        self.auto_weather_override = true;
+                    }
+                }
+                PetGitEvent::ConflictResolved => {
+                    self.consecutive_failures = 0;
+                    self.recent_positive_until = Some(now + Duration::from_secs(180));
+                    if self.auto_weather_override || self.weather == PetWeather::Rainy {
+                        self.weather = PetWeather::Sunny;
+                        self.auto_weather_override = false;
+                        self.trigger_rainbow(RAINBOW_DURATION, now);
+                    }
+                }
+                PetGitEvent::CommitSuccess
+                | PetGitEvent::MergeSuccess
+                | PetGitEvent::RebaseSuccess => {
+                    self.consecutive_failures = 0;
+                    if self.auto_weather_override {
+                        self.weather = PetWeather::Sunny;
+                        self.auto_weather_override = false;
+                    }
+                }
+                _ => {}
+            }
+        }
         if let Some(msg) = message
             && !self.quiet_mode
         {
@@ -1388,6 +1541,7 @@ impl PetRuntimeState {
             || self.active_treat.is_some()
             || self.typing_until.is_some()
             || self.lgtm_stamp_until.is_some()
+            || self.rainbow_until.is_some()
             || self.cursor_chase
             || self.toss_vx_px.abs() > 8.0
             || self.micro_action != PetMicroAction::None
@@ -1445,7 +1599,7 @@ impl PetRuntimeState {
                     || (self.habitat == PetHabitatMode::FreeRoam
                         && !self.quiet_mode
                         && !self.reduced_motion
-                        && self.weather != PetWeather::Sunny)
+                        && (self.weather != PetWeather::Sunny || self.rainbow_until.is_some()))
                 {
                     Some(AMBIENT_FX_TICK_INTERVAL)
                 } else if self.speech_bubble.is_some() {
@@ -1658,6 +1812,12 @@ impl PetRuntimeState {
         if self.thunder_cower_until.is_some_and(|u| now >= u) {
             self.thunder_cower_until = None;
         }
+        if self.rainbow_until.is_some_and(|u| now >= u) {
+            self.rainbow_until = None;
+        }
+        if self.recent_positive_until.is_some_and(|u| now >= u) {
+            self.recent_positive_until = None;
+        }
 
         if self.focus.tick(dt) {
             let mins = (self.focus.total_secs / 60).max(1);
@@ -1673,7 +1833,8 @@ impl PetRuntimeState {
             && let Some(due) = self.next_weather_at
             && now >= due
         {
-            self.weather = self.pick_random_weather();
+            self.weather = self.pick_weighted_auto_weather(Local::now().month(), mood, now);
+            self.auto_weather_override = false;
             self.schedule_next_weather(now);
             if self.weather == PetWeather::Thunder {
                 self.schedule_next_lightning(now);
