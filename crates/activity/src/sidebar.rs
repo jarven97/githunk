@@ -527,7 +527,7 @@ fn render_repo_multi_list(
                     (entry.input_path.clone(), name, false)
                 }
             };
-            if !query.is_empty() && !name.to_lowercase().contains(query) {
+            if !query.is_empty() && !contains_case_insensitive(&name, query) {
                 return None;
             }
             let checked = props
@@ -690,8 +690,11 @@ fn render_author_multi_list(
             if query.is_empty() {
                 return true;
             }
-            author.display_name.to_lowercase().contains(query)
-                || author.emails.iter().any(|email| email.contains(query))
+            contains_case_insensitive(&author.display_name, query)
+                || author
+                    .emails
+                    .iter()
+                    .any(|email| contains_case_insensitive(email, query))
         })
         .map(|author| {
             let checked = props.selected_authors.contains(&author.canonical_id);
@@ -869,4 +872,34 @@ fn render_author_multi_list(
             )
         })
         .into_any_element()
+}
+
+fn contains_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let hay = haystack.as_bytes();
+        let needle = needle_lower.as_bytes();
+        return hay
+            .windows(needle.len())
+            .any(|window| window.eq_ignore_ascii_case(needle));
+    }
+    haystack.to_lowercase().contains(needle_lower)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_case_insensitive;
+
+    #[test]
+    fn ascii_and_unicode_case_insensitive_search() {
+        assert!(contains_case_insensitive("GitHunk", ""));
+        assert!(contains_case_insensitive("GitHunk", "hunk"));
+        assert!(contains_case_insensitive("Alice@Example.COM", "example"));
+        assert!(!contains_case_insensitive("GitHunk", "snapit"));
+        assert!(!contains_case_insensitive("hi", "hello"));
+        assert!(contains_case_insensitive("张三-Dev", "张三"));
+        assert!(contains_case_insensitive("Über", "über"));
+    }
 }
