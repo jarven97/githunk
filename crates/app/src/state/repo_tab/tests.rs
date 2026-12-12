@@ -2085,3 +2085,205 @@ fn stash_pop_suppresses_wip_row_until_popped_stash_history_arrives() {
     assert_eq!(crate::ui::commit_row_offset_for_tab(&tab), 1);
     assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
 }
+
+#[test]
+fn parked_tab_preserves_wip_hint_across_unpark_until_working_tree_lands() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-park-wip"));
+    let head = [0x91; 20];
+
+    let mut dirty = snapshot("/repo-park-wip", "a.rs");
+    dirty.head = Some(head);
+    tab.apply_snapshot(dirty.clone());
+    assert_eq!(tab.graph_wip_display(), (1, None));
+
+    // Park the dirty tab and unpark it with a head-only bootstrap snapshot
+    // (which has empty `changes` while `working_tree_loading` is true).
+    tab.park();
+    tab.begin_unpark();
+    let mut head_only = snapshot("/repo-park-wip", "a.rs");
+    head_only.head = Some(head);
+    head_only.changes.clear();
+    tab.apply_head_only_snapshot(head_only);
+
+    assert!(tab.is_working_tree_loading());
+    assert_eq!(
+        tab.graph_wip_display(),
+        (1, None),
+        "unparking a previously dirty tab must keep showing the WIP row while working-tree scan runs"
+    );
+
+    let history = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid: head,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-11T00:00:00Z".into(),
+            subject: "initial".into(),
+            body: Default::default(),
+            refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+        }],
+        head: Some(head),
+        truncated: false,
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
+    tab.apply_history(history, layout);
+    let layout_ptr_before = Arc::as_ptr(tab.graph_layout().expect("layout"));
+
+    // Working-tree scan finishes with the same dirty state: no relayout needed.
+    tab.merge_working_tree_snapshot(dirty.clone());
+    assert!(!tab.is_working_tree_loading());
+    assert_eq!(tab.graph_wip_display(), (1, None));
+    assert_eq!(
+        Arc::as_ptr(tab.graph_layout().expect("layout")),
+        layout_ptr_before,
+        "matching working-tree scan after parked hint should not trigger redundant relayout"
+    );
+
+    // Park again, unpark, and simulate the working tree having become clean
+    // externally while parked: WIP row clears once the scan completes.
+    tab.park();
+    tab.begin_unpark();
+    let mut head_only_clean = snapshot("/repo-park-wip", "a.rs");
+    head_only_clean.head = Some(head);
+    head_only_clean.changes.clear();
+    tab.apply_head_only_snapshot(head_only_clean.clone());
+    assert_eq!(tab.graph_wip_display(), (1, None));
+
+    let history2 = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid: head,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-11T00:00:00Z".into(),
+            subject: "initial".into(),
+            body: Default::default(),
+            refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+        }],
+        head: Some(head),
+        truncated: false,
+    };
+    let layout2 = crate::app::layout_history_graph_with_colors(&history2, true, true, None, None);
+    tab.apply_history(history2, layout2);
+    tab.merge_working_tree_snapshot(head_only_clean);
+    assert_eq!(tab.graph_wip_display(), (0, None));
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_none()));
+}
+
+#[test]
+fn initial_history_window_relayouts_wip_synchronously_without_async_gap() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-window-sync"));
+    let count = githunk_git_core::HISTORY_INITIAL_WINDOW;
+    let commits: Vec<CommitInfo> = (0..count)
+        .map(|i| {
+            let mut oid = [0u8; 20];
+            oid[..8].copy_from_slice(&(i as u64 + 1).to_le_bytes());
+            CommitInfo {
+                oid,
+                parents: if i + 1 < count {
+                    let mut p = [0u8; 20];
+                    p[..8].copy_from_slice(&(i as u64 + 2).to_le_bytes());
+                    vec![p].into()
+                } else {
+                    Default::default()
+                },
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-11T00:00:00Z".into(),
+                subject: "c".into(),
+                body: Default::default(),
+                refs: Default::default(),
+            }
+        })
+        .collect();
+    let head = commits[0].oid;
+    let mut clean = snapshot("/repo-window-sync", "a.rs");
+    clean.head = Some(head);
+    clean.changes.clear();
+    tab.apply_snapshot(clean);
+
+    let history = CommitHistory {
+        head: Some(head),
+        commits,
+        truncated: true,
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&history, false, false, None, None);
+    tab.apply_history(history, layout);
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_none()));
+
+    // Clean -> dirty at HISTORY_INITIAL_WINDOW (2,500 commits) must relayout
+    // synchronously without deferring to an async fallback-lane frame.
+    let mut dirty = snapshot("/repo-window-sync", "a.rs");
+    dirty.head = Some(head);
+    tab.apply_snapshot(dirty);
+
+    assert!(tab.take_pending_wip_relayout().is_none());
+    assert_eq!(tab.graph_wip_display(), (1, None));
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
+}
+
+#[test]
+fn huge_history_holds_previous_wip_display_until_async_relayout_lands() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-huge-async"));
+    let count = 3_100;
+    let commits: Vec<CommitInfo> = (0..count)
+        .map(|i| {
+            let mut oid = [0u8; 20];
+            oid[..8].copy_from_slice(&(i as u64 + 1).to_le_bytes());
+            CommitInfo {
+                oid,
+                parents: if i + 1 < count {
+                    let mut p = [0u8; 20];
+                    p[..8].copy_from_slice(&(i as u64 + 2).to_le_bytes());
+                    vec![p].into()
+                } else {
+                    Default::default()
+                },
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-11T00:00:00Z".into(),
+                subject: "c".into(),
+                body: Default::default(),
+                refs: Default::default(),
+            }
+        })
+        .collect();
+    let head = commits[0].oid;
+    let mut clean = snapshot("/repo-huge-async", "a.rs");
+    clean.head = Some(head);
+    clean.changes.clear();
+    tab.apply_snapshot(clean);
+
+    let history = CommitHistory {
+        head: Some(head),
+        commits,
+        truncated: false,
+    };
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, false, None, None);
+    tab.apply_history(history, layout);
+
+    // Clean -> dirty on >3k commits defers relayout and holds `(0, None)` so
+    // the WIP row never flashes on a fallback side lane before the async layout lands.
+    let mut dirty = snapshot("/repo-huge-async", "a.rs");
+    dirty.head = Some(head);
+    tab.apply_snapshot(dirty);
+    assert_eq!(tab.graph_wip_display(), (0, None));
+
+    let (expected_history, reserve_wip_lane, merge_head, pinned) = tab
+        .take_pending_wip_relayout()
+        .expect("async relayout must be scheduled for >3k commits");
+    assert!(reserve_wip_lane);
+    assert_eq!(tab.graph_wip_display(), (0, None));
+
+    let async_layout = crate::app::layout_history_graph_with_colors(
+        &expected_history,
+        expected_history.is_complete(),
+        reserve_wip_lane,
+        merge_head,
+        pinned.as_deref(),
+    );
+    assert!(tab.apply_async_graph_layout(&expected_history, async_layout));
+    assert_eq!(tab.graph_wip_display(), (1, None));
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
+}

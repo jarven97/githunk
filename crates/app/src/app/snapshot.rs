@@ -138,13 +138,15 @@ impl GitHunk {
         {
             self.load_repo_files(tab.clone(), cx);
         }
+        // Start the working-tree status scan in parallel with the initial
+        // history load so uncommitted changes (and the graph's WIP row) land
+        // as early as possible instead of waiting behind `history-first-page`.
+        self.start_working_tree_load(id, carry.clone(), cx);
         self.tab_state
             .deferred_working_tree
             .insert(id, carry.clone());
-        // The graph is what the first paint shows; its page is requested before
-        // refs, the file watcher, and the working tree are allowed to start.
-        // When history is already loaded (switching back to a tab) there is
-        // nothing to wait for, so the deferred background loads start right away.
+        // Sidebar refs and the file watcher wait until the graph's first page
+        // is on screen. When history is already loaded, start them right away.
         if !self.load_history(tab, cx) {
             self.tab_state.deferred_working_tree.remove(&id);
             self.start_deferred_background_loads(id, carry, cx);
@@ -170,6 +172,7 @@ impl GitHunk {
         let started = Instant::now();
         let path = snapshot.context.work_dir.clone();
         let common_dir = snapshot.context.common_dir.clone();
+        let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
         let cancel = self.tab_cancel_token(id);
         let cli = self.cli.clone();
         let app = cx.entity();
@@ -182,7 +185,11 @@ impl GitHunk {
                     }
                     Some(
                         githunk_executor::MutationGate::global().with_read(&common_dir, || {
-                            let result = load_working_tree_snapshot(snapshot, &cli);
+                            let result = load_working_tree_snapshot_with_options(
+                                snapshot,
+                                &cli,
+                                scan_other_worktrees,
+                            );
                             let stamps = result.as_ref().ok().map(|snap| {
                                 (
                                     githunk_git_core::git_index_and_metadata_stamp(&snap.context),
@@ -262,8 +269,8 @@ impl GitHunk {
     }
 
     /// Launches local refs (`for-each-ref refs/heads`), remote/tag refs
-    /// (`for-each-ref refs/remotes refs/tags`), and the working-tree scan in
-    /// parallel once the graph's first page is already on screen.
+    /// (`for-each-ref refs/remotes refs/tags`), and the file watcher once the
+    /// graph's first page is already on screen.
     pub(crate) fn start_deferred_background_loads(
         &mut self,
         id: u64,
@@ -274,7 +281,6 @@ impl GitHunk {
         self.watch_active(cx);
         self.start_local_refs_load(id, context.clone(), cx);
         self.start_remote_and_tag_refs_load(id, context, cx);
-        self.start_working_tree_load(id, snapshot, cx);
     }
 
     fn start_local_refs_load(

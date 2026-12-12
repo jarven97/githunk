@@ -12,15 +12,6 @@ use crate::error::SnapshotError;
 /// helping while the repository holds dozens of worktrees.
 const WORKTREE_SCAN_WORKERS: usize = 4;
 
-pub(super) fn worktrees(
-    work_dir: &std::path::Path,
-    cli: &GitCli,
-    branch_tips: &[(String, [u8; 20])],
-    branch_upstreams: &[(String, String)],
-) -> Result<Vec<WorktreeInfo>, SnapshotError> {
-    worktrees_with_options(work_dir, cli, branch_tips, branch_upstreams, true, None)
-}
-
 pub(super) fn worktrees_with_options(
     work_dir: &std::path::Path,
     cli: &GitCli,
