@@ -185,6 +185,10 @@ fn compute_group_fingerprints(tab: &RepoTab, key: &SidebarKey) -> Option<[u64; 6
     // Submodules
     let mut h = DefaultHasher::new();
     snapshot.submodules.hash(&mut h);
+    for relative in &snapshot.submodules {
+        let dirty = snapshot.changes.iter().any(|c| c.path == *relative);
+        dirty.hash(&mut h);
+    }
     fps[SidebarGroup::Submodules.index()] = h.finish();
 
     Some(fps)
@@ -391,6 +395,7 @@ pub(super) fn branch_entries(
                 tooltip: None,
                 suffix: None,
                 worktree_meta: None,
+                submodule_meta: None,
                 active: row.active,
                 depth: row.depth,
                 folder: row.folder,
@@ -471,6 +476,7 @@ pub(super) fn worktree_entries_for(tab: &RepoTab, key: &SidebarKey) -> Vec<Sideb
                     ahead: worktree.ahead,
                     behind: worktree.behind,
                 }),
+                submodule_meta: None,
                 active: &worktree.path == active_worktree,
                 depth: 0,
                 folder: None,
@@ -530,6 +536,7 @@ pub(super) fn build_single_group_cache(
                     tooltip: None,
                     suffix: None,
                     worktree_meta: None,
+                    submodule_meta: None,
                     active: false,
                     depth: 0,
                     folder: None,
@@ -553,6 +560,7 @@ pub(super) fn build_single_group_cache(
                     tooltip: None,
                     suffix: None,
                     worktree_meta: None,
+                    submodule_meta: None,
                     active: false,
                     depth: 0,
                     folder: None,
@@ -570,16 +578,23 @@ pub(super) fn build_single_group_cache(
                 .iter()
                 .filter_map(|relative| {
                     let path = submodule_target(work_dir, Path::new(relative))?;
-                    let initialized = path.exists();
+                    let initialized = path.join(".git").exists();
+                    let dirty = snapshot.changes.iter().any(|c| c.path == *relative);
+                    let tooltip = match (initialized, dirty) {
+                        (false, _) => Some(crate::t!("sidebar.submodule_uninitialized").to_string().into()),
+                        (true, true) => Some(crate::t!("sidebar.submodule_uncommitted").to_string().into()),
+                        (true, false) => None,
+                    };
                     Some(SidebarEntry {
                         id: entry_id(key.tab_id, SidebarGroup::Submodules, relative),
                         group: SidebarGroup::Submodules,
                         label: relative.clone().into(),
                         search_text: relative.clone().into(),
                         accessibility_label: path.display().to_string().into(),
-                        tooltip: None,
+                        tooltip,
                         suffix: None,
                         worktree_meta: None,
+                        submodule_meta: Some(SubmoduleEntryMeta { initialized, dirty }),
                         active: false,
                         depth: 0,
                         folder: None,
@@ -593,6 +608,7 @@ pub(super) fn build_single_group_cache(
                             work_dir: work_dir.clone(),
                             relative: relative.clone().into(),
                             initialized,
+                            dirty,
                         }),
                     })
                 })

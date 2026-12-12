@@ -213,6 +213,8 @@ sidebar.remote: Remote
 sidebar.local: Local
 sidebar.worktrees: Worktrees
 sidebar.submodules: Submodules
+sidebar.submodule_uninitialized: Uninitialized
+sidebar.submodule_uncommitted: Uncommitted
 sidebar.collapse: Collapse sidebar
 sidebar.expand: Expand sidebar
 sidebar.collapse_group: Collapse
@@ -243,8 +245,17 @@ sidebar_menu.removing_worktree: Removing worktree…
 sidebar_menu.adding_submodule: Adding submodule…
 sidebar_menu.submodule_added: Submodule added
 sidebar_menu.worktree_removed: Worktree removed
+sidebar_menu.initializing_submodule: Initializing submodule…
+sidebar_menu.submodule_initialized: Submodule initialized
 sidebar_menu.updating_submodule: Updating submodule…
 sidebar_menu.submodule_updated: Submodule updated
+sidebar_menu.committing_submodule: Committing submodule…
+sidebar_menu.submodule_committed: Submodule committed
+sidebar_menu.removing_submodule: Removing submodule…
+sidebar_menu.submodule_removed: Submodule removed
+sidebar_menu.remove_submodule_title: Delete submodule?
+sidebar_menu.remove_submodule_description: "Delete submodule %{path}? This deinitializes it, removes it from .gitmodules and the working tree, and clears its cached git module."
+sidebar_menu.remove_submodule: "Delete %{path}"
 sidebar_menu.delete_tag_title: Delete tag?
 sidebar_menu.delete_tag_description: "Delete tag %{name} from this repository."
 sidebar_menu.delete_tag: Delete tag
@@ -262,7 +273,9 @@ sidebar_menu.open_worktree: "Open %{path}"
 sidebar_menu.copy_path: Copy path
 sidebar_menu.path_copied: Path copied
 sidebar_menu.open_submodule: "Open %{path}"
-sidebar_menu.update_submodule: "Initialize or update %{path}"
+sidebar_menu.init_submodule: "Initialize %{path}"
+sidebar_menu.update_submodule: "Update %{path}"
+sidebar_menu.commit_submodule: "Commit %{path}…"
 sidebar_menu.invalid_ref: "Cannot resolve %{reference} to a commit"
 sidebar_menu.fetch_remote: "Fetch %{name}"
 sidebar_menu.edit_remote: "Edit %{name}…"
@@ -338,6 +351,11 @@ submodule_dialog.path_label: Path (optional)
 submodule_dialog.path_placeholder: "libs/repo"
 submodule_dialog.add_submit: Add
 submodule_dialog.url_required: Enter a repository URL.
+submodule_dialog.commit_title: "Commit submodule: %{path}"
+submodule_dialog.commit_message_label: Commit message
+submodule_dialog.commit_message_placeholder: "chore: update submodule %{path}"
+submodule_dialog.commit_message_required: Enter a commit message.
+submodule_dialog.commit_submit: Commit
 graph.no_commits: No commits yet
 graph.loading_history: Loading history…
 graph.history_not_loaded: Commit history is not loaded
