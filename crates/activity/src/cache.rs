@@ -244,8 +244,8 @@ fn decode_headers_bytes(
     let tip_count = read_u32(&mut cursor)? as usize;
     let tip_bytes = read_bytes(&mut cursor, tip_count.checked_mul(20)?)?;
     let mut tip_oids = Vec::with_capacity(tip_count);
-    for chunk in tip_bytes.chunks_exact(20) {
-        tip_oids.push(chunk.try_into().ok()?);
+    for chunk in tip_bytes.as_chunks::<20>().0 {
+        tip_oids.push(*chunk);
     }
 
     let author_count = read_u32(&mut cursor)? as usize;
@@ -266,7 +266,7 @@ fn decode_headers_bytes(
     }
     let mut commits = Vec::with_capacity(commit_count);
     let author_len = authors.len() as u32;
-    for chunk in commit_bytes.chunks_exact(COMMIT_HEADER_RECORD_BYTES) {
+    for chunk in commit_bytes.as_chunks::<COMMIT_HEADER_RECORD_BYTES>().0 {
         let oid: [u8; 20] = chunk[0..20].try_into().ok()?;
         let author_ix = u32::from_le_bytes(chunk[20..24].try_into().ok()?);
         if author_ix >= author_len {

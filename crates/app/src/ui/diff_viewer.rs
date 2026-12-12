@@ -80,7 +80,7 @@ fn record_viewport_metrics(
     key: &'static str,
     height: Pixels,
     row_height: Pixels,
-    on_change: Option<&Rc<dyn Fn(&mut App)>>,
+    on_change: Option<&super::RedrawCallback>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -145,7 +145,7 @@ fn bottom_spacer_fractional_rows_for(key: &'static str, cx: &App) -> f32 {
 /// dynamic `viewport_height - row_height` bottom scroll space.
 pub(crate) fn render_viewport_height_observer(
     key: &'static str,
-    on_change: Option<Rc<dyn Fn(&mut App)>>,
+    on_change: Option<super::RedrawCallback>,
 ) -> AnyElement {
     gpui_kit::canvas(
         |_, _, _| {},
@@ -273,7 +273,7 @@ pub(crate) fn render_bottom_spacer_border_mask(
     bounds_slot: BottomSpacerBounds,
     background: gpui_kit::Hsla,
     split_divider: Option<(f32, gpui_kit::Hsla)>,
-    on_change: Option<Rc<dyn Fn(&mut App)>>,
+    on_change: Option<super::RedrawCallback>,
 ) -> AnyElement {
     gpui_kit::canvas(
         |_, _, _| {},
@@ -609,7 +609,7 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) on_save_resolved: DiffSaveResolvedCallback,
     pub(crate) on_close: DiffClickCallback,
     pub(crate) image_view: ImageViewCallbacks,
-    pub(crate) on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
+    pub(crate) on_request_redraw: Option<super::RedrawCallback>,
 }
 
 pub(crate) fn render_diff(
@@ -2761,7 +2761,7 @@ pub(crate) fn render_idea_blame_container(
     span_highlights: &[DiffSpanHighlight],
     _decorations: &[DiffDecoration],
     search_overlays: Vec<AnyElement>,
-    on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
+    on_request_redraw: Option<super::RedrawCallback>,
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
@@ -2994,7 +2994,7 @@ pub(crate) fn render_idea_blame_view(
     review: Option<&ReviewDiffLayer>,
     span_highlights: &[DiffSpanHighlight],
     search_overlays: Vec<AnyElement>,
-    on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
+    on_request_redraw: Option<super::RedrawCallback>,
     colors: ThemeColor,
     cx: &App,
 ) -> AnyElement {
@@ -4854,7 +4854,7 @@ fn cached_markdown_diff_rows(
 fn render_markdown_preview(
     before: Option<&Arc<String>>,
     after: Option<&Arc<String>>,
-    on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
+    on_request_redraw: Option<super::RedrawCallback>,
     colors: ThemeColor,
 ) -> AnyElement {
     let rows = cached_markdown_diff_rows(before, after);

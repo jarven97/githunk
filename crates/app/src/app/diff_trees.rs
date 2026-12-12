@@ -2881,25 +2881,24 @@ impl GitHunk {
                 self.set_code_cursor(pos, cx);
                 self.file_tree_diff.diff_line_drag_active = false;
             }
-            DiffEvent::Scrolled => {
+            DiffEvent::Scrolled
                 if self
                     .peek_active_diff_state(cx)
-                    .is_some_and(|active| active == *state)
-                {
-                    let side = self.search_inputs.diff_search.active_side;
-                    let diff = state.read(cx);
-                    let top = diff.top_visible_line(side).or_else(|| {
-                        let fallback = match side {
-                            DiffSide::Original => DiffSide::Modified,
-                            DiffSide::Modified => DiffSide::Original,
-                        };
-                        diff.top_visible_line(fallback)
-                    });
-                    if let Some(pos) = top {
-                        self.search_inputs
-                            .diff_search
-                            .record_viewport_top_line(pos.line());
-                    }
+                    .is_some_and(|active| active == *state) =>
+            {
+                let side = self.search_inputs.diff_search.active_side;
+                let diff = state.read(cx);
+                let top = diff.top_visible_line(side).or_else(|| {
+                    let fallback = match side {
+                        DiffSide::Original => DiffSide::Modified,
+                        DiffSide::Modified => DiffSide::Original,
+                    };
+                    diff.top_visible_line(fallback)
+                });
+                if let Some(pos) = top {
+                    self.search_inputs
+                        .diff_search
+                        .record_viewport_top_line(pos.line());
                 }
             }
             _ => {}

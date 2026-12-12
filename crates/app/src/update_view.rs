@@ -529,7 +529,7 @@ mod tests {
                 std::env::temp_dir().join("githunk-update-view-test.json"),
             );
         });
-        let handle = cx.add_window(|window, cx| UpdateView::new(window, cx));
+        let handle = cx.add_window(UpdateView::new);
         handle.update(cx, |_, window, cx| open(window, cx)).unwrap();
         cx.run_until_parked();
         handle.update(cx, |_, window, cx| open(window, cx)).unwrap();
@@ -552,9 +552,7 @@ mod tests {
         if updater::is_configured() {
             return;
         }
-        let handle: AnyWindowHandle = cx
-            .add_window(|window, cx| UpdateView::new(window, cx))
-            .into();
+        let handle: AnyWindowHandle = cx.add_window(UpdateView::new).into();
         cx.update_window(handle, |_, window, cx| {
             window.draw(cx).clear(cx);
             assert!(window.try_find("update-check-action").is_some());

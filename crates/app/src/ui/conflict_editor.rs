@@ -730,7 +730,7 @@ pub(crate) struct ConflictWorkspaceCallbacks {
     pub(crate) on_click_line: ConflictLineClickCallback,
     pub(crate) on_select_word: ConflictWordSelectCallback,
     pub(crate) on_line_context_menu: Option<ConflictLineContextMenuCallback>,
-    pub(crate) on_request_redraw: Option<Rc<dyn Fn(&mut App)>>,
+    pub(crate) on_request_redraw: Option<super::RedrawCallback>,
 }
 
 struct CachedSideHighlighter {
@@ -2164,10 +2164,9 @@ fn render_inline_pane(
             .max(320.0),
     );
 
-    let mut current_search: HashMap<usize, Vec<(Range<usize>, Option<gpui_kit::Hsla>)>> =
-        HashMap::new();
-    let mut incoming_search: HashMap<usize, Vec<(Range<usize>, Option<gpui_kit::Hsla>)>> =
-        HashMap::new();
+    type SearchSpanList = Vec<(Range<usize>, Option<gpui_kit::Hsla>)>;
+    let mut current_search: HashMap<usize, SearchSpanList> = HashMap::new();
+    let mut incoming_search: HashMap<usize, SearchSpanList> = HashMap::new();
     for h in span_highlights {
         match h.position().side() {
             DiffSide::Original => {
