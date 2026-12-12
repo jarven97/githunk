@@ -663,12 +663,15 @@ impl GitHunk {
 
     /// Leaves a rewrite that stopped on a conflict, putting the branch back.
     pub(crate) fn abort_rebase(&mut self, tab: &Entity<RepoTab>, cx: &mut Context<Self>) {
-        self.run_toolbar_git_operation(
+        self.run_toolbar_git_operation_full(
             tab.clone(),
+            Some(state::ActiveToolbarOperation::AbortRebase),
             t!("commit_menu.aborting_rebase").to_string(),
             "rebase --abort".to_owned(),
             git_abort_rebase,
             Some(t!("commit_menu.rebase_aborted").to_string()),
+            false,
+            None,
             cx,
         );
     }
@@ -677,13 +680,15 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        self.run_toolbar_git_operation_inner(
+        self.run_toolbar_git_operation_full(
             tab,
+            Some(state::ActiveToolbarOperation::AbortMerge),
             t!("conflict.aborting_merge").to_string(),
             "merge --abort".to_owned(),
             githunk_git_core::abort_merge,
             Some(t!("conflict.merge_aborted").to_string()),
             true,
+            None,
             cx,
         );
     }
@@ -718,14 +723,17 @@ impl GitHunk {
         self.file_tree_diff.conflict_advance_after_resolve = true;
         self.file_tree_diff.conflict_model_key = None;
         self.file_tree_diff.conflict_model = None;
-        self.run_toolbar_git_operation(
+        self.run_toolbar_git_operation_full(
             tab,
+            Some(state::ActiveToolbarOperation::SaveResolved),
             t!("conflict.saving_resolved").to_string(),
             log_detail,
             move |cli, context| {
                 githunk_git_core::write_resolved_file(cli, context, &path, &content)
             },
             Some(notice),
+            false,
+            None,
             cx,
         );
     }
@@ -769,6 +777,7 @@ impl GitHunk {
             } else {
                 t!("commit.staging").to_string()
             });
+            tab.active_toolbar_op = Some(state::ActiveToolbarOperation::StageSelected);
             tab.error = None;
             tab.generation += 1;
             cx.notify();
@@ -879,6 +888,11 @@ impl GitHunk {
                 t!("commit.staging").to_string()
             } else {
                 t!("commit.unstaging").to_string()
+            });
+            tab.active_toolbar_op = Some(if staged {
+                state::ActiveToolbarOperation::StageAll
+            } else {
+                state::ActiveToolbarOperation::UnstageAll
             });
             tab.error = None;
             tab.generation += 1;
@@ -1042,6 +1056,7 @@ impl GitHunk {
             } else {
                 t!("commit.committing").to_string()
             });
+            tab.active_toolbar_op = Some(state::ActiveToolbarOperation::Commit);
             tab.error = None;
             tab.generation += 1;
             cx.notify();
@@ -1274,6 +1289,7 @@ impl GitHunk {
         };
         let operation_generation = tab.update(cx, |tab, cx| {
             tab.busy = Some(t!("files.discarding").to_string());
+            tab.active_toolbar_op = Some(state::ActiveToolbarOperation::DiscardAll);
             tab.error = None;
             tab.generation += 1;
             cx.notify();
@@ -3155,6 +3171,11 @@ impl GitHunk {
             } else {
                 t!("toolbar.redoing", action = &entry.label).to_string()
             });
+            tab.active_toolbar_op = Some(if is_undo {
+                state::ActiveToolbarOperation::Undo
+            } else {
+                state::ActiveToolbarOperation::Redo
+            });
             tab.error = None;
             tab.notice = None;
             tab.generation += 1;
@@ -3275,8 +3296,9 @@ impl GitHunk {
                 next_target: state::CheckoutTarget::Branch(branch.clone()),
             },
         });
-        self.run_toolbar_git_operation_with_undo(
+        self.run_toolbar_git_operation_full(
             tab,
+            Some(state::ActiveToolbarOperation::Branch),
             t!("commit.switching_branch").to_string(),
             log_detail,
             move |cli, context| checkout_branch(cli, context, &branch),
@@ -3510,6 +3532,7 @@ impl GitHunk {
             let context = snapshot.context.clone();
             let worktree = tab.active_worktree.clone();
             tab.busy = Some(t!("commit.switching_branch").to_string());
+            tab.active_toolbar_op = Some(state::ActiveToolbarOperation::Branch);
             tab.error = None;
             tab.notice = None;
             tab.generation += 1;
@@ -3951,8 +3974,9 @@ impl GitHunk {
                     message: stash_message,
                 },
             });
-            self.run_toolbar_git_operation_with_undo(
+            self.run_toolbar_git_operation_full(
                 tab,
+                Some(state::ActiveToolbarOperation::Pop),
                 t!("commit.popping_stash").to_string(),
                 "stash pop".to_owned(),
                 |cli, context| stash_pop(cli, context, None),
@@ -3984,8 +4008,9 @@ impl GitHunk {
                     message: message.clone(),
                 },
             });
-            self.run_toolbar_git_operation_with_undo(
+            self.run_toolbar_git_operation_full(
                 tab,
+                Some(state::ActiveToolbarOperation::Stash),
                 t!("commit.stashing_changes").to_string(),
                 "stash push".to_owned(),
                 move |cli, context| stash_push(cli, context, message.as_deref()),

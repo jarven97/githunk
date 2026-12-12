@@ -939,7 +939,7 @@ impl GitHunk {
                     Some(ActiveDiff::Worktree { .. }) => tab.read(cx).selected_change().cloned(),
                     _ => None,
                 };
-                let (tab_id, active_diff, submodule_exists, busy, viewed) = {
+                let (tab_id, active_diff, submodule_exists, busy, active_op, viewed) = {
                     let tab_ref = tab.read(cx);
                     let active_diff = match target.as_ref() {
                         Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
@@ -955,10 +955,18 @@ impl GitHunk {
                                 .is_some_and(|s| s.submodules.iter().any(|p| p == sub_path))
                         });
                     let busy = tab_ref.busy.is_some();
+                    let active_op = tab_ref.active_toolbar_op;
                     let viewed = selected_path
                         .as_ref()
                         .is_some_and(|path| tab_ref.is_viewed(path));
-                    (tab_ref.id, active_diff, submodule_exists, busy, viewed)
+                    (
+                        tab_ref.id,
+                        active_diff,
+                        submodule_exists,
+                        busy,
+                        active_op,
+                        viewed,
+                    )
                 };
                 let (added, removed, diff_state) = match target.as_ref() {
                     Some(ActiveDiff::Comparison { comparison, path }) => {
@@ -1183,6 +1191,10 @@ impl GitHunk {
                         removed,
                         diff_state,
                         busy,
+                        staging_selected: active_op
+                            == Some(state::ActiveToolbarOperation::StageSelected),
+                        saving_resolved: active_op
+                            == Some(state::ActiveToolbarOperation::SaveResolved),
                         viewed,
                         submodule: active_diff.as_ref().and_then(|d| d.submodule.clone()),
                         submodule_exists,
@@ -1950,6 +1962,7 @@ impl GitHunk {
         let reviewed_paths = tab_ref.viewed_paths();
         let total = changes.len();
         let busy = tab_ref.busy.is_some();
+        let active_op = tab_ref.active_toolbar_op;
         let working_tree_loading = tab_ref.is_working_tree_loading();
         let can_commit = tab_ref.can_commit();
         let no_verify = tab_ref.no_verify();
@@ -1966,6 +1979,9 @@ impl GitHunk {
             reviewed_paths: Arc::clone(reviewed_paths),
             reviewed_count,
             busy,
+            staging_all: active_op == Some(state::ActiveToolbarOperation::StageAll),
+            unstaging_all: active_op == Some(state::ActiveToolbarOperation::UnstageAll),
+            discarding_all: active_op == Some(state::ActiveToolbarOperation::DiscardAll),
             working_tree_loading,
             tree: self.file_tree_diff.file_tree.clone(),
             view: self.file_tree_diff.file_tree_view,
@@ -2148,6 +2164,8 @@ impl GitHunk {
                 push_after_commit,
                 staged,
                 busy,
+                committing: active_op == Some(state::ActiveToolbarOperation::Commit),
+                aborting_merge: active_op == Some(state::ActiveToolbarOperation::AbortMerge),
                 collapsed: !commit_expanded,
                 merge_in_progress,
             },
@@ -2256,6 +2274,7 @@ impl GitHunk {
             return None;
         }
         let busy = tab_ref.busy.is_some();
+        let active_op = tab_ref.active_toolbar_op;
         let colors = cx.theme().colors;
         let accent = if conflict_count > 0 {
             colors.warning
@@ -2308,6 +2327,10 @@ impl GitHunk {
                                     .label(t!("commit_menu.abort_rebase").to_string())
                                     .danger()
                                     .compact()
+                                    .loading(
+                                        active_op
+                                            == Some(state::ActiveToolbarOperation::AbortRebase),
+                                    )
                                     .disabled(busy)
                                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                                         app.abort_rebase(&rebase_tab_abort, cx);
@@ -2318,6 +2341,10 @@ impl GitHunk {
                                     .label(t!("rebase.skip_action").to_string())
                                     .ghost()
                                     .compact()
+                                    .loading(
+                                        active_op
+                                            == Some(state::ActiveToolbarOperation::SkipRebase),
+                                    )
                                     .disabled(busy)
                                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                                         app.skip_rebase_tab(&rebase_tab_skip, cx);
@@ -2328,6 +2355,10 @@ impl GitHunk {
                                     .label(t!("rebase.continue_action").to_string())
                                     .primary()
                                     .compact()
+                                    .loading(
+                                        active_op
+                                            == Some(state::ActiveToolbarOperation::ContinueRebase),
+                                    )
                                     .disabled(busy || conflict_count > 0)
                                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                                         app.continue_rebase_tab(&rebase_tab_continue, cx);
@@ -3192,7 +3223,7 @@ impl Render for GitHunk {
             cx,
         );
         let colors = cx.theme().colors;
-        let (busy, busy_message, refreshing, pulling, pushing) = self
+        let (busy, busy_message, refreshing, manual_refreshing, active_op, pulling, pushing) = self
             .active_tab()
             .map(|tab| {
                 let tab = tab.read(cx);
@@ -3200,11 +3231,13 @@ impl Render for GitHunk {
                     tab.busy.is_some(),
                     tab.busy.clone(),
                     tab.refreshing,
+                    tab.manual_refreshing,
+                    tab.active_toolbar_op,
                     tab.is_pulling(),
                     tab.is_pushing(),
                 )
             })
-            .unwrap_or((false, None, false, false, false));
+            .unwrap_or((false, None, false, false, None, false, false));
         self.sync_all_titlebar_progress(cx);
         let active_repo_tab_id = self.active_tab().map(|tab| tab.read(cx).id);
         let active = self.active_app_tab().map(|tab| tab.id);
@@ -4243,6 +4276,7 @@ impl Render for GitHunk {
                             .icon(Icon::new(AssetIconName::Undo2).size_3p5())
                             .label(t!("toolbar.undo").to_string())
                             .tooltip(undo_tooltip)
+                            .loading(active_op == Some(state::ActiveToolbarOperation::Undo))
                             .disabled(busy || !has_active_tab || !can_undo)
                             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                 app.undo_active(cx);
@@ -4256,6 +4290,7 @@ impl Render for GitHunk {
                             .icon(Icon::new(AssetIconName::Redo2).size_3p5())
                             .label(t!("toolbar.redo").to_string())
                             .tooltip(redo_tooltip)
+                            .loading(active_op == Some(state::ActiveToolbarOperation::Redo))
                             .disabled(busy || !has_active_tab || !can_redo)
                             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                 app.redo_active(cx);
@@ -4281,6 +4316,7 @@ impl Render for GitHunk {
                                     .icon(Icon::new(AssetIconName::ArrowDownToLine).size_3p5())
                                     .label(default_pull.toolbar_label())
                                     .tooltip(pull_tooltip)
+                                    .loading(pulling)
                                     .on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
                                         app.run_pull_action(default_pull, cx);
                                     })),
@@ -4329,6 +4365,7 @@ impl Render for GitHunk {
                             .icon(Icon::new(AssetIconName::ArrowUpFromLine).size_3p5())
                             .label(t!("toolbar.push").to_string())
                             .tooltip(push_tooltip)
+                            .loading(pushing)
                             .disabled(busy || !has_active_tab)
                             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                 app.run_push_action(cx);
@@ -4344,7 +4381,10 @@ impl Render for GitHunk {
                                     .px_2()
                                     .rounded_sm()
                                     .icon(Icon::new(AssetIconName::GitBranch).size_3p5())
-                                    .label(t!("toolbar.branch").to_string()),
+                                    .label(t!("toolbar.branch").to_string())
+                                    .loading(
+                                        active_op == Some(state::ActiveToolbarOperation::Branch),
+                                    ),
                             )
                             .menu_accessibility_label(t!("navigation.switch_branch").to_string())
                             .dropdown_menu({
@@ -4389,6 +4429,7 @@ impl Render for GitHunk {
                             .icon(Icon::new(AssetIconName::Archive).size_3p5())
                             .label(t!("toolbar.stash").to_string())
                             .tooltip(t!("toolbar.stash_tooltip").to_string())
+                            .loading(active_op == Some(state::ActiveToolbarOperation::Stash))
                             .disabled(busy || !has_active_tab || !can_stash)
                             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                 app.stash_changes(false, cx);
@@ -4403,6 +4444,7 @@ impl Render for GitHunk {
                             .icon(Icon::new(AssetIconName::ArchiveRestore).size_3p5())
                             .label(t!("toolbar.pop").to_string())
                             .tooltip(t!("toolbar.pop_tooltip").to_string())
+                            .loading(active_op == Some(state::ActiveToolbarOperation::Pop))
                             .disabled(busy || !has_active_tab || !can_pop_stash)
                             .on_click(cx.listener(|app, _: &ClickEvent, _, cx| {
                                 app.stash_changes(true, cx);
@@ -4423,7 +4465,14 @@ impl Render for GitHunk {
                                 .w_6()
                                 .p_0()
                                 .rounded_sm()
-                                .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                .when(!manual_refreshing, |b| {
+                                    b.icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                                })
+                                .when(manual_refreshing, |b| {
+                                    b.loading(true).loading_icon(
+                                        Icon::new(AssetIconName::RefreshCw).size_3p5(),
+                                    )
+                                })
                                 .tooltip(t!("common.refresh").to_string())
                                 .accessibility_label(t!("common.refresh").to_string())
                                 .disabled(busy || refreshing || !has_active_tab)
@@ -5133,6 +5182,9 @@ impl Render for GitHunk {
                 let repo_tree = self.file_tree_diff.repo_file_tree.clone();
                 let repo_search_input = self.search_inputs.repo_files_search_input.clone();
                 let repo_view = self.file_tree_diff.repo_file_tree_view;
+                let repo_files_loading = active_tab
+                    .as_ref()
+                    .is_some_and(|t| t.read(cx).repo_files_loading());
                 let repo_busy = active_tab.as_ref().is_some_and(|t| {
                     let t = t.read(cx);
                     t.busy.is_some() || t.repo_files_loading()
@@ -5199,6 +5251,7 @@ impl Render for GitHunk {
                                     search_input: repo_search_input.clone(),
                                     view: repo_view,
                                     busy: repo_busy,
+                                    refreshing: repo_files_loading,
                                     labels: cached_repo_files_labels(),
                                 },
                                 githunk_file_tree::RepoFilesCallbacks {

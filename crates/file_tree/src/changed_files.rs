@@ -66,6 +66,9 @@ pub struct FileTreeProps<'a> {
     pub reviewed_paths: Arc<HashSet<PathBuf>>,
     pub reviewed_count: usize,
     pub busy: bool,
+    pub staging_all: bool,
+    pub unstaging_all: bool,
+    pub discarding_all: bool,
     pub working_tree_loading: bool,
     pub tree: Entity<TreeState>,
     pub view: FileTreeView,
@@ -99,6 +102,9 @@ pub fn render_changed_files(
 ) -> impl IntoElement {
     let total = props.changes.len();
     let busy = props.busy;
+    let staging_all = props.staging_all;
+    let unstaging_all = props.unstaging_all;
+    let discarding_all = props.discarding_all;
     let working_tree_loading = props.working_tree_loading;
     let view = props.view;
     let viewed = Arc::clone(&props.reviewed_paths);
@@ -199,6 +205,7 @@ pub fn render_changed_files(
                                 .icon(Icon::new(AssetIconName::Trash))
                                 .small()
                                 .ghost()
+                                .loading(discarding_all)
                                 .disabled(busy || total == 0)
                                 .accessibility_label(labels.discard_all.clone())
                                 .tooltip(labels.discard_all.clone())
@@ -250,18 +257,21 @@ pub fn render_changed_files(
                                 let mut actions =
                                     div().flex_shrink_0().flex().items_center().gap_1();
                                 if count > 0 {
-                                    let (action_id, action_label, action_icon) = match section {
-                                        ChangeSection::Unstaged => (
-                                            "stage-all-changes",
-                                            labels.stage_all.clone(),
-                                            IconName::Plus,
-                                        ),
-                                        ChangeSection::Staged => (
-                                            "unstage-all-changes",
-                                            labels.unstage_all.clone(),
-                                            IconName::Minus,
-                                        ),
-                                    };
+                                    let (action_id, action_label, action_icon, action_loading) =
+                                        match section {
+                                            ChangeSection::Unstaged => (
+                                                "stage-all-changes",
+                                                labels.stage_all.clone(),
+                                                IconName::Plus,
+                                                staging_all,
+                                            ),
+                                            ChangeSection::Staged => (
+                                                "unstage-all-changes",
+                                                labels.unstage_all.clone(),
+                                                IconName::Minus,
+                                                unstaging_all,
+                                            ),
+                                        };
                                     let on_stage_all = on_stage_all.clone();
                                     let on_unstage_all = on_unstage_all.clone();
                                     actions = actions.child(
@@ -269,6 +279,7 @@ pub fn render_changed_files(
                                             .icon(Icon::new(action_icon))
                                             .small()
                                             .ghost()
+                                            .loading(action_loading)
                                             .disabled(busy)
                                             .accessibility_label(action_label.clone())
                                             .tooltip(action_label)
@@ -751,6 +762,7 @@ pub fn render_changed_files_toolbar(
                         .icon(Icon::new(AssetIconName::Trash))
                         .small()
                         .ghost()
+                        .loading(props.discarding_all)
                         .disabled(busy || total == 0)
                         .accessibility_label(props.labels.discard_all.clone())
                         .tooltip(props.labels.discard_all.clone())
@@ -782,16 +794,18 @@ pub fn render_change_section_pane(
     };
     let mut actions = div().flex_shrink_0().flex().items_center().gap_1();
     if count > 0 {
-        let (action_id, action_label, action_icon) = match section {
+        let (action_id, action_label, action_icon, action_loading) = match section {
             ChangeSection::Unstaged => (
                 "stage-all-changes",
                 props.labels.stage_all.clone(),
                 IconName::Plus,
+                props.staging_all,
             ),
             ChangeSection::Staged => (
                 "unstage-all-changes",
                 props.labels.unstage_all.clone(),
                 IconName::Minus,
+                props.unstaging_all,
             ),
         };
         let on_stage_all = callbacks.on_stage_all.clone();
@@ -801,6 +815,7 @@ pub fn render_change_section_pane(
                 .icon(Icon::new(action_icon))
                 .small()
                 .ghost()
+                .loading(action_loading)
                 .disabled(busy)
                 .accessibility_label(action_label.clone())
                 .tooltip(action_label)

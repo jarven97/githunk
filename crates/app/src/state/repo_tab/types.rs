@@ -45,8 +45,27 @@ pub(crate) enum CenterView {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActiveToolbarOperation {
+    Undo,
+    Redo,
     Pull,
     Push,
+    Branch,
+    Stash,
+    Pop,
+    Commit,
+    AbortMerge,
+    AbortRebase,
+    SkipRebase,
+    ContinueRebase,
+    StageAll,
+    UnstageAll,
+    DiscardAll,
+    StageSelected,
+    SaveResolved,
+    BisectGood,
+    BisectBad,
+    BisectSkip,
+    BisectReset,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

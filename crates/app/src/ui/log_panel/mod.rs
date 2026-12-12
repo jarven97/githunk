@@ -10,7 +10,7 @@ use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::base::InteractiveElementExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, ThemeColor};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, ClipboardItem, DragMoveEvent, ElementId, Entity, Focusable as _,
@@ -518,10 +518,17 @@ fn render_reflog_view(
         )
         .child(
             Button::new("reflog-panel-refresh")
-                .icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                .when(!loading, |b| {
+                    b.icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                })
+                .when(loading, |b| {
+                    b.loading(true)
+                        .loading_icon(Icon::new(AssetIconName::RefreshCw).size_3p5())
+                })
                 .label(crate::t!("common.refresh").to_string())
                 .small()
                 .ghost()
+                .disabled(loading)
                 .on_click(move |_, _, cx| on_refresh(cx)),
         );
 
@@ -866,7 +873,7 @@ pub(crate) fn render(
         .children(panel_body)
 }
 
-pub(crate) use app_log_view::{AppLogCache, build_app_log_cache};
 use app_log_view::*;
-pub(crate) use repo_log::{RepoLogCache, build_repo_log_cache};
+pub(crate) use app_log_view::{AppLogCache, build_app_log_cache};
 use repo_log::*;
+pub(crate) use repo_log::{RepoLogCache, build_repo_log_cache};
