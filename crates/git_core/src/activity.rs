@@ -68,8 +68,15 @@ pub struct CommitLineStats {
 pub struct RepoActivityHeaderScan {
     pub common_dir: PathBuf,
     pub refs_fingerprint: u64,
+    pub tip_oids: Vec<[u8; 20]>,
     pub authors: Vec<RawActivityAuthor>,
     pub commits: Vec<ActivityCommitRecord>,
+}
+
+#[derive(Clone, Debug)]
+pub enum IncrementalHeaderScanOutcome {
+    Unchanged,
+    Updated(RepoActivityHeaderScan),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,9 +218,14 @@ fn read_local_branches(work_dir: &Path) -> Result<Vec<String>, ActivityError> {
 
 struct ScopeWalkAvailability {
     refs_fingerprint: u64,
+    tip_oids: Vec<[u8; 20]>,
     has_head: bool,
     has_local_branches: bool,
     has_any_non_stash_ref: bool,
+}
+
+fn oid_to_bytes20(id: gix::ObjectId) -> Option<[u8; 20]> {
+    id.as_bytes().try_into().ok()
 }
 
 fn inspect_scope_refs(
@@ -221,11 +233,21 @@ fn inspect_scope_refs(
     scope: &ActivityBranchScope,
 ) -> Result<ScopeWalkAvailability, ActivityError> {
     let mut hasher = DefaultHasher::new();
+    let mut tip_oids: Vec<[u8; 20]> = Vec::new();
     let head_oid = repo.head_id().ok().map(|id| id.detach());
     let has_head = head_oid.is_some();
     if let Some(head) = head_oid {
         b"HEAD".hash(&mut hasher);
         head.as_bytes().hash(&mut hasher);
+        if matches!(
+            scope,
+            ActivityBranchScope::LocalBranchesAndHead
+                | ActivityBranchScope::HeadOnly
+                | ActivityBranchScope::AllRefs
+        ) && let Some(bytes) = oid_to_bytes20(head)
+        {
+            tip_oids.push(bytes);
+        }
     }
 
     let mut has_local_branches = false;
@@ -249,8 +271,8 @@ fn inspect_scope_refs(
     };
 
     for reference in repo.references()?.all()? {
-        let reference = reference?;
-        let Some(name) = reference.name().as_bstr().to_str().ok() else {
+        let mut reference = reference?;
+        let Some(name) = reference.name().as_bstr().to_str().ok().map(str::to_owned) else {
             continue;
         };
         if name == "refs/stash"
@@ -270,16 +292,43 @@ fn inspect_scope_refs(
             ActivityBranchScope::AllRefs => true,
             ActivityBranchScope::SingleRef(_) => single_ref_candidates
                 .as_ref()
-                .is_some_and(|(raw, full)| name == raw || name == full),
+                .is_some_and(|(raw, full)| name == *raw || name == *full),
         };
         if include {
             name.hash(&mut hasher);
             reference.target().hash(&mut hasher);
+            let tip_commit = if name.starts_with("refs/heads/") {
+                reference.target().try_id().map(|id| id.to_owned())
+            } else {
+                reference
+                    .peel_to_id()
+                    .ok()
+                    .and_then(|id| repo.find_object(id).ok())
+                    .and_then(|obj| obj.peel_to_commit().ok())
+                    .map(|c| c.id)
+            };
+            if let Some(bytes) = tip_commit.and_then(oid_to_bytes20) {
+                tip_oids.push(bytes);
+            }
         }
     }
 
+    if let Some((raw, _)) = &single_ref_candidates
+        && tip_oids.is_empty()
+        && let Ok(spec) = repo.rev_parse_single(raw.as_str())
+        && let Ok(obj) = spec.object()
+        && let Ok(commit) = obj.peel_to_commit()
+        && let Some(bytes) = oid_to_bytes20(commit.id)
+    {
+        tip_oids.push(bytes);
+    }
+
+    tip_oids.sort_unstable();
+    tip_oids.dedup();
+
     Ok(ScopeWalkAvailability {
         refs_fingerprint: hasher.finish(),
+        tip_oids,
         has_head,
         has_local_branches,
         has_any_non_stash_ref,
@@ -521,25 +570,28 @@ impl ActivityHeaderParser {
     }
 }
 
-pub fn scan_repo_activity_headers(
+const MAX_INCREMENTAL_NOT_TIPS: usize = 256;
+const MAX_INCREMENTAL_NEW_TIPS: usize = 64;
+const MAX_INCREMENTAL_ANCESTOR_CHECKS: usize = 16;
+const MAX_INCREMENTAL_FALLBACK_TIPS: usize = 32;
+
+fn scan_repo_activity_headers_with_availability(
     context: &RepoContext,
     cli: &GitCli,
     scope: &ActivityBranchScope,
     use_mailmap: bool,
+    availability: &ScopeWalkAvailability,
 ) -> Result<RepoActivityHeaderScan, ActivityError> {
-    let repo = crate::open_repo_cached(&context.work_dir)?;
-    let availability = inspect_scope_refs(&repo, scope)?;
-    let refs_fingerprint = availability.refs_fingerprint;
-
     let mut owned_args = vec![
         "log".to_owned(),
         "--no-color".to_owned(),
         "--no-show-signature".to_owned(),
     ];
-    if !push_scope_args(&mut owned_args, scope, &availability)? {
+    if !push_scope_args(&mut owned_args, scope, availability)? {
         return Ok(RepoActivityHeaderScan {
             common_dir: context.common_dir.clone(),
-            refs_fingerprint,
+            refs_fingerprint: availability.refs_fingerprint,
+            tip_oids: availability.tip_oids.clone(),
             authors: Vec::new(),
             commits: Vec::new(),
         });
@@ -557,10 +609,210 @@ pub fn scan_repo_activity_headers(
 
     Ok(RepoActivityHeaderScan {
         common_dir: context.common_dir.clone(),
-        refs_fingerprint,
+        refs_fingerprint: availability.refs_fingerprint,
+        tip_oids: availability.tip_oids.clone(),
         authors,
         commits,
     })
+}
+
+fn is_gix_ancestor(repo: &gix::Repository, ancestor: [u8; 20], descendant: [u8; 20]) -> bool {
+    if ancestor == descendant {
+        return true;
+    }
+    let anc_id = gix::ObjectId::from(ancestor);
+    let desc_id = gix::ObjectId::from(descendant);
+    repo.merge_base(anc_id, desc_id)
+        .ok()
+        .flatten()
+        .is_some_and(|base| base.detach() == anc_id)
+}
+
+/// Returns `Some(new_only_tips)` when every commit reachable from `old_tips`
+/// remains reachable from `new_tips` (fast-forward, new commits, new branches,
+/// or deleting an already-merged branch). Returns `None` when commits may have
+/// been dropped (reset/rebase/force-push/unmerged branch deletion) or tip sets
+/// exceed safe CLI argument bounds.
+fn compute_incremental_new_tips(
+    repo: &gix::Repository,
+    old_tips: &[[u8; 20]],
+    new_tips: &[[u8; 20]],
+) -> Option<Vec<[u8; 20]>> {
+    if old_tips.is_empty() || old_tips.len() > MAX_INCREMENTAL_NOT_TIPS {
+        return None;
+    }
+    let old_set: HashSet<[u8; 20]> = old_tips.iter().copied().collect();
+    let new_set: HashSet<[u8; 20]> = new_tips.iter().copied().collect();
+
+    let new_only: Vec<[u8; 20]> = new_tips
+        .iter()
+        .copied()
+        .filter(|oid| !old_set.contains(oid))
+        .collect();
+    if new_only.len() > MAX_INCREMENTAL_NEW_TIPS {
+        return None;
+    }
+
+    let removed: Vec<[u8; 20]> = old_tips
+        .iter()
+        .copied()
+        .filter(|oid| !new_set.contains(oid))
+        .collect();
+    if removed.len() > MAX_INCREMENTAL_ANCESTOR_CHECKS {
+        return None;
+    }
+
+    for old_tip in removed {
+        let covered_by_new_only = new_only
+            .iter()
+            .any(|&new_tip| is_gix_ancestor(repo, old_tip, new_tip));
+        if covered_by_new_only {
+            continue;
+        }
+        if new_tips.len() <= MAX_INCREMENTAL_FALLBACK_TIPS
+            && new_tips
+                .iter()
+                .any(|&new_tip| !new_only.contains(&new_tip) && is_gix_ancestor(repo, old_tip, new_tip))
+        {
+            continue;
+        }
+        return None;
+    }
+
+    Some(new_only)
+}
+
+fn merge_activity_header_scan(
+    base: &RepoActivityHeaderScan,
+    refs_fingerprint: u64,
+    tip_oids: Vec<[u8; 20]>,
+    delta_authors: Vec<RawActivityAuthor>,
+    delta_commits: Vec<ActivityCommitRecord>,
+) -> RepoActivityHeaderScan {
+    let mut authors = base.authors.clone();
+    let mut author_map: HashMap<(Arc<str>, Arc<str>), u32> = authors
+        .iter()
+        .enumerate()
+        .map(|(ix, a)| ((Arc::clone(&a.name), Arc::clone(&a.email)), ix as u32))
+        .collect();
+
+    let author_remap: Vec<u32> = delta_authors
+        .into_iter()
+        .map(|author| {
+            let key = (Arc::clone(&author.name), Arc::clone(&author.email));
+            if let Some(&existing_ix) = author_map.get(&key) {
+                existing_ix
+            } else {
+                let idx = authors.len() as u32;
+                authors.push(author);
+                author_map.insert(key, idx);
+                idx
+            }
+        })
+        .collect();
+
+    let existing_oids: HashSet<[u8; 20]> = base.commits.iter().map(|c| c.oid).collect();
+    let mut commits = Vec::with_capacity(base.commits.len() + delta_commits.len());
+    for mut commit in delta_commits {
+        if !existing_oids.contains(&commit.oid) {
+            commit.author_ix = author_remap[commit.author_ix as usize];
+            commits.push(commit);
+        }
+    }
+    commits.extend_from_slice(&base.commits);
+
+    RepoActivityHeaderScan {
+        common_dir: base.common_dir.clone(),
+        refs_fingerprint,
+        tip_oids,
+        authors,
+        commits,
+    }
+}
+
+pub fn scan_repo_activity_headers(
+    context: &RepoContext,
+    cli: &GitCli,
+    scope: &ActivityBranchScope,
+    use_mailmap: bool,
+) -> Result<RepoActivityHeaderScan, ActivityError> {
+    let repo = crate::open_repo_cached(&context.work_dir)?;
+    let availability = inspect_scope_refs(&repo, scope)?;
+    scan_repo_activity_headers_with_availability(context, cli, scope, use_mailmap, &availability)
+}
+
+/// Scans commit headers incrementally when `cached` is provided and all
+/// previously scanned tips remain reachable from the current scope refs.
+/// Falls back to a full scan when commits may have been removed or rewritten.
+pub fn scan_repo_activity_headers_incremental(
+    context: &RepoContext,
+    cli: &GitCli,
+    scope: &ActivityBranchScope,
+    use_mailmap: bool,
+    cached: Option<&RepoActivityHeaderScan>,
+) -> Result<IncrementalHeaderScanOutcome, ActivityError> {
+    let repo = crate::open_repo_cached(&context.work_dir)?;
+    let availability = inspect_scope_refs(&repo, scope)?;
+
+    if let Some(prev) = cached {
+        if prev.refs_fingerprint == availability.refs_fingerprint {
+            return Ok(IncrementalHeaderScanOutcome::Unchanged);
+        }
+        if let Some(new_only_tips) =
+            compute_incremental_new_tips(&repo, &prev.tip_oids, &availability.tip_oids)
+        {
+            if new_only_tips.is_empty() {
+                let mut updated = prev.clone();
+                updated.refs_fingerprint = availability.refs_fingerprint;
+                updated.tip_oids = availability.tip_oids;
+                return Ok(IncrementalHeaderScanOutcome::Updated(updated));
+            }
+
+            let mut owned_args = vec![
+                "log".to_owned(),
+                "--no-color".to_owned(),
+                "--no-show-signature".to_owned(),
+                if use_mailmap {
+                    HEADER_FORMAT_MAILMAP.to_owned()
+                } else {
+                    HEADER_FORMAT_RAW.to_owned()
+                },
+            ];
+            for oid in &new_only_tips {
+                owned_args.push(oid_hex(oid));
+            }
+            owned_args.push("--not".to_owned());
+            for oid in &prev.tip_oids {
+                owned_args.push(oid_hex(oid));
+            }
+
+            let args = owned_args.iter().map(String::as_str).collect::<Vec<_>>();
+            let mut parser = ActivityHeaderParser::default();
+            if cli
+                .stream_stdout(&context.work_dir, &args, |chunk| parser.push(chunk))
+                .is_ok()
+                && let Ok((delta_authors, delta_commits)) = parser.finish()
+            {
+                let merged = merge_activity_header_scan(
+                    prev,
+                    availability.refs_fingerprint,
+                    availability.tip_oids,
+                    delta_authors,
+                    delta_commits,
+                );
+                return Ok(IncrementalHeaderScanOutcome::Updated(merged));
+            }
+        }
+    }
+
+    let full = scan_repo_activity_headers_with_availability(
+        context,
+        cli,
+        scope,
+        use_mailmap,
+        &availability,
+    )?;
+    Ok(IncrementalHeaderScanOutcome::Updated(full))
 }
 
 #[derive(Default)]
@@ -1291,5 +1543,103 @@ mod tests {
             Some("feat")
         );
         assert_eq!(default_review_base_branch(&[]), None);
+    }
+
+    #[test]
+    fn incremental_header_scan_appends_new_commits_and_falls_back_on_reset() {
+        let repo = TestRepo::new("incremental");
+        let cli = GitCli::default();
+        let ctx = RepoContext::open(&repo.0).unwrap();
+
+        let c1 = repo.commit_as(
+            "Alice",
+            "alice@example.com",
+            "2026-12-06T10:00:00+00:00",
+            "first",
+            "a.txt",
+            "1\n",
+        );
+        let initial = scan_repo_activity_headers(
+            &ctx,
+            &cli,
+            &ActivityBranchScope::LocalBranchesAndHead,
+            true,
+        )
+        .unwrap();
+        assert_eq!(initial.commits.len(), 1);
+        assert_eq!(initial.tip_oids, vec![c1]);
+
+        // Unchanged repo returns Unchanged without rescanning
+        let unchanged = scan_repo_activity_headers_incremental(
+            &ctx,
+            &cli,
+            &ActivityBranchScope::LocalBranchesAndHead,
+            true,
+            Some(&initial),
+        )
+        .unwrap();
+        assert!(matches!(unchanged, IncrementalHeaderScanOutcome::Unchanged));
+
+        // Fast-forward commit is merged incrementally
+        let c2 = repo.commit_as(
+            "Bob",
+            "bob@example.com",
+            "2026-12-06T11:00:00+00:00",
+            "second",
+            "b.txt",
+            "2\n",
+        );
+        let IncrementalHeaderScanOutcome::Updated(after_c2) =
+            scan_repo_activity_headers_incremental(
+                &ctx,
+                &cli,
+                &ActivityBranchScope::LocalBranchesAndHead,
+                true,
+                Some(&initial),
+            )
+            .unwrap()
+        else {
+            panic!("expected Updated after new commit");
+        };
+        assert_eq!(after_c2.commits.len(), 2);
+        assert!(after_c2.commits.iter().any(|c| c.oid == c1));
+        assert!(after_c2.commits.iter().any(|c| c.oid == c2));
+        assert_eq!(after_c2.authors.len(), 2);
+        assert_eq!(after_c2.tip_oids, vec![c2]);
+
+        // Creating a branch pointing to an existing commit needs no new commits
+        repo.git(&["branch", "alias-branch"]);
+        let IncrementalHeaderScanOutcome::Updated(after_branch) =
+            scan_repo_activity_headers_incremental(
+                &ctx,
+                &cli,
+                &ActivityBranchScope::LocalBranchesAndHead,
+                true,
+                Some(&after_c2),
+            )
+            .unwrap()
+        else {
+            panic!("expected Updated when refs_fingerprint changes");
+        };
+        assert_eq!(after_branch.commits.len(), 2);
+
+        // Resetting HEAD~1 drops c2 -> must fall back to full scan and drop c2
+        repo.git(&["branch", "-D", "alias-branch"]);
+        repo.git(&["reset", "--hard", "HEAD~1"]);
+        let IncrementalHeaderScanOutcome::Updated(after_reset) =
+            scan_repo_activity_headers_incremental(
+                &ctx,
+                &cli,
+                &ActivityBranchScope::LocalBranchesAndHead,
+                true,
+                Some(&after_branch),
+            )
+            .unwrap()
+        else {
+            panic!("expected Updated after reset");
+        };
+        assert_eq!(after_reset.commits.len(), 1);
+        assert_eq!(after_reset.commits[0].oid, c1);
+        assert_eq!(after_reset.tip_oids, vec![c1]);
     }
 }

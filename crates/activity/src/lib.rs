@@ -137,6 +137,7 @@ mod tests {
         let scan = RepoActivityHeaderScan {
             common_dir: PathBuf::from("/r/.git"),
             refs_fingerprint: 1,
+            tip_oids: Vec::new(),
             authors: vec![RawActivityAuthor {
                 name: Arc::from("Alice"),
                 email: Arc::from("alice@example.com"),
@@ -246,6 +247,7 @@ mod tests {
         let scan = RepoActivityHeaderScan {
             common_dir: PathBuf::from("/repos/app/.git"),
             refs_fingerprint: 42,
+            tip_oids: Vec::new(),
             authors: vec![
                 RawActivityAuthor {
                     name: Arc::from("Alice W"),

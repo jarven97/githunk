@@ -140,11 +140,13 @@ pub use watcher::{WatchEvent, WatchScope, spawn_watcher};
 
 pub use activity::{
     ActivityBranchScope, ActivityCommitDetail, ActivityCommitRecord, ActivityRepoEntry,
-    ActivityRepoStatus, CommitLineStats, RangeAuthorInfo, RangeAuthorSummary, RawActivityAuthor,
-    RepoActivityHeaderScan, compute_activity_refs_fingerprint, default_review_base_branch,
-    is_ancestor_oid, load_activity_commits_summary, load_range_author_summary, merge_base_oid,
+    ActivityRepoStatus, CommitLineStats, IncrementalHeaderScanOutcome, RangeAuthorInfo,
+    RangeAuthorSummary, RawActivityAuthor, RepoActivityHeaderScan,
+    compute_activity_refs_fingerprint, default_review_base_branch, is_ancestor_oid,
+    load_activity_commits_summary, load_range_author_summary, merge_base_oid,
     read_configured_user_emails, resolve_activity_repositories, scan_repo_activity_headers,
-    scan_repo_line_stats_for_oids, scan_repo_line_stats_since,
+    scan_repo_activity_headers_incremental, scan_repo_line_stats_for_oids,
+    scan_repo_line_stats_since,
 };
 pub use cli_runner::{
     CliError, GitCli, ShellEnvironment, capture_login_shell_environment, init_process_spawner,
