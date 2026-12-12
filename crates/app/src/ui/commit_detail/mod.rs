@@ -167,7 +167,8 @@ fn render_single_commit_panes(
     let all_expanded = props.all_expanded;
     let has_ref_badges = !build_ref_slot_badges(&commit.refs, &ref_metadata).is_empty()
         || commit_owner_badges(tab_state, oid, &ref_metadata).is_some();
-    let single_card_pane_height = if has_ref_badges { 172.0 } else { 148.0 };
+    let single_card_pane_height =
+        single_commit_pane_height(f32::from(cx.theme().font_size), has_ref_badges);
 
     let commits_header = commits_section_header(
         commits_title,
