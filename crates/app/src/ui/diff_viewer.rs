@@ -338,8 +338,21 @@ pub(crate) fn render_bottom_spacer_border_mask(
     .into_any_element()
 }
 
-pub(crate) fn is_split_added_single_file(mode: DiffMode, files: &[DiffFile]) -> bool {
-    mode == DiffMode::Split && matches!(files, [file] if file.status() == DiffFileStatus::Added)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SplitEmptySide {
+    Left,
+    Right,
+}
+
+pub(crate) fn split_empty_side(mode: DiffMode, files: &[DiffFile]) -> Option<SplitEmptySide> {
+    if mode != DiffMode::Split {
+        return None;
+    }
+    match files {
+        [file] if file.status() == DiffFileStatus::Added => Some(SplitEmptySide::Left),
+        [file] if file.status() == DiffFileStatus::Deleted => Some(SplitEmptySide::Right),
+        _ => None,
+    }
 }
 
 pub(crate) struct DiffViewerProps {
@@ -1158,14 +1171,13 @@ pub(crate) fn render_diff(
                     DiffFileStatus::Unchanged | DiffFileStatus::Conflicted
                 )
             });
-        let split_added_left_filler = is_split_added_single_file(mode, diff_state.read(cx).files());
+        let empty_side = (!show_file_headers)
+            .then(|| split_empty_side(mode, diff_state.read(cx).files()))
+            .flatten();
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
             .border_0()
             .text_cursor(gpui_kit::CursorStyle::IBeam)
-            .when(split_added_left_filler, |d| {
-                d.bg(gpui_kit::transparent_black())
-            })
             .split_ratio(split_ratio)
             .header_visible(show_file_headers)
             .hunk_separator(DiffHunkSeparator::Simple)
@@ -1265,18 +1277,6 @@ pub(crate) fn render_diff(
             .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
                 on_mouse_up_out(false, window, cx);
             })
-            .when(split_added_left_filler, |container| {
-                container.child(
-                    div()
-                        .debug_selector(|| "diff-split-added-left-backdrop".into())
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .flex_row()
-                        .child(div().w(relative(split_ratio)).h_full().bg(colors.sidebar))
-                        .child(div().flex_1().h_full().bg(colors.background)),
-                )
-            })
             .child(
                 diff_element
                     .on_text_hover(move |pos, _, window, cx| {
@@ -1291,6 +1291,43 @@ pub(crate) fn render_diff(
                         on_line_click(pos, window, cx);
                     }),
             )
+            .when_some(empty_side, |container, side| {
+                let bg = colors.background;
+                let scrollbar_width = gpui_kit::component::scroll::Scrollbar::width();
+                container.child(
+                    gpui_kit::canvas(
+                        |_, _, _| {},
+                        move |clip_bounds, _, window, _| {
+                            if clip_bounds.size.width <= px(1.0)
+                                || clip_bounds.size.height <= px(0.0)
+                            {
+                                return;
+                            }
+                            let divider_x = clip_bounds.left() + clip_bounds.size.width * split_ratio;
+                            let (left, right) = match side {
+                                SplitEmptySide::Left => {
+                                    (clip_bounds.left(), (divider_x - px(1.0)).max(clip_bounds.left()))
+                                }
+                                SplitEmptySide::Right => (
+                                    divider_x,
+                                    (clip_bounds.right() - scrollbar_width).max(divider_x),
+                                ),
+                            };
+                            if right > left {
+                                window.paint_quad(gpui_kit::fill(
+                                    Bounds::new(
+                                        point(left, clip_bounds.top()),
+                                        size(right - left, clip_bounds.size.height),
+                                    ),
+                                    bg,
+                                ));
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+            })
             .child(render_bottom_spacer_border_mask(
                 "diff",
                 spacer_bounds,
@@ -4759,7 +4796,7 @@ fn render_markdown_preview(
     let rows = cached_markdown_diff_rows(before, after);
     let removed_bg = colors.danger.opacity(0.10);
     let added_bg = colors.success.opacity(0.10);
-    let empty_bg = colors.muted.opacity(0.28);
+    let empty_bg = colors.background;
 
     let render_cell = |id: (&'static str, usize),
                        block: Option<SharedString>,
@@ -6160,7 +6197,7 @@ mod tests {
     }
 
     #[test]
-    fn split_added_single_file_enables_non_white_left_backdrop_only_for_added_split_diffs() {
+    fn split_empty_side_matches_added_and_deleted_single_file_split_diffs() {
         let added_diff = githunk_review_model::diff_engine::diff_blobs_with_presence(
             Path::new("src/new_file.rs"),
             None,
@@ -6168,23 +6205,39 @@ mod tests {
         )
         .unwrap();
         let added_files = DiffFile::parse(&added_diff.patch).unwrap();
-        assert!(super::is_split_added_single_file(
-            DiffMode::Split,
-            &added_files
-        ));
-        assert!(!super::is_split_added_single_file(
-            DiffMode::Unified,
-            &added_files
-        ));
+        assert_eq!(
+            super::split_empty_side(DiffMode::Split, &added_files),
+            Some(super::SplitEmptySide::Left)
+        );
+        assert_eq!(
+            super::split_empty_side(DiffMode::Unified, &added_files),
+            None
+        );
+
+        let deleted_diff = githunk_review_model::diff_engine::diff_blobs_with_presence(
+            Path::new("src/old_file.rs"),
+            Some(b"fn goodbye() {}\n".as_slice()),
+            None,
+        )
+        .unwrap();
+        let deleted_files = DiffFile::parse(&deleted_diff.patch).unwrap();
+        assert_eq!(
+            super::split_empty_side(DiffMode::Split, &deleted_files),
+            Some(super::SplitEmptySide::Right)
+        );
+        assert_eq!(
+            super::split_empty_side(DiffMode::Unified, &deleted_files),
+            None
+        );
 
         let modified_diff =
             githunk_git_core::diff_contents(Path::new("src/existing.rs"), b"old\n", b"new\n")
                 .unwrap();
         let modified_files = DiffFile::parse(&modified_diff.patch).unwrap();
-        assert!(!super::is_split_added_single_file(
-            DiffMode::Split,
-            &modified_files
-        ));
+        assert_eq!(
+            super::split_empty_side(DiffMode::Split, &modified_files),
+            None
+        );
     }
 
     #[test]

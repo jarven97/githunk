@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use gpui_kit::{Context, EventEmitter};
+use gpui_kit::{Context, EventEmitter, Task};
 
 use crate::model::{
     PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetScene,
@@ -30,7 +30,8 @@ pub struct PetController {
     pub rem_scale: f32,
     pub cursor_px: Option<(f32, f32)>,
     pub modal_open: bool,
-    ticker_running: bool,
+    ticker_task: Option<Task<()>>,
+    ticker_interval: Option<Duration>,
     last_tick_at: Option<Instant>,
     last_roam_sync_at: Option<Instant>,
 }
@@ -50,7 +51,8 @@ impl PetController {
             rem_scale: 1.0,
             cursor_px: None,
             modal_open: false,
-            ticker_running: false,
+            ticker_task: None,
+            ticker_interval: None,
             last_tick_at: None,
             last_roam_sync_at: None,
         }
@@ -150,29 +152,40 @@ impl PetController {
     }
 
     pub fn ensure_ticker(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) || self.ticker_running {
+        if cfg!(test) {
             return;
         }
-        if self
-            .runtime
-            .desired_tick_interval(self.settings.species)
-            .is_none()
+        let Some(desired) = self.runtime.desired_tick_interval(self.settings.species) else {
+            self.ticker_task = None;
+            self.ticker_interval = None;
+            self.last_tick_at = None;
+            return;
+        };
+        // If already ticking at least as fast as desired, keep the current loop.
+        // If currently sleeping on a slower interval (e.g. 1000ms idle sleep) and
+        // an interaction now needs 33ms active ticks, cancel the slow sleep right
+        // away so animations start immediately without a 1-second stutter.
+        if self.ticker_task.is_some()
+            && self.ticker_interval.is_some_and(|current| current <= desired)
         {
             return;
         }
-        self.ticker_running = true;
+        self.ticker_interval = Some(desired);
         self.last_tick_at = Some(Instant::now());
-        cx.spawn(async move |ctrl, cx| {
+        self.ticker_task = Some(cx.spawn(async move |ctrl, cx| {
             loop {
                 let next_sleep = ctrl
                     .update(cx, |this, _| {
-                        this.runtime.desired_tick_interval(this.settings.species)
+                        let next = this.runtime.desired_tick_interval(this.settings.species);
+                        this.ticker_interval = next;
+                        next
                     })
                     .ok()
                     .flatten();
                 let Some(sleep_dur) = next_sleep else {
                     let _ = ctrl.update(cx, |this, _| {
-                        this.ticker_running = false;
+                        this.ticker_task = None;
+                        this.ticker_interval = None;
                         this.last_tick_at = None;
                     });
                     break;
@@ -182,7 +195,8 @@ impl PetController {
                     .update(cx, |this, cx| {
                         let species = this.settings.species;
                         if this.runtime.desired_tick_interval(species).is_none() {
-                            this.ticker_running = false;
+                            this.ticker_task = None;
+                            this.ticker_interval = None;
                             this.last_tick_at = None;
                             return false;
                         }
@@ -237,7 +251,8 @@ impl PetController {
                             cx.notify();
                         }
                         if this.runtime.desired_tick_interval(species).is_none() {
-                            this.ticker_running = false;
+                            this.ticker_task = None;
+                            this.ticker_interval = None;
                             this.last_tick_at = None;
                             return false;
                         }
@@ -248,8 +263,7 @@ impl PetController {
                     break;
                 }
             }
-        })
-        .detach();
+        }));
     }
 
     pub fn trigger_git_event(&mut self, event: PetGitEvent, cx: &mut Context<Self>) {
@@ -485,7 +499,6 @@ impl PetController {
                 cx.notify();
             } else if self.runtime.physics.is_animating_actively() || self.runtime.cursor_chase {
                 self.ensure_ticker(cx);
-                cx.notify();
             }
         }
     }
