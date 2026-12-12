@@ -5,7 +5,7 @@ use std::sync::Arc;
 use githunk_git_core::{DiffImageFormat, ImageDiff, ImageDiffSide};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Icon, Sizable, ThemeColor};
+use gpui_kit::component::{Disableable, Icon, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -202,23 +202,27 @@ fn render_zoom_controls(
     let on_zoom_out = callbacks.on_zoom_out.clone();
     let on_zoom_in = callbacks.on_zoom_in.clone();
     let on_reset = callbacks.on_reset.clone();
-    let zoom_label = format!("{}%", state.zoom_percent());
+    let zoom_percent = state.zoom_percent();
+    let zoom_label = format!("{zoom_percent}%");
+    let at_min = state.zoom <= MIN_IMAGE_ZOOM + 0.001;
+    let at_max = state.zoom >= MAX_IMAGE_ZOOM - 0.001;
+    let at_default = zoom_percent == 100 && state.pan_x.abs() < 0.5 && state.pan_y.abs() < 0.5;
 
     div()
         .debug_selector(move || format!("{id_prefix}-zoom-controls"))
         .absolute()
-        .bottom_2()
-        .right_2()
+        .bottom_3()
+        .right_3()
+        .h_7()
         .flex()
         .items_center()
         .gap_0p5()
         .px_1()
-        .py_0p5()
-        .rounded_md()
-        .bg(colors.sidebar.opacity(0.90))
+        .rounded_full()
+        .bg(colors.popover.opacity(0.92))
         .border_1()
-        .border_color(colors.border)
-        .shadow_sm()
+        .border_color(colors.border.opacity(0.85))
+        .shadow_md()
         // Prevent rapid clicks on zoom buttons from bubbling up to the canvas
         // double-click reset handler.
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -228,34 +232,46 @@ fn render_zoom_controls(
                 .icon(Icon::new(AssetIconName::Minus).size_3())
                 .xsmall()
                 .ghost()
+                .compact()
+                .rounded_full()
+                .disabled(at_min)
                 .tooltip(crate::t!("image.zoom_out").to_string())
                 .debug_selector(move || format!("{id_prefix}-zoom-out"))
                 .on_click(move |_, window, cx| on_zoom_out(window, cx)),
         )
         .child(
-            div()
-                .px_1()
-                .text_xs()
-                .text_color(colors.muted_foreground)
-                .child(zoom_label),
+            Button::new(format!("{id_prefix}-zoom-reset"))
+                .xsmall()
+                .ghost()
+                .rounded_full()
+                .min_w(px(46.))
+                .disabled(at_default)
+                .tooltip(crate::t!("image.reset_zoom").to_string())
+                .debug_selector(move || format!("{id_prefix}-zoom-reset"))
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(if at_default {
+                            colors.muted_foreground
+                        } else {
+                            colors.foreground
+                        })
+                        .child(zoom_label),
+                )
+                .on_click(move |_, window, cx| on_reset(window, cx)),
         )
         .child(
             Button::new(format!("{id_prefix}-zoom-in"))
                 .icon(Icon::new(AssetIconName::Plus).size_3())
                 .xsmall()
                 .ghost()
+                .compact()
+                .rounded_full()
+                .disabled(at_max)
                 .tooltip(crate::t!("image.zoom_in").to_string())
                 .debug_selector(move || format!("{id_prefix}-zoom-in"))
                 .on_click(move |_, window, cx| on_zoom_in(window, cx)),
-        )
-        .child(
-            Button::new(format!("{id_prefix}-zoom-reset"))
-                .icon(Icon::new(AssetIconName::RotateCcw).size_3())
-                .xsmall()
-                .ghost()
-                .tooltip(crate::t!("image.reset_zoom").to_string())
-                .debug_selector(move || format!("{id_prefix}-zoom-reset"))
-                .on_click(move |_, window, cx| on_reset(window, cx)),
         )
         .into_any_element()
 }
