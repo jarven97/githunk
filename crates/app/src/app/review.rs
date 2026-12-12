@@ -664,44 +664,6 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn begin_review_comment_from_drag(
-        &mut self,
-        range: &DiffLineRange,
-        cx: &mut Context<Self>,
-    ) {
-        if self.review_context(cx).is_none() {
-            return;
-        }
-        let path = range.path().to_string();
-        let files = self
-            .peek_active_diff_state(cx)
-            .map(|s| s.read(cx).files().to_vec())
-            .unwrap_or_default();
-        let (side, start, end) = crate::app::normalize_diff_line_range(range, &files);
-        let side_str = match side {
-            DiffSide::Original => "original",
-            DiffSide::Modified => "modified",
-        };
-        self.review.pending = Some(CommentSelection {
-            path: path.clone(),
-            side: Some(side_str.to_string()),
-            start_line: Some(start as u32),
-            end_line: Some(end as u32),
-        });
-        self.review.editing_comment_id = None;
-        self.review.pending_severity = ReviewSeverity::Suggestion;
-        self.review.pending_category = ReviewCategory::General;
-        let anchor = DiffLinePosition::new(path, side, end);
-        self.set_code_cursor(anchor.clone(), cx);
-        self.review.active_popover = Some(ActiveReviewPopover {
-            anchor,
-            mode: ReviewPopoverMode::Compose,
-        });
-        self.review.pending_clear_comment_input = true;
-        self.review.pending_set_comment_input = None;
-        cx.notify();
-    }
-
     pub(crate) fn begin_review_comment_for_range(
         &mut self,
         range: &DiffLineRange,

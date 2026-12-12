@@ -1170,3 +1170,13 @@ zoom.in: Zoom In
 zoom.out: Zoom Out
 zoom.reset: "Reset Zoom (100%)"
 zoom.label: "Zoom: %{percent}%"
+code_menu.add_comment_range: "Add comment (%{range})"
+code_menu.copy: Copy
+code_menu.copy_line: Copy Line
+code_menu.copy_line_ref: "Copy Line Reference (%{line_ref})"
+code_menu.view_line_history: "View History for %{range}"
+code_menu.view_file_history: View File History
+code_menu.exit_blame: Close Blame
+code_menu.accept_both_current_first: Accept Both (Current First)
+code_menu.accept_both_incoming_first: Accept Both (Incoming First)
+code_menu.next_unresolved_conflict: Next Unresolved Conflict

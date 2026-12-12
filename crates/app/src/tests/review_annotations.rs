@@ -289,10 +289,11 @@ fn review_multiline_comment_marks_every_line_and_popover_causes_zero_shift() {
 }
 
 #[test]
-fn review_drag_selection_immediately_opens_composer_popover_and_cmd_a_does_not() {
+fn review_gutter_drag_preserves_selection_without_auto_popup_and_opens_via_context_menu() {
     with_test_context(
-        "review_drag_selection_immediately_opens_composer_popover_and_cmd_a_does_not",
+        "review_gutter_drag_preserves_selection_without_auto_popup_and_opens_via_context_menu",
         |cx| {
+            rust_i18n::set_locale("en");
             let repo = review_commit_repo();
             let oid = repo.history.head.expect("head oid");
             let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -334,15 +335,40 @@ fn review_drag_selection_immediately_opens_composer_popover_and_cmd_a_does_not()
                 Some(DiffLinePosition::new("src/app.rs", DiffSide::Modified, 1))
             );
 
-            // Dragging across gutter lines 1..=3 immediately opens compose Popover.
+            // Dragging across gutter lines 1..=3 selects the range without auto-opening composer.
             cx.update(|window, cx| window.drag_to(("line", 0usize), ("line", 2usize), cx));
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
-
             assert!(
-                cx.debug_bounds("review-popover-content").is_some(),
-                "dragging line numbers must immediately open floating compose popover"
+                cx.debug_bounds("review-popover-content").is_none(),
+                "gutter drag should preserve selection and let right-click context menu open composer"
             );
+
+            // Right-click inside the selected range (line 2) -> click "Add comment (L1–L3)".
+            let line2_pt = cx
+                .update(|window, _| window.within(("new", 1usize)).find("source").bounds())
+                .center();
+            cx.simulate_mouse_move(line2_pt, None, gpui_kit::Modifiers::default());
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.pointer_down(line2_pt, gpui_kit::MouseButton::Right, cx);
+                window.pointer_up(line2_pt, gpui_kit::MouseButton::Right, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+
+            let add_menu_label =
+                crate::t!("code_menu.add_comment_range", range = "L1–L3").to_string();
+            let item_bounds = cx.update(|window, _| window.find_by_label(&add_menu_label).bounds());
+            cx.simulate_mouse_move(item_bounds.center(), None, gpui_kit::Modifiers::default());
+            cx.simulate_click(item_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(cx.debug_bounds("review-popover-content").is_some());
             assert!(cx.debug_bounds("review-popover-input").is_some());
 
             cx.update(|window, cx| window.input("Dragged range comment", cx));

@@ -1,3 +1,4 @@
+mod code_context_menu;
 mod command_palette;
 mod diff_trees;
 pub(crate) use diff_trees::{

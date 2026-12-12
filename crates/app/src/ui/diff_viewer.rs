@@ -7,6 +7,7 @@ use std::sync::Arc;
 use githunk_git_core::{ImageDiff, SubmoduleDiff};
 use githunk_review_ledger::{ReviewCategory, ReviewSeverity};
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{
     Diff, DiffAnnotation, DiffConflictResolution, DiffDecoration, DiffFile, DiffFileStatus,
@@ -364,12 +365,21 @@ pub(crate) struct ConflictViewLayer {
     pub(crate) on_sync_result_from_choices: crate::ui::ConflictActionCallback,
     pub(crate) on_click_line: crate::ui::ConflictLineClickCallback,
     pub(crate) on_select_word: crate::ui::ConflictWordSelectCallback,
+    pub(crate) on_line_context_menu: Option<crate::ui::ConflictLineContextMenuCallback>,
 }
 
 pub(crate) type BlameOpenCommitCallback = Rc<dyn Fn([u8; 20], &mut Window, &mut App)>;
 pub(crate) type BlameToggleLineCallback = Rc<dyn Fn(DiffLinePosition, &mut Window, &mut App)>;
 pub(crate) type BlameCloseDetailCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type BlameAnnotatePreviousCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
+pub(crate) type BlameRowContextMenuCallback = Rc<
+    dyn Fn(
+        usize,
+        gpui_kit::component::menu::PopupMenu,
+        &mut Window,
+        &mut Context<gpui_kit::component::menu::PopupMenu>,
+    ) -> gpui_kit::component::menu::PopupMenu,
+>;
 pub(crate) type FileHistorySelectionCallback = Rc<dyn Fn(usize, usize, &mut Window, &mut App)>;
 
 pub(crate) type FileHistoryRevisionCallback =
@@ -416,6 +426,7 @@ pub(crate) struct BlameViewLayer {
     pub(crate) on_annotate_previous: BlameAnnotatePreviousCallback,
     pub(crate) on_blame_back: BlameCloseDetailCallback,
     pub(crate) on_blame_reset: BlameCloseDetailCallback,
+    pub(crate) on_row_context_menu: Option<BlameRowContextMenuCallback>,
 }
 
 /// A saved review comment projected onto a diff line or range.
@@ -485,6 +496,13 @@ pub(crate) type DiffLineClickCallback = Rc<dyn Fn(&DiffLinePosition, &mut Window
 pub(crate) type DiffCodeMouseDownCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 pub(crate) type DiffCodeMouseUpCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub(crate) type DiffCodeHoverExitCallback = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type DiffCodeContextMenuCallback = Rc<
+    dyn Fn(
+        gpui_kit::component::menu::PopupMenu,
+        &mut Window,
+        &mut Context<gpui_kit::component::menu::PopupMenu>,
+    ) -> gpui_kit::component::menu::PopupMenu,
+>;
 pub(crate) type DiffSaveResolvedCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
 pub(crate) type DiffSelectHunkCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
@@ -494,6 +512,7 @@ pub(crate) struct CodePointerCallbacks {
     pub(crate) on_hover_exit: DiffCodeHoverExitCallback,
     pub(crate) on_mouse_down: DiffCodeMouseDownCallback,
     pub(crate) on_mouse_up: DiffCodeMouseUpCallback,
+    pub(crate) on_context_menu: Option<DiffCodeContextMenuCallback>,
 }
 
 impl Default for CodePointerCallbacks {
@@ -503,6 +522,7 @@ impl Default for CodePointerCallbacks {
             on_hover_exit: Rc::new(|_, _| {}),
             on_mouse_down: Rc::new(|_, _, _| {}),
             on_mouse_up: Rc::new(|_, _| {}),
+            on_context_menu: None,
         }
     }
 }
@@ -955,6 +975,7 @@ pub(crate) fn render_diff(
                 on_sync_result_from_choices: layer.on_sync_result_from_choices.clone(),
                 on_click_line: layer.on_click_line.clone(),
                 on_select_word: layer.on_select_word.clone(),
+                on_line_context_menu: layer.on_line_context_menu.clone(),
             },
             colors,
             cx,
@@ -991,6 +1012,7 @@ pub(crate) fn render_diff(
         let mut diff_element = Diff::new(&diff_state)
             .size_full()
             .border_0()
+            .text_cursor(gpui_kit::CursorStyle::IBeam)
             .when(split_added_left_filler, |d| {
                 d.bg(gpui_kit::transparent_black())
             })
@@ -1062,7 +1084,8 @@ pub(crate) fn render_diff(
         let on_mouse_down = pointer.on_mouse_down.clone();
         let on_mouse_up = pointer.on_mouse_up.clone();
         let on_mouse_up_out = pointer.on_mouse_up.clone();
-        div()
+        let on_context_menu = pointer.on_context_menu.clone();
+        let surface = div()
             .id("diff-code-surface")
             .relative()
             .flex()
@@ -1167,8 +1190,15 @@ pub(crate) fn render_diff(
                     )
                     .child(split_divider_overlay(split_ratio, on_set_split_ratio))
             })
-            .children(search_overlays)
-            .into_any_element()
+            .children(search_overlays);
+        if let Some(build_menu) = on_context_menu {
+            use gpui_kit::component::menu::ContextMenuExt as _;
+            surface
+                .context_menu(move |menu, window, cx| build_menu(menu, window, cx))
+                .into_any_element()
+        } else {
+            surface.into_any_element()
+        }
     } else if selected_path.is_some()
         && let Some(error) = error
     {
@@ -2836,6 +2866,7 @@ pub(crate) fn render_idea_blame_view(
     let expanded_line_no = blame.expanded_line.as_ref().map(|p| p.line());
     let cursor_line_no = blame.cursor_line;
     let scroll_handle = blame.scroll_handle.clone();
+    let on_row_context_menu = blame.on_row_context_menu.clone();
     let blame_gutter_width = cx.theme().mono_font_size * 19.5 * crate::app::current_ui_zoom(cx);
     let review_layer_for_rows = review_layer_arc.clone();
     let review_groups_for_rows = review_groups.clone();
@@ -2948,6 +2979,8 @@ pub(crate) fn render_idea_blame_view(
                                     );
                                     let pos_for_code = pos.clone();
                                     let pos_for_marker = pos.clone();
+                                    let line_no_for_menu = entry.line;
+                                    let on_row_menu = on_row_context_menu.clone();
                                     let on_toggle = on_toggle_line.clone();
                                     let on_click_code = on_click_code_line.clone();
                                     let tooltip = row.tooltip.clone();
@@ -3075,9 +3108,10 @@ pub(crate) fn render_idea_blame_view(
                                                     )
                                                 }),
                                         )
-                                        .child(
-                                            div()
+                                        .child({
+                                            let code_cell = div()
                                                 .id(("idea-blame-code", ix))
+                                                .test_support()
                                                 .when(is_cursor, |el| {
                                                     el.debug_selector(|| "blame-cursor-row".into())
                                                 })
@@ -3169,10 +3203,26 @@ pub(crate) fn render_idea_blame_view(
                                                         .px_2()
                                                         .overflow_hidden()
                                                         .whitespace_nowrap()
+                                                        .cursor_text()
                                                         .text_color(colors.foreground)
                                                         .child(code_el),
-                                                ),
-                                        )
+                                                );
+                                            if let Some(build_menu) = on_row_menu {
+                                                use gpui_kit::component::menu::ContextMenuExt as _;
+                                                code_cell
+                                                    .context_menu(move |menu, window, cx| {
+                                                        build_menu(
+                                                            line_no_for_menu,
+                                                            menu,
+                                                            window,
+                                                            cx,
+                                                        )
+                                                    })
+                                                    .into_any_element()
+                                            } else {
+                                                code_cell.into_any_element()
+                                            }
+                                        })
                                         .into_any_element()
                                 })
                                 .collect()
@@ -5709,6 +5759,7 @@ mod tests {
                     on_annotate_previous: super::Rc::new(|_, _, _, _| {}),
                     on_blame_back: super::Rc::new(|_, _| {}),
                     on_blame_reset: super::Rc::new(|_, _| {}),
+                    on_row_context_menu: None,
                 };
                 let mock_search_overlay = div()
                     .debug_selector(|| "mock-blame-search-bar".into())

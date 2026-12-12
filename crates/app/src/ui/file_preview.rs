@@ -163,9 +163,11 @@ pub(crate) fn render_file_preview(
                     let on_mouse_down = pointer.on_mouse_down.clone();
                     let on_mouse_up = pointer.on_mouse_up.clone();
                     let on_mouse_up_out = pointer.on_mouse_up.clone();
+                    let on_context_menu = pointer.on_context_menu.clone();
                     let mut diff_el = Diff::new(&props.diff_state)
                         .size_full()
                         .border_0()
+                        .text_cursor(gpui_kit::CursorStyle::IBeam)
                         .header_visible(false)
                         .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::Simple)
                         .span_highlights(props.span_highlights)
@@ -188,7 +190,7 @@ pub(crate) fn render_file_preview(
                                     )
                                 });
                     }
-                    div()
+                    let surface = div()
                         .id("file-preview-text")
                         .debug_selector(|| "file-preview-text".into())
                         .relative()
@@ -235,8 +237,15 @@ pub(crate) fn render_file_preview(
                             None,
                         ))
                         .child(crate::ui::diff_viewer::selection_auto_scroll(false, 0.5))
-                        .children(props.search_overlays)
-                        .into_any_element()
+                        .children(props.search_overlays);
+                    if let Some(build_menu) = on_context_menu {
+                        use gpui_kit::component::menu::ContextMenuExt as _;
+                        surface
+                            .context_menu(move |menu, window, cx| build_menu(menu, window, cx))
+                            .into_any_element()
+                    } else {
+                        surface.into_any_element()
+                    }
                 }
             }
             RepoFilePreviewContent::Image(side) => {

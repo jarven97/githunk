@@ -2011,11 +2011,20 @@ impl GitHunk {
                     app.update(cx, |app, cx| app.blame_go_back(cx)).ok();
                 }
             }),
-            on_blame_reset: std::rc::Rc::new(move |_, cx| {
-                app_weak
-                    .update(cx, |app, cx| app.blame_reset_revision(cx))
-                    .ok();
+            on_blame_reset: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |_, cx| {
+                    app.update(cx, |app, cx| app.blame_reset_revision(cx)).ok();
+                }
             }),
+            on_row_context_menu: Some(std::rc::Rc::new(move |line_no, menu, window, cx| {
+                let Some(app) = app_weak.upgrade() else {
+                    return menu;
+                };
+                app.update(cx, |app, cx| {
+                    app.build_blame_context_menu(line_no, menu, window, cx)
+                })
+            })),
         }
     }
 
@@ -2665,13 +2674,7 @@ impl GitHunk {
                 let pos =
                     DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
                 self.set_code_cursor(pos, cx);
-                let was_pointer_drag =
-                    std::mem::take(&mut self.file_tree_diff.diff_line_drag_active);
-                let is_multi_line =
-                    range.start() != range.end() || range.side() != range.end_side();
-                if was_pointer_drag && is_multi_line && self.review_context(cx).is_some() {
-                    self.begin_review_comment_from_drag(range, cx);
-                }
+                self.file_tree_diff.diff_line_drag_active = false;
             }
             _ => {}
         }

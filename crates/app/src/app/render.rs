@@ -587,6 +587,7 @@ impl GitHunk {
 
     fn code_pointer_callbacks(
         app_weak: gpui_kit::WeakEntity<Self>,
+        on_context_menu: Option<ui::DiffCodeContextMenuCallback>,
     ) -> ui::CodePointerCallbacks {
         ui::CodePointerCallbacks {
             on_line_hover: std::rc::Rc::new({
@@ -614,6 +615,7 @@ impl GitHunk {
                     .update(cx, |app, cx| app.end_code_text_drag(cx))
                     .ok();
             }),
+            on_context_menu,
         }
     }
 
@@ -1142,6 +1144,28 @@ impl GitHunk {
                                 .ok();
                             }
                         }),
+                        on_line_context_menu: Some(std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            let diff_state = diff_state.clone();
+                            move |side, line, line_text, hunk_index, menu, window, cx| {
+                                let Some(app) = app.upgrade() else {
+                                    return menu;
+                                };
+                                let ds = diff_state.clone();
+                                app.update(cx, |app, cx| {
+                                    app.build_conflict_context_menu(
+                                        ds,
+                                        side,
+                                        line,
+                                        line_text,
+                                        hunk_index,
+                                        menu,
+                                        window,
+                                        cx,
+                                    )
+                                })
+                            }
+                        })),
                     }
                 });
                 ui::render_diff(
@@ -1248,7 +1272,20 @@ impl GitHunk {
                                 .ok();
                             }
                         }),
-                        pointer: Self::code_pointer_callbacks(app_weak.clone()),
+                        pointer: Self::code_pointer_callbacks(
+                            app_weak.clone(),
+                            Some(std::rc::Rc::new({
+                                let app = app_weak.clone();
+                                move |menu, window, cx| {
+                                    let Some(app) = app.upgrade() else {
+                                        return menu;
+                                    };
+                                    app.update(cx, |app, cx| {
+                                        app.build_diff_context_menu(menu, window, cx)
+                                    })
+                                }
+                            })),
+                        ),
                         on_copy_patch: std::rc::Rc::new(move |patch, _, cx| {
                             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(patch));
                         }),
@@ -1427,7 +1464,20 @@ impl GitHunk {
                                 .ok();
                             }
                         }),
-                        pointer: Self::code_pointer_callbacks(app_weak.clone()),
+                        pointer: Self::code_pointer_callbacks(
+                            app_weak.clone(),
+                            Some(std::rc::Rc::new({
+                                let app = app_weak.clone();
+                                move |menu, window, cx| {
+                                    let Some(app) = app.upgrade() else {
+                                        return menu;
+                                    };
+                                    app.update(cx, |app, cx| {
+                                        app.build_preview_context_menu(menu, window, cx)
+                                    })
+                                }
+                            })),
+                        ),
                         on_copy_path: std::rc::Rc::new({
                             let app = app_weak.clone();
                             move |path, _, cx| {
