@@ -352,6 +352,16 @@ impl PetFloatingWindowManager {
             && self.main_window_open(cx)
     }
 
+    fn main_window_visible(&self, cx: &mut App) -> bool {
+        if !self.pet_controller.read(cx).is_window_visible() {
+            return false;
+        }
+        cx.update_window(self.main_window.into(), |_, window, _| {
+            window.visibility() == WindowVisibility::Visible
+        })
+        .unwrap_or(false)
+    }
+
     fn main_window_allows_pet(&self, cx: &mut App) -> bool {
         let ctrl = self.pet_controller.read(cx);
         if !ctrl.is_window_visible() || ctrl.modal_open {
@@ -651,11 +661,12 @@ impl PetFloatingWindowManager {
                     });
                 });
             }
-            // While a context/dropdown menu is open in the main window, hand
-            // off rendering to the in-window overlay (priority 2) so the pet
-            // stays visible right behind the `POPUP_PRIORITY` menu instead of
-            // sitting in a native child window above it.
-            self.set_overlay_floating(!(popup_menu_open && main_allows_pet), cx);
+            // While a context/dropdown menu, command palette, or modal dialog
+            // is open over a visible main window, hand off rendering to the
+            // in-window overlay (priority 2) so the pet stays visible behind
+            // the overlay/dialog instead of disappearing from both windows.
+            let handoff_to_overlay = self.main_window_visible(cx);
+            self.set_overlay_floating(!handoff_to_overlay, cx);
         }
     }
 
@@ -972,6 +983,74 @@ mod tests {
         cx.update(|cx| {
             assert!(!manager.read(cx).sync_scheduled);
             let _ = overlay.read(cx);
+        });
+    }
+
+    #[test]
+    fn floating_pet_hands_off_to_overlay_during_dialog_and_restores_on_close() {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let main_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let fake_pet_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let (controller, overlay, _host, manager) = cx.update(|cx| {
+            let controller = make_test_controller(cx);
+            let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+            let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+            let manager = PetFloatingWindowManager::install(
+                main_window,
+                controller.clone(),
+                overlay.clone(),
+                host.clone(),
+                cx,
+            );
+            (controller, overlay, host, manager)
+        });
+        cx.run_until_parked();
+
+        // Simulate an active floating window suppressing the in-window overlay.
+        cx.update(|cx| {
+            overlay.update(cx, |ov, cx| ov.set_floating_window_active(true, cx));
+            manager.update(cx, |this, _| {
+                this.pet_window = Some(fake_pet_window);
+                this.last_visible = true;
+            });
+            assert!(manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
+            assert!(overlay.read(cx).is_floating_window_active());
+        });
+
+        // Opening a modal dialog (e.g. Ctrl+Shift+P command palette) must hide
+        // the floating window AND hand off rendering to the in-window overlay
+        // so the pet remains visible behind the modal instead of vanishing.
+        cx.update_window(main_window.into(), |_, window, cx| {
+            window.open_dialog(cx, |dialog, _, _| dialog);
+        })
+        .expect("open dialog");
+        cx.update(|cx| {
+            controller.update(cx, |ctrl, _| ctrl.modal_open = true);
+            manager.update(cx, |this, cx| this.sync_live_pet_window(cx));
+            assert!(!manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
+            assert!(
+                !overlay.read(cx).is_floating_window_active(),
+                "pet must hand off to in-window overlay while dialog/command palette is open"
+            );
+        });
+
+        // Closing the dialog and resetting modal_open restores floating window eligibility.
+        cx.update_window(main_window.into(), |_, window, cx| {
+            window.close_dialog(cx);
+        })
+        .expect("close dialog");
+        cx.update(|cx| {
+            controller.update(cx, |ctrl, _| ctrl.modal_open = false);
+            assert!(manager.update(cx, |this, cx| this.should_show_floating_window(cx)));
         });
     }
 }
