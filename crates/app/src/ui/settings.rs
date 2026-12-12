@@ -20,7 +20,7 @@ use gpui_kit::component::switch::Switch;
 use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, Selectable, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ElementId, Entity, FontWeight, Window, div, px, rems};
+use gpui_kit::{App, ElementId, Entity, FontWeight, Window, div, px, relative, rems};
 
 #[derive(Clone)]
 pub(crate) struct CustomCommandRowProps {
@@ -50,6 +50,7 @@ pub(crate) struct SettingsProps<'a> {
     pub(crate) settings_state: &'a Entity<SettingsState>,
     pub(crate) current_theme: ThemePreference,
     pub(crate) current_progress_pet: ProgressPet,
+    pub(crate) progress_pet_preview_tick: u32,
     pub(crate) current_language: LanguagePreference,
     pub(crate) branch_grouping_rules: Vec<BranchGroupingRuleRowProps>,
     pub(crate) custom_commands: Vec<CustomCommandRowProps>,
@@ -287,6 +288,7 @@ pub(crate) fn render(
     let colors = cx.theme().colors;
     let current_theme = props.current_theme;
     let current_progress_pet = props.current_progress_pet;
+    let progress_pet_preview_tick = props.progress_pet_preview_tick;
     let current_language = props.current_language;
     let sidebar_width = rems(14.).to_pixels(window.rem_size());
 
@@ -400,44 +402,144 @@ pub(crate) fn render(
             .title(crate::t!("settings.progress_pet").to_string())
             .description(crate::t!("settings.progress_pet.description").to_string())
             .item(
-                SettingItem::render(move |_, _, _| {
+                SettingItem::render(move |_, _, cx| {
+                    let colors = cx.theme().colors;
                     let pet_button = |id: &'static str, label: String, pet: ProgressPet| {
                         let selected = current_progress_pet == pet;
                         let cb = on_set_pet.clone();
+                        let (icon_w, icon_h) = match pet {
+                            ProgressPet::Rocket => (px(20.0), px(13.0)),
+                            ProgressPet::Cat | ProgressPet::Dog => (px(16.0), px(13.0)),
+                            ProgressPet::None => (px(0.0), px(0.0)),
+                        };
                         Button::new(id)
-                            .label(label)
                             .when(selected, |button| button.secondary())
                             .when(!selected, |button| button.ghost())
                             .selected(selected)
                             .toggled(selected)
+                            .child(
+                                h_flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .when(pet != ProgressPet::None, |row| {
+                                        row.child(div().w(icon_w).h(icon_h).flex_shrink_0().child(
+                                            crate::app::render_progress_pet_canvas(pet, 0, 1.0),
+                                        ))
+                                    })
+                                    .child(label),
+                            )
                             .on_click(move |_, _, cx| cb(pet, cx))
                     };
-                    h_flex()
-                        .id("settings-progress-pet-options")
-                        .flex_wrap()
-                        .gap_2()
-                        .children([
-                            pet_button(
-                                "settings-progress-pet-cat",
-                                crate::t!("settings.progress_pet.cat").to_string(),
-                                ProgressPet::Cat,
-                            ),
-                            pet_button(
-                                "settings-progress-pet-dog",
-                                crate::t!("settings.progress_pet.dog").to_string(),
-                                ProgressPet::Dog,
-                            ),
-                            pet_button(
-                                "settings-progress-pet-rocket",
-                                crate::t!("settings.progress_pet.rocket").to_string(),
-                                ProgressPet::Rocket,
-                            ),
-                            pet_button(
-                                "settings-progress-pet-none",
-                                crate::t!("settings.progress_pet.none").to_string(),
-                                ProgressPet::None,
-                            ),
-                        ])
+                    // Loop smoothly over ~3.8s (120 ticks at 32ms/tick) so the user can
+                    // clearly inspect the pet and gradient bar right below the options.
+                    let phase = progress_pet_preview_tick % 120;
+                    let (preview_progress, preview_opacity) = if phase < 96 {
+                        let t = phase as f32 / 96.0;
+                        let opacity = (phase as f32 / 8.0).min(1.0);
+                        (0.10 + t * 0.78, opacity)
+                    } else if phase < 110 {
+                        let t = (phase - 96) as f32 / 14.0;
+                        (0.88 + t * 0.12, (1.0 - t).max(0.0))
+                    } else {
+                        (0.10, 0.0)
+                    };
+                    let preview_gradient =
+                        crate::app::progress_bar_gradient(current_progress_pet, colors.primary);
+                    let (pet_w, pet_h, pet_right, pet_bottom) = match current_progress_pet {
+                        ProgressPet::Rocket => (px(50.0), px(32.0), px(-25.0), px(-14.5)),
+                        ProgressPet::Cat | ProgressPet::Dog => {
+                            (px(36.0), px(28.0), px(-4.0), px(3.0))
+                        }
+                        ProgressPet::None => (px(0.0), px(0.0), px(0.0), px(0.0)),
+                    };
+                    let preview_frame = progress_pet_preview_tick.wrapping_mul(2);
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            h_flex()
+                                .id("settings-progress-pet-options")
+                                .flex_wrap()
+                                .gap_2()
+                                .children([
+                                    pet_button(
+                                        "settings-progress-pet-cat",
+                                        crate::t!("settings.progress_pet.cat").to_string(),
+                                        ProgressPet::Cat,
+                                    ),
+                                    pet_button(
+                                        "settings-progress-pet-dog",
+                                        crate::t!("settings.progress_pet.dog").to_string(),
+                                        ProgressPet::Dog,
+                                    ),
+                                    pet_button(
+                                        "settings-progress-pet-rocket",
+                                        crate::t!("settings.progress_pet.rocket").to_string(),
+                                        ProgressPet::Rocket,
+                                    ),
+                                    pet_button(
+                                        "settings-progress-pet-none",
+                                        crate::t!("settings.progress_pet.none").to_string(),
+                                        ProgressPet::None,
+                                    ),
+                                ]),
+                        )
+                        .child(
+                            div()
+                                .id("settings-progress-pet-preview")
+                                .debug_selector(|| "settings-progress-pet-preview".into())
+                                .w_full()
+                                .max_w(px(360.0))
+                                .h(px(64.0))
+                                .px_4()
+                                .rounded_md()
+                                .bg(colors.sidebar)
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .relative()
+                                        .w_full()
+                                        .h(px(3.0))
+                                        .rounded_full()
+                                        .bg(colors.border.opacity(0.45))
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .h_full()
+                                                .w(relative(preview_progress))
+                                                .rounded_full()
+                                                .bg(preview_gradient)
+                                                .opacity(preview_opacity)
+                                                .when(
+                                                    current_progress_pet != ProgressPet::None,
+                                                    |fill| {
+                                                        fill.child(
+                                                            div()
+                                                                .id(
+                                                                    "settings-progress-pet-preview-pet",
+                                                                )
+                                                                .debug_selector(|| {
+                                                                    "settings-progress-pet-preview-pet"
+                                                                        .into()
+                                                                })
+                                                                .absolute()
+                                                                .right(pet_right)
+                                                                .bottom(pet_bottom)
+                                                                .w(pet_w)
+                                                                .h(pet_h)
+                                                                .child(
+                                                                    crate::app::render_progress_pet_canvas(
+                                                                        current_progress_pet,
+                                                                        preview_frame,
+                                                                        preview_opacity,
+                                                                    ),
+                                                                ),
+                                                        )
+                                                    },
+                                                ),
+                                        ),
+                                ),
+                        )
                 })
                 .keywords([
                     crate::t!("settings.progress_pet").to_string(),

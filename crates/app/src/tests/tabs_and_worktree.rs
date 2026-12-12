@@ -2108,7 +2108,8 @@ fn settings_progress_pet_persists_and_toggles_pet_on_nprogress_bar(
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
     assert!(cx.debug_bounds("titlebar-nprogress-pet").is_some());
 
-    // After ~1.8s total: preview smoothly completes and hides.
+    // After ~1.8s total: top titlebar preview auto-hides, while the inline
+    // persistent preview stage below the buttons remains visible.
     cx.background_executor
         .advance_clock(std::time::Duration::from_millis(1200));
     cx.run_until_parked();
@@ -2117,12 +2118,22 @@ fn settings_progress_pet_persists_and_toggles_pet_on_nprogress_bar(
         cx.debug_bounds("titlebar-nprogress-bar").is_none(),
         "settings titlebar progress preview should auto-hide after ~1.6s"
     );
+    assert!(
+        cx.debug_bounds("settings-progress-pet-preview").is_some(),
+        "inline persistent preview stage should stay visible in settings"
+    );
+    assert!(
+        cx.debug_bounds("settings-progress-pet-preview-pet").is_some(),
+        "inline persistent preview pet should stay visible when rocket is selected"
+    );
 
     cx.update(|window, cx| window.click("settings-progress-pet-none", cx));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
     assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
+    assert!(cx.debug_bounds("settings-progress-pet-preview").is_some());
+    assert!(cx.debug_bounds("settings-progress-pet-preview-pet").is_none());
     app.update(cx, |app, cx| {
         let index = app
             .app_tab_index(AppTabId::Repository(1))

@@ -4,6 +4,7 @@ pub(crate) use diff_trees::register_extra_languages;
 mod git_ops;
 mod history;
 mod render;
+pub(crate) use render::{progress_bar_gradient, render_progress_pet_canvas};
 pub(crate) mod review;
 mod settings_panels;
 mod snapshot;
@@ -970,6 +971,8 @@ pub(crate) struct SettingsFormState {
     pub(crate) log_storage_summary: githunk_logger::LogStorageSummary,
     pub(crate) storage_summary_generation: u64,
     pub(crate) storage_summary_loaded: bool,
+    pub(crate) pet_preview_tick: u32,
+    pub(crate) pet_preview_running: bool,
 }
 
 impl SettingsFormState {
@@ -990,6 +993,8 @@ impl SettingsFormState {
             log_storage_summary: githunk_logger::LogStorageSummary::default(),
             storage_summary_generation: 0,
             storage_summary_loaded: false,
+            pet_preview_tick: 0,
+            pet_preview_running: false,
         }
     }
 }
@@ -1609,6 +1614,45 @@ impl GitHunk {
             })
             .detach();
         }
+    }
+
+    /// Runs a lightweight ~30fps loop while the Settings tab is active to drive
+    /// the persistent pet preview stage below the pet selector buttons.
+    pub(crate) fn sync_settings_pet_preview(
+        &mut self,
+        is_settings_active: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !is_settings_active || self.settings_form.pet_preview_running {
+            return;
+        }
+        self.settings_form.pet_preview_running = true;
+        cx.spawn(async move |app, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(32))
+                    .await;
+                let keep_going = app
+                    .update(cx, |app, cx| {
+                        let on_settings = app
+                            .active_app_tab()
+                            .is_some_and(|tab| tab.id == AppTabId::Settings);
+                        if !on_settings {
+                            app.settings_form.pet_preview_running = false;
+                            return false;
+                        }
+                        app.settings_form.pet_preview_tick =
+                            app.settings_form.pet_preview_tick.wrapping_add(1);
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Plays a ~1.6s preview of the titlebar progress bar & selected pet on the
