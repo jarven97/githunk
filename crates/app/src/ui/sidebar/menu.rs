@@ -215,7 +215,7 @@ pub(super) fn branch_tip_oid(tab: &RepoTab, branch: &str) -> Option<[u8; 20]> {
     snapshot
         .branch_tips
         .iter()
-        .find(|(name, _)| name == branch)
+        .find(|(name, _)| name.as_ref() == branch)
         .map(|(_, oid)| *oid)
 }
 
@@ -224,7 +224,7 @@ pub(super) fn tag_tip_oid(tab: &RepoTab, tag: &str) -> Option<[u8; 20]> {
     snapshot
         .tag_tips
         .iter()
-        .find(|(name, _)| name == tag)
+        .find(|(name, _)| name.as_ref() == tag)
         .map(|(_, oid)| *oid)
 }
 
@@ -242,7 +242,7 @@ pub(super) fn build_branch_commit_menu(
     let is_remote = tab_read
         .snapshot
         .as_ref()
-        .is_some_and(|s| s.remote_branches.iter().any(|b| b == &branch_name));
+        .is_some_and(|s| s.remote_branches.iter().any(|b| b.as_ref() == branch_name));
     let ref_target = if is_remote {
         crate::ui::commit_menu::RefMenuTarget::RemoteBranch(branch_name)
     } else {

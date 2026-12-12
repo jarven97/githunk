@@ -1092,13 +1092,13 @@ pub fn is_ancestor_oid(
     Ok(output.status.success())
 }
 
-pub fn default_review_base_branch(branches: &[String]) -> Option<String> {
+pub fn default_review_base_branch<S: AsRef<str>>(branches: &[S]) -> Option<String> {
     for candidate in ["main", "master", "develop"] {
-        if branches.iter().any(|branch| branch == candidate) {
+        if branches.iter().any(|branch| branch.as_ref() == candidate) {
             return Some(candidate.to_owned());
         }
     }
-    branches.first().cloned()
+    branches.first().map(|branch| branch.as_ref().to_owned())
 }
 
 pub fn load_range_author_summary(
@@ -1542,7 +1542,7 @@ mod tests {
             default_review_base_branch(&branches(&["feat", "release"])).as_deref(),
             Some("feat")
         );
-        assert_eq!(default_review_base_branch(&[]), None);
+        assert_eq!(default_review_base_branch::<&str>(&[]), None);
     }
 
     #[test]

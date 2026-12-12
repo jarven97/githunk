@@ -360,11 +360,12 @@ impl SearchableListItem for BranchSwitcherItem {
 
 pub(crate) type BranchSwitcherComboboxState = ComboboxState<SearchableVec<BranchSwitcherItem>>;
 
-pub(crate) fn branch_switcher_items(branches: &[String]) -> Vec<BranchSwitcherItem> {
+pub(crate) fn branch_switcher_items<S: AsRef<str>>(branches: &[S]) -> Vec<BranchSwitcherItem> {
     branches
         .iter()
-        .cloned()
-        .map(|name| BranchSwitcherItem { name })
+        .map(|name| BranchSwitcherItem {
+            name: name.as_ref().to_owned(),
+        })
         .collect()
 }
 

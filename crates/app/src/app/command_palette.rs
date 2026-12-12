@@ -89,7 +89,7 @@ impl GitHunk {
                             .collect();
                         (
                             snapshot.branch.clone(),
-                            snapshot.branches.clone(),
+                            snapshot.branches.iter().map(|b| b.to_string()).collect(),
                             worktrees,
                             snapshot.stashes.len(),
                         )

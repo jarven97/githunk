@@ -671,7 +671,7 @@ pub(super) fn build_single_group_cache(
                     folder: None,
                     remote_host: None,
                     action: EntryAction::Select,
-                    target: Some(SidebarTarget::Tag(tag.clone())),
+                    target: Some(SidebarTarget::Tag(tag.to_string())),
                 })
                 .collect();
             GroupCache::from_entries(entries)

@@ -6,6 +6,7 @@ pub use crate::remote::RemoteInfo;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 pub use refs::{
@@ -88,17 +89,17 @@ pub struct RepoSnapshot {
     pub rebase_in_progress: bool,
     /// Whether a `git bisect` session is currently active (`.git/BISECT_START`).
     pub bisect_in_progress: bool,
-    pub branches: Vec<String>,
-    pub remote_branches: Vec<String>,
-    pub tags: Vec<String>,
+    pub branches: Vec<Arc<str>>,
+    pub remote_branches: Vec<Arc<str>>,
+    pub tags: Vec<Arc<str>>,
     /// The commit each local (`main`) and remote (`origin/main`) branch points
     /// at, so a branch can be operated on through the commit it references.
-    pub branch_tips: Vec<(String, [u8; 20])>,
+    pub branch_tips: Vec<(Arc<str>, [u8; 20])>,
     /// The commit each tag resolves to, with annotated tags peeled, so the
     /// sidebar can select the commit behind a tag without asking git again.
-    pub tag_tips: Vec<(String, [u8; 20])>,
+    pub tag_tips: Vec<(Arc<str>, [u8; 20])>,
     /// Local-to-remote tracking pairs (`("main", "origin/main")`).
-    pub branch_upstreams: Vec<(String, String)>,
+    pub branch_upstreams: Vec<(Arc<str>, Arc<str>)>,
     /// Configured git remotes in this repository, including those without refs yet.
     pub remotes: Vec<RemoteInfo>,
     pub remote_url: Option<String>,
@@ -144,7 +145,7 @@ impl RepoSnapshot {
         self.branch_tips
             .iter()
             .chain(self.tag_tips.iter())
-            .find(|(candidate, _)| candidate == name)
+            .find(|(candidate, _)| candidate.as_ref() == name)
             .map(|(_, oid)| *oid)
     }
 
@@ -186,12 +187,13 @@ pub fn load_snapshot_head_only(
     let merge_head = read_merge_head(&context.git_dir);
     let rebase_in_progress = crate::rewrite::rebase_in_progress(&context);
     let bisect_in_progress = is_bisect_in_progress(&context.git_dir);
-    let mut branches = Vec::new();
-    let mut branch_tips = Vec::new();
+    let mut branches: Vec<Arc<str>> = Vec::new();
+    let mut branch_tips: Vec<(Arc<str>, [u8; 20])> = Vec::new();
     if branch != "HEAD" {
-        branches.push(branch.clone());
+        let branch_arc: Arc<str> = Arc::from(branch.as_str());
+        branches.push(Arc::clone(&branch_arc));
         if let Some(oid) = head {
-            branch_tips.push((branch.clone(), oid));
+            branch_tips.push((branch_arc, oid));
         }
     }
     let mut snapshot = RepoSnapshot {
@@ -228,12 +230,12 @@ pub fn apply_local_refs(snapshot: &mut RepoSnapshot, local: LocalRefsSnapshot) {
     let remote_set: std::collections::HashSet<&str> = snapshot
         .remote_branches
         .iter()
-        .map(String::as_str)
+        .map(Arc::as_ref)
         .collect();
-    let mut merged_tips: Vec<(String, [u8; 20])> = snapshot
+    let mut merged_tips: Vec<(Arc<str>, [u8; 20])> = snapshot
         .branch_tips
         .iter()
-        .filter(|(name, _)| remote_set.contains(name.as_str()))
+        .filter(|(name, _)| remote_set.contains(name.as_ref()))
         .cloned()
         .collect();
     merged_tips.extend(local.branch_tips);
@@ -241,8 +243,8 @@ pub fn apply_local_refs(snapshot: &mut RepoSnapshot, local: LocalRefsSnapshot) {
     merged_tips.dedup();
 
     let mut branches = local.branches;
-    if !branches.contains(&snapshot.branch) {
-        branches.insert(0, snapshot.branch.clone());
+    if !branches.iter().any(|b| b.as_ref() == snapshot.branch) {
+        branches.insert(0, Arc::from(snapshot.branch.as_str()));
     }
     snapshot.branches = branches;
     snapshot.branch_tips = merged_tips;
@@ -258,11 +260,11 @@ pub fn apply_remote_and_tag_refs(
     remote_tags: RemoteAndTagRefsSnapshot,
 ) {
     let local_set: std::collections::HashSet<&str> =
-        snapshot.branches.iter().map(String::as_str).collect();
-    let mut merged_tips: Vec<(String, [u8; 20])> = snapshot
+        snapshot.branches.iter().map(Arc::as_ref).collect();
+    let mut merged_tips: Vec<(Arc<str>, [u8; 20])> = snapshot
         .branch_tips
         .iter()
-        .filter(|(name, _)| local_set.contains(name.as_str()))
+        .filter(|(name, _)| local_set.contains(name.as_ref()))
         .cloned()
         .collect();
     merged_tips.extend(remote_tags.remote_branch_tips);
@@ -689,8 +691,8 @@ fn snapshot_refs(context: RepoContext) -> Result<RepoSnapshot, SnapshotError> {
         .ok()
         .and_then(|head| head.detach().as_slice().try_into().ok());
     let mut sidebar_refs = sidebar_refs(&repo)?;
-    if !sidebar_refs.branches.contains(&branch) {
-        sidebar_refs.branches.insert(0, branch.clone());
+    if !sidebar_refs.branches.iter().any(|b| b.as_ref() == branch) {
+        sidebar_refs.branches.insert(0, Arc::from(branch.as_str()));
     }
     let remotes = remotes(&repo);
     let remote_url = crate::remote::remote_url_from_remotes(&remotes);
@@ -742,18 +744,18 @@ fn snapshot_local_refs_preserving_remote_and_tags(
         .and_then(|head| head.detach().as_slice().try_into().ok());
     let local = load_local_refs_gix(&repo)?;
     let mut branches = local.branches;
-    if !branches.contains(&branch) {
-        branches.insert(0, branch.clone());
+    if !branches.iter().any(|b| b.as_ref() == branch) {
+        branches.insert(0, Arc::from(branch.as_str()));
     }
     let remote_set: std::collections::HashSet<&str> = previous
         .remote_branches
         .iter()
-        .map(String::as_str)
+        .map(Arc::as_ref)
         .collect();
-    let mut branch_tips: Vec<(String, [u8; 20])> = previous
+    let mut branch_tips: Vec<(Arc<str>, [u8; 20])> = previous
         .branch_tips
         .iter()
-        .filter(|(name, _)| remote_set.contains(name.as_str()))
+        .filter(|(name, _)| remote_set.contains(name.as_ref()))
         .cloned()
         .collect();
     branch_tips.extend(local.branch_tips);

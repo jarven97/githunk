@@ -1732,28 +1732,32 @@ pub(crate) fn default_export_directory() -> PathBuf {
     home.unwrap_or_else(std::env::temp_dir)
 }
 
-fn resolve_default_base(
-    branches: &[String],
-    tips: &[(String, [u8; 20])],
+fn resolve_default_base<S: AsRef<str>>(
+    branches: &[S],
+    tips: &[(S, [u8; 20])],
     branch_name: &str,
 ) -> Option<([u8; 20], Option<String>)> {
-    let candidates: Vec<String> = branches
+    let candidates: Vec<&str> = branches
         .iter()
-        .filter(|branch| branch.as_str() != branch_name)
-        .cloned()
+        .map(AsRef::as_ref)
+        .filter(|branch| *branch != branch_name)
         .collect();
     let name = default_review_base_branch(&candidates)?;
     let oid = tips
         .iter()
-        .find(|(branch, _)| branch == &name)
+        .find(|(branch, _)| branch.as_ref() == name)
         .map(|(_, oid)| *oid)?;
     Some((oid, Some(name)))
 }
 
-fn branch_ref_for(branches: &[String], remote_branches: &[String], name: &str) -> Option<String> {
-    if branches.iter().any(|branch| branch == name) {
+fn branch_ref_for<S: AsRef<str>>(
+    branches: &[S],
+    remote_branches: &[S],
+    name: &str,
+) -> Option<String> {
+    if branches.iter().any(|branch| branch.as_ref() == name) {
         Some(format!("refs/heads/{name}"))
-    } else if remote_branches.iter().any(|branch| branch == name) {
+    } else if remote_branches.iter().any(|branch| branch.as_ref() == name) {
         Some(format!("refs/remotes/{name}"))
     } else {
         None
