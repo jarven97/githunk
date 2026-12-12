@@ -1526,3 +1526,37 @@ fn apply_theme_sets_default_font_size_to_14() {
         });
     });
 }
+
+#[test]
+fn changed_files_omits_section_dots_and_directory_counts() {
+    with_test_context(
+        "changed_files_omits_section_dots_and_directory_counts",
+        |cx| {
+            let mut repo = test_repo();
+            let cli = GitCli::default();
+            fs::create_dir(repo.path.join("src")).expect("create src directory");
+            fs::write(repo.path.join("src/one.rs"), "one\n").expect("write one.rs");
+            fs::write(repo.path.join("src/two.rs"), "two\n").expect("write two.rs");
+            repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+            let (_app, cx) = mount_repo(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            assert!(cx.debug_bounds("section-pane-header-unstaged").is_some());
+            assert!(cx.debug_bounds("section-pane-header-staged").is_some());
+            assert!(cx.update(|window, _| window.try_find("dir:unstaged:src").is_some()));
+
+            let dir_bounds = cx.update(|window, _| window.find("dir:unstaged:src").bounds());
+            let has_count_text = cx.update(|window, _| {
+                window.try_find_by_label("2").is_some_and(|el| {
+                    let b = el.bounds();
+                    b.top() >= dir_bounds.top() && b.bottom() <= dir_bounds.bottom()
+                })
+            });
+            assert!(
+                !has_count_text,
+                "directory row should not display file count inside changed files tree"
+            );
+        },
+    );
+}
