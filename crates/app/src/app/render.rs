@@ -1,5 +1,64 @@
 use super::*;
 
+fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<ui::FileTreeLabels> {
+    use std::cell::RefCell;
+    thread_local! {
+        static CACHE: RefCell<Option<(String, usize, usize, std::rc::Rc<ui::FileTreeLabels>)>> =
+            const { RefCell::new(None) };
+    }
+    let locale = rust_i18n::locale();
+    CACHE.with(|cache| {
+        if let Some((cached_locale, cached_total, cached_reviewed, labels)) = cache.borrow().as_ref()
+            && cached_locale.as_str() == &*locale
+            && *cached_total == total
+            && *cached_reviewed == reviewed_count
+        {
+            return std::rc::Rc::clone(labels);
+        }
+        let labels = std::rc::Rc::new(ui::FileTreeLabels {
+            changed_count: t!("files.changed_count", count = total).to_string(),
+            reviewed: t!("files.reviewed", reviewed = reviewed_count, total = total).to_string(),
+            refresh: t!("common.refresh").to_string(),
+            list_view: t!("files.list_view").to_string(),
+            tree_view: t!("files.tree_view").to_string(),
+            expand_all: t!("files.expand_all").to_string(),
+            collapse_all: t!("files.collapse_all").to_string(),
+            discard_all: t!("files.discard_all").to_string(),
+            unstaged: t!("files.unstaged").to_string(),
+            staged: t!("files.staged").to_string(),
+            empty_unstaged: t!("files.empty_unstaged").to_string(),
+            empty_staged: t!("files.empty_staged").to_string(),
+            stage_all: t!("files.stage_all").to_string(),
+            unstage_all: t!("files.unstage_all").to_string(),
+            open_file: t!("files.open_file").to_string(),
+            stage: t!("diff.stage").to_string(),
+            unstage: t!("diff.unstage").to_string(),
+            discard_changes: t!("files.discard_changes").to_string(),
+            ignore: t!("files.ignore").to_string(),
+            ignore_file: std::rc::Rc::new(|name| t!("files.ignore_file", name = name).to_string()),
+            ignore_ext: std::rc::Rc::new(|ext| t!("files.ignore_ext", ext = ext).to_string()),
+            ignore_dir: std::rc::Rc::new(|dir| t!("files.ignore_dir", dir = dir).to_string()),
+            stash_file: t!("files.stash_file").to_string(),
+            open_default: t!("files.open_default").to_string(),
+            show_in_finder: t!("files.show_in_finder").to_string(),
+            copy_path: t!("files.copy_path").to_string(),
+            create_patch: t!("files.create_patch").to_string(),
+            delete_file: t!("files.delete_file").to_string(),
+            stage_file: std::rc::Rc::new(|path| t!("files.stage_file", path = path).to_string()),
+            unstage_file: std::rc::Rc::new(|path| {
+                t!("files.unstage_file", path = path).to_string()
+            }),
+        });
+        *cache.borrow_mut() = Some((
+            locale.to_string(),
+            total,
+            reviewed_count,
+            std::rc::Rc::clone(&labels),
+        ));
+        labels
+    })
+}
+
 impl GitHunk {
     pub(crate) fn commit_menu_host(app: WeakEntity<Self>) -> ui::CommitMenuHost {
         ui::CommitMenuHost {
@@ -1623,56 +1682,14 @@ impl GitHunk {
         let props = ui::FileTreeProps {
             changes,
             index,
-            reviewed_paths: Arc::new(reviewed_paths.clone()),
+            reviewed_paths: Arc::clone(reviewed_paths),
             reviewed_count,
             busy,
             working_tree_loading,
             tree: self.file_tree_diff.file_tree.clone(),
             view: self.file_tree_diff.file_tree_view,
             expanded_tree_items: &self.file_tree_diff.expanded_tree_items,
-            labels: std::rc::Rc::new(ui::FileTreeLabels {
-                changed_count: t!("files.changed_count", count = total).to_string(),
-                reviewed: t!("files.reviewed", reviewed = reviewed_count, total = total)
-                    .to_string(),
-                refresh: t!("common.refresh").to_string(),
-                list_view: t!("files.list_view").to_string(),
-                tree_view: t!("files.tree_view").to_string(),
-                expand_all: t!("files.expand_all").to_string(),
-                collapse_all: t!("files.collapse_all").to_string(),
-                discard_all: t!("files.discard_all").to_string(),
-                unstaged: t!("files.unstaged").to_string(),
-                staged: t!("files.staged").to_string(),
-                empty_unstaged: t!("files.empty_unstaged").to_string(),
-                empty_staged: t!("files.empty_staged").to_string(),
-                stage_all: t!("files.stage_all").to_string(),
-                unstage_all: t!("files.unstage_all").to_string(),
-                open_file: t!("files.open_file").to_string(),
-                stage: t!("diff.stage").to_string(),
-                unstage: t!("diff.unstage").to_string(),
-                discard_changes: t!("files.discard_changes").to_string(),
-                ignore: t!("files.ignore").to_string(),
-                ignore_file: std::rc::Rc::new(|name| {
-                    t!("files.ignore_file", name = name).to_string()
-                }),
-                ignore_ext: std::rc::Rc::new(|ext| {
-                    t!("files.ignore_ext", ext = ext).to_string()
-                }),
-                ignore_dir: std::rc::Rc::new(|dir| {
-                    t!("files.ignore_dir", dir = dir).to_string()
-                }),
-                stash_file: t!("files.stash_file").to_string(),
-                open_default: t!("files.open_default").to_string(),
-                show_in_finder: t!("files.show_in_finder").to_string(),
-                copy_path: t!("files.copy_path").to_string(),
-                create_patch: t!("files.create_patch").to_string(),
-                delete_file: t!("files.delete_file").to_string(),
-                stage_file: std::rc::Rc::new(|path| {
-                    t!("files.stage_file", path = path).to_string()
-                }),
-                unstage_file: std::rc::Rc::new(|path| {
-                    t!("files.unstage_file", path = path).to_string()
-                }),
-            }),
+            labels: cached_file_tree_labels(total, reviewed_count),
         };
         let callbacks = ui::FileTreeCallbacks {
             on_refresh: std::rc::Rc::new({

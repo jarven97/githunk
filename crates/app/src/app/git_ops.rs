@@ -1522,34 +1522,63 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let (context, change) = {
-            let tab = tab.read(cx);
-            let Some(context) = tab.snapshot.as_ref().map(|s| s.context.clone()) else {
+        let (tab_id, context, change, worktree, generation) = {
+            let tab_ref = tab.read(cx);
+            let Some(context) = tab_ref.snapshot.as_ref().map(|s| s.context.clone()) else {
                 return;
             };
-            let Some(change) = tab.changes().iter().find(|c| c.path == path).cloned() else {
+            let Some(change) = tab_ref.changes().iter().find(|c| c.path == path).cloned() else {
                 return;
             };
-            (context, change)
+            (
+                tab_ref.id,
+                context,
+                change,
+                tab_ref.active_worktree.clone(),
+                tab_ref.generation,
+            )
         };
-        let res = if staged {
-            githunk_git_core::load_staged_file_diff(&context, &change)
-        } else {
-            githunk_git_core::load_file_diff(&context, &change)
-        };
-        match res {
-            Ok(diff) => {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                    diff.patch.as_ref().clone(),
-                ));
-            }
-            Err(error) => {
+        let app = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            let Some(res) = run_git_task(
+                cx,
+                githunk_executor::GitExecutorPool::DiffAndMetadata,
+                move || {
+                    if staged {
+                        githunk_git_core::load_staged_file_diff(&context, &change)
+                    } else {
+                        githunk_git_core::load_file_diff(&context, &change)
+                    }
+                },
+            )
+            .await
+            else {
+                return;
+            };
+            app.update(cx, |app, cx| {
+                let current = app
+                    .active_tab()
+                    .is_some_and(|active| active.read(cx).id == tab_id);
                 tab.update(cx, |tab, cx| {
-                    tab.error = Some(error.to_string());
-                    cx.notify();
+                    if !current || tab.active_worktree != worktree || tab.generation != generation {
+                        return;
+                    }
+                    match res {
+                        Ok(diff) => {
+                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                diff.patch.as_ref().clone(),
+                            ));
+                        }
+                        Err(error) => {
+                            tab.error = Some(error.to_string());
+                            cx.notify();
+                        }
+                    }
                 });
-            }
-        }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn sync_commit_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
