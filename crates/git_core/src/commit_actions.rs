@@ -111,17 +111,18 @@ mod tests {
             parents: Default::default(),
             author_name: "".into(),
             author_email: "".into(),
-            authored_at: String::new(),
-            subject: String::new(),
-            body: String::new(),
+            authored_at: Default::default(),
+            subject: "".into(),
+            body: Default::default(),
             refs: vec![
                 "tag: v1".into(),
                 "origin/main".into(),
                 "HEAD -> feature".into(),
-            ],
+            ]
+            .into(),
         };
         assert_eq!(commit_branch_name(&commit), Some("feature"));
-        commit.refs = vec!["tag: v1".into()];
+        commit.refs = vec!["tag: v1".to_owned()].into();
         assert_eq!(commit_branch_name(&commit), None);
     }
 

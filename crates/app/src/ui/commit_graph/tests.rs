@@ -64,10 +64,10 @@ fn test_history() -> githunk_git_core::CommitHistory {
                 parents: Default::default(),
                 author_name: "".into(),
                 author_email: "".into(),
-                authored_at: String::new(),
-                subject: String::new(),
-                body: String::new(),
-                refs: Vec::new(),
+                authored_at: Default::default(),
+                subject: "".into(),
+                body: Default::default(),
+                refs: Default::default(),
             })
             .collect(),
         ..Default::default()
@@ -125,12 +125,13 @@ fn graph_history(count: usize) -> githunk_git_core::CommitHistory {
                     authored_at: "2026-12-06T12:00:00Z".into(),
                     subject: format!(
                         "Commit {index} with a long subject that must truncate safely"
-                    ),
-                    body: String::new(),
+                    )
+                    .into(),
+                    body: Default::default(),
                     refs: if index == 0 {
-                        vec!["refs/heads/a-very-long-branch-name".into()]
+                        vec!["refs/heads/a-very-long-branch-name".into()].into()
                     } else {
-                        Vec::new()
+                        Default::default()
                     },
                 }
             })
@@ -1916,7 +1917,7 @@ fn overflowing_tooltip_is_height_constrained_and_scrollable_in_a_small_viewport(
             .expect("graph test has an active repository");
         tab.update(cx, |tab, cx| {
             let mut history = (**tab.history().expect("graph history is loaded")).clone();
-            history.commits[0].subject = subject.clone();
+            history.commits[0].subject = subject.clone().into();
             let layout = (**tab.graph_layout().expect("graph layout is loaded")).clone();
             tab.apply_history(history, layout);
             cx.notify();
@@ -2917,8 +2918,8 @@ fn mount_wide_graph(
         author_email: "ada@example.com".into(),
         authored_at: "2026-12-06T00:00:00Z".into(),
         subject: "Wide octopus merge".into(),
-        body: String::new(),
-        refs: vec!["main".into()],
+        body: Default::default(),
+        refs: vec!["main".into()].into(),
     });
     for index in 1..=lane_count {
         commits.push(githunk_git_core::CommitInfo {
@@ -2927,9 +2928,9 @@ fn mount_wide_graph(
             author_name: "Grace".into(),
             author_email: "grace@example.com".into(),
             authored_at: "2026-12-06T00:00:00Z".into(),
-            subject: format!("Branch {index}"),
-            body: String::new(),
-            refs: Vec::new(),
+            subject: format!("Branch {index}").into(),
+            body: Default::default(),
+            refs: Default::default(),
         });
     }
     let history = githunk_git_core::CommitHistory {
@@ -3340,7 +3341,7 @@ fn ctrl_and_platform_scroll_do_not_zoom_commit_graph(cx: &mut gpui_kit::TestAppC
 fn commit_graph_text_highlighting_shapes_matches_across_columns(cx: &mut gpui_kit::TestAppContext) {
     let (_app, cx) = mount_graph(cx);
     let mut commit = test_history().commits.remove(0);
-    commit.refs = vec!["HEAD -> feat/login".into()];
+    commit.refs = vec!["HEAD -> feat/login".into()].into();
     commit.subject = "Fix graph login flow".into();
     commit.author_name = "Ada Lovelace".into();
     let short_oid = commit.short_oid();
@@ -3483,11 +3484,11 @@ fn author_initials_extract_single_and_two_letter_monograms() {
 fn branch_owners_propagate_down_first_parents_and_merged_side_branches() {
     let mut history = test_history();
     // Topology: 0 (tip `HEAD -> main`, parent 2) -> merges 1 (no ref, parent 2) -> 2 (no ref)
-    history.commits[0].refs = vec!["HEAD -> main".into()];
+    history.commits[0].refs = vec!["HEAD -> main".into()].into();
     history.commits[0].parents = vec![history.commits[2].oid, history.commits[1].oid].into();
-    history.commits[1].refs.clear();
+    history.commits[1].refs = Default::default();
     history.commits[1].parents = vec![history.commits[2].oid].into();
-    history.commits[2].refs.clear();
+    history.commits[2].refs = Default::default();
     history.head = Some(history.commits[0].oid);
     let layout = githunk_review_model::layout_graph_with_head(
         history

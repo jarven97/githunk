@@ -110,8 +110,8 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
                 author_email: "a@example.invalid".into(),
                 authored_at: "2026-01-01T00:00:00Z".into(),
                 subject: "first page".into(),
-                body: String::new(),
-                refs: Vec::new(),
+                body: Default::default(),
+                refs: Default::default(),
             }],
             truncated: false,
         },
@@ -132,8 +132,8 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
                     author_email: "a@example.invalid".into(),
                     authored_at: "2026-01-01T00:00:00Z".into(),
                     subject: "first page".into(),
-                    body: String::new(),
-                    refs: Vec::new(),
+                    body: Default::default(),
+                    refs: Default::default(),
                 },
                 githunk_git_core::CommitInfo {
                     oid: [2; 20],
@@ -142,8 +142,8 @@ fn first_page_keeps_the_history_session_open_until_full_history_arrives() {
                     author_email: "b@example.invalid".into(),
                     authored_at: "2026-01-01T00:00:00Z".into(),
                     subject: "full history".into(),
-                    body: String::new(),
-                    refs: Vec::new(),
+                    body: Default::default(),
+                    refs: Default::default(),
                 },
             ],
             truncated: false,
@@ -485,8 +485,8 @@ fn file_selection_opens_only_the_matching_authoritative_diff() {
                 author_email: "ada@example.com".into(),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Change a".into(),
-                body: String::new(),
-                refs: Vec::new(),
+                body: Default::default(),
+                refs: Default::default(),
             }],
             truncated: false,
         },
@@ -538,8 +538,8 @@ fn search_history() -> CommitHistory {
                 author_email: "ada@example.com".into(),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Review graph layout".into(),
-                body: String::new(),
-                refs: Vec::new(),
+                body: Default::default(),
+                refs: Default::default(),
             },
             githunk_git_core::CommitInfo {
                 oid: [2; 20],
@@ -548,8 +548,8 @@ fn search_history() -> CommitHistory {
                 author_email: "grace@example.com".into(),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Fix graph scrolling".into(),
-                body: String::new(),
-                refs: Vec::new(),
+                body: Default::default(),
+                refs: Default::default(),
             },
             githunk_git_core::CommitInfo {
                 oid: [3; 20],
@@ -558,8 +558,8 @@ fn search_history() -> CommitHistory {
                 author_email: "linus@example.com".into(),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Review file tree".into(),
-                body: String::new(),
-                refs: Vec::new(),
+                body: Default::default(),
+                refs: Default::default(),
             },
         ],
         truncated: false,
@@ -632,9 +632,9 @@ fn author_filter_history() -> CommitHistory {
         author_name: name.into(),
         author_email: email.into(),
         authored_at: "2026-12-06T00:00:00Z".into(),
-        subject: format!("Commit {oid:?}"),
-        body: String::new(),
-        refs: Vec::new(),
+        subject: format!("Commit {oid:?}").into(),
+        body: Default::default(),
+        refs: Default::default(),
     })
     .collect();
     CommitHistory {
@@ -1361,8 +1361,8 @@ fn commit_by_oid_and_index_lookup_matches_history_and_resets_on_reload() {
         author_email: format!("{author}@example.com").into(),
         authored_at: "2026-12-06T00:00:00Z".into(),
         subject: subject.into(),
-        body: String::new(),
-        refs: Vec::new(),
+        body: Default::default(),
+        refs: Default::default(),
     };
     let mut tab = RepoTab::new(1, PathBuf::from("/repo"));
     let oid_a = [0x11; 20];
@@ -1384,8 +1384,7 @@ fn commit_by_oid_and_index_lookup_matches_history_and_resets_on_reload() {
     assert_eq!(tab.commit_index_by_oid(oid_b), Some(1));
     assert_eq!(tab.commit_index_by_oid(oid_c), None);
     assert_eq!(
-        tab.commit_by_oid(oid_b)
-            .map(|commit| commit.subject.as_str()),
+        tab.commit_by_oid(oid_b).map(|commit| &*commit.subject),
         Some("second")
     );
 
@@ -1404,8 +1403,7 @@ fn commit_by_oid_and_index_lookup_matches_history_and_resets_on_reload() {
     assert_eq!(tab.commit_index_by_oid(oid_a), Some(1));
     assert_eq!(tab.commit_index_by_oid(oid_b), None);
     assert_eq!(
-        tab.commit_by_oid(oid_c)
-            .map(|commit| commit.subject.as_str()),
+        tab.commit_by_oid(oid_c).map(|commit| &*commit.subject),
         Some("third")
     );
 }
@@ -1508,8 +1506,8 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
                 author_email: "dev@example.com".into(),
                 authored_at: "2026-12-08T10:00:00Z".into(),
                 subject: "feature work".into(),
-                body: String::new(),
-                refs: vec!["feature".into()],
+                body: Default::default(),
+                refs: vec!["feature".into()].into(),
             },
             CommitInfo {
                 oid: main_oid,
@@ -1518,8 +1516,8 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
                 author_email: "dev@example.com".into(),
                 authored_at: "2026-12-08T09:00:00Z".into(),
                 subject: "init".into(),
-                body: String::new(),
-                refs: vec!["HEAD -> main".into()],
+                body: Default::default(),
+                refs: vec!["HEAD -> main".into()].into(),
             },
         ],
         head: Some(main_oid),

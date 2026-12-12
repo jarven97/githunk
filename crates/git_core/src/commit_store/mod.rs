@@ -1,7 +1,9 @@
+mod compact;
 mod parser;
 mod visibility;
 
 pub use crate::error::HistoryError;
+pub use compact::{CommitRefs, CompactBody, CompactTimestamp};
 pub use parser::oid_hex;
 pub use visibility::{HistoryVisibility, VisibilityTarget};
 
@@ -32,10 +34,10 @@ pub struct CommitInfo {
     pub parents: SmallVec<[[u8; 20]; 2]>,
     pub author_name: Arc<str>,
     pub author_email: Arc<str>,
-    pub authored_at: String,
-    pub subject: String,
-    pub body: String,
-    pub refs: Vec<String>,
+    pub authored_at: CompactTimestamp,
+    pub subject: Box<str>,
+    pub body: CompactBody,
+    pub refs: CommitRefs,
 }
 
 impl CommitInfo {
@@ -487,7 +489,7 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
                 let commit_date = commit
                     .authored_at
                     .get(..since_date.len())
-                    .unwrap_or(&commit.authored_at);
+                    .unwrap_or(commit.authored_at.as_str());
                 if commit_date < since_date {
                     return None;
                 }
@@ -496,7 +498,7 @@ pub fn matching_commit_indexes(history: &CommitHistory, query: &str) -> Vec<usiz
                 let commit_date = commit
                     .authored_at
                     .get(..until_date.len())
-                    .unwrap_or(&commit.authored_at);
+                    .unwrap_or(commit.authored_at.as_str());
                 if commit_date > until_date {
                     return None;
                 }

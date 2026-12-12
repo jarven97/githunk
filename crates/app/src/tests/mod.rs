@@ -1012,7 +1012,7 @@ fn commit_oid_by_subject(tab: &RepoTab, subject: &str) -> [u8; 20] {
         .expect("graph history")
         .commits
         .iter()
-        .find(|commit| commit.subject == subject)
+        .find(|commit| *commit.subject == *subject)
         .unwrap_or_else(|| panic!("history has {subject}"))
         .oid
 }

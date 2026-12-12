@@ -2335,7 +2335,7 @@ fn auto_refresh_tick_detects_external_commit_and_file_change(cx: &mut gpui_kit::
         assert!(tab_ref.history().is_some_and(|h| {
             h.commits
                 .iter()
-                .any(|c| c.subject == "External commit for auto refresh")
+                .any(|c| &*c.subject == "External commit for auto refresh")
         }));
     });
 }

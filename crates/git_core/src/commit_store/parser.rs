@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use smallvec::SmallVec;
 
-use super::CommitInfo;
+use super::{CommitInfo, CommitRefs, CompactBody, CompactTimestamp};
 use crate::error::HistoryError;
 use crate::status::{ChangeKind, FileChange};
 
@@ -308,23 +308,23 @@ pub(super) fn parse_commit_with_interner(
         .collect::<Result<SmallVec<_>, _>>()?;
     let author_name = intern(fields.next().ok_or(HistoryError::InvalidRecord)?);
     let author_email = intern(fields.next().ok_or(HistoryError::InvalidRecord)?);
-    let authored_at = fields.next().ok_or(HistoryError::InvalidRecord)?.to_owned();
-    let subject = fields.next().ok_or(HistoryError::InvalidRecord)?.to_owned();
+    let authored_at = CompactTimestamp::from(fields.next().ok_or(HistoryError::InvalidRecord)?);
+    let subject = Box::<str>::from(fields.next().ok_or(HistoryError::InvalidRecord)?);
     let seventh = fields.next().ok_or(HistoryError::InvalidRecord)?;
     let (body, refs_raw) = match fields.next() {
         Some(eighth) => {
             if fields.next().is_some() {
                 return Err(HistoryError::InvalidRecord);
             }
-            (seventh.trim_end().to_owned(), eighth)
+            (CompactBody::from(seventh.trim_end()), eighth)
         }
-        None => (String::new(), seventh),
+        None => (CompactBody::default(), seventh),
     };
     let refs = refs_raw
         .split(", ")
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
-        .collect();
+        .collect::<CommitRefs>();
     Ok(CommitInfo {
         oid,
         parents,

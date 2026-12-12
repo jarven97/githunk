@@ -309,9 +309,9 @@ fn parses_nul_safe_git_log_record() {
     let commit = parse_commit(&record).unwrap();
     assert_eq!(commit.short_oid(), "aaaaaaa");
     assert_eq!(commit.parents.len(), 1);
-    assert_eq!(commit.subject, "Fix graph");
+    assert_eq!(&*commit.subject, "Fix graph");
     assert_eq!(commit.body, "Body line 1\nBody line 2");
-    assert_eq!(commit.refs, ["HEAD -> main", "origin/main"]);
+    assert_eq!(commit.refs.as_slice(), ["HEAD -> main", "origin/main"]);
 }
 
 #[test]
@@ -351,8 +351,8 @@ fn streaming_parser_accepts_a_boundary_at_every_offset() {
     let output = two_record_log();
     let whole = parse_in_chunks(&[&output]).expect("parse whole output");
     assert_eq!(whole.len(), 2);
-    assert_eq!(whole[0].subject, "Fix graph");
-    assert_eq!(whole[1].subject, "Add lanes");
+    assert_eq!(&*whole[0].subject, "Fix graph");
+    assert_eq!(&*whole[1].subject, "Add lanes");
     assert!(whole[1].refs.is_empty());
 
     for split in 0..=output.len() {
@@ -380,7 +380,7 @@ fn streaming_parser_keeps_a_trailing_record_without_its_separator() {
     let truncated = output.trim_end_matches('\x1e').as_bytes().to_vec();
     let parsed = parse_in_chunks(&[&truncated]).expect("parse trailing record");
     assert_eq!(parsed.len(), 1);
-    assert_eq!(parsed[0].subject, "Only commit");
+    assert_eq!(&*parsed[0].subject, "Only commit");
 }
 
 #[test]
@@ -399,7 +399,7 @@ fn streaming_parser_ignores_empty_records_between_separators() {
     output.push_str(&log_record('b', Some('a'), "Also good", ""));
     let parsed = parse_in_chunks(&[output.as_bytes()]).expect("parse padded output");
     assert_eq!(parsed.len(), 2);
-    assert_eq!(parsed[1].subject, "Also good");
+    assert_eq!(&*parsed[1].subject, "Also good");
 }
 
 #[test]
@@ -415,8 +415,8 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
                 author_email: "ada@example.com".into(),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Fix graph scrolling".into(),
-                body: String::new(),
-                refs: vec!["HEAD -> main".into(), "tag: v1.2.0".into()],
+                body: Default::default(),
+                refs: vec!["HEAD -> main".into(), "tag: v1.2.0".into()].into(),
             },
             CommitInfo {
                 oid: [2; 20],
@@ -425,8 +425,8 @@ fn matches_commit_message_author_and_hash_case_insensitively() {
                 author_email: "grace@example.com".into(),
                 authored_at: "2026-12-06T00:00:00Z".into(),
                 subject: "Add command palette".into(),
-                body: String::new(),
-                refs: vec!["origin/feat/login".into()],
+                body: Default::default(),
+                refs: vec!["origin/feat/login".into()].into(),
             },
         ],
         truncated: false,
@@ -507,7 +507,7 @@ fn parses_root_commits_and_uppercase_oids() {
     assert!(commit.parents.is_empty());
     assert!(commit.refs.is_empty());
     assert_eq!(commit.author_name.as_ref(), "李雷");
-    assert_eq!(commit.subject, "修复 Graph");
+    assert_eq!(&*commit.subject, "修复 Graph");
     assert_eq!(commit.oid, parse_oid(oid).unwrap());
 }
 
@@ -731,8 +731,8 @@ fn supports_structured_graph_filters() {
                 author_email: "ada@example.com".into(),
                 authored_at: "2026-12-20T10:00:00Z".into(),
                 subject: "Merge branch 'feat/auth'".into(),
-                body: String::new(),
-                refs: vec!["HEAD -> main".into()],
+                body: Default::default(),
+                refs: vec!["HEAD -> main".into()].into(),
             },
             CommitInfo {
                 oid: [2; 20],
@@ -741,8 +741,8 @@ fn supports_structured_graph_filters() {
                 author_email: "grace@example.com".into(),
                 authored_at: "2026-12-12T08:00:00Z".into(),
                 subject: "feat: add OAuth login".into(),
-                body: String::new(),
-                refs: vec!["feat/auth".into()],
+                body: Default::default(),
+                refs: vec!["feat/auth".into()].into(),
             },
             CommitInfo {
                 oid: [3; 20],
@@ -751,8 +751,8 @@ fn supports_structured_graph_filters() {
                 author_email: "ada@example.com".into(),
                 authored_at: "2026-12-06T08:00:00Z".into(),
                 subject: "chore: initial repo".into(),
-                body: String::new(),
-                refs: vec!["tag: v0.1.0".into()],
+                body: Default::default(),
+                refs: vec!["tag: v0.1.0".into()].into(),
             },
         ],
         truncated: false,
@@ -784,4 +784,54 @@ fn supports_structured_graph_filters() {
         matching_commit_indexes(&history, "no-merges since:2026-12-10 oauth"),
         [1]
     );
+}
+
+#[test]
+fn commit_info_layout_is_compact() {
+    assert_eq!(std::mem::size_of::<CompactTimestamp>(), 32);
+    assert_eq!(std::mem::size_of::<CompactBody>(), 8);
+    assert_eq!(std::mem::size_of::<CommitRefs>(), 8);
+    assert!(
+        std::mem::size_of::<CommitInfo>() <= 168,
+        "CommitInfo grew unexpectedly to {} bytes",
+        std::mem::size_of::<CommitInfo>()
+    );
+}
+
+#[test]
+fn compact_fields_roundtrip_and_free_when_emptied() {
+    let inline = CompactTimestamp::from("2026-12-10T10:00:00+08:00");
+    assert!(matches!(inline, CompactTimestamp::Inline { .. }));
+    assert_eq!(inline.as_str(), "2026-12-10T10:00:00+08:00");
+    assert_eq!(inline, "2026-12-10T10:00:00+08:00");
+
+    let long_ts = "2026-12-10T10:00:00.123456789+08:00";
+    let heap = CompactTimestamp::from(long_ts);
+    assert!(matches!(heap, CompactTimestamp::Heap(_)));
+    assert_eq!(heap.as_str(), long_ts);
+    assert!(inline < heap);
+
+    let empty_body = CompactBody::from("");
+    assert_eq!(empty_body.as_str(), "");
+    assert!(empty_body.is_empty());
+    let non_empty_body = CompactBody::from("Line 1\nLine 2");
+    assert_eq!(non_empty_body.as_str(), "Line 1\nLine 2");
+    assert_eq!(non_empty_body, "Line 1\nLine 2");
+
+    let mut refs = CommitRefs::from(Vec::new());
+    assert!(refs.is_empty());
+    assert!(refs.as_slice().is_empty());
+    refs.push("main".to_owned());
+    refs.insert(0, "HEAD -> feature".to_owned());
+    assert_eq!(refs.as_slice(), ["HEAD -> feature", "main"]);
+    refs.retain_mut(|r| {
+        if let Some(stripped) = r.strip_prefix("HEAD -> ") {
+            *r = stripped.to_owned();
+        }
+        r != "main"
+    });
+    assert_eq!(refs.as_slice(), ["feature"]);
+    refs.retain(|_| false);
+    assert!(refs.is_empty());
+    assert!(refs.as_slice().is_empty());
 }

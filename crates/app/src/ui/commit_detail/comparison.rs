@@ -545,7 +545,7 @@ pub(super) fn commit_card(
                     .whitespace_normal()
                     .build(window, cx)
                 })
-                .child(commit.subject.clone()),
+                .child(commit.subject.to_string()),
         )
         .child(
             div()
