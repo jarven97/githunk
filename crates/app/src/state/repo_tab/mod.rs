@@ -727,6 +727,23 @@ impl RepoTab {
         self.sidebar_revision += 1;
     }
 
+    /// Releases reloadable caches (diffs, file lists, previews, derived indices,
+    /// non-active worktree snapshots, and oversized >2,500-commit histories) when
+    /// switching away to another repository tab, while keeping the live snapshot,
+    /// bounded initial-window history, and lightweight UI state warm for instant
+    /// switch-back.
+    pub(crate) fn trim_inactive(&mut self) {
+        if self.snapshot.is_none() || self.busy.is_some() || self.loading || self.refreshing {
+            return;
+        }
+        self.ref_metadata_cache = OnceLock::new();
+        self.snapshot_cache.clear();
+        for review in self.reviews.values_mut() {
+            review.evict_reloadable_caches(false, false);
+        }
+        self.diff_generation += 1;
+    }
+
     /// Marks a parked tab as reloading when the user switches back to it.
     pub(crate) fn begin_unpark(&mut self) {
         self.loading = true;
