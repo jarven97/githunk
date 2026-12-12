@@ -42,7 +42,8 @@ pub(crate) use commit_detail::{
     CommitDetailCallbacks, CommitDetailProps, ReviewActionCallback, ReviewBarCallbacks,
     ReviewBarProps, ReviewBoolCallback, ReviewFilterCallback, ReviewStringCallback,
     ReviewStringWindowCallback, ReviewVerdictCallback, ReviewWindowActionCallback,
-    render as render_commit_detail, render_review_bar_pane_parts,
+    render as render_commit_detail, render_files_body as render_commit_detail_files_body,
+    render_review_bar_pane_parts,
 };
 pub(crate) use commit_graph::{
     AuthorFilterComboboxState, AuthorFilterStore, CommitGraphBodyHost, CommitGraphBodyView,

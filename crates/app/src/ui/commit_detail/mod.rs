@@ -43,6 +43,7 @@ pub(crate) struct CommitDetailProps {
     pub(crate) review_collapsed: bool,
     pub(crate) pane_stack: Entity<AccordionPaneStackState>,
     pub(crate) review_pane: Option<(AnyElement, AnyElement)>,
+    pub(crate) files_body_override: Option<AnyElement>,
 }
 
 pub(crate) struct CommitDetailCallbacks {
@@ -88,7 +89,7 @@ pub(super) fn commits_section_header(
 }
 
 pub(crate) fn render(
-    props: CommitDetailProps,
+    mut props: CommitDetailProps,
     callbacks: CommitDetailCallbacks,
     cx: &App,
 ) -> impl IntoElement {
@@ -111,6 +112,7 @@ pub(crate) fn render(
         crate::t!("commit_detail.title").to_string()
     };
 
+    let files_body_override = props.files_body_override.take();
     let panes: Option<Vec<AccordionPane>> = if target.is_some() {
         Some(render_comparison_panes(
             &props,
@@ -118,11 +120,20 @@ pub(crate) fn render(
             target,
             pair,
             title.clone(),
+            files_body_override,
             cx,
         ))
     } else {
-        commit
-            .map(|commit| render_single_commit_panes(&props, &callbacks, commit, title.clone(), cx))
+        commit.map(|commit| {
+            render_single_commit_panes(
+                &props,
+                &callbacks,
+                commit,
+                title.clone(),
+                files_body_override,
+                cx,
+            )
+        })
     };
 
     let content: AnyElement = match panes {
@@ -152,11 +163,55 @@ pub(crate) fn render(
         .child(div().flex_1().min_h_0().min_w_0().child(content))
 }
 
+pub(crate) fn render_files_body(
+    tab: &Entity<RepoTab>,
+    commit_file_tree: Entity<TreeState>,
+    comparison_file_tree: Entity<TreeState>,
+    file_statuses: std::sync::Arc<HashMap<PathBuf, ChangeKind>>,
+    callbacks: &CommitDetailCallbacks,
+    cx: &App,
+) -> AnyElement {
+    let colors = cx.theme().colors;
+    let tab_state = tab.read(cx);
+    if let Some(target) = tab_state.comparison_target() {
+        let files = tab_state.comparison_files(target).unwrap_or_default();
+        let loading = tab_state.comparison_files_loading(target);
+        file_tree_section_body(
+            comparison_file_tree,
+            files,
+            file_statuses,
+            loading,
+            callbacks.on_open_default.clone(),
+            callbacks.on_show_in_finder.clone(),
+            callbacks.on_copy_path.clone(),
+            colors,
+            callbacks.on_select_comparison_path.clone(),
+        )
+    } else if let Some(oid) = tab_state.selected_commit() {
+        let files = tab_state.commit_files(oid).unwrap_or_default();
+        let loading = tab_state.commit_files_loading(oid);
+        file_tree_section_body(
+            commit_file_tree,
+            files,
+            file_statuses,
+            loading,
+            callbacks.on_open_default.clone(),
+            callbacks.on_show_in_finder.clone(),
+            callbacks.on_copy_path.clone(),
+            colors,
+            callbacks.on_select_commit_path.clone(),
+        )
+    } else {
+        div().size_full().into_any_element()
+    }
+}
+
 fn render_single_commit_panes(
     props: &CommitDetailProps,
     callbacks: &CommitDetailCallbacks,
     commit: CommitInfo,
     commits_title: String,
+    files_body_override: Option<AnyElement>,
     cx: &App,
 ) -> Vec<AccordionPane> {
     let oid = commit.oid;
@@ -213,6 +268,7 @@ fn render_single_commit_panes(
             on_show_in_finder: callbacks.on_show_in_finder.clone(),
             on_copy_path: callbacks.on_copy_path.clone(),
         },
+        files_body_override,
         colors,
         callbacks.on_select_commit_path.clone(),
     );

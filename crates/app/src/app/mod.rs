@@ -370,6 +370,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) diff_center_view: Entity<render::DiffCenterView>,
     pub(crate) unstaged_section_view: Entity<render::ChangedFilesSectionView>,
     pub(crate) staged_section_view: Entity<render::ChangedFilesSectionView>,
+    pub(crate) commit_detail_files_view: Entity<render::CommitDetailFilesView>,
     pub(crate) _tree_subscription: Subscription,
     pub(crate) _tree_observer: Subscription,
     pub(crate) _unstaged_tree_subscription: Subscription,
@@ -593,8 +594,6 @@ impl FileTreeDiffState {
         });
         let file_preview_diff_state =
             cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(DiffMode::Unified));
-        cx.observe(&file_preview_diff_state, |_, _, cx| cx.notify())
-            .detach();
         cx.subscribe(&file_preview_diff_state, |app, _, event: &DiffEvent, cx| {
             app.handle_diff_event(event, cx);
         })
@@ -615,9 +614,17 @@ impl FileTreeDiffState {
         });
         let staged_section_view = cx.new(|cx| {
             render::ChangedFilesSectionView::new(
-                app_weak,
+                app_weak.clone(),
                 ui::ChangeSection::Staged,
                 staged_file_tree.clone(),
+                cx,
+            )
+        });
+        let commit_detail_files_view = cx.new(|cx| {
+            render::CommitDetailFilesView::new(
+                app_weak,
+                commit_file_tree.clone(),
+                comparison_file_tree.clone(),
                 cx,
             )
         });
@@ -699,6 +706,7 @@ impl FileTreeDiffState {
             diff_center_view,
             unstaged_section_view,
             staged_section_view,
+            commit_detail_files_view,
             _tree_subscription,
             _tree_observer,
             _unstaged_tree_subscription,
@@ -1101,6 +1109,7 @@ pub(crate) struct GitHunk {
     pub(crate) bottom_panel: BottomPanelState,
     pub(crate) settings_form: SettingsFormState,
     pub(crate) cli: GitCli,
+    pub(crate) titlebar_view: Entity<render::TitlebarView>,
     pub(crate) sidebar_view: Entity<ui::sidebar::SidebarView>,
     pub(crate) sidebar_host: ui::sidebar::SidebarHost,
     pub(crate) workspace_dock: ui::WorkspaceDock,
@@ -1521,7 +1530,8 @@ impl GitHunk {
             cx,
         );
         let log_app_weak = cx.weak_entity();
-        let log_body_view = cx.new(|_| render::LogPanelBodyView::new(log_app_weak));
+        let log_body_view = cx.new(|_| render::LogPanelBodyView::new(log_app_weak.clone()));
+        let titlebar_view = cx.new(|_| render::TitlebarView::new(log_app_weak));
         let bottom_panel = BottomPanelState {
             log_panel_open: false,
             log_panel_minimized: false,
@@ -1597,6 +1607,7 @@ impl GitHunk {
             bottom_panel,
             settings_form,
             cli: GitCli::default(),
+            titlebar_view,
             sidebar_view,
             sidebar_host,
             workspace_dock,
