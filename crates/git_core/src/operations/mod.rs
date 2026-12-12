@@ -194,34 +194,77 @@ pub enum ResetMode {
 }
 
 fn repo_has_submodules(context: &RepoContext) -> bool {
-    context.work_dir.join(".gitmodules").exists() || context.git_dir.join("modules").exists()
+    context.work_dir.join(".gitmodules").exists()
+        || context.git_dir.join("modules").exists()
+        || context.common_dir.join("modules").exists()
 }
 
-fn parse_gitmodules_paths(content: &str) -> Vec<String> {
-    let mut paths = Vec::new();
+fn merge_ort_args<'a>(has_submodules: bool, args: &'a [&'a str]) -> Vec<&'a str> {
+    let mut full_args = Vec::with_capacity(args.len() + if has_submodules { 2 } else { 0 });
+    if has_submodules {
+        // Apple Git 2.54.0's merge-ort recursive criss-cross path can dereference
+        // a NULL tree pointer from commit-graph when submodules are present,
+        // aborting with SIGSEGV after locking `.git/index.lock`.
+        full_args.extend_from_slice(&["-c", "core.commitGraph=false"]);
+    }
+    full_args.extend_from_slice(args);
+    full_args
+}
+
+fn run_merge_ort_command(
+    cli: &GitCli,
+    context: &RepoContext,
+    args: &[&str],
+) -> Result<(), CliError> {
+    let full_args = merge_ort_args(repo_has_submodules(context), args);
+    cli.run(&context.work_dir, &full_args)
+}
+
+fn parse_gitmodules_entries(content: &str) -> Vec<(String, Option<String>)> {
+    let mut entries = Vec::new();
     let mut in_submodule = false;
+    let mut current_path: Option<String> = None;
+    let mut current_branch: Option<String> = None;
+    let flush = |entries: &mut Vec<(String, Option<String>)>,
+                 path: &mut Option<String>,
+                 branch: &mut Option<String>| {
+        if let Some(p) = path.take() {
+            entries.push((p, branch.take()));
+        } else {
+            *branch = None;
+        }
+    };
     for raw_line in content.lines() {
         let line = raw_line.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
+            flush(&mut entries, &mut current_path, &mut current_branch);
             in_submodule = line
                 .get(1..line.len() - 1)
                 .is_some_and(|section| section.trim().starts_with("submodule "));
             continue;
         }
-        if in_submodule
-            && let Some((key, value)) = line.split_once('=')
-            && key.trim().eq_ignore_ascii_case("path")
-        {
-            let path = value.trim().trim_matches('"').trim();
-            if !path.is_empty() {
-                paths.push(path.to_owned());
+        if in_submodule && let Some((key, value)) = line.split_once('=') {
+            let key = key.trim();
+            let val = value.trim().trim_matches('"').trim();
+            if key.eq_ignore_ascii_case("path") && !val.is_empty() {
+                current_path = Some(val.to_owned());
+            } else if key.eq_ignore_ascii_case("branch") && !val.is_empty() {
+                current_branch = Some(val.to_owned());
             }
         }
     }
-    paths
+    flush(&mut entries, &mut current_path, &mut current_branch);
+    entries
+}
+
+fn parse_gitmodules_paths(content: &str) -> Vec<String> {
+    parse_gitmodules_entries(content)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect()
 }
 
 fn head_oid_hex(context: &RepoContext) -> Option<String> {
@@ -280,11 +323,7 @@ fn switch_changes_submodules(context: &RepoContext, target_spec: Option<&str>) -
     trees_differ_on_submodules(context, "HEAD", target_spec)
 }
 
-fn update_submodules_after_pull(
-    cli: &GitCli,
-    context: &RepoContext,
-    old_head: Option<&str>,
-) {
+fn update_submodules_after_pull(cli: &GitCli, context: &RepoContext, old_head: Option<&str>) {
     if !repo_has_submodules(context) {
         return;
     }
@@ -296,6 +335,83 @@ fn update_submodules_after_pull(
     }
     if trees_differ_on_submodules(context, old_head, "HEAD") {
         let _ = cli.run(&context.work_dir, &["submodule", "update", "--recursive"]);
+        let current_branch = crate::open_repo_cached(&context.work_dir)
+            .ok()
+            .and_then(|repo| repo.head_name().ok().flatten())
+            .and_then(|name| {
+                name.as_bstr()
+                    .strip_prefix(b"refs/heads/")
+                    .map(|b| String::from_utf8_lossy(b).into_owned())
+            });
+        attach_submodules_to_branches(cli, context, current_branch.as_deref());
+    }
+}
+
+fn attach_submodules_to_branches(
+    cli: &GitCli,
+    context: &RepoContext,
+    preferred_branch: Option<&str>,
+) {
+    if !repo_has_submodules(context) {
+        return;
+    }
+    let Ok(gitmodules) = std::fs::read_to_string(context.work_dir.join(".gitmodules")) else {
+        return;
+    };
+    for (sub_path, configured_branch) in parse_gitmodules_entries(&gitmodules) {
+        let sub_dir = context.work_dir.join(&sub_path);
+        if !sub_dir.join(".git").exists() {
+            continue;
+        }
+        let Ok(sub_repo) = gix::open(&sub_dir) else {
+            continue;
+        };
+        let Ok(head) = sub_repo.head() else {
+            continue;
+        };
+        if head.referent_name().is_some() {
+            continue;
+        }
+        let Some(head_oid) = head.id().map(|id| id.detach()) else {
+            continue;
+        };
+        let Ok(refs) = sub_repo.references() else {
+            continue;
+        };
+        let Ok(all_refs) = refs.all() else {
+            continue;
+        };
+        let mut matching = Vec::new();
+        for mut reference in all_refs.flatten() {
+            let Some(branch_name) = reference
+                .name()
+                .as_bstr()
+                .strip_prefix(b"refs/heads/")
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            if let Ok(commit) = reference.peel_to_commit()
+                && commit.id == head_oid
+            {
+                matching.push(branch_name);
+            }
+        }
+        let target = preferred_branch
+            .filter(|pb| matching.iter().any(|b| b == pb))
+            .map(str::to_owned)
+            .or_else(|| {
+                configured_branch
+                    .as_deref()
+                    .filter(|cb| matching.iter().any(|b| b == cb))
+                    .map(str::to_owned)
+            })
+            .or_else(|| (matching.len() == 1).then(|| matching[0].clone()));
+        if let Some(target_branch) = target {
+            let _ =
+                cli.output_unchecked(&sub_dir, &["switch", "--quiet", "--", &target_branch], None);
+        }
     }
 }
 
@@ -316,14 +432,24 @@ fn validate_full_ref_name(full_ref: &str) -> Result<(), CliError> {
         .map_err(|_| invalid_remote_input("invalid reference name"))
 }
 
+fn is_signal_termination(error: &CliError) -> bool {
+    matches!(error, CliError::Failed { status, .. } if status.code().is_none())
+}
+
+fn can_retry_without_parallel_checkout(context: &RepoContext) -> bool {
+    !context.git_dir.join("index.lock").exists() && !context.git_dir.join("MERGE_HEAD").exists()
+}
+
 fn run_git_switch(
     cli: &GitCli,
     context: &RepoContext,
     target_spec: Option<&str>,
+    preferred_branch: Option<&str>,
     switch_args: &[&str],
 ) -> Result<(), CliError> {
-    let mut args = Vec::with_capacity(switch_args.len() + 7);
-    args.extend_from_slice(&[
+    let recurse_submodules = switch_changes_submodules(context, target_spec);
+    let mut parallel_args = Vec::with_capacity(switch_args.len() + 7);
+    parallel_args.extend_from_slice(&[
         "-c",
         "checkout.workers=0",
         "-c",
@@ -331,15 +457,38 @@ fn run_git_switch(
         "switch",
         "--quiet",
     ]);
-    if switch_changes_submodules(context, target_spec) {
-        args.push("--recurse-submodules");
+    if recurse_submodules {
+        parallel_args.push("--recurse-submodules");
     }
-    args.extend_from_slice(switch_args);
-    cli.run(&context.work_dir, &args)
+    parallel_args.extend_from_slice(switch_args);
+    if let Err(err) = cli.run(&context.work_dir, &parallel_args) {
+        if is_signal_termination(&err) && can_retry_without_parallel_checkout(context) {
+            githunk_logger::app_log::warn(
+                "git",
+                "switch-parallel-fallback",
+                format!(
+                    "git switch terminated by signal with parallel checkout; retrying sequentially: {err}"
+                ),
+            );
+            let mut sequential_args = Vec::with_capacity(switch_args.len() + 3);
+            sequential_args.extend_from_slice(&["switch", "--quiet"]);
+            if recurse_submodules {
+                sequential_args.push("--recurse-submodules");
+            }
+            sequential_args.extend_from_slice(switch_args);
+            cli.run(&context.work_dir, &sequential_args)?;
+        } else {
+            return Err(err);
+        }
+    }
+    if preferred_branch.is_some() {
+        attach_submodules_to_branches(cli, context, preferred_branch);
+    }
+    Ok(())
 }
 
 pub fn checkout_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
-    run_git_switch(cli, context, Some(oid), &["--detach", "--", oid])
+    run_git_switch(cli, context, Some(oid), None, &["--detach", "--", oid])
 }
 
 pub fn create_branch(
@@ -381,7 +530,7 @@ pub fn create_tag(
 }
 
 pub fn checkout_tag(cli: &GitCli, context: &RepoContext, tag: &str) -> Result<(), CliError> {
-    run_git_switch(cli, context, Some(tag), &["--detach", "--", tag])
+    run_git_switch(cli, context, Some(tag), None, &["--detach", "--", tag])
 }
 
 pub fn delete_tag(cli: &GitCli, context: &RepoContext, tag: &str) -> Result<(), CliError> {
@@ -491,11 +640,11 @@ pub fn rebase_onto(cli: &GitCli, context: &RepoContext, target: &str) -> Result<
     if target.is_empty() || target.starts_with('-') || target.chars().any(char::is_whitespace) {
         return Err(invalid_remote_input("invalid rebase target reference"));
     }
-    cli.run(&context.work_dir, &["rebase", target])
+    run_merge_ort_command(cli, context, &["rebase", target])
 }
 
 pub fn cherry_pick_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["cherry-pick", "--", oid])
+    run_merge_ort_command(cli, context, &["cherry-pick", "--", oid])
 }
 
 pub fn reset_commit(
@@ -516,13 +665,13 @@ pub fn reset_commit(
 }
 
 pub fn revert_commit(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["revert", "--no-edit", "--", oid])
+    run_merge_ort_command(cli, context, &["revert", "--no-edit", "--", oid])
 }
 
 /// Checks out an existing branch by name, updating initialized submodules when
 /// the repository contains submodules.
 pub fn checkout_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result<(), CliError> {
-    run_git_switch(cli, context, Some(branch), &["--", branch])
+    run_git_switch(cli, context, Some(branch), Some(branch), &["--", branch])
 }
 
 /// Checks out a local branch corresponding to `remote_branch`, creating and
@@ -544,6 +693,7 @@ pub fn checkout_remote_branch(
         cli,
         context,
         Some(&remote_ref),
+        Some(local_branch),
         &["-c", local_branch, "--track", &remote_ref],
     )
 }
@@ -569,6 +719,7 @@ pub fn reset_branch_to_remote(
         cli,
         context,
         Some(&remote_ref),
+        Some(local_branch),
         &["-C", local_branch, "--track", &remote_ref],
     )
 }
@@ -605,7 +756,11 @@ pub fn pull_with_mode(cli: &GitCli, context: &RepoContext, mode: PullMode) -> Re
         PullMode::FastForwardOnly => &["pull", "--ff-only", "--progress"],
         PullMode::Rebase => &["pull", "--rebase", "--progress"],
     };
-    cli.run(&context.work_dir, args)?;
+    if mode == PullMode::FetchAll {
+        cli.run(&context.work_dir, args)?;
+    } else {
+        run_merge_ort_command(cli, context, args)?;
+    }
     update_submodules_after_pull(cli, context, old_head.as_deref());
     Ok(())
 }
@@ -731,8 +886,9 @@ pub fn pull_from_remote_branch_and_track(
     } else {
         None
     };
-    cli.run(
-        &context.work_dir,
+    run_merge_ort_command(
+        cli,
+        context,
         &["pull", mode_flag, "--progress", "--", remote, remote_branch],
     )?;
     update_submodules_after_pull(cli, context, old_head.as_deref());
@@ -754,7 +910,9 @@ pub fn is_push_no_upstream_branch(error: &CliError) -> bool {
     let CliError::Failed { stderr, .. } = error else {
         return false;
     };
-    stderr.to_ascii_lowercase().contains("has no upstream branch")
+    stderr
+        .to_ascii_lowercase()
+        .contains("has no upstream branch")
 }
 
 /// Returns `true` when `error` is a `git push` failure caused by `push.default = simple`
@@ -800,19 +958,7 @@ pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result
     if branch.trim().is_empty() || branch.starts_with('-') {
         return Err(invalid_remote_input("invalid branch reference"));
     }
-    cli.run(
-        &context.work_dir,
-        &[
-            "-c",
-            "checkout.workers=0",
-            "-c",
-            "checkout.thresholdForParallelism=50",
-            "merge",
-            "--no-stat",
-            "--",
-            branch,
-        ],
-    )
+    run_merge_ort_command(cli, context, &["merge", "--no-stat", "--", branch])
 }
 
 /// Aborts an in-progress merge and restores the pre-merge state.
@@ -1021,7 +1167,12 @@ pub fn remove_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Res
     );
     cli.run(
         &context.work_dir,
-        &[OsStr::new("rm"), OsStr::new("-f"), OsStr::new("--"), path.as_os_str()],
+        &[
+            OsStr::new("rm"),
+            OsStr::new("-f"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
     )?;
     let module_dir = context.common_dir.join("modules").join(path);
     if module_dir.exists() {

@@ -1184,7 +1184,12 @@ fn pull_updates_initialized_submodule_without_leaving_wip() {
     ));
     cli.run(
         &sub_seed.0,
-        &["clone", "--bare", sub_seed.0.to_str().unwrap(), sub_bare.to_str().unwrap()],
+        &[
+            "clone",
+            "--bare",
+            sub_seed.0.to_str().unwrap(),
+            sub_bare.to_str().unwrap(),
+        ],
     )
     .unwrap();
 
@@ -1268,8 +1273,7 @@ fn pull_updates_initialized_submodule_without_leaving_wip() {
         ],
     )
     .unwrap();
-    cli.run(&seed.0, &["push", "-q", "origin", "main"])
-        .unwrap();
+    cli.run(&seed.0, &["push", "-q", "origin", "main"]).unwrap();
 
     // Pull in local_dir: submodule must advance to sub_v2 and leave zero WIP changes.
     let local_ctx = RepoContext::open(&local_dir).unwrap();
@@ -1361,7 +1365,11 @@ fn discard_submodule_changes_resets_dirty_files_and_pointer() {
     assert_eq!(restored_head, expected_head);
     assert!(!sub_dir.join("untracked.txt").exists());
     let snap = crate::load_snapshot(&parent.0, &cli).unwrap();
-    assert!(snap.changes.is_empty(), "expected clean parent repo, got {:?}", snap.changes);
+    assert!(
+        snap.changes.is_empty(),
+        "expected clean parent repo, got {:?}",
+        snap.changes
+    );
 }
 
 #[test]
@@ -1808,10 +1816,7 @@ fn push_to_remote_branch_and_track_pushes_and_sets_upstream() {
             .iter()
             .any(|(b, u)| b == "dev" && u == "origin/dev")
     );
-    assert!(
-        snap.remote_branches
-            .contains(&"origin/dev".to_owned())
-    );
+    assert!(snap.remote_branches.contains(&"origin/dev".to_owned()));
 
     // Subsequent plain `push` succeeds without error.
     std::fs::write(repo.0.join("dev2.txt"), "second\n").unwrap();
@@ -1861,10 +1866,7 @@ fn submodule_checkout_branch_from_detached_head_attaches_head_and_clears_detache
     assert_eq!(detached_snap.branch, "HEAD");
     let detached_history = crate::load_history(&sub_ctx, &cli).unwrap();
     assert!(
-        detached_history.commits[0]
-            .refs
-            .iter()
-            .any(|r| r == "HEAD"),
+        detached_history.commits[0].refs.iter().any(|r| r == "HEAD"),
         "detached submodule HEAD must carry standalone HEAD ref"
     );
 
@@ -1882,11 +1884,224 @@ fn submodule_checkout_branch_from_detached_head_attaches_head_and_clears_detache
         attached_history.commits[0].refs
     );
     assert!(
-        !attached_history.commits[0]
-            .refs
-            .iter()
-            .any(|r| r == "HEAD"),
+        !attached_history.commits[0].refs.iter().any(|r| r == "HEAD"),
         "attached submodule must not keep standalone HEAD ref, got {:?}",
         attached_history.commits[0].refs
+    );
+}
+
+#[test]
+fn checkout_branch_attaches_submodule_to_matching_local_branch() {
+    let parent = TestRepo::new(true);
+    let sub_origin = TestRepo::new(true);
+    let cli = GitCli::default();
+
+    cli.run(
+        &parent.0,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            sub_origin.0.to_str().unwrap(),
+            "vendor/lib",
+        ],
+    )
+    .unwrap();
+    let sub_dir = parent.0.join("vendor/lib");
+    cli.run(&sub_dir, &["config", "user.name", "GitHunk Test"])
+        .unwrap();
+    cli.run(&sub_dir, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    cli.run(&sub_dir, &["config", "commit.gpgsign", "false"])
+        .unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "add submodule"])
+        .unwrap();
+
+    // On parent branch `feature/sub`, advance submodule on its own `feature/sub`
+    // branch AND also create an extra branch `other` at the same commit so
+    // matching by parent branch name is tested.
+    cli.run(&parent.0, &["switch", "-q", "-c", "feature/sub"])
+        .unwrap();
+    cli.run(&sub_dir, &["switch", "-q", "-c", "feature/sub"])
+        .unwrap();
+    std::fs::write(sub_dir.join("tracked.txt"), "feature sub\n").unwrap();
+    cli.run(&sub_dir, &["add", "tracked.txt"]).unwrap();
+    cli.run(&sub_dir, &["commit", "-qm", "sub feature"])
+        .unwrap();
+    cli.run(&sub_dir, &["branch", "other"]).unwrap();
+    cli.run(&parent.0, &["add", "vendor/lib"]).unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "bump submodule"])
+        .unwrap();
+
+    // On parent branch `detached-sub`, point submodule at a commit with no local branch.
+    cli.run(&parent.0, &["switch", "-q", "-c", "detached-sub"])
+        .unwrap();
+    cli.run(&sub_dir, &["checkout", "--quiet", "--detach"])
+        .unwrap();
+    std::fs::write(sub_dir.join("tracked.txt"), "detached sub\n").unwrap();
+    cli.run(&sub_dir, &["add", "tracked.txt"]).unwrap();
+    cli.run(&sub_dir, &["commit", "-qm", "sub detached"])
+        .unwrap();
+    cli.run(&parent.0, &["add", "vendor/lib"]).unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "bump detached"])
+        .unwrap();
+
+    let ctx = context(&parent);
+    let sub_branch = || crate::load_snapshot(&sub_dir, &cli).unwrap().branch;
+
+    // Switching parent to `main` must attach submodule to `main` (not detached HEAD).
+    checkout_branch(&cli, &ctx, "main").unwrap();
+    assert_eq!(sub_branch(), "main");
+
+    // Switching parent to `feature/sub` must attach submodule to `feature/sub`
+    // rather than `other` or detached HEAD.
+    checkout_branch(&cli, &ctx, "feature/sub").unwrap();
+    assert_eq!(sub_branch(), "feature/sub");
+
+    // Switching parent to `detached-sub` (no local branch at that OID) leaves submodule detached.
+    checkout_branch(&cli, &ctx, "detached-sub").unwrap();
+    assert_eq!(sub_branch(), "HEAD");
+}
+
+#[cfg(unix)]
+#[test]
+fn detects_signal_termination_and_checks_lock_files_for_sequential_retry() {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    let repo = TestRepo::new(true);
+    let ctx = context(&repo);
+
+    let sigsegv = CliError::Failed {
+        program: "git merge".to_owned(),
+        status: ExitStatus::from_raw(11),
+        stderr: "terminated by signal 11".to_owned(),
+    };
+    let normal_exit = CliError::Failed {
+        program: "git merge".to_owned(),
+        status: ExitStatus::from_raw(1 << 8),
+        stderr: "CONFLICT".to_owned(),
+    };
+    assert!(is_signal_termination(&sigsegv));
+    assert!(!is_signal_termination(&normal_exit));
+    assert!(can_retry_without_parallel_checkout(&ctx));
+
+    std::fs::write(ctx.git_dir.join("MERGE_HEAD"), "deadbeef\n").unwrap();
+    assert!(!can_retry_without_parallel_checkout(&ctx));
+    std::fs::remove_file(ctx.git_dir.join("MERGE_HEAD")).unwrap();
+
+    std::fs::write(ctx.git_dir.join("index.lock"), "").unwrap();
+    assert!(!can_retry_without_parallel_checkout(&ctx));
+    std::fs::remove_file(ctx.git_dir.join("index.lock")).unwrap();
+}
+
+#[test]
+fn merge_ort_args_disables_commit_graph_when_submodules_present() {
+    assert_eq!(
+        merge_ort_args(false, &["merge", "--no-stat", "--", "main"]),
+        vec!["merge", "--no-stat", "--", "main"]
+    );
+    assert_eq!(
+        merge_ort_args(true, &["merge", "--no-stat", "--", "main"]),
+        vec![
+            "-c",
+            "core.commitGraph=false",
+            "merge",
+            "--no-stat",
+            "--",
+            "main",
+        ]
+    );
+}
+
+#[test]
+fn merge_branch_with_submodule_criss_cross_and_commit_graph_completes_without_signal() {
+    let cli = GitCli::default();
+    let sub_origin = TestRepo::new(true);
+    let parent = TestRepo::new(true);
+    cli.run(
+        &parent.0,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--quiet",
+            sub_origin.0.to_str().unwrap(),
+            "vendor/sub",
+        ],
+    )
+    .unwrap();
+    let sub_work = parent.0.join("vendor/sub");
+    cli.run(&sub_work, &["config", "user.name", "GitHunk Test"])
+        .unwrap();
+    cli.run(&sub_work, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    cli.run(&sub_work, &["config", "commit.gpgsign", "false"])
+        .unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "base with submodule"])
+        .unwrap();
+
+    // Diverge on independent files so criss-cross base merges succeed cleanly,
+    // creating two distinct common ancestors plus commit-graph metadata.
+    cli.run(&parent.0, &["switch", "-q", "-c", "branch-a"])
+        .unwrap();
+    std::fs::write(parent.0.join("a.txt"), "a1\n").unwrap();
+    cli.run(&parent.0, &["add", "a.txt"]).unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "a1"]).unwrap();
+    let a1_oid = String::from_utf8(
+        cli.output(&parent.0, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+
+    cli.run(&parent.0, &["switch", "-q", "-c", "branch-b", "main"])
+        .unwrap();
+    std::fs::write(parent.0.join("b.txt"), "b1\n").unwrap();
+    cli.run(&parent.0, &["add", "b.txt"]).unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "b1"]).unwrap();
+    let b1_oid = String::from_utf8(
+        cli.output(&parent.0, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned();
+
+    cli.run(&parent.0, &["switch", "-q", "branch-a"]).unwrap();
+    cli.run(&parent.0, &["merge", "--no-stat", "--no-edit", &b1_oid])
+        .unwrap();
+    std::fs::write(sub_work.join("tracked.txt"), "sub-a\n").unwrap();
+    cli.run(&sub_work, &["commit", "-qam", "sub a"]).unwrap();
+    cli.run(&parent.0, &["add", "vendor/sub"]).unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "cross-a"]).unwrap();
+
+    cli.run(&parent.0, &["switch", "-q", "branch-b"]).unwrap();
+    cli.run(&parent.0, &["merge", "--no-stat", "--no-edit", &a1_oid])
+        .unwrap();
+    std::fs::write(sub_work.join("tracked.txt"), "sub-b\n").unwrap();
+    cli.run(&sub_work, &["commit", "-qam", "sub b"]).unwrap();
+    cli.run(&parent.0, &["add", "vendor/sub"]).unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "cross-b"]).unwrap();
+
+    cli.run(&parent.0, &["commit-graph", "write", "--reachable"])
+        .unwrap();
+
+    let ctx = context(&parent);
+    let result = merge_branch(&cli, &ctx, "branch-a");
+    if let Err(err) = result {
+        assert!(
+            !is_signal_termination(&err),
+            "merge_branch must never terminate by signal: {err}"
+        );
+    }
+    assert!(
+        !ctx.git_dir.join("index.lock").exists(),
+        "clean merge or conflict must not leave stale index.lock"
     );
 }
