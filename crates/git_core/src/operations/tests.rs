@@ -1891,6 +1891,230 @@ fn submodule_checkout_branch_from_detached_head_attaches_head_and_clears_detache
 }
 
 #[test]
+fn resolve_submodule_conflict_handles_current_incoming_working_tree_and_modify_delete() {
+    let cli = GitCli::default();
+
+    let setup_conflict = || {
+        let parent = TestRepo::new(true);
+        let sub_origin = TestRepo::new(true);
+        cli.run(
+            &parent.0,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                sub_origin.0.to_str().unwrap(),
+                "vendor/lib",
+            ],
+        )
+        .unwrap();
+        cli.run(&parent.0, &["commit", "-qm", "add submodule"])
+            .unwrap();
+
+        let sub_dir = parent.0.join("vendor/lib");
+        cli.run(&sub_dir, &["config", "user.name", "GitHunk Test"])
+            .unwrap();
+        cli.run(&sub_dir, &["config", "user.email", "test@example.com"])
+            .unwrap();
+        cli.run(&sub_dir, &["config", "commit.gpgsign", "false"])
+            .unwrap();
+        let base_oid = String::from_utf8(
+            cli.output(&sub_dir, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+
+        // Create branch `theirs` advancing submodule.
+        cli.run(&parent.0, &["switch", "-q", "-c", "theirs"])
+            .unwrap();
+        std::fs::write(sub_dir.join("tracked.txt"), "theirs\n").unwrap();
+        cli.run(&sub_dir, &["add", "tracked.txt"]).unwrap();
+        cli.run(&sub_dir, &["commit", "-qm", "sub theirs"]).unwrap();
+        let theirs_oid = String::from_utf8(
+            cli.output(&sub_dir, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        cli.run(&parent.0, &["add", "vendor/lib"]).unwrap();
+        cli.run(&parent.0, &["commit", "-qm", "bump theirs"])
+            .unwrap();
+
+        // Switch back to `main`, reset submodule to base, and create an `ours` commit.
+        cli.run(&parent.0, &["switch", "-q", "main"]).unwrap();
+        cli.run(&sub_dir, &["checkout", "--force", "--detach", &base_oid])
+            .unwrap();
+        std::fs::write(sub_dir.join("tracked.txt"), "ours\n").unwrap();
+        cli.run(&sub_dir, &["add", "tracked.txt"]).unwrap();
+        cli.run(&sub_dir, &["commit", "-qm", "sub ours"]).unwrap();
+        let ours_oid = String::from_utf8(
+            cli.output(&sub_dir, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned();
+        cli.run(&parent.0, &["add", "vendor/lib"]).unwrap();
+        cli.run(&parent.0, &["commit", "-qm", "bump ours"]).unwrap();
+
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success(), "expected submodule merge conflict");
+
+        (parent, sub_origin, base_oid, ours_oid, theirs_oid)
+    };
+
+    // 1. Accept Current (Ours)
+    {
+        let (parent, _sub, _base, ours_oid, _theirs) = setup_conflict();
+        let ctx = context(&parent);
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Current,
+        )
+        .unwrap();
+        let snap = crate::load_snapshot(&parent.0, &cli).unwrap();
+        assert!(!snap.changes.iter().any(|c| c.is_conflict()));
+        let sub_head = String::from_utf8(
+            cli.output(&parent.0.join("vendor/lib"), &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        assert_eq!(sub_head.trim(), ours_oid);
+    }
+
+    // 2. Accept Incoming (Theirs)
+    {
+        let (parent, _sub, _base, _ours, theirs_oid) = setup_conflict();
+        let ctx = context(&parent);
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Incoming,
+        )
+        .unwrap();
+        let snap = crate::load_snapshot(&parent.0, &cli).unwrap();
+        assert!(!snap.changes.iter().any(|c| c.is_conflict()));
+        let sub_head = String::from_utf8(
+            cli.output(&parent.0.join("vendor/lib"), &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        assert_eq!(sub_head.trim(), theirs_oid);
+    }
+
+    // 3. Stage Working Tree (base_oid checked out manually in working tree)
+    {
+        let (parent, _sub, base_oid, _ours, _theirs) = setup_conflict();
+        let ctx = context(&parent);
+        cli.run(
+            &parent.0.join("vendor/lib"),
+            &["checkout", "--force", "--detach", &base_oid],
+        )
+        .unwrap();
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::WorkingTree,
+        )
+        .unwrap();
+        let snap = crate::load_snapshot(&parent.0, &cli).unwrap();
+        assert!(!snap.changes.iter().any(|c| c.is_conflict()));
+        let ls = String::from_utf8(
+            cli.output(&parent.0, &["ls-files", "--stage", "vendor/lib"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        assert!(ls.contains(&base_oid), "expected staged base_oid, got {ls}");
+    }
+
+    // 4. Modify/Delete conflict: Incoming removed submodule, accepting Incoming removes it cleanly
+    {
+        let parent = TestRepo::new(true);
+        let sub_origin = TestRepo::new(true);
+        cli.run(
+            &parent.0,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                sub_origin.0.to_str().unwrap(),
+                "vendor/lib",
+            ],
+        )
+        .unwrap();
+        cli.run(&parent.0, &["commit", "-qm", "add submodule"])
+            .unwrap();
+
+        cli.run(&parent.0, &["switch", "-q", "-c", "remove-sub"])
+            .unwrap();
+        cli.run(&parent.0, &["rm", "-f", "vendor/lib"]).unwrap();
+        cli.run(&parent.0, &["commit", "-qm", "remove submodule"])
+            .unwrap();
+
+        cli.run(&parent.0, &["switch", "-q", "main"]).unwrap();
+        cli.run(
+            &parent.0,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "update",
+                "--init",
+                "--",
+                "vendor/lib",
+            ],
+        )
+        .unwrap();
+        let sub_dir = parent.0.join("vendor/lib");
+        cli.run(&sub_dir, &["config", "user.name", "GitHunk Test"])
+            .unwrap();
+        cli.run(&sub_dir, &["config", "user.email", "test@example.com"])
+            .unwrap();
+        cli.run(&sub_dir, &["config", "commit.gpgsign", "false"])
+            .unwrap();
+        std::fs::write(sub_dir.join("tracked.txt"), "ours\n").unwrap();
+        cli.run(&sub_dir, &["add", "tracked.txt"]).unwrap();
+        cli.run(&sub_dir, &["commit", "-qm", "sub ours"]).unwrap();
+        cli.run(&parent.0, &["add", "vendor/lib"]).unwrap();
+        cli.run(&parent.0, &["commit", "-qm", "bump ours"]).unwrap();
+
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "remove-sub"], None)
+            .unwrap();
+        assert!(!merge.status.success(), "expected modify/delete conflict");
+
+        let ctx = context(&parent);
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Incoming,
+        )
+        .unwrap();
+        let snap = crate::load_snapshot(&parent.0, &cli).unwrap();
+        assert!(!snap.changes.iter().any(|c| c.is_conflict()));
+        assert!(!parent.0.join("vendor/lib").exists());
+    }
+}
+
+#[test]
 fn checkout_branch_attaches_submodule_to_matching_local_branch() {
     let parent = TestRepo::new(true);
     let sub_origin = TestRepo::new(true);

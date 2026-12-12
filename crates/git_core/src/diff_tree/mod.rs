@@ -501,6 +501,62 @@ pub fn load_conflict_stages(
     })
 }
 
+/// Builds a [`FileDiff`] with [`SubmoduleDiff`] metadata when a conflicted
+/// path is a submodule (gitlink) in the Git index or working tree.
+/// Returns `Ok(None)` for non-submodule conflicts.
+pub fn load_submodule_conflict_diff(
+    context: &RepoContext,
+    path: &Path,
+) -> Result<Option<FileDiff>, DiffError> {
+    let repo = crate::open_repo_cached(&context.work_dir)?;
+    let index = repo.index_or_empty()?;
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let stage_gitlink = |stage: gix::index::entry::Stage| -> Option<gix::ObjectId> {
+        let entry =
+            index.entry_by_path_and_stage(gix::bstr::BStr::new(normalized.as_bytes()), stage)?;
+        (entry.mode.bits() == 0o160000).then_some(entry.id)
+    };
+    let base_oid = stage_gitlink(gix::index::entry::Stage::Base);
+    let ours_oid = stage_gitlink(gix::index::entry::Stage::Ours);
+    let theirs_oid = stage_gitlink(gix::index::entry::Stage::Theirs);
+    let worktree = read_worktree(&context.work_dir, path)?;
+    let worktree_gitlink = worktree.gitlink_info();
+
+    if worktree_gitlink.is_none()
+        && base_oid.is_none()
+        && ours_oid.is_none()
+        && theirs_oid.is_none()
+    {
+        return Ok(None);
+    }
+
+    let dirty = worktree_gitlink.is_some_and(|(_, is_dirty)| is_dirty);
+    let before = ours_oid
+        .or(base_oid)
+        .map_or(BlobSource::Missing, |id| BlobSource::Gitlink {
+            id: Some(id),
+            dirty: false,
+        });
+    let after = if let Some(id) = theirs_oid {
+        BlobSource::Gitlink {
+            id: Some(id),
+            dirty,
+        }
+    } else if ours_oid.is_some() {
+        // Submodule was present on ours and deleted on theirs.
+        BlobSource::Missing
+    } else if let Some((id, is_dirty)) = worktree_gitlink {
+        BlobSource::Gitlink {
+            id,
+            dirty: is_dirty,
+        }
+    } else {
+        BlobSource::Missing
+    };
+
+    Ok(Some(submodule_diff(path, &before, &after)))
+}
+
 fn read_tree_blob(
     repo: &Repository,
     tree: gix::ObjectId,

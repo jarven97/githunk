@@ -930,3 +930,100 @@ fn load_repo_file_content_handles_text_markdown_binary_missing_and_traversal() {
     let escaped = load_repo_file_content(&context, Path::new("../outside.txt"));
     assert!(escaped.is_err(), "parent traversal must be rejected");
 }
+
+#[test]
+fn load_submodule_conflict_diff_returns_submodule_diff_and_skips_text_conflicts() {
+    let repo = TestRepo::new("submodule-conflict");
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let module_dir = std::env::temp_dir().join(format!(
+        "githunk-diff-submod-{}-{nonce}",
+        std::process::id()
+    ));
+    std::fs::create_dir(&module_dir).unwrap();
+    let cli = repo.cli.clone();
+    cli.run(&module_dir, &["init", "-q", "-b", "main"]).unwrap();
+    cli.run(&module_dir, &["config", "user.name", "GitHunk Tests"])
+        .unwrap();
+    cli.run(
+        &module_dir,
+        &["config", "user.email", "githunk@example.invalid"],
+    )
+    .unwrap();
+    std::fs::write(module_dir.join("lib.txt"), "base\n").unwrap();
+    cli.run(&module_dir, &["add", "."]).unwrap();
+    cli.run(&module_dir, &["commit", "-qm", "base"]).unwrap();
+
+    let module_str = module_dir.to_string_lossy().into_owned();
+    repo.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        &module_str,
+        "vendor/lib",
+    ]);
+    repo.git(&["commit", "-qm", "add submodule"]);
+
+    let sub_work = repo.path.join("vendor/lib");
+    let commit_in_sub = |content: &str, msg: &str| -> String {
+        std::fs::write(sub_work.join("lib.txt"), content).unwrap();
+        cli.run(&sub_work, &["add", "lib.txt"]).unwrap();
+        cli.run(
+            &sub_work,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "commit",
+                "-qm",
+                msg,
+            ],
+        )
+        .unwrap();
+        let out = cli.output(&sub_work, &["rev-parse", "HEAD"], None).unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+
+    // Create diverging submodule + text commits on `side` and `main`.
+    repo.git(&["checkout", "-qb", "side"]);
+    let theirs_oid = commit_in_sub("theirs\n", "theirs sub");
+    std::fs::write(repo.path.join("tracked.txt"), "theirs text\n").unwrap();
+    repo.git(&["add", "vendor/lib", "tracked.txt"]);
+    repo.git(&["commit", "-qm", "side commit"]);
+
+    repo.git(&["checkout", "-q", "main"]);
+    repo.git(&["submodule", "update", "--force"]);
+    let ours_oid = commit_in_sub("ours\n", "ours sub");
+    std::fs::write(repo.path.join("tracked.txt"), "ours text\n").unwrap();
+    repo.git(&["add", "vendor/lib", "tracked.txt"]);
+    repo.git(&["commit", "-qm", "main commit"]);
+
+    let merge_result = cli.run(&repo.path, &["merge", "side"]);
+    assert!(merge_result.is_err(), "merge should fail with conflicts");
+
+    let context = repo.context();
+    let sub_diff = load_submodule_conflict_diff(&context, Path::new("vendor/lib"))
+        .expect("submodule conflict diff should not error")
+        .expect("conflicted submodule should produce SubmoduleDiff");
+    assert_eq!(
+        sub_diff.submodule,
+        Some(SubmoduleDiff {
+            before_oid: Some(ours_oid),
+            after_oid: Some(theirs_oid),
+            dirty: false,
+        })
+    );
+
+    let text_diff = load_submodule_conflict_diff(&context, Path::new("tracked.txt"))
+        .expect("text conflict check should not error");
+    assert!(
+        text_diff.is_none(),
+        "regular text conflict should return None from load_submodule_conflict_diff"
+    );
+
+    let _ = std::fs::remove_dir_all(&module_dir);
+}
