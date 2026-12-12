@@ -1605,8 +1605,17 @@ impl GitHunk {
             |app, _, event: &githunk_pet::PetControllerEvent, window, cx| match event {
                 githunk_pet::PetControllerEvent::SettingsChanged(next) => {
                     if app.settings_form.settings.pet != *next {
+                        let growth_inputs_changed = app.settings_form.settings.pet.bond
+                            != next.bond
+                            || app.settings_form.settings.pet.unlocked_accessories
+                                != next.unlocked_accessories
+                            || app.settings_form.settings.pet.unlocked_species
+                                != next.unlocked_species;
                         app.settings_form.settings.pet = next.clone();
                         app.save_settings();
+                        if growth_inputs_changed {
+                            app.recompute_pet_growth(cx);
+                        }
                     }
                 }
                 githunk_pet::PetControllerEvent::OpenGrowthCard => {

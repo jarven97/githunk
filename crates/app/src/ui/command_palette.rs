@@ -72,6 +72,7 @@ pub(crate) enum CommandPaletteAction {
     PetThrowToy,
     PetToggleCursorChase,
     PetToggleHabitat,
+    PetToggleFocus25,
     PetToggleQuietMode,
     PetOpenGrowthCard,
 }
@@ -126,6 +127,7 @@ impl CommandPaletteAction {
             Self::PetThrowToy => "pet.throw_toy".into(),
             Self::PetToggleCursorChase => "pet.toggle_cursor_chase".into(),
             Self::PetToggleHabitat => "pet.toggle_habitat".into(),
+            Self::PetToggleFocus25 => "pet.toggle_focus_25".into(),
             Self::PetToggleQuietMode => "pet.toggle_quiet_mode".into(),
             Self::PetOpenGrowthCard => "pet.open_growth_card".into(),
         }
@@ -179,6 +181,7 @@ pub(crate) struct CommandPalettePetSnapshot {
     pub(crate) habitat: githunk_pet::PetHabitatMode,
     pub(crate) quiet_mode: bool,
     pub(crate) cursor_chase: bool,
+    pub(crate) focus_running: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1499,6 +1502,18 @@ impl CommandPaletteCatalog {
                     snapshot.pet.quiet_mode,
                     false,
                     CommandPaletteAction::PetToggleQuietMode,
+                ),
+                entry(
+                    PaletteEntryKind::Command,
+                    cat_pet.clone(),
+                    crate::t!("command_palette.action.pet_toggle_focus").to_string(),
+                    None,
+                    None,
+                    AssetIconName::Activity,
+                    &["pet", "focus", "pomodoro", "timer", "宠物", "专注", "番茄钟"],
+                    snapshot.pet.focus_running,
+                    false,
+                    CommandPaletteAction::PetToggleFocus25,
                 ),
                 entry(
                     PaletteEntryKind::Command,

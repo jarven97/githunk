@@ -1480,3 +1480,51 @@ fn conventional_commit_prefix_and_extended_git_events_work() {
     );
     assert_eq!(rt.active_bubble_action(now + Duration::from_secs(7)), None);
 }
+
+#[test]
+fn focus_timer_ticks_suppresses_wander_and_completes_cleanly() {
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    let settings = PetSettings::default();
+    rt.focus.start(1);
+    rt.motion = rt.resolve_motion(PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Focusing);
+
+    let mut docked_rt = PetRuntimeState::new(PetHabitatMode::Docked, (0.5, 0.5));
+    docked_rt.focus.start(25);
+    docked_rt.motion = docked_rt.resolve_motion(PetMood::Chill, now);
+    assert_eq!(
+        docked_rt.desired_tick_interval(PetSpecies::Cat),
+        Some(IDLE_TICK_INTERVAL)
+    );
+
+    // Focusing suppresses autonomous wandering even when due.
+    rt.next_wander_at = Some(now);
+    rt.step(
+        0.1,
+        (1200.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now + Duration::from_millis(100),
+    );
+    assert!(rt.target_norm.is_none());
+
+    // Simulate remaining seconds reaching zero.
+    rt.focus.remaining_secs = 0.05;
+    rt.step(
+        0.1,
+        (1200.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now + Duration::from_millis(200),
+    );
+    assert_eq!(rt.focus.status, PetFocusStatus::Completed);
+    assert_eq!(rt.pending_focus_completed_minutes, Some(1));
+    assert_eq!(rt.motion, PetMotion::Celebrate);
+}

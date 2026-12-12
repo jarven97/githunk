@@ -14,8 +14,8 @@ use gpui_kit::{
 
 use crate::controller::PetController;
 use crate::model::{
-    PetCompanionLabels, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels,
-    PetRepoAlertState, PetScene, PetSettings, PetSpecies, PetWeatherMode,
+    PetCompanionLabels, PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels,
+    PetLabels, PetRepoAlertState, PetScene, PetSettings, PetSpecies, PetWeatherMode,
 };
 use crate::painter::fx::paint_standalone_toy;
 use crate::runtime::{
@@ -118,7 +118,7 @@ fn format_pet_tooltip(
         PetRepoAlertState::Rebasing => Some(clabels.alert_rebasing.to_string()),
         PetRepoAlertState::Bisecting => Some(clabels.alert_bisecting.to_string()),
     };
-    if let Some(alert) = alert_part {
+    let base = if let Some(alert) = alert_part {
         format!(
             "{nickname} · Lv.{level} · {alert} · {mood_text} · {}: {}",
             labels.today_commits_label, growth.today_commits
@@ -128,6 +128,15 @@ fn format_pet_tooltip(
             "{nickname} · Lv.{level} · {mood_text} · {}: {}",
             labels.today_commits_label, growth.today_commits
         )
+    };
+    if runtime.focus.is_active() {
+        let prefix = match runtime.focus.status {
+            PetFocusStatus::Paused => &clabels.focus_paused_prefix,
+            _ => &clabels.focus_running_prefix,
+        };
+        format!("{base} · {prefix} {}", runtime.focus.formatted_remaining())
+    } else {
+        base
     }
 }
 

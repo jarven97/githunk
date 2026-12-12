@@ -1,11 +1,13 @@
 use std::time::{Duration, Instant};
 
+use chrono::Local;
 use gpui_kit::{Context, EventEmitter, Task};
 
+use crate::growth::compute_pet_growth;
 use crate::model::{
-    PetCompanionLabels, PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels,
-    PetLabels, PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetTouchZone, PetWeatherMode,
-    PetWorkspaceContext,
+    PetActivitySummary, PetCompanionLabels, PetFocusStatus, PetGitEvent, PetGrowthSnapshot,
+    PetHabitatMode, PetInteractionLabels, PetLabels, PetReviewVerdict, PetScene, PetSettings,
+    PetSpecies, PetTouchZone, PetWeatherMode, PetWorkspaceContext,
 };
 use crate::overlay::compute_pet_floating_geometry;
 use crate::runtime::{
@@ -27,6 +29,7 @@ pub enum PetControllerEvent {
 /// never triggers a full main-window re-render.
 pub struct PetController {
     pub settings: PetSettings,
+    pub activity_summary: PetActivitySummary,
     pub growth: PetGrowthSnapshot,
     pub runtime: PetRuntimeState,
     pub labels: PetLabels,
@@ -52,6 +55,7 @@ impl PetController {
         let runtime = PetRuntimeState::from_settings(&settings);
         Self {
             settings,
+            activity_summary: PetActivitySummary::default(),
             growth,
             runtime,
             labels,
@@ -221,6 +225,14 @@ impl PetController {
 
     pub fn set_companion_labels(&mut self, labels: PetCompanionLabels, cx: &mut Context<Self>) {
         self.companion_labels = labels;
+        cx.notify();
+    }
+
+    pub fn set_activity_summary(&mut self, summary: PetActivitySummary, cx: &mut Context<Self>) {
+        if self.activity_summary == summary {
+            return;
+        }
+        self.activity_summary = summary;
         cx.notify();
     }
 
@@ -408,6 +420,8 @@ impl PetController {
                         let prev_had_bubble = this.runtime.speech_bubble.is_some();
                         let prev_had_toy = this.runtime.active_toy.is_some();
                         let prev_had_treat = this.runtime.active_treat.is_some();
+                        let prev_focus_secs = this.runtime.focus.remaining_secs.ceil() as u32;
+                        let prev_focus_status = this.runtime.focus.status;
                         let prev_animating = this.runtime.is_visually_animating();
 
                         let pos_changed = this.runtime.step(
@@ -420,6 +434,27 @@ impl PetController {
                             this.modal_open,
                             now,
                         );
+                        let mut focus_completed = false;
+                        if let Some(mins) = this.runtime.pending_focus_completed_minutes.take() {
+                            focus_completed = true;
+                            let today = Local::now().date_naive();
+                            let today_str = today.format("%Y-%m-%d").to_string();
+                            this.settings.journal.record_focus_minutes(mins, &today_str);
+                            this.settings.bond.record_focus_completed();
+                            this.settings.bond.add_points(15, &today_str);
+                            this.growth =
+                                compute_pet_growth(&this.activity_summary, &this.settings, today);
+                            this.settings.merge_unlocks(&this.growth);
+                            if !this.settings.quiet_mode {
+                                this.runtime.set_speech_bubble(
+                                    this.companion_labels.focus_done_bubble.to_string(),
+                                    SPEECH_BUBBLE_DURATION,
+                                    None,
+                                    now,
+                                );
+                            }
+                            cx.emit(PetControllerEvent::SettingsChanged(this.settings.clone()));
+                        }
                         if pos_changed {
                             this.settings.roam_pos = this.runtime.pos_norm;
                             let due_sync = this.last_roam_sync_at.is_none_or(|prev| {
@@ -432,7 +467,11 @@ impl PetController {
                         }
 
                         let now_animating = this.runtime.is_visually_animating();
+                        let now_focus_secs = this.runtime.focus.remaining_secs.ceil() as u32;
                         let should_notify = pos_changed
+                            || focus_completed
+                            || now_focus_secs != prev_focus_secs
+                            || this.runtime.focus.status != prev_focus_status
                             || prev_animating
                             || now_animating
                             || prev_motion != this.runtime.motion
@@ -811,6 +850,55 @@ impl PetController {
         if self.settings.species.is_visible() {
             self.ensure_ticker(cx);
         }
+        cx.notify();
+    }
+
+    pub fn start_focus_session(&mut self, minutes: u32, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        self.runtime.clear_scene();
+        self.runtime.target_norm = None;
+        self.runtime.pending_focus_completed_minutes = None;
+        self.runtime.focus.start(minutes);
+        self.runtime.motion = self.runtime.resolve_motion(self.growth.mood, now);
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_focus_pause(&mut self, cx: &mut Context<Self>) {
+        match self.runtime.focus.status {
+            PetFocusStatus::Running => self.runtime.focus.pause(),
+            PetFocusStatus::Paused => self.runtime.focus.resume(),
+            PetFocusStatus::Idle | PetFocusStatus::Completed => return,
+        }
+        let now = Instant::now();
+        self.runtime.motion = self.runtime.resolve_motion(self.growth.mood, now);
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn stop_focus_session(&mut self, cx: &mut Context<Self>) {
+        self.runtime.focus.stop();
+        self.runtime.pending_focus_completed_minutes = None;
+        let now = Instant::now();
+        self.runtime.motion = self.runtime.resolve_motion(self.growth.mood, now);
+        cx.notify();
+    }
+
+    pub fn start_focus_break(&mut self, cx: &mut Context<Self>) {
+        self.runtime.focus.stop();
+        self.runtime.pending_focus_completed_minutes = None;
+        let now = Instant::now();
+        self.runtime.trigger_scene(
+            PetScene::BeachSunbathe,
+            Duration::from_secs(5 * 60),
+            None,
+            self.growth.mood,
+            now,
+        );
+        self.ensure_ticker(cx);
         cx.notify();
     }
 

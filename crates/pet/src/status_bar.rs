@@ -7,13 +7,13 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, ScrollDelta, ScrollEvent,
-    Subscription, Window, div, px,
+    Subscription, Window, div, px, relative,
 };
 
 use crate::controller::PetController;
 use crate::model::{
-    PetCompanionLabels, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels,
-    PetRepoAlertState, PetSettings, PetSpecies,
+    PetCompanionLabels, PetFocusStatus, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels,
+    PetLabels, PetRepoAlertState, PetSettings, PetSpecies,
 };
 use crate::runtime::{PetFacing, PetRuntimeState};
 use crate::sprites::{PetSpriteParams, render_minimal_busy_indicator, render_pet_canvas};
@@ -302,7 +302,20 @@ pub fn render_status_bar_pet_slot(
         PetRepoAlertState::Rebasing => Some(clabels.alert_rebasing.to_string()),
         PetRepoAlertState::Bisecting => Some(clabels.alert_bisecting.to_string()),
     };
-    let tooltip_text = if let Some(busy_msg) = runtime.busy_label.as_deref() {
+    let focus_part = if runtime.focus.is_active() {
+        let prefix = match runtime.focus.status {
+            PetFocusStatus::Paused => &clabels.focus_paused_prefix,
+            _ => &clabels.focus_running_prefix,
+        };
+        Some(format!(
+            "{} {}",
+            prefix,
+            runtime.focus.formatted_remaining()
+        ))
+    } else {
+        None
+    };
+    let base_tooltip = if let Some(busy_msg) = runtime.busy_label.as_deref() {
         format!("{nickname} · Lv.{} · {busy_msg}", growth.level)
     } else if let Some(alert) = alert_suffix {
         format!(
@@ -314,6 +327,11 @@ pub fn render_status_bar_pet_slot(
             "{nickname} · Lv.{} · {mood_text} · {}: {}",
             growth.level, labels.today_commits_label, growth.today_commits
         )
+    };
+    let tooltip_text = if let Some(focus) = focus_part {
+        format!("{base_tooltip} · {focus}")
+    } else {
+        base_tooltip
     };
 
     let now = Instant::now();
@@ -435,6 +453,29 @@ pub fn render_status_bar_pet_slot(
             })
             .occlude(true)
             .child(div().w(sprite_w).h(sprite_h).child(sprite))
+            .when(runtime.focus.is_active(), |el| {
+                let bar_col = if runtime.focus.status == PetFocusStatus::Paused {
+                    colors.muted_foreground
+                } else {
+                    colors.primary
+                };
+                el.child(
+                    div()
+                        .id("status-bar-pet-focus-progress")
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(2.0))
+                        .bg(colors.border.opacity(0.6))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(runtime.focus.progress_ratio()))
+                                .bg(bar_col),
+                        ),
+                )
+            })
             .when_some(bubble_text, |el, msg| {
                 let has_bubble_action = runtime.active_bubble_action(now).is_some();
                 el.child(

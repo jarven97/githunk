@@ -196,6 +196,7 @@ impl GitHunk {
             habitat: self.settings_form.settings.pet.habitat,
             quiet_mode: self.settings_form.settings.pet.quiet_mode,
             cursor_chase: pet_ctrl.runtime.cursor_chase,
+            focus_running: pet_ctrl.runtime.focus.is_active(),
         };
 
         ui::CommandPaletteSnapshot {
@@ -399,6 +400,15 @@ impl GitHunk {
                     githunk_pet::PetHabitatMode::FreeRoam => githunk_pet::PetHabitatMode::Docked,
                 };
                 self.set_pet_habitat(next, cx);
+            }
+            CommandPaletteAction::PetToggleFocus25 => {
+                self.pet_controller.update(cx, |ctrl, cx| {
+                    if ctrl.runtime.focus.is_active() {
+                        ctrl.stop_focus_session(cx);
+                    } else {
+                        ctrl.start_focus_session(25, cx);
+                    }
+                });
             }
             CommandPaletteAction::PetToggleQuietMode => {
                 let next = !self.settings_form.settings.pet.quiet_mode;

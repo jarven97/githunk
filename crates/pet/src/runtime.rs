@@ -3,9 +3,10 @@ use std::time::{Duration, Instant};
 use chrono::{Local, Timelike};
 
 use crate::model::{
-    PetCompanionLabels, PetGitEvent, PetHabitatMode, PetInteractionLabels, PetLabels, PetMood,
-    PetRepoAlertState, PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetTouchZone,
-    PetWanderZone, PetWeather, PetWeatherMode, PetWorkspaceContext, default_roam_pos,
+    PetCompanionLabels, PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode,
+    PetInteractionLabels, PetLabels, PetMood, PetRepoAlertState, PetReviewVerdict, PetScene,
+    PetSettings, PetSpecies, PetTouchZone, PetWanderZone, PetWeather, PetWeatherMode,
+    PetWorkspaceContext, default_roam_pos,
 };
 use crate::physics::PetPhysicsState;
 
@@ -215,6 +216,8 @@ pub struct PetRuntimeState {
     last_typing_pulse_at: Option<Instant>,
     last_dirty_remind: Option<(String, Instant)>,
     pub lgtm_stamp_until: Option<Instant>,
+    pub focus: PetFocusState,
+    pub pending_focus_completed_minutes: Option<u32>,
     pub reduced_motion: bool,
     pub quiet_mode: bool,
     pub physics: PetPhysicsState,
@@ -283,6 +286,8 @@ impl PetRuntimeState {
             last_typing_pulse_at: None,
             last_dirty_remind: None,
             lgtm_stamp_until: None,
+            focus: PetFocusState::default(),
+            pending_focus_completed_minutes: None,
             reduced_motion: false,
             quiet_mode: false,
             physics: PetPhysicsState::new(),
@@ -359,6 +364,9 @@ impl PetRuntimeState {
             } else {
                 PetMotion::ToyChase
             };
+        }
+        if self.focus.status == PetFocusStatus::Running {
+            return PetMotion::Focusing;
         }
         if self.active_scene != PetScene::None && self.scene_until.is_none_or(|until| now < until) {
             return match self.active_scene {
@@ -1325,11 +1333,18 @@ impl PetRuntimeState {
             | PetMotion::TailPoke
             | PetMotion::Typing
             | PetMotion::Alert => Some(ACTIVE_TICK_INTERVAL),
-            PetMotion::BeachSunbathe
-            | PetMotion::NightSleep
-            | PetMotion::Focusing
-            | PetMotion::EdgePerch => Some(AMBIENT_FX_TICK_INTERVAL),
+            PetMotion::BeachSunbathe | PetMotion::NightSleep | PetMotion::EdgePerch => {
+                Some(AMBIENT_FX_TICK_INTERVAL)
+            }
+            PetMotion::Focusing => Some(if self.habitat == PetHabitatMode::Docked {
+                IDLE_TICK_INTERVAL
+            } else {
+                AMBIENT_FX_TICK_INTERVAL
+            }),
             PetMotion::Idle | PetMotion::Sleep => {
+                if self.focus.status == PetFocusStatus::Running {
+                    return Some(IDLE_TICK_INTERVAL);
+                }
                 if self.cursor_chase
                     || (self.habitat == PetHabitatMode::FreeRoam
                         && self.weather != PetWeather::Sunny)
@@ -1544,6 +1559,14 @@ impl PetRuntimeState {
         }
         if self.thunder_cower_until.is_some_and(|u| now >= u) {
             self.thunder_cower_until = None;
+        }
+
+        if self.focus.tick(dt) {
+            let mins = (self.focus.total_secs / 60).max(1);
+            self.pending_focus_completed_minutes = Some(mins);
+            self.clear_scene();
+            self.transient_motion = Some((PetMotion::Celebrate, now + CELEBRATE_DURATION));
+            self.physics.trigger_jump(1.35);
         }
 
         // Sync & advance weather simulation
@@ -1794,7 +1817,11 @@ impl PetRuntimeState {
             && self.toss_vx_px.abs() <= 8.0
             && !self.physics.is_rubbing_active()
         {
-            if !settings.allow_wander || self.quiet_mode || mood.is_sleep_state() {
+            if !settings.allow_wander
+                || self.quiet_mode
+                || self.focus.status == PetFocusStatus::Running
+                || mood.is_sleep_state()
+            {
                 self.target_norm = None;
                 self.next_wander_at = None;
             } else if let Some(target) = self.target_norm {
@@ -1899,6 +1926,7 @@ impl PetRuntimeState {
             }
         } else if self.habitat == PetHabitatMode::Docked
             && !self.is_busy
+            && self.focus.status != PetFocusStatus::Running
             && self.transient_motion.is_none()
             && !mood.is_sleep_state()
             && self.micro_action == PetMicroAction::None

@@ -1219,6 +1219,7 @@ command_palette.action.open_settings_general: Open General Settings
 command_palette.action.open_settings_activity: Open Activity Settings
 command_palette.action.theme: "Theme: %{name}"
 command_palette.action.pet_wake: Show desktop pet
+command_palette.action.pet_toggle_focus: Toggle focus session (25m)
 conflict.progress: "%{resolved} / %{total} conflicts resolved"
 conflict.all_resolved: "All %{count} conflicts resolved — ready to save"
 conflict.no_markers: "No conflict markers remaining — ready to stage"
