@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIconName;
@@ -192,6 +193,32 @@ enum PaletteEntryKind {
 }
 
 #[derive(Clone, Debug)]
+struct PaletteEntrySearchIndex {
+    label_lower: String,
+    category_lower: String,
+    full_lower: String,
+    detail_lower: Option<String>,
+    keyword_lowers: Vec<String>,
+}
+
+impl PaletteEntrySearchIndex {
+    fn new(category: &str, label: &str, detail: Option<&str>, keywords: &[&str]) -> Self {
+        let label_lower = label.to_lowercase();
+        let category_lower = category.to_lowercase();
+        let full_lower = format!("{category_lower}: {label_lower}");
+        let detail_lower = detail.map(str::to_lowercase);
+        let keyword_lowers = keywords.iter().map(|kw| kw.to_lowercase()).collect();
+        Self {
+            label_lower,
+            category_lower,
+            full_lower,
+            detail_lower,
+            keyword_lowers,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 struct PaletteEntry {
     mru_key: String,
     kind: PaletteEntryKind,
@@ -200,7 +227,7 @@ struct PaletteEntry {
     detail: Option<SharedString>,
     shortcut: Option<SharedString>,
     icon: AssetIconName,
-    keywords: Vec<SharedString>,
+    search: Option<Arc<PaletteEntrySearchIndex>>,
     checked: bool,
     disabled: bool,
     priority_bonus: i32,
@@ -315,7 +342,7 @@ impl LazyBranchCatalog {
             detail: None,
             shortcut: None,
             icon: AssetIconName::GitBranch,
-            keywords: Vec::new(),
+            search: None,
             checked: is_current,
             disabled: self.repo_busy || is_current,
             priority_bonus: 0,
@@ -343,7 +370,7 @@ impl LazyBranchCatalog {
                 } else {
                     95
                 };
-            } else if let Some((fuzzy_score, _)) = fuzzy_match_with_ranges(branch, token) {
+            } else if let Some(fuzzy_score) = fuzzy_match_score(branch, token) {
                 best = fuzzy_score;
             }
 
@@ -489,35 +516,42 @@ impl CommandPaletteCatalog {
 
         let has_repo = snapshot.repo.is_some();
         for app in &snapshot.external_apps {
-            let mut kws = vec![
-                SharedString::from("open"),
-                SharedString::from("external"),
-                SharedString::from("editor"),
-                SharedString::from("app"),
-                SharedString::from("打开"),
-                SharedString::from("外部应用"),
-                SharedString::from(app.id.clone()),
-                SharedString::from(app.label.clone()),
+            let mut kws: Vec<&str> = vec![
+                "open",
+                "external",
+                "editor",
+                "app",
+                "打开",
+                "外部应用",
+                app.id.as_str(),
+                app.label.as_str(),
             ];
             if app.id == "finder" {
-                kws.push(SharedString::from("reveal"));
-                kws.push(SharedString::from("访达"));
+                kws.push("reveal");
+                kws.push("访达");
             } else if app.id == "terminal" {
-                kws.push(SharedString::from("shell"));
-                kws.push(SharedString::from("终端"));
+                kws.push("shell");
+                kws.push("终端");
             }
             let action = CommandPaletteAction::OpenInExternalApp(app.id.clone());
+            let label: SharedString = crate::t!("open_in.tooltip", app = &app.label)
+                .to_string()
+                .into();
+            let search = Arc::new(PaletteEntrySearchIndex::new(
+                cat_repo.as_ref(),
+                label.as_ref(),
+                None,
+                &kws,
+            ));
             nav_items.push(PaletteEntry {
                 mru_key: action.mru_key(),
                 kind: PaletteEntryKind::Command,
                 category: cat_repo.clone(),
-                label: crate::t!("open_in.tooltip", app = &app.label)
-                    .to_string()
-                    .into(),
+                label,
                 detail: None,
                 shortcut: None,
                 icon: AssetIconName::FolderOpen,
-                keywords: kws,
+                search: Some(search),
                 checked: false,
                 disabled: !has_repo,
                 priority_bonus: if app.is_default { 8 } else { 0 },
@@ -722,25 +756,32 @@ impl CommandPaletteCatalog {
         ];
 
         for tab in &snapshot.open_tabs {
-            let mut kws = vec![
-                SharedString::from("open"),
-                SharedString::from("switch"),
-                SharedString::from("tab"),
-                SharedString::from("切换"),
-                SharedString::from("标签页"),
-                SharedString::from(tab.label.clone()),
+            let mut kws: Vec<&str> = vec![
+                "open",
+                "switch",
+                "tab",
+                "切换",
+                "标签页",
+                tab.label.as_str(),
             ];
             if let Some(detail) = &tab.detail {
-                kws.push(SharedString::from(detail.clone()));
+                kws.push(detail.as_str());
             }
             let action = CommandPaletteAction::SwitchTab(tab.id);
+            let label: SharedString = crate::t!("command_palette.action.switch_tab", name = &tab.label)
+                .to_string()
+                .into();
+            let search = Arc::new(PaletteEntrySearchIndex::new(
+                cat_tab.as_ref(),
+                label.as_ref(),
+                tab.detail.as_deref(),
+                &kws,
+            ));
             tab_items.push(PaletteEntry {
                 mru_key: action.mru_key(),
                 kind: PaletteEntryKind::Tab,
                 category: cat_tab.clone(),
-                label: crate::t!("command_palette.action.switch_tab", name = &tab.label)
-                    .to_string()
-                    .into(),
+                label,
                 detail: tab.detail.clone().map(Into::into),
                 shortcut: None,
                 icon: match tab.id {
@@ -749,7 +790,7 @@ impl CommandPaletteCatalog {
                     AppTabId::Settings => AssetIconName::Settings,
                     AppTabId::Hub => AssetIconName::House,
                 },
-                keywords: kws,
+                search: Some(search),
                 checked: tab.is_active,
                 disabled: tab.is_active,
                 priority_bonus: 0,
@@ -1207,26 +1248,34 @@ impl CommandPaletteCatalog {
                             .as_deref()
                             .filter(|b| !b.is_empty())
                             .map(|b| SharedString::from(b.to_string()));
-                        let mut kws = vec![
-                            SharedString::from("worktree"),
-                            SharedString::from("switch"),
-                            SharedString::from("open"),
-                            SharedString::from("工作树"),
-                            SharedString::from(wt.label.clone()),
-                            SharedString::from(wt.path.display().to_string()),
+                        let path_display = wt.path.display().to_string();
+                        let mut kws: Vec<&str> = vec![
+                            "worktree",
+                            "switch",
+                            "open",
+                            "工作树",
+                            wt.label.as_str(),
+                            path_display.as_str(),
                         ];
                         if let Some(branch) = &wt.branch {
-                            kws.push(SharedString::from(branch.clone()));
+                            kws.push(branch.as_str());
                         }
                         let action = CommandPaletteAction::SwitchWorktree {
                             tab_id: repo.tab_id,
                             path: wt.path.clone(),
                         };
+                        let label: SharedString = wt.label.clone().into();
+                        let search = Arc::new(PaletteEntrySearchIndex::new(
+                            cat_worktree.as_ref(),
+                            label.as_ref(),
+                            detail.as_deref(),
+                            &kws,
+                        ));
                         PaletteEntry {
                             mru_key: action.mru_key(),
                             kind: PaletteEntryKind::Worktree,
                             category: cat_worktree.clone(),
-                            label: wt.label.clone().into(),
+                            label,
                             detail,
                             shortcut: None,
                             icon: if wt.is_main {
@@ -1234,7 +1283,7 @@ impl CommandPaletteCatalog {
                             } else {
                                 AssetIconName::FolderGit2
                             },
-                            keywords: kws,
+                            search: Some(search),
                             checked: wt.is_current,
                             disabled: wt.is_current,
                             priority_bonus: 0,
@@ -1254,34 +1303,42 @@ impl CommandPaletteCatalog {
         // 5. Recent Repositories
         let active_worktree = snapshot.repo.as_ref().map(|repo| &repo.active_worktree);
         let build_recent_entry = |path: &PathBuf, ws_label: Option<&str>| -> PaletteEntry {
+            let path_display = path.display().to_string();
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
+                .unwrap_or_else(|| path_display.clone());
             let is_active = active_worktree.is_some_and(|active| active == path);
             let action = CommandPaletteAction::OpenRecentRepository(path.clone());
-            let mut keywords = vec![
-                SharedString::from("open"),
-                SharedString::from("recent"),
-                SharedString::from("repo"),
-                SharedString::from("repository"),
-                SharedString::from("打开"),
-                SharedString::from("最近仓库"),
-                SharedString::from(name.clone()),
-                SharedString::from(path.display().to_string()),
+            let mut kws: Vec<&str> = vec![
+                "open",
+                "recent",
+                "repo",
+                "repository",
+                "打开",
+                "最近仓库",
+                name.as_str(),
+                path_display.as_str(),
             ];
             if let Some(ws) = ws_label {
-                keywords.push(SharedString::from(ws.to_owned()));
+                kws.push(ws);
             }
+            let detail = shorten_path_for_display(path);
+            let search = Arc::new(PaletteEntrySearchIndex::new(
+                cat_repo.as_ref(),
+                name.as_str(),
+                Some(detail.as_str()),
+                &kws,
+            ));
             PaletteEntry {
                 mru_key: action.mru_key(),
                 kind: PaletteEntryKind::RecentRepository,
                 category: cat_repo.clone(),
                 label: name.into(),
-                detail: Some(shorten_path_for_display(path).into()),
+                detail: Some(detail.into()),
                 shortcut: None,
                 icon: AssetIconName::FolderGit2,
-                keywords,
+                search: Some(search),
                 checked: is_active,
                 disabled: false,
                 priority_bonus: 0,
@@ -1637,6 +1694,12 @@ fn entry(
     disabled: bool,
     action: CommandPaletteAction,
 ) -> PaletteEntry {
+    let search = Arc::new(PaletteEntrySearchIndex::new(
+        category.as_ref(),
+        label.as_str(),
+        detail.as_deref(),
+        kws,
+    ));
     PaletteEntry {
         mru_key: action.mru_key(),
         kind,
@@ -1645,7 +1708,7 @@ fn entry(
         detail: detail.map(Into::into),
         shortcut,
         icon,
-        keywords: keywords(kws),
+        search: Some(search),
         checked,
         disabled,
         priority_bonus: 0,
@@ -1702,11 +1765,19 @@ fn mode_allows(mode: PaletteQueryMode, kind: PaletteEntryKind) -> bool {
 
 fn score_entry(entry: &PaletteEntry, tokens: &[String]) -> Option<(i32, Vec<Range<usize>>)> {
     let label_str = entry.label.as_ref();
-    let label_lower = label_str.to_lowercase();
-    let category_lower = entry.category.to_lowercase();
-    let full_lower = format!("{category_lower}: {label_lower}");
-    let detail_lower = entry.detail.as_ref().map(|d| d.to_lowercase());
-    let keyword_lowers: Vec<String> = entry.keywords.iter().map(|k| k.to_lowercase()).collect();
+    let fallback_search;
+    let search = match entry.search.as_deref() {
+        Some(search) => search,
+        None => {
+            fallback_search = PaletteEntrySearchIndex::new(
+                entry.category.as_ref(),
+                label_str,
+                entry.detail.as_deref(),
+                &[],
+            );
+            &fallback_search
+        }
+    };
 
     let mut total_score = 0i32;
     let mut highlights = Vec::new();
@@ -1715,7 +1786,7 @@ fn score_entry(entry: &PaletteEntry, tokens: &[String]) -> Option<(i32, Vec<Rang
         let mut best_token_score = 0i32;
         let mut token_highlights: Vec<Range<usize>> = Vec::new();
 
-        if label_lower == *token {
+        if search.label_lower == *token {
             best_token_score = 220;
             token_highlights.push(0..label_str.len());
         } else if let Some(range) = find_case_insensitive_substring(label_str, token) {
@@ -1738,22 +1809,22 @@ fn score_entry(entry: &PaletteEntry, tokens: &[String]) -> Option<(i32, Vec<Rang
             token_highlights = ranges;
         }
 
-        if category_lower == *token {
+        if search.category_lower == *token {
             best_token_score = best_token_score.max(92);
-        } else if category_lower.starts_with(token.as_str()) {
+        } else if search.category_lower.starts_with(token.as_str()) {
             best_token_score = best_token_score.max(78);
-        } else if full_lower.contains(token.as_str()) {
+        } else if search.full_lower.contains(token.as_str()) {
             best_token_score = best_token_score.max(88);
         }
 
-        for kw in &keyword_lowers {
+        for kw in &search.keyword_lowers {
             let kw_score = if kw == token {
                 85
             } else if kw.starts_with(token.as_str()) {
                 70
             } else if kw.contains(token.as_str()) {
                 55
-            } else if let Some((fuzzy_score, _)) = fuzzy_match_with_ranges(kw, token) {
+            } else if let Some(fuzzy_score) = fuzzy_match_score(kw, token) {
                 (fuzzy_score - 15).max(15)
             } else {
                 0
@@ -1761,10 +1832,10 @@ fn score_entry(entry: &PaletteEntry, tokens: &[String]) -> Option<(i32, Vec<Rang
             best_token_score = best_token_score.max(kw_score);
         }
 
-        if let Some(detail) = &detail_lower {
+        if let Some(detail) = &search.detail_lower {
             if detail.contains(token.as_str()) {
                 best_token_score = best_token_score.max(48);
-            } else if let Some((fuzzy_score, _)) = fuzzy_match_with_ranges(detail, token) {
+            } else if let Some(fuzzy_score) = fuzzy_match_score(detail, token) {
                 best_token_score = best_token_score.max((fuzzy_score - 20).max(12));
             }
         }
@@ -1784,10 +1855,21 @@ fn is_word_separator(ch: char) -> bool {
 }
 
 fn find_case_insensitive_substring(haystack: &str, needle_lower: &str) -> Option<Range<usize>> {
-    let needle_chars: Vec<char> = needle_lower.chars().collect();
-    if needle_chars.is_empty() {
+    if needle_lower.is_empty() {
         return None;
     }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let hay = haystack.as_bytes();
+        let needle = needle_lower.as_bytes();
+        if needle.len() > hay.len() {
+            return None;
+        }
+        return hay
+            .windows(needle.len())
+            .position(|window| window.eq_ignore_ascii_case(needle))
+            .map(|start| start..start + needle.len());
+    }
+    let needle_chars: Vec<char> = needle_lower.chars().collect();
     let hay_chars: Vec<(usize, char)> = haystack
         .char_indices()
         .map(|(idx, ch)| (idx, ch.to_lowercase().next().unwrap_or(ch)))
@@ -1814,12 +1896,71 @@ fn find_case_insensitive_substring(haystack: &str, needle_lower: &str) -> Option
     None
 }
 
+fn fuzzy_match_score(haystack: &str, needle_lower: &str) -> Option<i32> {
+    fuzzy_match_inner(haystack, needle_lower, false).map(|(score, _)| score)
+}
+
 fn fuzzy_match_with_ranges(haystack: &str, needle_lower: &str) -> Option<(i32, Vec<Range<usize>>)> {
+    fuzzy_match_inner(haystack, needle_lower, true)
+}
+
+fn fuzzy_match_inner(
+    haystack: &str,
+    needle_lower: &str,
+    collect_ranges: bool,
+) -> Option<(i32, Vec<Range<usize>>)> {
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let needle = needle_lower.as_bytes();
+        if needle.len() < 2 {
+            return None;
+        }
+        let hay = haystack.as_bytes();
+        if needle.len() > hay.len() {
+            return None;
+        }
+        let mut ranges: Vec<Range<usize>> = Vec::new();
+        let mut needle_ix = 0usize;
+        let mut prev_match_ix: Option<usize> = None;
+        let mut prev_was_sep = true;
+        let mut score = 20i32;
+
+        for (idx, &b) in hay.iter().enumerate() {
+            if b.to_ascii_lowercase() == needle[needle_ix] {
+                if prev_was_sep {
+                    score += 12;
+                }
+                if prev_match_ix.is_some_and(|prev| prev + 1 == idx) {
+                    score += 10;
+                }
+                if collect_ranges {
+                    if let Some(last) = ranges.last_mut()
+                        && last.end == idx
+                    {
+                        last.end = idx + 1;
+                    } else {
+                        ranges.push(idx..idx + 1);
+                    }
+                }
+                prev_match_ix = Some(idx);
+                needle_ix += 1;
+                if needle_ix == needle.len() {
+                    return Some((score.min(75), ranges));
+                }
+            }
+            prev_was_sep = is_word_separator(b as char);
+        }
+        return None;
+    }
+
     let needle_chars: Vec<char> = needle_lower.chars().collect();
     if needle_chars.len() < 2 {
         return None;
     }
-    let mut ranges = Vec::with_capacity(needle_chars.len());
+    let mut ranges = if collect_ranges {
+        Vec::with_capacity(needle_chars.len())
+    } else {
+        Vec::new()
+    };
     let mut needle_ix = 0usize;
     let mut prev_match_char_ix: Option<usize> = None;
     let mut prev_was_sep = true;
@@ -1834,7 +1975,9 @@ fn fuzzy_match_with_ranges(haystack: &str, needle_lower: &str) -> Option<(i32, V
             if prev_match_char_ix.is_some_and(|prev| prev + 1 == char_ix) {
                 score += 10;
             }
-            ranges.push(byte_idx..(byte_idx + ch.len_utf8()));
+            if collect_ranges {
+                ranges.push(byte_idx..(byte_idx + ch.len_utf8()));
+            }
             prev_match_char_ix = Some(char_ix);
             needle_ix += 1;
             if needle_ix == needle_chars.len() {
@@ -1965,12 +2108,6 @@ fn build_command_item(filtered: &FilteredEntry) -> CommandItem {
         })
 }
 
-fn keywords(values: &[&str]) -> Vec<SharedString> {
-    values
-        .iter()
-        .map(|value| (*value).to_string().into())
-        .collect()
-}
 
 pub(crate) type CommandPaletteExecuteCallback =
     Rc<dyn Fn(CommandPaletteAction, &mut Window, &mut App)>;
