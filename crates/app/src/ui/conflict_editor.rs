@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use githunk_git_core::ConflictStages;
 use gpui_kit::assets::IconName as AssetIconName;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffSide, DiffSpanHighlight};
 use gpui_kit::component::input::{Editor, EditorState};
@@ -577,6 +578,17 @@ pub(crate) type ConflictLineClickCallback =
     Rc<dyn Fn(ConflictSide, usize, &mut Window, &mut gpui_kit::App)>;
 pub(crate) type ConflictWordSelectCallback =
     Rc<dyn Fn(ConflictSide, usize, usize, String, &mut Window, &mut gpui_kit::App)>;
+pub(crate) type ConflictLineContextMenuCallback = Rc<
+    dyn Fn(
+        ConflictSide,
+        usize,
+        String,
+        Option<usize>,
+        gpui_kit::component::menu::PopupMenu,
+        &mut Window,
+        &mut gpui_kit::Context<gpui_kit::component::menu::PopupMenu>,
+    ) -> gpui_kit::component::menu::PopupMenu,
+>;
 
 pub(crate) struct ConflictWorkspaceProps<'a> {
     pub(crate) path: Option<&'a Path>,
@@ -599,6 +611,7 @@ pub(crate) struct ConflictWorkspaceCallbacks {
     pub(crate) on_sync_result_from_choices: ConflictActionCallback,
     pub(crate) on_click_line: ConflictLineClickCallback,
     pub(crate) on_select_word: ConflictWordSelectCallback,
+    pub(crate) on_line_context_menu: Option<ConflictLineContextMenuCallback>,
 }
 
 struct CachedSideHighlighter {
@@ -1190,6 +1203,7 @@ fn render_side_pane(
     let on_set_choice = callbacks.on_set_choice.clone();
     let on_click_line = callbacks.on_click_line.clone();
     let on_select_word = callbacks.on_select_word.clone();
+    let on_line_context_menu = callbacks.on_line_context_menu.clone();
 
     div()
         .debug_selector(move || pane_id.into())
@@ -1307,6 +1321,7 @@ fn render_side_pane(
                                                     (pane_id, ix),
                                                     side,
                                                     *line_no,
+                                                    None,
                                                     text,
                                                     byte_range.as_ref(),
                                                     cursor_line == Some(*line_no),
@@ -1317,6 +1332,7 @@ fn render_side_pane(
                                                         .map(Vec::as_slice),
                                                     Some(&on_click_line),
                                                     Some(&on_select_word),
+                                                    on_line_context_menu.as_ref(),
                                                     &line_style,
                                                 ),
                                                 SideDisplayRow::HunkHeader {
@@ -1549,11 +1565,13 @@ fn render_side_pane(
                                                     (pane_id, ix),
                                                     side,
                                                     *line_no,
+                                                    None,
                                                     text,
                                                     None,
                                                     false,
                                                     Some(colors.muted.opacity(0.22)),
                                                     Some(colors.muted_foreground),
+                                                    None,
                                                     None,
                                                     None,
                                                     None,
@@ -1627,6 +1645,7 @@ fn render_side_pane(
                                                         (pane_id, ix),
                                                         side,
                                                         *line_no,
+                                                        Some(*hunk_index),
                                                         text,
                                                         byte_range.as_ref(),
                                                         cursor_line == Some(*line_no),
@@ -1637,6 +1656,7 @@ fn render_side_pane(
                                                             .map(Vec::as_slice),
                                                         Some(&on_click_line),
                                                         Some(&on_select_word),
+                                                        on_line_context_menu.as_ref(),
                                                         &line_style,
                                                     )
                                                 }
@@ -1835,6 +1855,7 @@ fn render_code_line(
     row_id: (&'static str, usize),
     side: ConflictSide,
     line_no: usize,
+    hunk_index: Option<usize>,
     text: &SharedString,
     byte_range: Option<&Range<usize>>,
     is_cursor: bool,
@@ -1843,6 +1864,7 @@ fn render_code_line(
     search_spans: Option<&[(Range<usize>, Option<gpui_kit::Hsla>)]>,
     on_click_line: Option<&ConflictLineClickCallback>,
     on_select_word: Option<&ConflictWordSelectCallback>,
+    on_line_context_menu: Option<&ConflictLineContextMenuCallback>,
     style: &CodeLineStyle<'_>,
 ) -> AnyElement {
     let mut highlights = line_syntax_highlights(
@@ -1948,8 +1970,10 @@ fn render_code_line(
         bg
     };
 
-    div()
+    let line_text_for_menu = text.to_string();
+    let row = div()
         .id(row_id)
+        .test_support()
         .when(is_cursor, |row| {
             row.debug_selector(|| "conflict-cursor-row".into())
         })
@@ -1998,8 +2022,25 @@ fn render_code_line(
                 })
                 .child(line_no.to_string()),
         )
-        .child(code_text)
+        .child(code_text);
+    if let Some(build_menu) = on_line_context_menu.cloned() {
+        use gpui_kit::component::menu::ContextMenuExt as _;
+        let line_text = line_text_for_menu;
+        row.context_menu(move |menu, window, cx| {
+            build_menu(
+                side,
+                line_no,
+                line_text.clone(),
+                hunk_index,
+                menu,
+                window,
+                cx,
+            )
+        })
         .into_any_element()
+    } else {
+        row.into_any_element()
+    }
 }
 
 #[cfg(test)]
@@ -2148,6 +2189,7 @@ mod tests {
                             on_sync_result_from_choices: Rc::new(|_, _, _| {}),
                             on_click_line: Rc::new(|_, _, _, _| {}),
                             on_select_word: Rc::new(|_, _, _, _, _, _| {}),
+                            on_line_context_menu: None,
                         },
                         colors,
                         cx,

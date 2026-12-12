@@ -1170,3 +1170,13 @@ zoom.in: 放大界面
 zoom.out: 缩小界面
 zoom.reset: "重置缩放 (100%)"
 zoom.label: "界面缩放：%{percent}%"
+code_menu.add_comment_range: "添加批注 (%{range})"
+code_menu.copy: 复制
+code_menu.copy_line: 复制当前行
+code_menu.copy_line_ref: "复制行引用 (%{line_ref})"
+code_menu.view_line_history: "查看选中行历史 (%{range})"
+code_menu.view_file_history: 查看文件历史
+code_menu.exit_blame: 关闭 Blame
+code_menu.accept_both_current_first: 保留双方（当前在前）
+code_menu.accept_both_incoming_first: 保留双方（传入在前）
+code_menu.next_unresolved_conflict: 下一处未解决冲突
