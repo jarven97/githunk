@@ -1539,7 +1539,9 @@ impl GitHunk {
         };
         match res {
             Ok(diff) => {
-                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(diff.patch));
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                    diff.patch.as_ref().clone(),
+                ));
             }
             Err(error) => {
                 tab.update(cx, |tab, cx| {

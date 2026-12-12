@@ -830,13 +830,14 @@ impl GitHunk {
                     }
                 };
                 let colors = cx.theme().colors;
-                let active_patch = active_diff.as_ref().map(|d| {
+                let active_patch_arc = active_diff.as_ref().map(|d| {
                     if !d.full_patch.is_empty() {
-                        d.full_patch.as_str()
+                        Arc::clone(&d.full_patch)
                     } else {
-                        d.patch.as_str()
+                        Arc::clone(&d.patch)
                     }
                 });
+                let active_patch = active_patch_arc.as_deref().map(String::as_str);
                 if let Some(img_diff) = active_diff.as_ref().and_then(|d| d.image.as_ref()) {
                     self.file_tree_diff
                         .image_view
@@ -954,8 +955,8 @@ impl GitHunk {
                         markdown_before: active_diff
                             .as_ref()
                             .and_then(|d| d.markdown_before.clone()),
-                        patch: active_diff.as_ref().map(|d| d.patch.clone()),
-                        overview_patch: active_patch.map(str::to_owned),
+                        patch: active_diff.as_ref().map(|d| Arc::clone(&d.patch)),
+                        overview_patch: active_patch_arc,
                         active_hunk_index: self.file_tree_diff.active_hunk_index,
                         markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
                         split_ratio: self.file_tree_diff.diff_split_ratio,
