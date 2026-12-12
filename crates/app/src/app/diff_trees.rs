@@ -1151,12 +1151,17 @@ impl GitHunk {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<TextareaState> {
-        if let Some(textarea) = self.file_tree_diff.conflict_result_textarea.clone() {
-            return textarea;
+    ) -> Entity<EditorState> {
+        if let Some(editor) = self.file_tree_diff.conflict_result_textarea.clone() {
+            return editor;
         }
-        let textarea = cx.new(|cx| TextareaState::new(window, cx).soft_wrap(false));
-        let subscription = cx.subscribe(&textarea, |app, input, event, cx| {
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .line_number(true)
+                .soft_wrap(false)
+                .searchable(true)
+        });
+        let subscription = cx.subscribe(&editor, |app, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let value = input.read(cx).value().to_string();
                 if value != app.file_tree_diff.conflict_result_last_synced {
@@ -1168,9 +1173,9 @@ impl GitHunk {
                 }
             }
         });
-        self.file_tree_diff.conflict_result_textarea = Some(textarea.clone());
+        self.file_tree_diff.conflict_result_textarea = Some(editor.clone());
         self.file_tree_diff._conflict_result_subscription = Some(subscription);
-        textarea
+        editor
     }
 
     pub(crate) fn sync_conflict_editor_state(
@@ -1202,8 +1207,12 @@ impl GitHunk {
         self.file_tree_diff.conflict_model_key = Some(key);
         self.file_tree_diff.conflict_model = Some(model);
         self.file_tree_diff.conflict_result_last_synced = initial_result.clone();
-        let textarea = self.ensure_conflict_result_textarea(window, cx);
-        textarea.update(cx, |input, cx| {
+        self.file_tree_diff.conflict_current_scroll = ScrollHandle::new();
+        self.file_tree_diff.conflict_incoming_scroll = ScrollHandle::new();
+        let lang = ui::detect_conflict_language(&diff.path).unwrap_or_else(|| "plain".to_owned());
+        let editor = self.ensure_conflict_result_textarea(window, cx);
+        editor.update(cx, |input, cx| {
+            input.set_highlighter(lang, cx);
             input.set_value(initial_result, window, cx);
         });
     }

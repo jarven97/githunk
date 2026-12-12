@@ -9,12 +9,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use githunk_git_core::ConflictStages;
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::scroll::{ScrollableElement as _, ScrollbarAxis};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, ClickEvent, Entity, Pixels, SharedString, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Entity, Pixels, ScrollHandle, SharedString, Window, div, px,
+};
 
 use crate::settings::ConflictViewMode;
 
@@ -561,7 +563,9 @@ pub(crate) struct ConflictWorkspaceProps<'a> {
     pub(crate) show_base: bool,
     pub(crate) busy: bool,
     pub(crate) model: &'a ThreeWayConflictModel,
-    pub(crate) result_textarea: &'a Entity<TextareaState>,
+    pub(crate) result_textarea: &'a Entity<EditorState>,
+    pub(crate) current_scroll: &'a ScrollHandle,
+    pub(crate) incoming_scroll: &'a ScrollHandle,
 }
 
 pub(crate) struct ConflictWorkspaceCallbacks {
@@ -582,7 +586,7 @@ thread_local! {
     static CONFLICT_HL_CACHE: RefCell<Vec<CachedSideHighlighter>> = const { RefCell::new(Vec::new()) };
 }
 
-fn detect_conflict_language(path: &Path) -> Option<String> {
+pub(crate) fn detect_conflict_language(path: &Path) -> Option<String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())?
@@ -722,6 +726,7 @@ pub(crate) fn render_conflict_workspace(
         props.show_base,
         props.busy,
         props.model,
+        props.current_scroll,
         &callbacks,
         colors,
         cx,
@@ -733,6 +738,7 @@ pub(crate) fn render_conflict_workspace(
         props.show_base,
         props.busy,
         props.model,
+        props.incoming_scroll,
         &callbacks,
         colors,
         cx,
@@ -820,6 +826,7 @@ fn render_side_pane(
     show_base: bool,
     busy: bool,
     model: &ThreeWayConflictModel,
+    scroll_handle: &ScrollHandle,
     callbacks: &ConflictWorkspaceCallbacks,
     colors: ThemeColor,
     cx: &App,
@@ -852,6 +859,7 @@ fn render_side_pane(
         colors,
     };
 
+    let scroll_x = (-scroll_handle.offset().x).max(px(0.0));
     let mut rows: Vec<AnyElement> = Vec::new();
     for (seg_ix, seg) in model.segments.iter().enumerate() {
         match seg {
@@ -945,11 +953,10 @@ fn render_side_pane(
                     })
                     .flex()
                     .flex_col()
-                    .overflow_hidden()
                     .child(
                         div()
-                            .px_2()
-                            .py_1()
+                            .w_full()
+                            .overflow_hidden()
                             .bg(if is_active {
                                 accent.opacity(0.18)
                             } else {
@@ -957,83 +964,100 @@ fn render_side_pane(
                             })
                             .border_b_1()
                             .border_color(colors.border.opacity(0.7))
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_1p5()
-                            .text_xs()
                             .child(
                                 div()
-                                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                                    .text_color(if hunk.choice.is_resolved() {
-                                        accent
-                                    } else {
-                                        colors.warning
+                                    .pl(scroll_x + px(8.0))
+                                    .pr_2()
+                                    .py_1()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_xs()
+                                    .whitespace_nowrap()
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                            .text_color(if hunk.choice.is_resolved() {
+                                                accent
+                                            } else {
+                                                colors.warning
+                                            })
+                                            .child(format!("#{} · {side_label}", hunk.index + 1)),
+                                    )
+                                    .child(
+                                        Button::new(format!("{pane_id}-toggle-{hunk_ix}"))
+                                            .debug_selector(move || {
+                                                format!("{pane_id}-toggle-{hunk_ix}")
+                                            })
+                                            .label(accept_label)
+                                            .when(included, |b| b.primary())
+                                            .when(!included, |b| b.secondary())
+                                            .compact()
+                                            .disabled(busy)
+                                            .on_click(move |_, window, cx| {
+                                                on_toggle(hunk_ix, side, window, cx);
+                                            }),
+                                    )
+                                    .when(side == ConflictSide::Current, |hdr| {
+                                        hdr.child(
+                                            Button::new(format!("{pane_id}-both-ci-{hunk_ix}"))
+                                                .label(
+                                                    crate::t!("conflict.both_current_first")
+                                                        .to_string(),
+                                                )
+                                                .when(
+                                                    hunk.choice
+                                                        == ConflictHunkChoice::BothCurrentFirst,
+                                                    |b| b.secondary(),
+                                                )
+                                                .when(
+                                                    hunk.choice
+                                                        != ConflictHunkChoice::BothCurrentFirst,
+                                                    |b| b.ghost(),
+                                                )
+                                                .compact()
+                                                .disabled(busy)
+                                                .on_click(move |_, window, cx| {
+                                                    on_both_ci(
+                                                        hunk_ix,
+                                                        ConflictHunkChoice::BothCurrentFirst,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }),
+                                        )
                                     })
-                                    .child(format!("#{} · {side_label}", hunk.index + 1)),
-                            )
-                            .child(div().flex_1())
-                            .child(
-                                Button::new(format!("{pane_id}-toggle-{hunk_ix}"))
-                                    .label(accept_label)
-                                    .when(included, |b| b.primary())
-                                    .when(!included, |b| b.secondary())
-                                    .compact()
-                                    .disabled(busy)
-                                    .on_click(move |_, window, cx| {
-                                        on_toggle(hunk_ix, side, window, cx);
+                                    .when(side == ConflictSide::Incoming, |hdr| {
+                                        hdr.child(
+                                            Button::new(format!("{pane_id}-both-ic-{hunk_ix}"))
+                                                .label(
+                                                    crate::t!("conflict.both_incoming_first")
+                                                        .to_string(),
+                                                )
+                                                .when(
+                                                    hunk.choice
+                                                        == ConflictHunkChoice::BothIncomingFirst,
+                                                    |b| b.secondary(),
+                                                )
+                                                .when(
+                                                    hunk.choice
+                                                        != ConflictHunkChoice::BothIncomingFirst,
+                                                    |b| b.ghost(),
+                                                )
+                                                .compact()
+                                                .disabled(busy)
+                                                .on_click(move |_, window, cx| {
+                                                    on_both_ic(
+                                                        hunk_ix,
+                                                        ConflictHunkChoice::BothIncomingFirst,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }),
+                                        )
                                     }),
-                            )
-                            .when(side == ConflictSide::Current, |hdr| {
-                                hdr.child(
-                                    Button::new(format!("{pane_id}-both-ci-{hunk_ix}"))
-                                        .label(crate::t!("conflict.both_current_first").to_string())
-                                        .when(
-                                            hunk.choice == ConflictHunkChoice::BothCurrentFirst,
-                                            |b| b.secondary(),
-                                        )
-                                        .when(
-                                            hunk.choice != ConflictHunkChoice::BothCurrentFirst,
-                                            |b| b.ghost(),
-                                        )
-                                        .compact()
-                                        .disabled(busy)
-                                        .on_click(move |_, window, cx| {
-                                            on_both_ci(
-                                                hunk_ix,
-                                                ConflictHunkChoice::BothCurrentFirst,
-                                                window,
-                                                cx,
-                                            );
-                                        }),
-                                )
-                            })
-                            .when(side == ConflictSide::Incoming, |hdr| {
-                                hdr.child(
-                                    Button::new(format!("{pane_id}-both-ic-{hunk_ix}"))
-                                        .label(
-                                            crate::t!("conflict.both_incoming_first").to_string(),
-                                        )
-                                        .when(
-                                            hunk.choice == ConflictHunkChoice::BothIncomingFirst,
-                                            |b| b.secondary(),
-                                        )
-                                        .when(
-                                            hunk.choice != ConflictHunkChoice::BothIncomingFirst,
-                                            |b| b.ghost(),
-                                        )
-                                        .compact()
-                                        .disabled(busy)
-                                        .on_click(move |_, window, cx| {
-                                            on_both_ic(
-                                                hunk_ix,
-                                                ConflictHunkChoice::BothIncomingFirst,
-                                                window,
-                                                cx,
-                                            );
-                                        }),
-                                )
-                            }),
+                            ),
                     );
 
                 if show_base && let Some(base_lines) = hunk.base_lines.as_deref() {
@@ -1156,28 +1180,36 @@ fn render_side_pane(
                 .min_h_0()
                 .min_w_0()
                 .overflow_hidden()
-                .flex()
-                .flex_col()
                 .child(crate::ui::diff_viewer::render_viewport_height_observer(
                     "conflict-side",
                 ))
                 .child(
                     div()
                         .id(format!("{pane_id}-scroll"))
-                        .flex_1()
+                        .debug_selector(move || format!("{pane_id}-scroll"))
                         .size_full()
-                        .min_h_0()
-                        .min_w_0()
-                        .overflow_scrollbar()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .overflow_scroll()
+                        .track_scroll(scroll_handle)
+                        .on_scroll(move |event, window, _| {
+                            if event.delta.pixel_delta(px(16.0)).x != px(0.0) {
+                                window.refresh();
+                            }
+                        })
                         .child(
                             div()
-                                .min_w_full()
+                                .flex_none()
+                                .size_auto()
+                                .min_size_full()
                                 .py_1()
                                 .flex()
                                 .flex_col()
                                 .children(rows),
                         ),
-                ),
+                )
+                .scrollbar(scroll_handle, ScrollbarAxis::Both),
         )
         .into_any_element()
 }
@@ -1185,7 +1217,7 @@ fn render_side_pane(
 fn render_result_pane(
     busy: bool,
     model: &ThreeWayConflictModel,
-    result_textarea: &Entity<TextareaState>,
+    result_textarea: &Entity<EditorState>,
     callbacks: &ConflictWorkspaceCallbacks,
     colors: ThemeColor,
     cx: &App,
@@ -1267,12 +1299,12 @@ fn render_result_pane(
                 .min_h_0()
                 .min_w_0()
                 .overflow_hidden()
-                .p_1p5()
                 .flex()
                 .flex_col()
                 .child(
-                    Textarea::new(result_textarea)
+                    Editor::new(result_textarea)
                         .appearance(false)
+                        .bordered(false)
                         .h_full()
                         .w_full()
                         .flex_1()
@@ -1454,5 +1486,153 @@ mod tests {
         };
         let model = ThreeWayConflictModel::parse(working, Some(&stages));
         assert_eq!(model.total_conflicts(), 1);
+    }
+
+    #[gpui_kit::test]
+    fn side_panes_scroll_vertically_and_keep_hunk_buttons_sticky_horizontally(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use gpui_kit::{Context, Render, ScrollDelta, point};
+
+        struct Harness {
+            model: ThreeWayConflictModel,
+            result_editor: Entity<EditorState>,
+            current_scroll: ScrollHandle,
+            incoming_scroll: ScrollHandle,
+        }
+
+        impl Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let colors = cx.theme().colors;
+                div()
+                    .w(px(800.0))
+                    .h(px(420.0))
+                    .flex()
+                    .child(render_conflict_workspace(
+                        ConflictWorkspaceProps {
+                            path: Some(Path::new("src/demo.rs")),
+                            mode: ConflictViewMode::TwoPlusOne,
+                            show_base: false,
+                            busy: false,
+                            model: &self.model,
+                            result_textarea: &self.result_editor,
+                            current_scroll: &self.current_scroll,
+                            incoming_scroll: &self.incoming_scroll,
+                        },
+                        ConflictWorkspaceCallbacks {
+                            on_toggle_side: Rc::new(|_, _, _, _| {}),
+                            on_set_choice: Rc::new(|_, _, _, _| {}),
+                            on_sync_result_from_choices: Rc::new(|_, _, _| {}),
+                        },
+                        colors,
+                        cx,
+                    ))
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let long_line = format!("    let very_long_value = \"{}\";", "x".repeat(220));
+        let mut working = String::from("<<<<<<< HEAD\n");
+        working.push_str(&long_line);
+        working.push_str("\n=======\n");
+        working.push_str(&long_line);
+        working.push_str("\n>>>>>>> feature\n");
+        for i in 1..=80 {
+            working.push_str(&format!("let line_{i} = {i};\n"));
+        }
+        let model = ThreeWayConflictModel::parse(&working, None);
+        let current_scroll = ScrollHandle::new();
+        let incoming_scroll = ScrollHandle::new();
+
+        let (_, vcx) = cx.add_window_view({
+            let current_scroll = current_scroll.clone();
+            let incoming_scroll = incoming_scroll.clone();
+            let initial_result = model.live_result();
+            move |window, cx| {
+                let result_editor = cx.new(|cx| {
+                    let mut state = EditorState::new(window, cx)
+                        .line_number(true)
+                        .soft_wrap(false)
+                        .searchable(true);
+                    state.set_value(initial_result, window, cx);
+                    state
+                });
+                Harness {
+                    model,
+                    result_editor,
+                    current_scroll,
+                    incoming_scroll,
+                }
+            }
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let current_bounds = vcx
+            .debug_bounds("conflict-pane-current-scroll")
+            .expect("current pane scroll bounds");
+        let incoming_bounds = vcx
+            .debug_bounds("conflict-pane-incoming-scroll")
+            .expect("incoming pane scroll bounds");
+
+        // Button must be immediately visible at scroll_x == 0 despite the 220-char line.
+        let toggle_before = vcx
+            .debug_bounds("conflict-pane-current-toggle-0")
+            .expect("accept current button bounds");
+        assert!(
+            toggle_before.left() >= current_bounds.left()
+                && toggle_before.right() <= current_bounds.right(),
+            "accept button must be visible inside current pane without horizontal scroll: button={toggle_before:?} pane={current_bounds:?}"
+        );
+
+        // Vertical scroll works independently on both Current and Incoming panes.
+        vcx.simulate_event(gpui_kit::ScrollEvent {
+            position: current_bounds.center(),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-180.0))),
+            ..Default::default()
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            current_scroll.offset().y < px(0.0),
+            "current pane must scroll vertically, got {:?}",
+            current_scroll.offset()
+        );
+        assert_eq!(
+            incoming_scroll.offset().y,
+            px(0.0),
+            "scrolling current pane must not move incoming pane"
+        );
+
+        vcx.simulate_event(gpui_kit::ScrollEvent {
+            position: incoming_bounds.center(),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(-180.0))),
+            ..Default::default()
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            incoming_scroll.offset().y < px(0.0),
+            "incoming pane must scroll vertically, got {:?}",
+            incoming_scroll.offset()
+        );
+
+        // Scroll back to top and scroll horizontally right: button stays sticky in viewport.
+        vcx.simulate_event(gpui_kit::ScrollEvent {
+            position: current_bounds.center(),
+            delta: ScrollDelta::Pixels(point(px(-300.0), px(180.0))),
+            ..Default::default()
+        });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(
+            current_scroll.offset().x < px(0.0),
+            "current pane must scroll horizontally for long lines, got {:?}",
+            current_scroll.offset()
+        );
+        let toggle_after = vcx
+            .debug_bounds("conflict-pane-current-toggle-0")
+            .expect("accept current button bounds after horizontal scroll");
+        assert!(
+            toggle_after.left() >= current_bounds.left()
+                && toggle_after.right() <= current_bounds.right(),
+            "accept button must stay sticky inside current pane after horizontal scroll: button={toggle_after:?} pane={current_bounds:?}"
+        );
     }
 }
