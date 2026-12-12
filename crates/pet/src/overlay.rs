@@ -145,6 +145,7 @@ pub struct PetRoamOverlayCallbacks {
     pub on_throw_toy: PetOverlayActionFn,
     pub on_open_card: PetOverlayActionFn,
     pub on_open_settings: PetOverlayActionFn,
+    pub on_bubble_click: PetOverlayActionFn,
 }
 
 /// Builds the full FreeRoam pet context menu bound to `controller`.
@@ -601,10 +602,19 @@ impl Render for PetRoamOverlayView {
                 }
             }),
             on_open_settings: Rc::new({
-                let c = controller_weak;
+                let c = controller_weak.clone();
                 move |_, cx| {
                     c.update(cx, |this, cx| {
                         this.open_settings(cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_bubble_click: Rc::new({
+                let c = controller_weak;
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.activate_bubble_action(cx);
                     })
                     .ok();
                 }
@@ -720,6 +730,7 @@ impl Render for PetFloatingWindowView {
 
         let now = Instant::now();
         let bubble_text = ctrl.runtime.active_speech_bubble(now).map(str::to_owned);
+        let has_bubble_action = ctrl.runtime.active_bubble_action(now).is_some();
         let bubble_align = bubble_horizontal_align(geom.pet_main_x, main_win_size.0);
 
         let sprite = render_pet_canvas(PetSpriteParams {
@@ -750,6 +761,7 @@ impl Render for PetFloatingWindowView {
         });
 
         let controller_weak = self.controller.downgrade();
+        let on_bubble_ctrl = controller_weak.clone();
         let last_geom = self.last_geom.clone();
         let on_context_menu = self.on_context_menu.clone();
         let to_main_pos = self.to_main_pos.clone();
@@ -938,6 +950,19 @@ impl Render for PetFloatingWindowView {
                                 .text_xs()
                                 .text_color(colors.popover_foreground)
                                 .shadow_sm()
+                                .when(has_bubble_action, |el| {
+                                    let c = on_bubble_ctrl.clone();
+                                    el.cursor_pointer().on_mouse_down(
+                                        MouseButton::Left,
+                                        move |_, _, cx| {
+                                            cx.stop_propagation();
+                                            c.update(cx, |this, cx| {
+                                                this.activate_bubble_action(cx);
+                                            })
+                                            .ok();
+                                        },
+                                    )
+                                })
                                 .child(msg),
                         ),
                 )
@@ -1068,6 +1093,7 @@ pub fn render_pet_roam_overlay_with_toy(
 
     let now = Instant::now();
     let bubble_text = runtime.active_speech_bubble(now).map(str::to_owned);
+    let has_bubble_action = runtime.active_bubble_action(now).is_some();
     let bubble_align = bubble_horizontal_align(left_px, win_size.0);
 
     let on_mouse_down = callbacks.on_mouse_down;
@@ -1083,6 +1109,7 @@ pub fn render_pet_roam_overlay_with_toy(
     let on_throw_toy = callbacks.on_throw_toy;
     let on_open_card = callbacks.on_open_card;
     let on_open_settings = callbacks.on_open_settings;
+    let on_bubble_click = callbacks.on_bubble_click;
 
     let label_feed_treat = ilabels.action_feed_treat.clone();
     let label_do_trick = ilabels.action_do_trick.clone();
@@ -1370,6 +1397,16 @@ pub fn render_pet_roam_overlay_with_toy(
                     .text_color(colors.popover_foreground)
                     .whitespace_nowrap()
                     .shadow_sm()
+                    .when(has_bubble_action, |el| {
+                        let on_bubble_click = on_bubble_click.clone();
+                        el.cursor_pointer().on_mouse_down(
+                            MouseButton::Left,
+                            move |_, window, cx| {
+                                cx.stop_propagation();
+                                on_bubble_click(window, cx);
+                            },
+                        )
+                    })
                     .child(msg),
             )
         });

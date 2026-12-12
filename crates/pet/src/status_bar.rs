@@ -32,6 +32,7 @@ pub struct StatusBarPetCallbacks {
     pub on_open_card: StatusBarActionFn,
     pub on_open_settings: StatusBarActionFn,
     pub on_hide: StatusBarActionFn,
+    pub on_bubble_click: StatusBarActionFn,
 }
 
 /// Independent StatusBar pet view observing `PetController`, so high-frequency pet
@@ -153,10 +154,19 @@ impl Render for PetStatusBarView {
                 }
             }),
             on_hide: Rc::new({
-                let c = controller_weak;
+                let c = controller_weak.clone();
                 move |_, cx| {
                     c.update(cx, |this, cx| {
                         this.hide_pet(cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_bubble_click: Rc::new({
+                let c = controller_weak;
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.activate_bubble_action(cx);
                     })
                     .ok();
                 }
@@ -323,6 +333,7 @@ pub fn render_status_bar_pet_slot(
     let on_open_card = callbacks.on_open_card;
     let on_open_settings = callbacks.on_open_settings;
     let on_hide = callbacks.on_hide;
+    let on_bubble_click = callbacks.on_bubble_click;
 
     let label_feed_treat = ilabels.action_feed_treat.clone();
     let label_do_trick = ilabels.action_do_trick.clone();
@@ -425,6 +436,7 @@ pub fn render_status_bar_pet_slot(
             .occlude(true)
             .child(div().w(sprite_w).h(sprite_h).child(sprite))
             .when_some(bubble_text, |el, msg| {
+                let has_bubble_action = runtime.active_bubble_action(now).is_some();
                 el.child(
                     div()
                         .id("status-bar-pet-bubble")
@@ -441,6 +453,16 @@ pub fn render_status_bar_pet_slot(
                         .text_color(colors.popover_foreground)
                         .whitespace_nowrap()
                         .shadow_sm()
+                        .when(has_bubble_action, |el| {
+                            let on_bubble_click = on_bubble_click.clone();
+                            el.cursor_pointer().on_mouse_down(
+                                MouseButton::Left,
+                                move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    on_bubble_click(window, cx);
+                                },
+                            )
+                        })
                         .child(msg),
                 )
             })

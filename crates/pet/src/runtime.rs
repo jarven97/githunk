@@ -52,6 +52,11 @@ pub enum PetFacing {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PetBubbleAction {
+    OpenTerminal,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PetMotion {
     #[default]
@@ -178,6 +183,7 @@ pub struct PetRuntimeState {
     pub transient_motion: Option<(PetMotion, Instant)>,
     pub next_wander_at: Option<Instant>,
     pub speech_bubble: Option<(String, Instant)>,
+    pub pending_bubble_action: Option<PetBubbleAction>,
     pub weather: PetWeather,
     pub next_weather_at: Option<Instant>,
     pub lightning_flash_until: Option<Instant>,
@@ -245,6 +251,7 @@ impl PetRuntimeState {
             transient_motion: None,
             next_wander_at: None,
             speech_bubble: None,
+            pending_bubble_action: None,
             weather: PetWeather::Sunny,
             next_weather_at: None,
             lightning_flash_until: None,
@@ -463,7 +470,7 @@ impl PetRuntimeState {
             self.weather = PetWeather::Sunny;
         }
         if let Some(msg) = bubble {
-            self.speech_bubble = Some((msg, now + SPEECH_BUBBLE_DURATION));
+            self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
         }
         self.motion = self.resolve_motion(mood, now);
     }
@@ -569,7 +576,7 @@ impl PetRuntimeState {
         self.transient_motion = Some((PetMotion::Celebrate, now + CELEBRATE_DURATION));
         self.physics.trigger_jump(1.35);
         if let Some(msg) = message {
-            self.speech_bubble = Some((msg, now + SPEECH_BUBBLE_DURATION));
+            self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
         }
         self.motion = self.resolve_motion(mood, now);
     }
@@ -579,7 +586,7 @@ impl PetRuntimeState {
         self.transient_motion = Some((PetMotion::Stumble, now + STUMBLE_DURATION));
         self.physics.trigger_startle();
         if let Some(msg) = message {
-            self.speech_bubble = Some((msg, now + SPEECH_BUBBLE_DURATION));
+            self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, None, now);
         }
         self.motion = self.resolve_motion(mood, now);
     }
@@ -613,7 +620,7 @@ impl PetRuntimeState {
                 self.transient_motion = Some((PetMotion::Petted, now + PETTED_DURATION));
             }
         }
-        self.speech_bubble = Some((message, now + SPEECH_BUBBLE_DURATION));
+        self.set_speech_bubble(message, SPEECH_BUBBLE_DURATION, None, now);
         self.motion = self.resolve_motion(mood, now);
     }
 
@@ -646,8 +653,12 @@ impl PetRuntimeState {
             self.active_treat = None;
             self.transient_motion = Some((PetMotion::TummyFull, now + TUMMY_FULL_DURATION));
             self.physics.trigger_belly_wiggle();
-            self.speech_bubble =
-                Some((ilabels.feed_full.to_string(), now + SPEECH_BUBBLE_DURATION));
+            self.set_speech_bubble(
+                ilabels.feed_full.to_string(),
+                SPEECH_BUBBLE_DURATION,
+                None,
+                now,
+            );
         } else {
             self.active_treat = Some(PetTreat {
                 progress: 0.0,
@@ -656,10 +667,12 @@ impl PetRuntimeState {
             });
             self.transient_motion = Some((PetMotion::Eating, now + EATING_DURATION));
             self.physics.trigger_munch_nod();
-            self.speech_bubble = Some((
+            self.set_speech_bubble(
                 ilabels.feed_message(species).to_string(),
-                now + SPEECH_BUBBLE_DURATION,
-            ));
+                SPEECH_BUBBLE_DURATION,
+                None,
+                now,
+            );
         }
         self.motion = self.resolve_motion(mood, now);
     }
@@ -679,10 +692,12 @@ impl PetRuntimeState {
         self.trick_progress = 0.0;
         self.transient_motion = Some((PetMotion::Trick, now + TRICK_DURATION));
         self.physics.trigger_trick_spin();
-        self.speech_bubble = Some((
+        self.set_speech_bubble(
             ilabels.trick_message(species).to_string(),
-            now + SPEECH_BUBBLE_DURATION,
-        ));
+            SPEECH_BUBBLE_DURATION,
+            None,
+            now,
+        );
         self.motion = self.resolve_motion(mood, now);
     }
 
@@ -704,10 +719,12 @@ impl PetRuntimeState {
                 self.micro_action = PetMicroAction::None;
                 self.transient_motion = Some((PetMotion::BellyTickle, now + BELLY_TICKLE_DURATION));
                 self.physics.trigger_belly_wiggle();
-                self.speech_bubble = Some((
+                self.set_speech_bubble(
                     ilabels.belly_tickle.to_string(),
-                    now + SPEECH_BUBBLE_DURATION,
-                ));
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
                 self.motion = self.resolve_motion(mood, now);
             }
             PetTouchZone::Tail => {
@@ -719,8 +736,12 @@ impl PetRuntimeState {
                 };
                 self.transient_motion = Some((PetMotion::TailPoke, now + TAIL_POKE_DURATION));
                 self.physics.trigger_tail_startle();
-                self.speech_bubble =
-                    Some((ilabels.tail_poke.to_string(), now + SPEECH_BUBBLE_DURATION));
+                self.set_speech_bubble(
+                    ilabels.tail_poke.to_string(),
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
                 self.motion = self.resolve_motion(mood, now);
             }
         }
@@ -744,13 +765,19 @@ impl PetRuntimeState {
             self.toss_vx_px = 0.0;
             self.physics.trigger_ear_twitch(true);
             self.physics.trigger_ear_twitch(false);
-            self.speech_bubble = Some((
+            self.set_speech_bubble(
                 ilabels.chase_start.to_string(),
-                now + SPEECH_BUBBLE_DURATION,
-            ));
+                SPEECH_BUBBLE_DURATION,
+                None,
+                now,
+            );
         } else {
-            self.speech_bubble =
-                Some((ilabels.chase_stop.to_string(), now + SPEECH_BUBBLE_DURATION));
+            self.set_speech_bubble(
+                ilabels.chase_stop.to_string(),
+                SPEECH_BUBBLE_DURATION,
+                None,
+                now,
+            );
         }
         self.motion = self.resolve_motion(mood, now);
     }
@@ -874,7 +901,9 @@ impl PetRuntimeState {
         if let Some(msg) = message
             && !self.quiet_mode
         {
-            self.speech_bubble = Some((msg, now + SPEECH_BUBBLE_DURATION));
+            let action = (event == PetGitEvent::TerminalCommandFinished)
+                .then_some(PetBubbleAction::OpenTerminal);
+            self.set_speech_bubble(msg, SPEECH_BUBBLE_DURATION, action, now);
         }
         self.motion = self.resolve_motion(mood, now);
     }
@@ -961,10 +990,12 @@ impl PetRuntimeState {
                 && next.alert_state == PetRepoAlertState::Normal
                 && self.active_speech_bubble(now).is_none()
             {
-                self.speech_bubble = Some((
+                self.set_speech_bubble(
                     clabels.workspace_clean.to_string(),
-                    now + SPEECH_BUBBLE_DURATION,
-                ));
+                    SPEECH_BUBBLE_DURATION,
+                    None,
+                    now,
+                );
             } else if next.dirty_count >= DIRTY_REMIND_THRESHOLD
                 && next.alert_state == PetRepoAlertState::Normal
                 && !mood.is_sleep_state()
@@ -976,10 +1007,12 @@ impl PetRuntimeState {
                 });
                 if cooldown_ok {
                     self.last_dirty_remind = Some((next.repo_name, now));
-                    self.speech_bubble = Some((
+                    self.set_speech_bubble(
                         clabels.dirty_backlog_reminder.to_string(),
-                        now + SPEECH_BUBBLE_DURATION,
-                    ));
+                        SPEECH_BUBBLE_DURATION,
+                        None,
+                        now,
+                    );
                 }
             }
         }
@@ -1216,10 +1249,31 @@ impl PetRuntimeState {
         self.motion = self.resolve_motion(mood, now);
     }
 
+    pub fn set_speech_bubble(
+        &mut self,
+        message: String,
+        duration: Duration,
+        action: Option<PetBubbleAction>,
+        now: Instant,
+    ) {
+        self.speech_bubble = Some((message, now + duration));
+        self.pending_bubble_action = action;
+    }
+
+    pub fn clear_speech_bubble(&mut self) {
+        self.speech_bubble = None;
+        self.pending_bubble_action = None;
+    }
+
     pub fn active_speech_bubble(&self, now: Instant) -> Option<&str> {
         self.speech_bubble
             .as_ref()
             .and_then(|(text, until)| (now < *until).then_some(text.as_str()))
+    }
+
+    pub fn active_bubble_action(&self, now: Instant) -> Option<PetBubbleAction> {
+        self.active_speech_bubble(now)
+            .and(self.pending_bubble_action)
     }
 
     pub fn is_visually_animating(&self) -> bool {
@@ -1473,7 +1527,7 @@ impl PetRuntimeState {
         if let Some((_, until)) = self.speech_bubble
             && now >= until
         {
-            self.speech_bubble = None;
+            self.clear_speech_bubble();
         }
         if let Some(until) = self.scene_until
             && now >= until

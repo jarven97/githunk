@@ -946,6 +946,7 @@ pub(crate) struct TerminalInstance {
     pub(crate) id: u64,
     pub(crate) view: Entity<ui::TerminalView>,
     pub(crate) _subscription: Subscription,
+    pub(crate) _event_subscription: Subscription,
 }
 
 #[derive(Default)]
@@ -987,6 +988,8 @@ pub(crate) struct BottomPanelState {
     pub(crate) terminal_sessions: HashMap<(u64, PathBuf), TerminalSessionGroup>,
     pub(crate) fallback_terminal_sessions: TerminalSessionGroup,
     pub(crate) next_terminal_id: u64,
+    pub(crate) terminal_focused: bool,
+    pub(crate) last_terminal_pet_alert: Option<Instant>,
     pub(crate) last_handled_repo_error: Option<(u64, String)>,
     pub(crate) reflog_entries: Vec<githunk_git_core::ReflogEntry>,
     pub(crate) reflog_loading: bool,
@@ -1022,6 +1025,8 @@ impl Default for BottomPanelState {
             terminal_sessions: HashMap::new(),
             fallback_terminal_sessions: TerminalSessionGroup::default(),
             next_terminal_id: 1,
+            terminal_focused: false,
+            last_terminal_pet_alert: None,
             last_handled_repo_error: None,
             reflog_entries: Vec::new(),
             reflog_loading: false,
@@ -1609,6 +1614,10 @@ impl GitHunk {
                 }
                 githunk_pet::PetControllerEvent::OpenSettings => {
                     app.open_settings_section(SettingsSection::General, cx);
+                }
+                githunk_pet::PetControllerEvent::OpenTerminal => {
+                    app.set_log_panel_open(true, window, cx);
+                    app.set_bottom_panel_tab(BottomPanelTab::Terminal, window, cx);
                 }
                 githunk_pet::PetControllerEvent::FloatingPointerOverChanged(_) => {}
             },

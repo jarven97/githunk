@@ -9,7 +9,7 @@ use crate::model::{
 };
 use crate::overlay::compute_pet_floating_geometry;
 use crate::runtime::{
-    PetMotion, PetPointerReleaseOutcome, PetRuntimeState, SPEECH_BUBBLE_DURATION,
+    PetBubbleAction, PetMotion, PetPointerReleaseOutcome, PetRuntimeState, SPEECH_BUBBLE_DURATION,
 };
 
 #[derive(Clone, Debug)]
@@ -17,6 +17,7 @@ pub enum PetControllerEvent {
     SettingsChanged(PetSettings),
     OpenGrowthCard,
     OpenSettings,
+    OpenTerminal,
     /// The pointer entered or left the pet while it lives in a floating window.
     FloatingPointerOverChanged(bool),
 }
@@ -118,6 +119,7 @@ impl PetController {
 
     /// Re-evaluates hover after the pet moved under a stationary pointer.
     pub fn refresh_floating_pointer_over(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
         let over = self.runtime.is_pointer_tracking()
             || self.floating_pointer_px.is_some_and(|(x, y)| {
                 let g = compute_pet_floating_geometry(
@@ -125,10 +127,19 @@ impl PetController {
                     self.window_size_px,
                     self.rem_scale,
                 );
-                x >= g.pet_main_x
+                let over_pet = x >= g.pet_main_x
                     && x < g.pet_main_x + g.pet_w
                     && y >= g.pet_main_y
-                    && y < g.pet_main_y + g.pet_h
+                    && y < g.pet_main_y + g.pet_h;
+                let over_bubble = self.runtime.active_bubble_action(now).is_some()
+                    && x >= g.win_origin_x
+                    && x < g.win_origin_x + g.win_w
+                    && if g.pet_main_y < 72.0 {
+                        y >= g.pet_main_y + g.pet_h && y < g.win_origin_y + g.win_h
+                    } else {
+                        y >= g.win_origin_y && y < g.pet_main_y
+                    };
+                over_pet || over_bubble
             });
         if over != self.floating_pointer_over {
             self.floating_pointer_over = over;
@@ -517,6 +528,19 @@ impl PetController {
             .trigger_git_event(event, msg, self.growth.mood, now);
         self.ensure_ticker(cx);
         cx.notify();
+    }
+
+    pub fn activate_bubble_action(&mut self, cx: &mut Context<Self>) -> bool {
+        let now = Instant::now();
+        let Some(action) = self.runtime.active_bubble_action(now) else {
+            return false;
+        };
+        self.runtime.clear_speech_bubble();
+        match action {
+            PetBubbleAction::OpenTerminal => cx.emit(PetControllerEvent::OpenTerminal),
+        }
+        cx.notify();
+        true
     }
 
     pub fn trigger_stumble(&mut self, message: Option<String>, cx: &mut Context<Self>) {

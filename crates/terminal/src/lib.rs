@@ -75,6 +75,14 @@ impl Default for TerminalLabels {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TerminalViewEvent {
+    Bell,
+    Exited(Option<i32>),
+}
+
+impl gpui_kit::EventEmitter<TerminalViewEvent> for TerminalView {}
+
 pub struct TerminalView {
     working_dir: PathBuf,
     labels: TerminalLabels,
@@ -299,6 +307,9 @@ impl TerminalView {
             TerminalEvent::ClipboardStore(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
+            TerminalEvent::Bell => {
+                cx.emit(TerminalViewEvent::Bell);
+            }
             TerminalEvent::Exit => {
                 self.exited.get_or_insert(None);
                 githunk_logger::app_log::info(
@@ -306,6 +317,7 @@ impl TerminalView {
                     "exit",
                     self.working_dir.display().to_string(),
                 );
+                cx.emit(TerminalViewEvent::Exited(None));
             }
             TerminalEvent::ChildExit(code) => {
                 self.exited = Some(Some(code));
@@ -314,6 +326,7 @@ impl TerminalView {
                     "child-exit",
                     format!("code={code} {}", self.working_dir.display()),
                 );
+                cx.emit(TerminalViewEvent::Exited(Some(code)));
             }
         }
     }
