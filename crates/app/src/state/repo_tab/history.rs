@@ -211,69 +211,79 @@ impl RepoTab {
         self.apply_history_inner(history, graph_layout, Some(authors), Some(commit_index));
     }
 
-    /// Recomputes graph layout immediately for small histories or flags an
-    /// async background relayout for huge histories (>2k commits) so toggling
-    /// working-tree dirtiness never freezes the UI thread.
-    pub(crate) fn sync_or_defer_graph_layout_wip_reservation(&mut self) {
-        const SYNC_WIP_RELAYOUT_THRESHOLD: usize = 2_000;
-        let Some(history) = self.review().history.clone() else {
-            return;
+    /// Moves `HEAD` and its `HEAD -> <branch>` decoration in-place when only
+    /// `HEAD` changed (e.g. switching to an existing local branch) and all
+    /// branch/tag/stash tips are unchanged. Avoids a full `git log` + relayout
+    /// while keeping every commit's lane and color completely stable.
+    pub(super) fn try_repoint_history_head_in_place(
+        &mut self,
+        next_head: Option<[u8; 20]>,
+        next_branch: &str,
+        refs_fingerprint: u64,
+    ) -> bool {
+        let (old_idx, new_idx) = {
+            let review = self.review();
+            if !review.history_loaded
+                || review.history_refs != Some(refs_fingerprint)
+                || review.loaded_history_visibility.as_ref() != Some(&review.history_visibility)
+                || review.history_head == next_head
+            {
+                return false;
+            }
+            let new_idx = match next_head {
+                Some(oid) => match review.commit_index(oid) {
+                    Some(idx) => Some(idx),
+                    None => return false,
+                },
+                None => None,
+            };
+            let old_idx = review.history_head.and_then(|oid| review.commit_index(oid));
+            (old_idx, new_idx)
         };
-        let has_stash = githunk_review_model::head_has_stash_above(
-            history
-                .commits
-                .iter()
-                .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
-            history.head,
-        );
-        if !has_stash {
-            self.review_mut().wip_relayout_pending = false;
-            return;
+        let review = self.review_mut();
+        let Some(history_arc) = review.history.as_mut() else {
+            return false;
+        };
+        let history = Arc::make_mut(history_arc);
+        if let Some(old_idx) = old_idx
+            && let Some(commit) = history.commits.get_mut(old_idx)
+        {
+            commit.refs.retain_mut(|reference| {
+                if reference == "HEAD" {
+                    return false;
+                }
+                if let Some(branch) = reference.strip_prefix("HEAD -> ") {
+                    *reference = branch.to_owned();
+                }
+                true
+            });
         }
-        if !cfg!(test) && history.commits.len() > SYNC_WIP_RELAYOUT_THRESHOLD {
-            self.review_mut().wip_relayout_pending = true;
-            return;
+        if let Some(new_idx) = new_idx
+            && let Some(commit) = history.commits.get_mut(new_idx)
+        {
+            if !next_branch.is_empty() && next_branch != "HEAD" {
+                let head_ref = format!("HEAD -> {next_branch}");
+                if let Some(existing) = commit.refs.iter_mut().find(|r| r.as_str() == next_branch) {
+                    *existing = head_ref;
+                } else if !commit.refs.iter().any(|r| r == &head_ref) {
+                    commit.refs.insert(0, head_ref);
+                }
+            } else if !commit.refs.iter().any(|r| r == "HEAD") {
+                commit.refs.insert(0, "HEAD".to_owned());
+            }
         }
-        self.sync_graph_layout_wip_reservation();
+        history.head = next_head;
+        review.history_head = next_head;
+        review.branch_owners_cache.clear();
+        true
     }
 
-    /// Recomputes graph layout when working-tree dirtiness flips while `HEAD`
-    /// has a stash above it, so the first stash switches between straight lane 0
-    /// (clean) and a side lane leaving room for `// WIP` (dirty).
-    pub(crate) fn sync_graph_layout_wip_reservation(&mut self) {
-        let reserve_wip_lane = !self.changes().is_empty() || self.merge_head().is_some();
-        let Some(history) = self.review().history.clone() else {
-            return;
-        };
-        let has_stash = githunk_review_model::head_has_stash_above(
-            history
-                .commits
-                .iter()
-                .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
-            history.head,
-        );
-        if !has_stash {
-            self.review_mut().wip_relayout_pending = false;
-            return;
-        }
-        let pinned_colors = {
-            let review = self.review();
-            (!review.base_commit_colors.is_empty()).then_some(review.base_commit_colors.clone())
-        };
-        let layout = githunk_review_model::layout_graph_with_head_and_colors(
-            history
-                .commits
-                .iter()
-                .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
-            history.head,
-            !history.is_complete(),
-            reserve_wip_lane,
-            pinned_colors.as_deref(),
-        );
-        let review = self.review_mut();
-        review.graph_layout = Some(Arc::new(layout));
-        review.branch_owners_cache.clear();
-        review.wip_relayout_pending = false;
+    /// Recomputes graph layout immediately for small histories or flags an
+    /// async background relayout for huge histories (>2k commits). Since lane
+    /// assignment is purely topological (independent of `HEAD`), toggling
+    /// working-tree dirtiness never requires relayout.
+    pub(crate) fn sync_or_defer_graph_layout_wip_reservation(&mut self) {
+        self.review_mut().wip_relayout_pending = false;
     }
 
     pub(crate) fn take_pending_wip_relayout(

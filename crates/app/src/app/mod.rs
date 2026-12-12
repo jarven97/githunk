@@ -1173,9 +1173,11 @@ pub(crate) fn layout_history_graph_with_colors(
             commit.refs.as_slice(),
         )
     });
+    // Pass `None` for `reserved_head` so lane assignment and branch colors stay
+    // purely topological and never shift when switching branches.
     layout_graph_with_head_and_colors(
         commits,
-        history.head,
+        None,
         !complete,
         reserve_wip_lane,
         pinned_colors,
