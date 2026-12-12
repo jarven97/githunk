@@ -12,8 +12,7 @@ use super::log_viewer::{
 };
 use super::*;
 
-const LOG_ROW_HEIGHT: f32 = 24.0;
-const STICKY_HEADER_HEIGHT: f32 = LOG_ROW_HEIGHT * 2.0;
+const LOG_ROW_HEIGHT_REMS: f32 = 1.5;
 const COMMAND_WRAP_CHARS: usize = 240;
 const OUTPUT_WRAP_CHARS: usize = 260;
 
@@ -257,7 +256,7 @@ fn render_entry_header_row(
     };
     div()
         .id(row_id)
-        .h(px(LOG_ROW_HEIGHT))
+        .h(gpui_kit::rems(LOG_ROW_HEIGHT_REMS))
         .w_full()
         .px_3()
         .overflow_hidden()
@@ -370,7 +369,7 @@ fn render_inline_detail_row(
     };
     let base = div()
         .id(row_id)
-        .h(px(LOG_ROW_HEIGHT))
+        .h(gpui_kit::rems(LOG_ROW_HEIGHT_REMS))
         .w_full()
         .pl_6()
         .pr_3()
@@ -484,19 +483,22 @@ fn render_inline_detail_row(
 /// the expanded block scrolls past the top edge.
 struct StickyExpandedHeader {
     scroll: UniformListScrollHandle,
-    header_top: f32,
-    block_bottom: f32,
-    sticky_height: f32,
+    exp_ix: usize,
+    detail_count: usize,
+    sticky_rows: usize,
     child: AnyElement,
 }
 
 impl StickyExpandedHeader {
-    fn sticky_offset_y(&self) -> Option<Pixels> {
+    fn sticky_offset_y(&self, row_height: f32) -> Option<Pixels> {
+        let header_top = self.exp_ix as f32 * row_height;
+        let block_bottom = (self.exp_ix + 1 + self.detail_count) as f32 * row_height;
+        let sticky_height = self.sticky_rows as f32 * row_height;
         let scroll_top = f32::from((-self.scroll.0.borrow().base_handle.offset().y).max(px(0.0)));
-        if scroll_top <= self.header_top || scroll_top >= self.block_bottom {
+        if scroll_top <= header_top || scroll_top >= block_bottom {
             return None;
         }
-        let y = (self.block_bottom - self.sticky_height - scroll_top).min(0.0);
+        let y = (block_bottom - sticky_height - scroll_top).min(0.0);
         Some(px(y))
     }
 }
@@ -538,10 +540,12 @@ impl Element for StickyExpandedHeader {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        let offset_y = self.sticky_offset_y()?;
+        let row_height = f32::from(gpui_kit::rems(LOG_ROW_HEIGHT_REMS).to_pixels(window.rem_size()));
+        let offset_y = self.sticky_offset_y(row_height)?;
+        let sticky_height = self.sticky_rows as f32 * row_height;
         let available = size(
             AvailableSpace::Definite(bounds.size.width),
-            AvailableSpace::Definite(px(self.sticky_height)),
+            AvailableSpace::Definite(px(sticky_height)),
         );
         self.child.layout_as_root(available, window, cx);
         let origin = point(bounds.origin.x, bounds.origin.y + offset_y);
@@ -667,11 +671,7 @@ pub(super) fn render_repo_log_view(
                 on_toggle_entry.clone(),
             )
         });
-        let sticky_height = if meta_el.is_some() {
-            STICKY_HEADER_HEIGHT
-        } else {
-            LOG_ROW_HEIGHT
-        };
+        let sticky_rows = if meta_el.is_some() { 2 } else { 1 };
         let sticky_child = div()
             .w_full()
             .flex()
@@ -685,9 +685,9 @@ pub(super) fn render_repo_log_view(
             .into_any_element();
         StickyExpandedHeader {
             scroll: scroll.clone(),
-            header_top: exp_ix as f32 * LOG_ROW_HEIGHT,
-            block_bottom: (exp_ix + 1 + detail_count) as f32 * LOG_ROW_HEIGHT,
-            sticky_height,
+            exp_ix,
+            detail_count,
+            sticky_rows,
             child: sticky_child,
         }
     });

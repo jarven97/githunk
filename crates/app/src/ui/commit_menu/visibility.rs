@@ -100,8 +100,12 @@ pub(super) fn solo_submenu(
         crate::t!("commit_menu.solo").to_string(),
         window,
         cx,
-        move |submenu, _, _| {
-            let mut submenu = submenu.max_h(px(420.0)).scrollable(true).min_w(px(280.0));
+        move |submenu, window, _| {
+            let rem_size = window.rem_size();
+            let mut submenu = submenu
+                .max_h(gpui_kit::rems(26.25).to_pixels(rem_size))
+                .scrollable(true)
+                .min_w(gpui_kit::rems(17.5).to_pixels(rem_size));
             let mut has_items = false;
 
             for branch in &priority_local {
@@ -250,8 +254,12 @@ pub(super) fn hide_menu_entry(
         crate::t!("commit_menu.hide").to_string(),
         window,
         cx,
-        move |mut submenu, _, _| {
-            submenu = submenu.max_h(px(360.0)).scrollable(true).min_w(px(260.0));
+        move |mut submenu, window, _| {
+            let rem_size = window.rem_size();
+            submenu = submenu
+                .max_h(gpui_kit::rems(22.5).to_pixels(rem_size))
+                .scrollable(true)
+                .min_w(gpui_kit::rems(16.25).to_pixels(rem_size));
             for candidate in &candidates {
                 submenu = hide_visibility_item(
                     submenu,

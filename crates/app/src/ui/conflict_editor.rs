@@ -1008,6 +1008,7 @@ pub(crate) fn render_conflict_workspace(
         cx,
     );
 
+    let zoom = crate::app::current_ui_zoom(cx);
     let workspace = match props.mode {
         ConflictViewMode::TwoPlusOne => div()
             .debug_selector(|| "conflict-workspace-2plus1".into())
@@ -1022,24 +1023,24 @@ pub(crate) fn render_conflict_workspace(
                 v_resizable("conflict-2plus1-v")
                     .child(
                         resizable_panel()
-                            .size_range(px(120.0)..px(4000.0))
+                            .size_range(px(120.0 * zoom)..px(4000.0))
                             .child(
                                 h_resizable("conflict-2plus1-top-h")
                                     .child(
                                         resizable_panel()
-                                            .size_range(px(160.0)..px(4000.0))
+                                            .size_range(px(160.0 * zoom)..px(4000.0))
                                             .child(current_pane),
                                     )
                                     .child(
                                         resizable_panel()
-                                            .size_range(px(160.0)..px(4000.0))
+                                            .size_range(px(160.0 * zoom)..px(4000.0))
                                             .child(incoming_pane),
                                     ),
                             ),
                     )
                     .child(
                         resizable_panel()
-                            .size_range(px(120.0)..px(4000.0))
+                            .size_range(px(120.0 * zoom)..px(4000.0))
                             .child(result_pane),
                     ),
             )
@@ -1057,17 +1058,17 @@ pub(crate) fn render_conflict_workspace(
                 h_resizable("conflict-3col-h")
                     .child(
                         resizable_panel()
-                            .size_range(px(160.0)..px(4000.0))
+                            .size_range(px(160.0 * zoom)..px(4000.0))
                             .child(current_pane),
                     )
                     .child(
                         resizable_panel()
-                            .size_range(px(180.0)..px(4000.0))
+                            .size_range(px(180.0 * zoom)..px(4000.0))
                             .child(result_pane),
                     )
                     .child(
                         resizable_panel()
-                            .size_range(px(160.0)..px(4000.0))
+                            .size_range(px(160.0 * zoom)..px(4000.0))
                             .child(incoming_pane),
                     ),
             )
@@ -1106,15 +1107,18 @@ fn render_side_pane(
         ),
     };
     let theme = cx.theme();
-    let font_size = theme.mono_font_size;
+    let zoom = crate::app::current_ui_zoom(cx);
+    let font_size = theme.mono_font_size * zoom;
     let row_height = font_size * 1.6;
     let (highlighter, line_ranges, max_line_no) = side_highlighter_for(path, side, model);
     let (display_rows, max_line_chars, _, _) =
         side_display_rows_for(side, show_base, model, &line_ranges);
     let line_digits = max_line_no.max(1).ilog10() as usize + 1;
-    let line_number_width = font_size * 0.72 * line_digits as f32 + px(16.0);
-    let content_width =
-        (line_number_width + px(48.0) + font_size * 0.64 * max_line_chars as f32).max(px(360.0));
+    let line_number_width = font_size * 0.72 * line_digits as f32 + px(16.0 * zoom);
+    let content_width = (line_number_width
+        + px(48.0 * zoom)
+        + font_size * 0.64 * max_line_chars as f32)
+        .max(px(360.0 * zoom));
 
     type SideLineSpans = Vec<(Range<usize>, Option<gpui_kit::Hsla>)>;
     let mut spans_by_line: HashMap<usize, SideLineSpans> = HashMap::new();
@@ -1695,6 +1699,7 @@ fn render_result_pane(
         )
         .child({
             let theme = cx.theme();
+            let font_size = theme.mono_font_size * crate::app::current_ui_zoom(cx);
             div()
                 .flex_1()
                 .size_full()
@@ -1711,7 +1716,7 @@ fn render_result_pane(
                         .w_full()
                         .flex_1()
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(theme.mono_font_size),
+                        .text_size(font_size),
                 )
         })
         .into_any_element()

@@ -228,7 +228,7 @@ impl CommitGraphBodyState {
     }
 }
 
-const REF_STACK_ROW_HEIGHT: f32 = 22.0;
+const REF_STACK_ROW_HEIGHT_REMS: f32 = 22.0 / 16.0;
 const REF_STACK_PADDING_Y: f32 = 2.0;
 
 #[derive(Clone, Debug)]
@@ -236,6 +236,7 @@ pub(super) struct ExpandedRefStack {
     pub(super) oid: [u8; 20],
     pub(super) badges: Vec<RefSlotBadge>,
     pub(super) lane_color: gpui_kit::Hsla,
+    pub(super) row_height: f32,
     /// Bounds in window coordinates.
     pub(super) bounds: Bounds<gpui_kit::Pixels>,
     pub(super) hovered_index: Option<usize>,
@@ -257,7 +258,7 @@ impl ExpandedRefStack {
         if rel_y < 0.0 {
             return None;
         }
-        let idx = (rel_y / REF_STACK_ROW_HEIGHT).floor() as usize;
+        let idx = (rel_y / self.row_height.max(1.0)).floor() as usize;
         (idx < self.badges.len()).then_some(idx)
     }
 }
@@ -372,10 +373,13 @@ impl CommitGraphBodyView {
         if badges.len() <= 1 {
             return self.expanded_ref_stack.take().is_some();
         }
-        let width = px(f32::from(pill_width).clamp(148.0, 260.0));
-        let height = px(badges.len() as f32 * REF_STACK_ROW_HEIGHT + REF_STACK_PADDING_Y * 2.0);
+        let stack_row_height = f32::from(rems(REF_STACK_ROW_HEIGHT_REMS).to_pixels(rem_size));
+        let min_w = f32::from(rems(9.25).to_pixels(rem_size));
+        let max_w = f32::from(rems(16.25).to_pixels(rem_size));
+        let width = px(f32::from(pill_width).clamp(min_w, max_w));
+        let height = px(badges.len() as f32 * stack_row_height + REF_STACK_PADDING_Y * 2.0);
         let ideal_top = viewport.top() + row_height * visual_index as f32 - px(offset_y)
-            + (row_height - px(20.0)) / 2.0;
+            + (row_height - px(stack_row_height)) / 2.0;
         let max_top = (viewport.bottom() - height - px(4.0)).max(viewport.top() + px(2.0));
         let top = ideal_top.clamp(viewport.top() + px(2.0), max_top);
         let bounds = Bounds::new(point(pill_left, top), size(width, height));
@@ -389,6 +393,7 @@ impl CommitGraphBodyView {
             oid: commit.oid,
             badges,
             lane_color: color,
+            row_height: stack_row_height,
             bounds,
             hovered_index: Some(0),
         };
@@ -980,6 +985,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
             let stack_top = stack.bounds.origin.y - viewport.origin.y;
             let stack_width = stack.bounds.size.width;
             let stack_height = stack.bounds.size.height;
+            let stack_row_height = stack.row_height;
             let hovered_idx = stack.hovered_index;
             let rows = stack
                 .badges
@@ -999,7 +1005,7 @@ impl gpui_kit::Render for CommitGraphBodyView {
                         ))
                         .debug_selector(move || format!("commit-graph-ref-stack-row-{idx}"))
                         .test_support()
-                        .h(px(REF_STACK_ROW_HEIGHT))
+                        .h(px(stack_row_height))
                         .w_full()
                         .px_2()
                         .flex()

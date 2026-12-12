@@ -1160,3 +1160,7 @@ review.hide_annotations: Hide inline annotations
 review.show_annotations: Show inline annotations
 review.preview_markdown: Preview Markdown
 review.preview_title: "Review Preview · %{name}"
+zoom.in: Zoom In
+zoom.out: Zoom Out
+zoom.reset: "Reset Zoom (100%)"
+zoom.label: "Zoom: %{percent}%"

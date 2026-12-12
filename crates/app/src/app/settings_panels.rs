@@ -695,6 +695,7 @@ impl GitHunk {
         self.settings_form.custom_command_inputs.clear();
         self.settings_form.custom_command_subscriptions.clear();
 
+        apply_ui_zoom_to_window(defaults.ui_zoom, window, cx);
         apply_theme(defaults.theme, Some(window), cx);
         self.set_language(defaults.language, window, cx);
         self.file_tree_diff.diff_mode = defaults.diff_mode;

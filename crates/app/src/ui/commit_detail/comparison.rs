@@ -318,7 +318,7 @@ pub(super) fn commit_card(
                     .gap_0p5()
                     .children(lines.iter().map(|line| div().child(line.clone())))
             })
-            .max_w(px(420.0))
+            .max_w(gpui_kit::rems(26.25))
             .whitespace_normal()
             .build(window, cx)
         };
@@ -348,7 +348,7 @@ pub(super) fn commit_card(
                 format!("commit-card-ref-badge-{oid_key}-0").into(),
             ))
             .debug_selector(|| "commit-card-ref-badge".into())
-            .h(px(20.0))
+            .h(gpui_kit::rems(1.25))
             .min_w_0()
             .max_w_full()
             .px(px(6.0))
@@ -360,14 +360,14 @@ pub(super) fn commit_card(
             .flex()
             .items_center()
             .gap(px(3.0))
-            .text_size(px(11.0))
+            .text_size(gpui_kit::rems(11.0 / 16.0))
             .font_weight(gpui_kit::FontWeight::MEDIUM)
             .text_color(fg_color)
             .tooltip(move |window, cx| make_refs_tooltip(primary_tooltip.clone(), window, cx))
             .when_some(leading_icon, |row, icon| {
                 row.child(
                     Icon::new(icon)
-                        .size(px(11.0))
+                        .size(gpui_kit::rems(11.0 / 16.0))
                         .flex_shrink_0()
                         .text_color(fg_color),
                 )
@@ -383,7 +383,7 @@ pub(super) fn commit_card(
                         .when(primary.has_local, |icons| {
                             icons.child(
                                 Icon::new(AssetIconName::Laptop)
-                                    .size(px(11.0))
+                                    .size(gpui_kit::rems(11.0 / 16.0))
                                     .flex_shrink_0()
                                     .text_color(fg_color),
                             )
@@ -391,7 +391,7 @@ pub(super) fn commit_card(
                         .when(primary.has_remote, |icons| {
                             icons.child(
                                 Icon::new(AssetIconName::Cloud)
-                                    .size(px(11.0))
+                                    .size(gpui_kit::rems(11.0 / 16.0))
                                     .flex_shrink_0()
                                     .text_color(fg_color),
                             )
@@ -415,7 +415,7 @@ pub(super) fn commit_card(
                     ))
                     .debug_selector(|| "commit-card-ref-overflow".into())
                     .flex_shrink_0()
-                    .h(px(20.0))
+                    .h(gpui_kit::rems(1.25))
                     .px(px(6.0))
                     .rounded_sm()
                     .bg(fill_color)
@@ -424,7 +424,7 @@ pub(super) fn commit_card(
                     })
                     .flex()
                     .items_center()
-                    .text_size(px(11.0))
+                    .text_size(gpui_kit::rems(11.0 / 16.0))
                     .font_weight(gpui_kit::FontWeight::MEDIUM)
                     .text_color(fg_color)
                     .tooltip(move |window, cx| {
@@ -532,7 +532,7 @@ pub(super) fn commit_card(
                 .tooltip(move |window, cx| {
                     let message = full_message.clone();
                     Tooltip::element(move |_, _| {
-                        let container = div().max_w(px(480.0)).whitespace_normal();
+                        let container = div().max_w(gpui_kit::rems(30.0)).whitespace_normal();
                         if message.contains('\n') {
                             container.flex().flex_col().gap_0p5().children(
                                 message.split('\n').map(|line| div().child(line.to_owned())),
@@ -541,7 +541,7 @@ pub(super) fn commit_card(
                             container.child(message.clone())
                         }
                     })
-                    .max_w(px(480.0))
+                    .max_w(gpui_kit::rems(30.0))
                     .whitespace_normal()
                     .build(window, cx)
                 })

@@ -155,6 +155,7 @@ fn three_theme_and_language_preferences_round_trip() {
                     command_palette_mru: Vec::new(),
                     log_retention_days: None,
                     tab_bar_display_mode: TabBarDisplayMode::default(),
+                    ui_zoom: UI_ZOOM_DEFAULT,
                 };
                 save(&path, &settings).expect("save settings");
                 assert_eq!(AppSettings::load(&path), settings);
@@ -253,6 +254,7 @@ fn save_creates_parent_directories_and_leaves_no_temporary_files() {
         command_palette_mru: Vec::new(),
         log_retention_days: None,
         tab_bar_display_mode: TabBarDisplayMode::default(),
+        ui_zoom: UI_ZOOM_DEFAULT,
     };
 
     save(&path, &settings).expect("save settings");
@@ -419,6 +421,7 @@ fn custom_commands_round_trip_and_legacy_json_are_compatible() {
         command_palette_mru: Vec::new(),
         log_retention_days: None,
         tab_bar_display_mode: TabBarDisplayMode::default(),
+        ui_zoom: UI_ZOOM_DEFAULT,
     };
     save(&path, &expected).expect("save custom commands");
     let loaded = AppSettings::load(&path);
@@ -671,4 +674,35 @@ fn diff_inline_mode_persists_all_three_modes_and_migrates_legacy_bool() {
         AppSettings::load(&path).diff_inline_mode,
         DiffInlineMode::Characters
     );
+}
+
+#[test]
+fn ui_zoom_steps_sanitization_and_round_trip() {
+    let directory = TestDirectory::new();
+    let path = directory.path("settings.json");
+
+    assert_eq!(sanitize_ui_zoom(f32::NAN), UI_ZOOM_DEFAULT);
+    assert_eq!(sanitize_ui_zoom(f32::INFINITY), UI_ZOOM_DEFAULT);
+    assert_eq!(sanitize_ui_zoom(0.1), UI_ZOOM_MIN);
+    assert_eq!(sanitize_ui_zoom(5.0), UI_ZOOM_MAX);
+    assert_eq!(ui_zoom_percent(1.25), 125);
+    assert!(is_default_ui_zoom(&1.0));
+    assert!(!is_default_ui_zoom(&1.1));
+
+    assert_eq!(ui_zoom_step_in(1.0), 1.1);
+    assert_eq!(ui_zoom_step_in(1.1), 1.25);
+    assert_eq!(ui_zoom_step_in(UI_ZOOM_MAX), UI_ZOOM_MAX);
+    assert_eq!(ui_zoom_step_out(1.0), 0.9);
+    assert_eq!(ui_zoom_step_out(0.9), 0.8);
+    assert_eq!(ui_zoom_step_out(UI_ZOOM_MIN), UI_ZOOM_MIN);
+
+    let settings = AppSettings {
+        ui_zoom: 1.25,
+        ..AppSettings::default()
+    };
+    save(&path, &settings).expect("save ui_zoom");
+    assert_eq!(AppSettings::load(&path).ui_zoom, 1.25);
+
+    fs::write(&path, r#"{"version":1,"ui_zoom":9.5}"#).expect("write out-of-range ui_zoom");
+    assert_eq!(AppSettings::load(&path).ui_zoom, UI_ZOOM_MAX);
 }

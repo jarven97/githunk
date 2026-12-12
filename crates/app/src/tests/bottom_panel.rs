@@ -655,3 +655,94 @@ fn log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks() {
         run_log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks,
     );
 }
+
+fn run_status_bar_zoom_controls_and_actions_scale_ui_and_reset(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::component::ActiveTheme as _;
+
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    draw_frames(cx);
+
+    let zoom_control = cx
+        .debug_bounds("status-bar-zoom-control")
+        .expect("bottom-right zoom control");
+    let status_bar = cx
+        .debug_bounds("app-status-bar")
+        .expect("app status bar");
+    assert!(
+        zoom_control.center().x > status_bar.center().x,
+        "zoom control should sit on the right side of the status bar: zoom={zoom_control:?} bar={status_bar:?}"
+    );
+
+    let initial_rem = cx.update(|window, _| window.rem_size());
+    let initial_sidebar = with_app(cx, |cx| app.read(cx).sidebar_expanded_width);
+    assert_eq!(initial_rem, gpui_kit::px(16.0));
+
+    let zoom_in_btn = cx
+        .debug_bounds("status-bar-zoom-in")
+        .expect("zoom in button");
+    cx.simulate_click(zoom_in_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+
+    let (zoom_after_in, rem_after_in, font_after_in, mono_after_in, sidebar_after_in) =
+        cx.update(|window, cx| {
+            let app = app.read(cx);
+            (
+                app.ui_zoom(),
+                window.rem_size(),
+                cx.theme().font_size,
+                cx.theme().mono_font_size,
+                app.sidebar_expanded_width,
+            )
+        });
+    assert!((zoom_after_in - 1.1).abs() < 0.001);
+    assert!((f32::from(rem_after_in) - 17.6).abs() < 0.05);
+    assert!((f32::from(font_after_in) - 15.4).abs() < 0.05);
+    assert_eq!(
+        mono_after_in,
+        gpui_kit::px(14.0),
+        "mono_font_size stays unscaled so diff/blame scale exactly once via rem_size"
+    );
+    assert!(sidebar_after_in > initial_sidebar);
+
+    let zoom_reset_btn = cx
+        .debug_bounds("status-bar-zoom-reset")
+        .expect("zoom reset button");
+    cx.simulate_click(zoom_reset_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+
+    let (zoom_after_reset, rem_after_reset) = cx.update(|window, cx| {
+        (app.read(cx).ui_zoom(), window.rem_size())
+    });
+    assert!((zoom_after_reset - 1.0).abs() < 0.001);
+    assert!((f32::from(rem_after_reset) - 16.0).abs() < 0.05);
+
+    let zoom_out_btn = cx
+        .debug_bounds("status-bar-zoom-out")
+        .expect("zoom out button");
+    cx.simulate_click(zoom_out_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+
+    let (zoom_after_out, rem_after_out) = cx.update(|window, cx| {
+        (app.read(cx).ui_zoom(), window.rem_size())
+    });
+    assert!((zoom_after_out - 0.9).abs() < 0.001);
+    assert!((f32::from(rem_after_out) - 14.4).abs() < 0.05);
+}
+
+#[test]
+fn status_bar_zoom_controls_and_actions_scale_ui_and_reset() {
+    with_test_context(
+        "status_bar_zoom_controls_and_actions_scale_ui_and_reset",
+        run_status_bar_zoom_controls_and_actions_scale_ui_and_reset,
+    );
+}

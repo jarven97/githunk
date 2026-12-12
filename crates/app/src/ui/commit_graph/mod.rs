@@ -626,7 +626,7 @@ pub(crate) fn render(
         })
         .child(
             div()
-                .w(px(200.0))
+                .w(rems(12.5))
                 .flex_shrink_0()
                 .debug_selector(|| "commit-search-control".into())
                 .child(
@@ -640,7 +640,7 @@ pub(crate) fn render(
         )
         .child(
             div()
-                .w(px(52.0))
+                .w(rems(3.25))
                 .flex_shrink_0()
                 .text_right()
                 .truncate()
@@ -1064,7 +1064,7 @@ fn column_header(
     let count = visible_columns.len();
     div()
         .when(flex_description, |this| this.w_full())
-        .h(px(28.0))
+        .h(rems(1.75))
         .flex_shrink_0()
         .flex()
         .items_center()

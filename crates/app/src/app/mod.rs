@@ -70,8 +70,8 @@ use crate::{
     DiffSelectNextMatch, FocusBranchSearch, FocusCommitSearch, NextCommitSearchMatch,
     NextDiffSearchMatch,
     OpenActivity, OpenCommandPalette, OpenRepository, PreviousCommitSearchMatch,
-    PreviousDiffSearchMatch, Refresh, app_log, custom_commands, i18n, open_in, recent_repositories,
-    settings, shell_environment, state, tray, ui,
+    PreviousDiffSearchMatch, Refresh, ZoomIn, ZoomOut, ZoomReset, app_log, custom_commands, i18n,
+    open_in, recent_repositories, settings, shell_environment, state, tray, ui,
 };
 
 #[cfg(test)]
@@ -1106,23 +1106,65 @@ pub(crate) struct CurrentThemePreference(ThemePreference);
 
 impl Global for CurrentThemePreference {}
 
-pub(crate) const DEFAULT_APP_FONT_SIZE: Pixels = px(14.0);
+#[derive(Clone, Copy)]
+pub(crate) struct CurrentUiZoom(pub(crate) f32);
 
-fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme) {
+impl Default for CurrentUiZoom {
+    fn default() -> Self {
+        Self(settings::UI_ZOOM_DEFAULT)
+    }
+}
+
+impl Global for CurrentUiZoom {}
+
+pub(crate) const DEFAULT_APP_FONT_SIZE: Pixels = px(14.0);
+pub(crate) const BASE_REM_SIZE: Pixels = px(16.0);
+
+pub(crate) fn current_ui_zoom(cx: &App) -> f32 {
+    cx.try_global::<CurrentUiZoom>()
+        .map(|zoom| settings::sanitize_ui_zoom(zoom.0))
+        .unwrap_or(settings::UI_ZOOM_DEFAULT)
+}
+
+fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme, zoom: f32) {
     #[cfg(target_os = "macos")]
     {
         theme.font_family = "Helvetica".into();
         theme.mono_font_family = "Menlo".into();
     }
-    theme.font_size = DEFAULT_APP_FONT_SIZE;
-    theme.mono_font_size = theme.font_size;
+    theme.font_size = DEFAULT_APP_FONT_SIZE * zoom;
+    // Keep mono_font_size at the unscaled base so diff/conflict viewers that
+    // compute `window.rem_size() * (mono_font_size / 16.0)` scale exactly once.
+    theme.mono_font_size = DEFAULT_APP_FONT_SIZE;
     theme.focus_ring = false;
     theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
     theme.colors.scrollbar = theme.transparent;
 }
 
+pub(crate) fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {
+    let scale = settings::sanitize_ui_zoom(scale);
+    cx.set_global(CurrentUiZoom(scale));
+    gpui_kit::component::Theme::update(cx, |theme| {
+        theme.font_size = DEFAULT_APP_FONT_SIZE * scale;
+        theme.mono_font_size = DEFAULT_APP_FONT_SIZE;
+    });
+    let target_rem = BASE_REM_SIZE * scale;
+    window.set_rem_size(target_rem);
+    let current_id = window.window_handle().window_id();
+    for handle in cx.windows() {
+        if handle.window_id() != current_id {
+            let _ = handle.update(cx, |_, other_window, _| {
+                other_window.set_rem_size(target_rem);
+                other_window.refresh();
+            });
+        }
+    }
+    window.refresh();
+}
+
 pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Window>, cx: &mut App) {
     cx.set_global(CurrentThemePreference(preference));
+    let zoom = current_ui_zoom(cx);
     if let Some(spec) = crate::themes::builtin_theme_spec(preference) {
         let appearance = if spec.is_dark {
             WindowAppearance::Dark
@@ -1133,7 +1175,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         let config = spec.to_theme_config();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.apply_config(&config);
-            apply_app_theme_defaults(theme);
+            apply_app_theme_defaults(theme, zoom);
         });
         let _ = window;
         return;
@@ -1170,7 +1212,7 @@ pub(crate) fn apply_theme(preference: ThemePreference, window: Option<&mut Windo
         theme.dark_theme = default_dark.clone();
         let active = if target_dark { &default_dark } else { &default_light };
         theme.apply_config(active);
-        apply_app_theme_defaults(theme);
+        apply_app_theme_defaults(theme, zoom);
     });
 }
 
@@ -1246,6 +1288,10 @@ impl GitHunk {
             KeyBinding::new("cmd-k", OpenCommandPalette, None),
             KeyBinding::new("cmd-shift-p", OpenCommandPalette, None),
             KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
+            KeyBinding::new("cmd-=", ZoomIn, None),
+            KeyBinding::new("cmd-+", ZoomIn, None),
+            KeyBinding::new("cmd--", ZoomOut, None),
+            KeyBinding::new("cmd-0", ZoomReset, None),
         ]);
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys([
@@ -1255,6 +1301,10 @@ impl GitHunk {
             KeyBinding::new("ctrl-shift-a", OpenActivity, Some("GitHunk")),
             KeyBinding::new("ctrl-k", OpenCommandPalette, None),
             KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),
+            KeyBinding::new("ctrl-=", ZoomIn, None),
+            KeyBinding::new("ctrl-+", ZoomIn, None),
+            KeyBinding::new("ctrl--", ZoomOut, None),
+            KeyBinding::new("ctrl-0", ZoomReset, None),
         ]);
 
         let StartupConfig {
@@ -1262,6 +1312,8 @@ impl GitHunk {
             recent_repositories,
             workspaces,
         } = startup;
+        let initial_zoom = settings::sanitize_ui_zoom(settings.ui_zoom);
+        apply_ui_zoom_to_window(initial_zoom, window, cx);
         let settings_form = SettingsFormState::new_with(settings);
         let file_tree_diff = FileTreeDiffState::new(&settings_form.settings, cx);
         let search_inputs = SearchInputState::new(window, cx);
@@ -1273,8 +1325,11 @@ impl GitHunk {
                 .try_global::<CurrentThemePreference>()
                 .is_some_and(|preference| preference.0 == ThemePreference::System)
             {
+                let zoom = current_ui_zoom(cx);
                 gpui_kit::component::Theme::sync_system_appearance(Some(window), cx);
-                gpui_kit::component::Theme::update(cx, apply_app_theme_defaults);
+                gpui_kit::component::Theme::update(cx, |theme| {
+                    apply_app_theme_defaults(theme, zoom);
+                });
             }
         });
         let sidebar_view = cx.new(ui::sidebar::SidebarView::new);
@@ -1467,5 +1522,57 @@ impl GitHunk {
             })
             .detach();
         }
+    }
+
+    pub(crate) fn ui_zoom(&self) -> f32 {
+        settings::sanitize_ui_zoom(self.settings_form.settings.ui_zoom)
+    }
+
+    pub(crate) fn set_ui_zoom(
+        &mut self,
+        next: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prev = self.ui_zoom();
+        let next = settings::sanitize_ui_zoom(next);
+        if (next - prev).abs() < 0.001 {
+            apply_ui_zoom_to_window(next, window, cx);
+            return;
+        }
+        let ratio = next / prev;
+        self.settings_form.settings.ui_zoom = next;
+        apply_ui_zoom_to_window(next, window, cx);
+        let rem_size = window.rem_size();
+        let min_sidebar = rems(SIDEBAR_COLLAPSE_THRESHOLD).to_pixels(rem_size);
+        let max_sidebar = rems(SIDEBAR_MAX_WIDTH).to_pixels(rem_size);
+        self.sidebar_expanded_width = (self.sidebar_expanded_width * ratio).clamp(min_sidebar, max_sidebar);
+        self.settings_form.settings.dock.left_width = Some(f32::from(self.sidebar_expanded_width));
+        self.workspace_dock.scale_dock_sizes(ratio, window, cx);
+        for (ix, width) in self.graph_ui.commit_graph_column_widths.iter_mut().enumerate() {
+            if ix != CommitGraphColumn::Description.index() && *width > 0.0 {
+                *width *= ratio;
+            }
+        }
+        if self.settings_form.settings.commit_graph_column_widths.is_some() {
+            self.settings_form.settings.commit_graph_column_widths =
+                Some(self.graph_ui.commit_graph_column_widths);
+        }
+        self.save_settings();
+        cx.notify();
+    }
+
+    pub(crate) fn zoom_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = settings::ui_zoom_step_in(self.ui_zoom());
+        self.set_ui_zoom(next, window, cx);
+    }
+
+    pub(crate) fn zoom_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = settings::ui_zoom_step_out(self.ui_zoom());
+        self.set_ui_zoom(next, window, cx);
+    }
+
+    pub(crate) fn zoom_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_ui_zoom(settings::UI_ZOOM_DEFAULT, window, cx);
     }
 }

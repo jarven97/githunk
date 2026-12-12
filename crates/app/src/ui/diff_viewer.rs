@@ -2224,7 +2224,7 @@ pub(crate) fn render_file_history_panel(
 
     div()
         .debug_selector(|| "file-history-panel".into())
-        .w(px(320.0))
+        .w(gpui_kit::rems(20.0))
         .flex_shrink_0()
         .h_full()
         .min_h_0()
@@ -2722,7 +2722,7 @@ pub(crate) fn render_idea_blame_view(
     let on_toggle_line = blame.on_toggle_line.clone();
     let expanded_line_no = blame.expanded_line.as_ref().map(|p| p.line());
     let scroll_handle = blame.scroll_handle.clone();
-    let blame_gutter_width = cx.theme().mono_font_size * 19.5;
+    let blame_gutter_width = cx.theme().mono_font_size * 19.5 * crate::app::current_ui_zoom(cx);
 
     div()
         .debug_selector(|| "idea-blame-view".into())

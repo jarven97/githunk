@@ -728,6 +728,50 @@ pub(crate) const DEFAULT_DIFF_SPLIT_RATIO: f32 = 0.5;
 pub(crate) const DIFF_SPLIT_RATIO_MIN: f32 = 0.15;
 pub(crate) const DIFF_SPLIT_RATIO_MAX: f32 = 0.85;
 
+pub(crate) const UI_ZOOM_MIN: f32 = 0.75;
+pub(crate) const UI_ZOOM_MAX: f32 = 2.0;
+pub(crate) const UI_ZOOM_DEFAULT: f32 = 1.0;
+pub(crate) const UI_ZOOM_STEPS: &[f32] = &[0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
+
+pub(crate) fn default_ui_zoom() -> f32 {
+    UI_ZOOM_DEFAULT
+}
+
+pub(crate) fn sanitize_ui_zoom(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(UI_ZOOM_MIN, UI_ZOOM_MAX)
+    } else {
+        UI_ZOOM_DEFAULT
+    }
+}
+
+pub(crate) fn ui_zoom_step_in(current: f32) -> f32 {
+    let current = sanitize_ui_zoom(current);
+    UI_ZOOM_STEPS
+        .iter()
+        .copied()
+        .find(|&step| step > current + 0.005)
+        .unwrap_or(UI_ZOOM_MAX)
+}
+
+pub(crate) fn ui_zoom_step_out(current: f32) -> f32 {
+    let current = sanitize_ui_zoom(current);
+    UI_ZOOM_STEPS
+        .iter()
+        .rev()
+        .copied()
+        .find(|&step| step < current - 0.005)
+        .unwrap_or(UI_ZOOM_MIN)
+}
+
+pub(crate) fn ui_zoom_percent(scale: f32) -> u32 {
+    (sanitize_ui_zoom(scale) * 100.0).round() as u32
+}
+
+fn is_default_ui_zoom(value: &f32) -> bool {
+    (*value - UI_ZOOM_DEFAULT).abs() < 0.001
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) enum ConflictViewMode {
     #[default]
@@ -837,6 +881,8 @@ pub(crate) struct AppSettings {
     pub(crate) log_retention_days: Option<u32>,
     #[serde(default)]
     pub(crate) tab_bar_display_mode: TabBarDisplayMode,
+    #[serde(default = "default_ui_zoom", skip_serializing_if = "is_default_ui_zoom")]
+    pub(crate) ui_zoom: f32,
 }
 
 #[derive(Deserialize)]
@@ -886,6 +932,8 @@ struct AppSettingsWire {
     log_retention_days: Option<u32>,
     #[serde(default)]
     tab_bar_display_mode: TabBarDisplayMode,
+    #[serde(default = "default_ui_zoom")]
+    ui_zoom: f32,
 }
 
 impl<'de> Deserialize<'de> for AppSettings {
@@ -933,6 +981,7 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .collect(),
             log_retention_days: wire.log_retention_days.filter(|&days| days > 0),
             tab_bar_display_mode: wire.tab_bar_display_mode,
+            ui_zoom: sanitize_ui_zoom(wire.ui_zoom),
         })
     }
 }
@@ -962,6 +1011,7 @@ impl Default for AppSettings {
             command_palette_mru: Vec::new(),
             log_retention_days: None,
             tab_bar_display_mode: TabBarDisplayMode::default(),
+            ui_zoom: UI_ZOOM_DEFAULT,
         }
     }
 }

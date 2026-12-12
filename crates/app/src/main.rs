@@ -240,6 +240,8 @@ fn main() {
             .join()
             .unwrap_or_else(|_| StartupConfig::load());
         let startup_theme = startup_config.settings.theme;
+        let startup_zoom = settings::sanitize_ui_zoom(startup_config.settings.ui_zoom);
+        cx.set_global(CurrentUiZoom(startup_zoom));
         let startup_recent_paths = startup_config.recent_repositories.paths();
         i18n::apply(startup_config.settings.language);
         if let Some(directory) = settings::default_path().parent() {

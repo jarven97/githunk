@@ -330,7 +330,7 @@ impl UpdateView {
             .child(
                 div()
                     .id("update-release-notes")
-                    .max_h(px(240.))
+                    .max_h(gpui_kit::rems(15.0))
                     .p_3()
                     .rounded_md()
                     .border_1()

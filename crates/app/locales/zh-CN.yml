@@ -1160,3 +1160,7 @@ review.hide_annotations: 隐藏行内批注
 review.show_annotations: 显示行内批注
 review.preview_markdown: 预览 Markdown
 review.preview_title: "审阅预览 · %{name}"
+zoom.in: 放大界面
+zoom.out: 缩小界面
+zoom.reset: "重置缩放 (100%)"
+zoom.label: "界面缩放：%{percent}%"
