@@ -2,10 +2,11 @@ use super::*;
 
 #[derive(Clone)]
 pub(super) struct GroupCache {
-    pub(super) entries: Vec<SidebarEntry>,
+    pub(super) materialized: bool,
+    pub(super) entries: Rc<Vec<SidebarEntry>>,
     pub(super) leaf_count: usize,
     pub(super) filtered_leaf_count: usize,
-    pub(super) visible_entries: Rc<Vec<SidebarEntry>>,
+    pub(super) visible_indices: Rc<Vec<usize>>,
     pub(super) visible_sizes: Rc<Vec<gpui_kit::Size<Pixels>>>,
     pub(super) scroll_handle: VirtualListScrollHandle,
 }
@@ -17,12 +18,28 @@ impl GroupCache {
             .filter(|entry| entry.folder.is_none() && entry.remote_host.is_none())
             .count();
         Self {
-            entries,
+            materialized: true,
+            entries: Rc::new(entries),
             leaf_count,
             filtered_leaf_count: leaf_count,
-            visible_entries: Rc::new(Vec::new()),
+            visible_indices: Rc::new(Vec::new()),
             visible_sizes: Rc::new(Vec::new()),
             scroll_handle: VirtualListScrollHandle::new(),
+        }
+    }
+
+    pub(super) fn unmaterialized(
+        leaf_count: usize,
+        scroll_handle: VirtualListScrollHandle,
+    ) -> Self {
+        Self {
+            materialized: false,
+            entries: Rc::new(Vec::new()),
+            leaf_count,
+            filtered_leaf_count: leaf_count,
+            visible_indices: Rc::new(Vec::new()),
+            visible_sizes: Rc::new(Vec::new()),
+            scroll_handle,
         }
     }
 
@@ -32,40 +49,44 @@ impl GroupCache {
         search_query: &str,
         rem_size: Pixels,
     ) {
+        if !self.materialized {
+            self.filtered_leaf_count = self.leaf_count;
+            self.visible_indices = Rc::new(Vec::new());
+            self.visible_sizes = Rc::new(Vec::new());
+            return;
+        }
         let trimmed = search_query.trim();
         let (visible, filtered_count) = if trimmed.is_empty() {
-            let visible: Vec<SidebarEntry> = sidebar_branches::visible_rows(
+            let visible = sidebar_branches::visible_row_indices(
                 &self.entries,
                 collapsed_folders,
                 |entry| entry.folder.as_ref(),
                 |entry| entry.depth,
-            )
-            .into_iter()
-            .cloned()
-            .collect();
+            );
             (visible, self.leaf_count)
         } else {
-            filter_matching_entries(&self.entries, trimmed)
+            filter_matching_entry_indices(&self.entries, trimmed)
         };
         let row_size = gpui_kit::size(px(0.), rems(ROW_HEIGHT).to_pixels(rem_size));
         self.filtered_leaf_count = filtered_count;
         self.visible_sizes = Rc::new(vec![row_size; visible.len()]);
-        self.visible_entries = Rc::new(visible);
+        self.visible_indices = Rc::new(visible);
     }
 
     pub(super) fn rebuild_sizes(&mut self, rem_size: Pixels) {
         let row_size = gpui_kit::size(px(0.), rems(ROW_HEIGHT).to_pixels(rem_size));
-        self.visible_sizes = Rc::new(vec![row_size; self.visible_entries.len()]);
+        self.visible_sizes = Rc::new(vec![row_size; self.visible_indices.len()]);
     }
 }
 
 impl Default for GroupCache {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
+            materialized: false,
+            entries: Rc::new(Vec::new()),
             leaf_count: 0,
             filtered_leaf_count: 0,
-            visible_entries: Rc::new(Vec::new()),
+            visible_indices: Rc::new(Vec::new()),
             visible_sizes: Rc::new(Vec::new()),
             scroll_handle: VirtualListScrollHandle::new(),
         }
@@ -76,7 +97,7 @@ fn entry_matches_parsed_query(
     entry: &SidebarEntry,
     parsed: &githunk_git_core::ParsedFuzzyQuery,
 ) -> bool {
-    parsed.matches(&entry.search_text)
+    parsed.matches(entry.search_text())
         || parsed.matches(&entry.label)
         || entry
             .suffix
@@ -84,10 +105,10 @@ fn entry_matches_parsed_query(
             .is_some_and(|suffix| parsed.matches(suffix))
 }
 
-pub(super) fn filter_matching_entries(
+pub(super) fn filter_matching_entry_indices(
     entries: &[SidebarEntry],
     query: &str,
-) -> (Vec<SidebarEntry>, usize) {
+) -> (Vec<usize>, usize) {
     let Some(parsed) = githunk_git_core::ParsedFuzzyQuery::new(query) else {
         return (Vec::new(), 0);
     };
@@ -117,11 +138,10 @@ pub(super) fn filter_matching_entries(
         }
     }
 
-    let visible = entries
-        .iter()
+    let visible = keep
+        .into_iter()
         .enumerate()
-        .filter(|&(index, _)| keep[index])
-        .map(|(_, entry)| entry.clone())
+        .filter_map(|(index, kept)| kept.then_some(index))
         .collect();
     (visible, matched_leaves)
 }
@@ -130,7 +150,7 @@ pub(super) struct SidebarCache {
     pub(super) worktree: PathBuf,
     pub(super) revision: u64,
     pub(super) sidebar_fingerprint: Option<u64>,
-    pub(super) group_fingerprints: Option<[u64; 6]>,
+    pub(super) group_fingerprints: [Option<u64>; 6],
     pub(super) grouping_separator: String,
     pub(super) collapsed_folders: HashSet<SidebarFolderId>,
     pub(super) search_queries: [String; 6],
@@ -139,59 +159,106 @@ pub(super) struct SidebarCache {
     pub(super) selected_id: Option<ElementId>,
 }
 
-fn compute_group_fingerprints(tab: &RepoTab, key: &SidebarKey) -> Option<[u64; 6]> {
+pub(super) fn needed_groups_for(
+    key: &SidebarKey,
+    local_branches_collapsed: bool,
+    remote_branches_collapsed: bool,
+    rail_group: Option<SidebarGroup>,
+) -> [bool; 6] {
+    let mut needed = [false; 6];
+    if key.sidebar_collapsed {
+        if let Some(group) = rail_group {
+            needed[group.index()] = true;
+        }
+        for group in SidebarGroup::ALL {
+            if !key.search_query(group).trim().is_empty() {
+                needed[group.index()] = true;
+            }
+        }
+        return needed;
+    }
+
+    if key.active_group == SidebarGroup::Local {
+        let branches_search = !key.search_query(SidebarGroup::Local).trim().is_empty();
+        needed[SidebarGroup::Local.index()] = !local_branches_collapsed || branches_search;
+        needed[SidebarGroup::Remote.index()] = !remote_branches_collapsed
+            || branches_search
+            || !key.search_query(SidebarGroup::Remote).trim().is_empty();
+    } else {
+        needed[key.active_group.index()] = true;
+    }
+    needed
+}
+
+fn fast_group_leaf_count(tab: &RepoTab, group: SidebarGroup) -> usize {
+    let Some(snapshot) = tab.snapshot.as_ref() else {
+        return 0;
+    };
+    let work_dir = &snapshot.context.work_dir;
+    match group {
+        SidebarGroup::Local => snapshot.branches.len(),
+        SidebarGroup::Remote => snapshot
+            .remote_branches
+            .iter()
+            .filter(|branch| {
+                branch
+                    .split_once('/')
+                    .is_some_and(|(remote, name)| !remote.is_empty() && !name.is_empty())
+            })
+            .count(),
+        SidebarGroup::Stashes => snapshot.stashes.len(),
+        SidebarGroup::Tags => snapshot.tags.len(),
+        SidebarGroup::Worktrees => snapshot.worktrees.len(),
+        SidebarGroup::Submodules => snapshot
+            .submodules
+            .iter()
+            .filter(|relative| submodule_target(work_dir, Path::new(relative)).is_some())
+            .count(),
+    }
+}
+
+fn compute_group_fingerprint(tab: &RepoTab, key: &SidebarKey, group: SidebarGroup) -> Option<u64> {
     let snapshot = tab.snapshot.as_ref()?;
-    let mut fps = [0u64; 6];
-
-    // Local branches
     let mut h = DefaultHasher::new();
-    snapshot.branch.hash(&mut h);
-    snapshot.branches.hash(&mut h);
-    snapshot.branch_upstreams.hash(&mut h);
-    key.grouping_separator.hash(&mut h);
-    fps[SidebarGroup::Local.index()] = h.finish();
-
-    // Remote branches
-    let mut h = DefaultHasher::new();
-    snapshot.remotes.hash(&mut h);
-    snapshot.remote_branches.hash(&mut h);
-    key.grouping_separator.hash(&mut h);
-    fps[SidebarGroup::Remote.index()] = h.finish();
-
-    // Stashes
-    let mut h = DefaultHasher::new();
-    snapshot.stashes.hash(&mut h);
-    fps[SidebarGroup::Stashes.index()] = h.finish();
-
-    // Tags
-    let mut h = DefaultHasher::new();
-    snapshot.tags.hash(&mut h);
-    fps[SidebarGroup::Tags.index()] = h.finish();
-
-    // Worktrees
-    let mut h = DefaultHasher::new();
-    key.worktree.hash(&mut h);
-    for wt in &snapshot.worktrees {
-        wt.path.hash(&mut h);
-        wt.branch.hash(&mut h);
-        wt.is_current.hash(&mut h);
-        wt.is_main.hash(&mut h);
-        wt.uncommitted_changes.hash(&mut h);
-        wt.ahead.hash(&mut h);
-        wt.behind.hash(&mut h);
+    match group {
+        SidebarGroup::Local => {
+            snapshot.branch.hash(&mut h);
+            snapshot.branches.hash(&mut h);
+            snapshot.branch_upstreams.hash(&mut h);
+            key.grouping_separator.hash(&mut h);
+        }
+        SidebarGroup::Remote => {
+            snapshot.remotes.hash(&mut h);
+            snapshot.remote_branches.hash(&mut h);
+            key.grouping_separator.hash(&mut h);
+        }
+        SidebarGroup::Stashes => {
+            snapshot.stashes.hash(&mut h);
+        }
+        SidebarGroup::Tags => {
+            snapshot.tags.hash(&mut h);
+        }
+        SidebarGroup::Worktrees => {
+            key.worktree.hash(&mut h);
+            for wt in &snapshot.worktrees {
+                wt.path.hash(&mut h);
+                wt.branch.hash(&mut h);
+                wt.is_current.hash(&mut h);
+                wt.is_main.hash(&mut h);
+                wt.uncommitted_changes.hash(&mut h);
+                wt.ahead.hash(&mut h);
+                wt.behind.hash(&mut h);
+            }
+        }
+        SidebarGroup::Submodules => {
+            snapshot.submodules.hash(&mut h);
+            for relative in &snapshot.submodules {
+                let dirty = snapshot.changes.iter().any(|c| c.path == *relative);
+                dirty.hash(&mut h);
+            }
+        }
     }
-    fps[SidebarGroup::Worktrees.index()] = h.finish();
-
-    // Submodules
-    let mut h = DefaultHasher::new();
-    snapshot.submodules.hash(&mut h);
-    for relative in &snapshot.submodules {
-        let dirty = snapshot.changes.iter().any(|c| c.path == *relative);
-        dirty.hash(&mut h);
-    }
-    fps[SidebarGroup::Submodules.index()] = h.finish();
-
-    Some(fps)
+    Some(h.finish())
 }
 
 impl SidebarCache {
@@ -200,7 +267,7 @@ impl SidebarCache {
             worktree: PathBuf::new(),
             revision: u64::MAX,
             sidebar_fingerprint: None,
-            group_fingerprints: None,
+            group_fingerprints: [None; 6],
             grouping_separator: String::new(),
             collapsed_folders: HashSet::new(),
             search_queries: std::array::from_fn(|_| String::new()),
@@ -210,55 +277,75 @@ impl SidebarCache {
         }
     }
 
-    pub(super) fn sync(&mut self, tab: &RepoTab, key: &SidebarKey) {
+    pub(super) fn sync(&mut self, tab: &RepoTab, key: &SidebarKey, needed: [bool; 6]) {
         let sidebar_fingerprint = tab
             .snapshot
             .as_ref()
             .map(|snapshot| snapshot.sidebar_fingerprint);
         let force_all = self.worktree != key.worktree;
-        let needs_check = force_all
+        let data_may_have_changed = force_all
             || self.grouping_separator != key.grouping_separator
             || self.revision != key.revision
             || self.sidebar_fingerprint != sidebar_fingerprint;
 
         let mut rebuilt_groups = [false; 6];
         let mut any_rebuilt = false;
-        if needs_check {
-            let next_fps = compute_group_fingerprints(tab, key);
-            match next_fps {
-                None => {
-                    if self.group_fingerprints.is_some() || force_all {
-                        let scroll_handles: [_; 6] =
-                            std::array::from_fn(|index| self.groups[index].scroll_handle.clone());
-                        self.groups = std::array::from_fn(|_| GroupCache::default());
-                        for (group, scroll_handle) in self.groups.iter_mut().zip(scroll_handles) {
-                            group.scroll_handle = scroll_handle;
-                        }
-                        rebuilt_groups = [true; 6];
+
+        if tab.snapshot.is_none() {
+            if self.group_fingerprints.iter().any(Option::is_some)
+                || self
+                    .groups
+                    .iter()
+                    .any(|g| g.materialized || g.leaf_count > 0)
+                || force_all
+            {
+                for group in &mut self.groups {
+                    let scroll_handle = group.scroll_handle.clone();
+                    *group = GroupCache::unmaterialized(0, scroll_handle);
+                }
+                self.group_fingerprints = [None; 6];
+                rebuilt_groups = [true; 6];
+                any_rebuilt = true;
+            }
+        } else {
+            for group in SidebarGroup::ALL {
+                let idx = group.index();
+                if !needed[idx] {
+                    let expected_count = fast_group_leaf_count(tab, group);
+                    if self.groups[idx].materialized
+                        || self.groups[idx].leaf_count != expected_count
+                        || self.group_fingerprints[idx].is_some()
+                    {
+                        let scroll_handle = self.groups[idx].scroll_handle.clone();
+                        self.groups[idx] =
+                            GroupCache::unmaterialized(expected_count, scroll_handle);
+                        self.group_fingerprints[idx] = None;
+                        rebuilt_groups[idx] = true;
+                        any_rebuilt = true;
+                    }
+                    continue;
+                }
+                if !self.groups[idx].materialized || data_may_have_changed {
+                    let next_fp = compute_group_fingerprint(tab, key, group);
+                    let changed = !self.groups[idx].materialized
+                        || force_all
+                        || self.group_fingerprints[idx] != next_fp;
+                    if changed {
+                        let scroll_handle = self.groups[idx].scroll_handle.clone();
+                        let mut updated = build_single_group_cache(tab, key, group);
+                        updated.scroll_handle = scroll_handle;
+                        self.groups[idx] = updated;
+                        self.group_fingerprints[idx] = next_fp;
+                        rebuilt_groups[idx] = true;
                         any_rebuilt = true;
                     }
                 }
-                Some(fps) => {
-                    let prev_fps = self.group_fingerprints;
-                    for group in SidebarGroup::ALL {
-                        let idx = group.index();
-                        let changed =
-                            force_all || prev_fps.is_none_or(|prev| prev[idx] != fps[idx]);
-                        if changed {
-                            let scroll_handle = self.groups[idx].scroll_handle.clone();
-                            let mut updated = build_single_group_cache(tab, key, group);
-                            updated.scroll_handle = scroll_handle;
-                            self.groups[idx] = updated;
-                            rebuilt_groups[idx] = true;
-                            any_rebuilt = true;
-                        }
-                    }
-                }
             }
+        }
+        if data_may_have_changed {
             self.revision = key.revision;
             self.worktree = key.worktree.clone();
             self.sidebar_fingerprint = sidebar_fingerprint;
-            self.group_fingerprints = next_fps;
             self.grouping_separator = key.grouping_separator.clone();
         }
 
@@ -276,15 +363,22 @@ impl SidebarCache {
         }
         for (index, group) in self.groups.iter_mut().enumerate() {
             let query_changed = self.search_queries[index] != key.search_queries[index];
-            if rebuilt_groups[index] || dirty_folder_groups[index] || query_changed {
+            if query_changed {
+                self.search_queries[index] = key.search_queries[index].clone();
+            }
+            if !group.materialized {
+                continue;
+            }
+            if rebuilt_groups[index]
+                || dirty_folder_groups[index]
+                || query_changed
+                || (group.visible_indices.is_empty() && !group.entries.is_empty() && needed[index])
+            {
                 group.rebuild_visible(
                     &key.collapsed_folders,
                     &key.search_queries[index],
                     key.rem_size,
                 );
-                if query_changed {
-                    self.search_queries[index] = key.search_queries[index].clone();
-                }
             } else if rem_changed {
                 group.rebuild_sizes(key.rem_size);
             }
@@ -296,7 +390,7 @@ impl SidebarCache {
             self.selected_id = self.selected_id.take().filter(|selected| {
                 self.groups
                     .iter()
-                    .flat_map(|group| &group.entries)
+                    .flat_map(|group| group.entries.iter())
                     .any(|entry| &entry.id == selected)
             });
         }
@@ -381,17 +475,22 @@ pub(super) fn branch_entries(
                 (None, Some(SidebarTarget::Branch(_))) => EntryAction::Select,
                 _ => EntryAction::Inert,
             };
-            let search_text: SharedString = if row.folder.is_some() {
-                row.accessibility_label.clone().into()
+            let raw_search = if row.folder.is_some() {
+                &row.accessibility_label
             } else {
-                row.identity.clone().into()
+                &row.identity
             };
+            let search_text: Option<SharedString> =
+                (raw_search != &row.label).then(|| raw_search.clone().into());
+            let accessibility_label: Option<SharedString> = (row.accessibility_label
+                != *raw_search)
+                .then(|| row.accessibility_label.clone().into());
             SidebarEntry {
                 id: entry_id(tab_id, group, &row.identity),
                 group,
                 label: row.label.into(),
                 search_text,
-                accessibility_label: row.accessibility_label.into(),
+                accessibility_label,
                 tooltip: None,
                 suffix: None,
                 worktree_meta: None,
@@ -454,9 +553,13 @@ pub(super) fn worktree_entries_for(tab: &RepoTab, key: &SidebarKey) -> Vec<Sideb
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned());
             let search_text = match dir_name.as_deref() {
-                Some(dir) if dir != label => format!("{label} {dir}"),
-                _ => label.clone(),
+                Some(dir) if dir != label => Some(format!("{label} {dir}").into()),
+                _ => None,
             };
+            let full_path = worktree.path.display().to_string();
+            let accessibility_label = (full_path
+                != search_text.as_deref().unwrap_or(label.as_str()))
+            .then(|| full_path.into());
             let tooltip = Some(worktree_tooltip_text(worktree));
             SidebarEntry {
                 id: entry_id(
@@ -465,9 +568,9 @@ pub(super) fn worktree_entries_for(tab: &RepoTab, key: &SidebarKey) -> Vec<Sideb
                     &worktree.path.to_string_lossy(),
                 ),
                 group: SidebarGroup::Worktrees,
-                accessibility_label: worktree.path.display().to_string().into(),
+                accessibility_label,
                 label: label.into(),
-                search_text: search_text.into(),
+                search_text,
                 tooltip,
                 suffix: None,
                 worktree_meta: Some(WorktreeEntryMeta {
@@ -531,8 +634,10 @@ pub(super) fn build_single_group_cache(
                     id: entry_id(key.tab_id, SidebarGroup::Stashes, &stash.reference),
                     group: SidebarGroup::Stashes,
                     label: stash.subject.clone().into(),
-                    search_text: format!("{} {}", stash.subject, stash.reference).into(),
-                    accessibility_label: format!("{}: {}", stash.reference, stash.subject).into(),
+                    search_text: Some(format!("{} {}", stash.subject, stash.reference).into()),
+                    accessibility_label: Some(
+                        format!("{}: {}", stash.reference, stash.subject).into(),
+                    ),
                     tooltip: None,
                     suffix: None,
                     worktree_meta: None,
@@ -555,8 +660,8 @@ pub(super) fn build_single_group_cache(
                     id: entry_id(key.tab_id, SidebarGroup::Tags, tag),
                     group: SidebarGroup::Tags,
                     label: tag.clone().into(),
-                    search_text: tag.clone().into(),
-                    accessibility_label: tag.clone().into(),
+                    search_text: None,
+                    accessibility_label: None,
                     tooltip: None,
                     suffix: None,
                     worktree_meta: None,
@@ -607,8 +712,8 @@ pub(super) fn build_single_group_cache(
                         id: entry_id(key.tab_id, SidebarGroup::Submodules, relative),
                         group: SidebarGroup::Submodules,
                         label: relative.clone().into(),
-                        search_text: relative.clone().into(),
-                        accessibility_label: path.display().to_string().into(),
+                        search_text: None,
+                        accessibility_label: Some(path.display().to_string().into()),
                         tooltip,
                         suffix: None,
                         worktree_meta: None,

@@ -75,7 +75,7 @@ fn tab() -> RepoTab {
 fn collapsing_a_group_reuses_cached_entries_and_keeps_all_headers() {
     let tab = tab();
     let mut cache = SidebarCache::new();
-    cache.sync(&tab, &key(&tab));
+    cache.sync(&tab, &key(&tab), [true; 6]);
     assert_eq!(
         cache
             .groups
@@ -91,7 +91,7 @@ fn collapsing_a_group_reuses_cached_entries_and_keeps_all_headers() {
     let mut tab = tab;
     tab.toggle_sidebar_group(SidebarGroup::Tags);
     let key = key(&tab);
-    cache.sync(&tab, &key);
+    cache.sync(&tab, &key, [true; 6]);
 
     assert_eq!(
         cache.groups[SidebarGroup::Tags.index()].entries.as_ptr(),
@@ -134,21 +134,21 @@ fn collapsing_a_group_does_not_collapse_the_sidebar() {
 fn sidebar_cache_refreshes_when_non_ref_data_changes() {
     let mut tab = tab();
     let mut cache = SidebarCache::new();
-    cache.sync(&tab, &key(&tab));
-    let stashes = cache.groups[SidebarGroup::Stashes.index()].entries.as_ptr();
+    cache.sync(&tab, &key(&tab), [true; 6]);
+    let stashes = cache.groups[SidebarGroup::Stashes.index()].entries.clone();
 
     tab.apply_snapshot(tab.snapshot.clone().expect("test snapshot"));
-    cache.sync(&tab, &key(&tab));
-    assert_eq!(
-        cache.groups[SidebarGroup::Stashes.index()].entries.as_ptr(),
-        stashes
-    );
+    cache.sync(&tab, &key(&tab), [true; 6]);
+    assert!(Rc::ptr_eq(
+        &cache.groups[SidebarGroup::Stashes.index()].entries,
+        &stashes
+    ));
 
     let mut snapshot = tab.snapshot.clone().expect("test snapshot");
     snapshot.stashes[0].subject = "Updated stash".into();
     snapshot.sidebar_fingerprint += 1;
     tab.apply_snapshot(snapshot);
-    cache.sync(&tab, &key(&tab));
+    cache.sync(&tab, &key(&tab), [true; 6]);
     assert_eq!(
         cache.groups[SidebarGroup::Stashes.index()].entries[0].label,
         "Updated stash"
@@ -209,7 +209,7 @@ fn only_leaf_entries_have_context_menu_targets() {
     let groups = group_caches(&tab, &key(&tab));
     let folders: Vec<_> = groups
         .iter()
-        .flat_map(|group| &group.entries)
+        .flat_map(|group| group.entries.iter())
         .filter(|entry| entry.folder.is_some())
         .collect();
 
@@ -224,7 +224,7 @@ fn only_leaf_entries_have_context_menu_targets() {
     }
     for leaf in groups
         .iter()
-        .flat_map(|group| &group.entries)
+        .flat_map(|group| group.entries.iter())
         .filter(|entry| entry.folder.is_none() && entry.remote_host.is_none())
     {
         assert!(leaf.target.is_some());
@@ -469,15 +469,15 @@ fn sidebar_cache_search_filters_counts_and_preserves_ancestor_folders() {
         grouping_separator: "-".into(),
         ..key(&tab)
     };
-    cache.sync(&tab, &search_key);
+    cache.sync(&tab, &search_key, [true; 6]);
 
     let local = &cache.groups[SidebarGroup::Local.index()];
     assert_eq!(local.filtered_leaf_count, 1);
-    assert_eq!(local.visible_entries.len(), 3);
-    assert_eq!(local.visible_entries[0].label, "20260115");
-    assert_eq!(local.visible_entries[1].label, "dev");
+    assert_eq!(local.visible_indices.len(), 3);
+    assert_eq!(local.entries[local.visible_indices[0]].label, "20260115");
+    assert_eq!(local.entries[local.visible_indices[1]].label, "dev");
     assert_eq!(
-        local.visible_entries[2].label,
+        local.entries[local.visible_indices[2]].label,
         "featSampleItemsPanelSimpleBatchEdit"
     );
 
@@ -486,9 +486,10 @@ fn sidebar_cache_search_filters_counts_and_preserves_ancestor_folders() {
     assert_eq!(tags.filtered_leaf_count, 2);
     let submodules = &cache.groups[SidebarGroup::Submodules.index()];
     assert_eq!(submodules.filtered_leaf_count, 1);
-    assert_eq!(submodules.visible_entries[0].label, "vendor/lib");
+    let sub_idx = submodules.visible_indices[0];
+    assert_eq!(submodules.entries[sub_idx].label, "vendor/lib");
     assert_eq!(
-        submodules.visible_entries[0].submodule_meta,
+        submodules.entries[sub_idx].submodule_meta,
         Some(SubmoduleEntryMeta {
             initialized: false,
             dirty: false,
@@ -631,4 +632,79 @@ fn resolves_remote_branch_checkout_to_tracking_local_or_new_local_branch() {
         resolve_remote_branch_checkout(snapshot, "origin/20260101-dev-fixWindowTips"),
         Some(("20260101-dev-fixWindowTips".into(), true))
     );
+}
+
+#[test]
+fn lazy_sidebar_cache_only_materializes_needed_groups_and_releases_collapsed_groups() {
+    let tab = tab();
+    let mut cache = SidebarCache::new();
+    let initial_key = key(&tab);
+    let branches_only = needed_groups_for(&initial_key, false, false, None);
+    cache.sync(&tab, &initial_key, branches_only);
+
+    assert!(cache.groups[SidebarGroup::Local.index()].materialized);
+    assert!(cache.groups[SidebarGroup::Remote.index()].materialized);
+    for inactive in [
+        SidebarGroup::Tags,
+        SidebarGroup::Stashes,
+        SidebarGroup::Worktrees,
+        SidebarGroup::Submodules,
+    ] {
+        let group = &cache.groups[inactive.index()];
+        assert!(!group.materialized);
+        assert!(group.entries.is_empty());
+        assert!(group.visible_indices.is_empty());
+    }
+    assert_eq!(cache.groups[SidebarGroup::Tags.index()].leaf_count, 2);
+    assert_eq!(cache.groups[SidebarGroup::Stashes.index()].leaf_count, 1);
+
+    let tags_key = SidebarKey {
+        active_group: SidebarGroup::Tags,
+        ..initial_key.clone()
+    };
+    let tags_only = needed_groups_for(&tags_key, false, false, None);
+    cache.sync(&tab, &tags_key, tags_only);
+    assert!(cache.groups[SidebarGroup::Tags.index()].materialized);
+    assert_eq!(cache.groups[SidebarGroup::Tags.index()].entries.len(), 2);
+    assert!(!cache.groups[SidebarGroup::Local.index()].materialized);
+    assert!(cache.groups[SidebarGroup::Local.index()].entries.is_empty());
+    assert_eq!(cache.groups[SidebarGroup::Local.index()].leaf_count, 2);
+
+    // Collapsing Remote within Branches releases its entries while keeping its count.
+    let collapsed_remote = needed_groups_for(&initial_key, false, true, None);
+    cache.sync(&tab, &initial_key, collapsed_remote);
+    assert!(cache.groups[SidebarGroup::Local.index()].materialized);
+    assert!(!cache.groups[SidebarGroup::Remote.index()].materialized);
+    assert!(
+        cache.groups[SidebarGroup::Remote.index()]
+            .entries
+            .is_empty()
+    );
+    assert_eq!(cache.groups[SidebarGroup::Remote.index()].leaf_count, 1);
+}
+
+#[test]
+fn sidebar_cache_reuses_entries_rc_and_filters_via_indices_without_cloning() {
+    let mut tab = tab();
+    let mut cache = SidebarCache::new();
+    let k1 = key(&tab);
+    cache.sync(&tab, &k1, needed_groups_for(&k1, false, false, None));
+    let before_rc = cache.groups[SidebarGroup::Local.index()].entries.clone();
+    assert_eq!(
+        cache.groups[SidebarGroup::Local.index()]
+            .visible_indices
+            .len(),
+        2
+    );
+
+    tab.set_sidebar_search_query(SidebarGroup::Local, "main".into());
+    let k2 = key(&tab);
+    cache.sync(&tab, &k2, needed_groups_for(&k2, false, false, None));
+    assert!(Rc::ptr_eq(
+        &before_rc,
+        &cache.groups[SidebarGroup::Local.index()].entries
+    ));
+    let local = &cache.groups[SidebarGroup::Local.index()];
+    assert_eq!(local.visible_indices.len(), 1);
+    assert_eq!(local.entries[local.visible_indices[0]].label, "main");
 }

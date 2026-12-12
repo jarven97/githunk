@@ -25,18 +25,34 @@ use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
 
-const REPO_CACHE_CAPACITY: usize = 16;
+const REPO_CACHE_CAPACITY: usize = 4;
 
 struct CachedRepoEntry {
     dir: PathBuf,
+    common_dir: PathBuf,
     config_path: PathBuf,
     config_stamp: Option<(std::time::SystemTime, u64)>,
     repo: Arc<gix::ThreadSafeRepository>,
 }
 
+fn repo_cache() -> &'static Mutex<Vec<CachedRepoEntry>> {
+    static CACHE: OnceLock<Mutex<Vec<CachedRepoEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(REPO_CACHE_CAPACITY)))
+}
+
 fn file_stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Evicts cached `gix::ThreadSafeRepository` handles matching `work_dir` or
+/// `common_dir` when a repository tab is parked or closed so packfile mappings
+/// and parsed config are released promptly.
+pub fn evict_cached_repo(work_dir: &Path, common_dir: Option<&Path>) {
+    let mut entries = repo_cache().lock();
+    entries.retain(|entry| {
+        entry.dir != work_dir && common_dir.is_none_or(|cd| entry.common_dir != cd)
+    });
 }
 
 /// Opens a `gix::Repository` via a shared process-wide `ThreadSafeRepository`
@@ -45,8 +61,7 @@ fn file_stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
 /// scratch on every call. Automatically invalidates whenever `.git/config`
 /// changes on disk.
 pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error> {
-    static CACHE: OnceLock<Mutex<Vec<CachedRepoEntry>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(Vec::with_capacity(REPO_CACHE_CAPACITY)));
+    let cache = repo_cache();
     let key = dir.to_path_buf();
     {
         let mut entries = cache.lock();
@@ -63,7 +78,8 @@ pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error
     }
     let opened = Arc::new(gix::ThreadSafeRepository::open(dir)?);
     let local = opened.to_thread_local();
-    let config_path = local.common_dir().join("config");
+    let common_dir = local.common_dir().to_path_buf();
+    let config_path = common_dir.join("config");
     let config_stamp = file_stamp(&config_path);
     {
         let mut entries = cache.lock();
@@ -74,6 +90,7 @@ pub(crate) fn open_repo_cached(dir: &Path) -> Result<gix::Repository, gix::Error
         }
         entries.push(CachedRepoEntry {
             dir: key,
+            common_dir,
             config_path,
             config_stamp,
             repo: opened,
@@ -174,3 +191,68 @@ pub use operations::{
     tag_annotation, unstage_all_changes, unstage_file, unstage_patch, update_submodule,
     write_resolved_file,
 };
+
+#[cfg(test)]
+mod repo_cache_tests {
+    use super::*;
+    use std::process::Command;
+
+    struct TempDirGuard(PathBuf);
+
+    impl TempDirGuard {
+        fn new(label: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "githunk-repo-cache-{label}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("clock")
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&path).expect("create temp dir");
+            let status = Command::new("git")
+                .arg("init")
+                .arg("-q")
+                .current_dir(&path)
+                .status()
+                .expect("git init");
+            assert!(status.success());
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            evict_cached_repo(&self.0, None);
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn is_cached(dir: &Path) -> bool {
+        repo_cache().lock().iter().any(|entry| entry.dir == dir)
+    }
+
+    #[test]
+    fn repo_cache_caps_at_4_mru_entries_and_evicts_by_work_or_common_dir() {
+        let repos: Vec<_> = (0..5)
+            .map(|idx| TempDirGuard::new(&format!("r{idx}")))
+            .collect();
+        for repo in &repos {
+            open_repo_cached(&repo.0).expect("open cached repo");
+        }
+        assert!(
+            !is_cached(&repos[0].0),
+            "opening 5th repo should evict LRU 1st repo under capacity 4"
+        );
+        let r4_common = repos[4].0.join(".git");
+        let cached_r4_common = repo_cache()
+            .lock()
+            .iter()
+            .find(|entry| entry.dir == repos[4].0)
+            .map(|entry| entry.common_dir.clone())
+            .expect("r4 cached");
+        evict_cached_repo(Path::new("/nonexistent"), Some(&cached_r4_common));
+        assert!(!is_cached(&repos[4].0));
+        let _ = r4_common;
+    }
+}
