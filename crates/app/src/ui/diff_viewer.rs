@@ -1382,8 +1382,8 @@ pub(crate) fn render_diff(
 
     div()
         .flex_1()
+        .size_full()
         .min_w_0()
-        .h_full()
         .bg(colors.background)
         .text_color(colors.foreground)
         .flex()
@@ -1952,6 +1952,7 @@ pub(crate) fn render_diff(
         .child(
             div()
                 .flex_1()
+                .w_full()
                 .min_h_0()
                 .min_w_0()
                 .flex()

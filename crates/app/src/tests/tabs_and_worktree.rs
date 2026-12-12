@@ -1566,6 +1566,66 @@ fn persisted_tab_path_keeps_parent_repository_when_viewing_submodule() {
 }
 
 #[gpui_kit::test]
+fn waking_parked_submodule_tab_preserves_parent_stack_and_root_identity(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let parent = test_repo();
+    let submodule = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    app.update(cx, |app, cx| {
+        app.open_repository(parent.path.clone(), cx);
+    });
+    cx.run_until_parked();
+
+    let tab_id = app.read_with(cx, |app, cx| {
+        app.active_tab().expect("active tab").read(cx).id
+    });
+
+    // Simulate entering a submodule and parking the tab when switching away.
+    app.update(cx, |app, cx| {
+        let tab = app.repository_tab(tab_id, cx).expect("repo tab");
+        tab.update(cx, |tab, _| {
+            assert!(tab.begin_context_switch(
+                submodule.path.clone(),
+                vec![parent.path.clone()],
+            ));
+            tab.park();
+        });
+        app.tab_state.restored_tabs.insert(tab_id);
+        app.start_repository_load(tab_id, submodule.path.clone(), false, cx);
+    });
+    cx.run_until_parked();
+    cx.run_until_parked();
+
+    app.read_with(cx, |app, cx| {
+        let tab = app.repository_tab(tab_id, cx).expect("repo tab").read(cx);
+        assert_eq!(tab.parent_stack, vec![parent.path.clone()]);
+        assert_eq!(
+            tab.snapshot
+                .as_ref()
+                .expect("reloaded snapshot")
+                .context
+                .parent_stack,
+            vec![parent.path.clone()]
+        );
+        assert_eq!(GitHunk::persisted_tab_path_fast(tab), parent.path);
+        assert_eq!(
+            tab.repo_name(),
+            parent
+                .path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
     cx: &mut gpui_kit::TestAppContext,
 ) {

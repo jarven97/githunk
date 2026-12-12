@@ -819,7 +819,7 @@ fn working_tree_context_menu(
     on_stash_changes: GraphActionFn,
     on_stage_all: GraphActionFn,
     on_unstage_all: GraphActionFn,
-    on_discard_all: GraphActionFn,
+    on_discard_all: GraphWindowActionFn,
     tab: Entity<RepoTab>,
     cx: &gpui_kit::App,
 ) -> gpui_kit::component::menu::PopupMenu {
@@ -857,7 +857,7 @@ fn working_tree_context_menu(
         PopupMenuItem::new(crate::t!("files.discard_all").to_string())
             .icon(AssetIconName::Trash)
             .disabled(busy || (!has_unstaged && !has_staged))
-            .on_click(move |_, _, cx| on_discard_all(cx)),
+            .on_click(move |_, window, cx| on_discard_all(window, cx)),
     )
 }
 

@@ -22,7 +22,7 @@ pub(crate) struct CommitGraphBodyHost {
     pub(crate) on_stash_changes: GraphActionFn,
     pub(crate) on_stage_all: GraphActionFn,
     pub(crate) on_unstage_all: GraphActionFn,
-    pub(crate) on_discard_all: GraphActionFn,
+    pub(crate) on_discard_all: GraphWindowActionFn,
     pub(crate) sidebar_host: crate::ui::sidebar::SidebarHost,
 }
 

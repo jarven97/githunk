@@ -213,6 +213,7 @@ impl RepoTab {
     }
 
     fn select_change(&mut self, path: PathBuf, staged: bool) {
+        self.clear_commit_selection();
         let review = self.review_mut();
         review.selected_path = Some(path.clone());
         review.selected_change_staged = staged;

@@ -720,12 +720,16 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        tab.update(cx, |tab, _| tab.clear_commit_selection());
         let log_detail = format!("resolve-submodule {} ({resolution:?})", path.display());
         let notice = t!(
             "conflict.submodule_resolved",
             path = path.display().to_string()
         )
         .to_string();
+        self.file_tree_diff.conflict_advance_after_resolve = true;
+        self.file_tree_diff.conflict_model_key = None;
+        self.file_tree_diff.conflict_model = None;
         self.run_toolbar_git_operation_full(
             tab,
             Some(state::ActiveToolbarOperation::SaveResolved),
@@ -1278,6 +1282,39 @@ impl GitHunk {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn confirm_discard_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let count = {
+            let tab = tab.read(cx);
+            if tab.busy.is_some() || tab.changes().is_empty() {
+                return;
+            }
+            tab.changes().len()
+        };
+        let app = cx.weak_entity();
+        window.open_alert_dialog(cx, move |alert, _window, cx| {
+            let app = app.clone();
+            alert
+                .title(t!("files.discard_all_confirm_title").to_string())
+                .description(
+                    t!("files.discard_all_confirm_description", count = count).to_string(),
+                )
+                .icon(
+                    Icon::new(AssetIconName::TriangleAlert)
+                        .text_color(cx.theme().colors.danger),
+                )
+                .confirm()
+                .ok_text(t!("files.discard_all").to_string())
+                .cancel_text(t!("common.cancel").to_string())
+                .ok_variant(ButtonVariant::Danger)
+                .on_ok(move |_, _, cx| {
+                    app.update(cx, |app, cx| app.discard_all(cx)).is_ok()
+                })
+        });
     }
 
     pub(crate) fn discard_all(&mut self, cx: &mut Context<Self>) {
@@ -3790,6 +3827,12 @@ impl GitHunk {
         use ui::sidebar::{SidebarGitAction, SidebarStashAction};
         if let SidebarGitAction::CheckoutRemoteBranch(remote_branch) = action {
             return self.checkout_remote_branch_for_tab(tab, remote_branch, window, cx);
+        }
+        if matches!(action, SidebarGitAction::ResolveSubmoduleConflict { .. }) {
+            tab.update(cx, |tab, _| tab.clear_commit_selection());
+            self.file_tree_diff.conflict_advance_after_resolve = true;
+            self.file_tree_diff.conflict_model_key = None;
+            self.file_tree_diff.conflict_model = None;
         }
         let busy_message = action.busy_message();
         let success_message = action.success_message();

@@ -12,7 +12,7 @@ use gpui_kit::component::skeleton::Skeleton;
 use gpui_kit::component::tree::{Tree, TreeState};
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, ThemeColor};
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Entity, SharedString, div, px, relative};
+use gpui_kit::{App, Entity, SharedString, Window, div, px, relative};
 
 use crate::language_icons::file_icon_for_path;
 use crate::tree_builder::{
@@ -21,6 +21,7 @@ use crate::tree_builder::{
 };
 
 pub type FileTreeActionCallback = Rc<dyn Fn(&mut App)>;
+pub type FileTreeWindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type FileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub type FileTreeBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 pub type FileTreePathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
@@ -93,7 +94,7 @@ pub struct FileTreeCallbacks {
     pub on_set_all_expanded: FileTreeBoolCallback,
     pub on_stage_all: FileTreeActionCallback,
     pub on_unstage_all: FileTreeActionCallback,
-    pub on_discard_all: FileTreeActionCallback,
+    pub on_discard_all: FileTreeWindowActionCallback,
     pub on_stage_path: FileTreePathFlagCallback,
     pub on_select_path: FileTreePathFlagCallback,
     pub on_discard_path: FileTreePathCallback,
@@ -223,7 +224,7 @@ pub fn render_changed_files(
                                 .disabled(busy || total == 0)
                                 .accessibility_label(labels.discard_all.clone())
                                 .tooltip(labels.discard_all.clone())
-                                .on_click(move |_, _, cx| on_discard_all(cx)),
+                                .on_click(move |_, window, cx| on_discard_all(window, cx)),
                         ),
                 ),
         )
@@ -866,7 +867,7 @@ pub fn render_changed_files_toolbar(
                         .disabled(busy || total == 0)
                         .accessibility_label(props.labels.discard_all.clone())
                         .tooltip(props.labels.discard_all.clone())
-                        .on_click(move |_, _, cx| on_discard_all(cx)),
+                        .on_click(move |_, window, cx| on_discard_all(window, cx)),
                 ),
         )
         .into_any_element()
