@@ -1563,3 +1563,180 @@ fn changed_files_omits_section_dots_and_directory_counts() {
         },
     );
 }
+
+#[test]
+fn conflict_merge_view_fills_center_pane_width() {
+    with_test_context("conflict_merge_view_fills_center_pane_width", |cx| {
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        let parent_hex = githunk_git_core::oid_hex(&repo.history.commits[1].oid);
+
+        cli.run(
+            &repo.path,
+            &["switch", "-c", "feature/conflict-width", &parent_hex],
+        )
+        .expect("create feature branch");
+        fs::write(repo.path.join("notes.txt"), "feature line\n").expect("write feature line");
+        cli.run(&repo.path, &["add", "notes.txt"])
+            .expect("stage feature line");
+        cli.output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "feature conflict",
+            ],
+            None,
+        )
+        .expect("commit feature conflict");
+        cli.run(&repo.path, &["switch", "main"])
+            .expect("switch back to main");
+        let merge_output = cli
+            .output_unchecked(&repo.path, &["merge", "feature/conflict-width"], None)
+            .expect("run conflicting merge");
+        assert!(!merge_output.status.success());
+        reload_test_repo(&mut repo);
+
+        let (app, cx) = mount_repo_with_root(cx, &repo);
+        cx.update(|window, cx| window.render_frame(cx));
+        app.update(cx, |app, cx| {
+            app.set_conflict_view_mode(crate::settings::ConflictViewMode::TwoPlusOne, cx);
+            app.select_path(PathBuf::from("notes.txt"), false, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+
+        let diff_bounds = cx
+            .debug_bounds("diff-view")
+            .expect("diff-view should be rendered");
+        let conflict_bounds = cx
+            .debug_bounds("conflict-workspace-2plus1")
+            .or_else(|| cx.debug_bounds("conflict-workspace-3col"))
+            .expect("conflict workspace should be rendered");
+        assert!(
+            diff_bounds.size.width > gpui_kit::px(400.0),
+            "diff-view should stretch to fill center pane, got {:?}",
+            diff_bounds.size.width
+        );
+        assert!(
+            conflict_bounds.size.width >= diff_bounds.size.width - gpui_kit::px(2.0),
+            "conflict workspace width ({:?}) should fill diff-view width ({:?})",
+            conflict_bounds.size.width,
+            diff_bounds.size.width
+        );
+    });
+}
+
+#[test]
+fn selecting_change_and_resolving_submodule_conflict_clears_commit_selection() {
+    with_test_context(
+        "selecting_change_and_resolving_submodule_conflict_clears_commit_selection",
+        |cx| {
+            let repo = test_repo_with_parent();
+            let commit_oid = repo.history.commits[0].oid;
+            let (app, cx) = mount_repo(cx, &repo);
+
+            app.update(cx, |app, cx| {
+                let tab = app.active_tab().expect("active tab");
+                tab.update(cx, |tab, _| tab.select_commit(commit_oid));
+                assert_eq!(tab.read(cx).selected_commit(), Some(commit_oid));
+
+                app.select_path(PathBuf::from("notes.txt"), false, cx);
+                assert_eq!(
+                    tab.read(cx).selected_commit(),
+                    None,
+                    "selecting a working tree change should clear commit selection"
+                );
+
+                tab.update(cx, |tab, _| tab.select_commit(commit_oid));
+                assert_eq!(tab.read(cx).selected_commit(), Some(commit_oid));
+
+                app.resolve_submodule_conflict(
+                    PathBuf::from("vendor/sub"),
+                    githunk_git_core::SubmoduleConflictResolution::Current,
+                    cx,
+                );
+                assert_eq!(
+                    tab.read(cx).selected_commit(),
+                    None,
+                    "resolving a submodule conflict should clear commit selection"
+                );
+                assert!(
+                    app.file_tree_diff.conflict_advance_after_resolve,
+                    "resolving a submodule conflict should arm conflict auto-advance"
+                );
+            });
+            cx.run_until_parked();
+        },
+    );
+}
+
+#[test]
+fn discard_and_delete_actions_require_confirmation_dialog() {
+    use gpui_kit::component::WindowExt as _;
+
+    with_test_context(
+        "discard_and_delete_actions_require_confirmation_dialog",
+        |cx| {
+            let mut repo = test_repo();
+            let cli = GitCli::default();
+            fs::write(repo.path.join("notes.txt"), "dirty content\n").expect("modify tracked file");
+            fs::write(repo.path.join("extra.txt"), "untracked\n").expect("create untracked file");
+            repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+
+            let (app, cx) = mount_repo_with_root(cx, &repo);
+            cx.update(|window, cx| window.render_frame(cx));
+
+            // 1. Discard all opens confirmation dialog without discarding yet.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| app.confirm_discard_all(window, cx));
+            });
+            assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+            assert_eq!(
+                fs::read_to_string(repo.path.join("notes.txt")).unwrap(),
+                "dirty content\n"
+            );
+            cx.update(|window, cx| window.close_dialog(cx));
+
+            // 2. Discard single file opens confirmation dialog without discarding yet.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.confirm_discard_path(PathBuf::from("notes.txt"), window, cx);
+                });
+            });
+            assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+            assert_eq!(
+                fs::read_to_string(repo.path.join("notes.txt")).unwrap(),
+                "dirty content\n"
+            );
+            cx.update(|window, cx| window.close_dialog(cx));
+
+            // 3. Delete file opens confirmation dialog without deleting yet.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.confirm_delete_path(PathBuf::from("extra.txt"), window, cx);
+                });
+            });
+            assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+            assert!(repo.path.join("extra.txt").exists());
+            cx.update(|window, cx| window.close_dialog(cx));
+
+            // 4. Discard hunk/patch opens confirmation dialog without applying patch yet.
+            cx.update(|window, cx| {
+                app.update(cx, |app, cx| {
+                    app.confirm_discard_patch("dummy patch".to_owned(), window, cx);
+                });
+            });
+            assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+            cx.update(|window, cx| window.close_dialog(cx));
+        },
+    );
+}

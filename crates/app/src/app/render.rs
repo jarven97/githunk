@@ -2407,9 +2407,9 @@ impl GitHunk {
                 }),
                 on_discard_patch: std::rc::Rc::new({
                     let app = app_weak.clone();
-                    move |patch, _, cx| {
+                    move |patch, window, cx| {
                         app.update(cx, |app, cx| {
-                            app.apply_partial_patch(patch, PartialPatchKind::Discard, cx)
+                            app.confirm_discard_patch(patch, window, cx)
                         })
                         .ok();
                     }
@@ -3146,8 +3146,9 @@ impl GitHunk {
             }),
             on_discard_path: std::rc::Rc::new({
                 let app = app_weak.clone();
-                move |path, cx| {
-                    app.update(cx, |app, cx| app.discard_path(path, cx)).ok();
+                move |path, window, cx| {
+                    app.update(cx, |app, cx| app.confirm_discard_path(path, window, cx))
+                        .ok();
                 }
             }),
             on_stash_path: std::rc::Rc::new({
@@ -3195,8 +3196,9 @@ impl GitHunk {
             }),
             on_delete_path: std::rc::Rc::new({
                 let app = app_weak.clone();
-                move |path, cx| {
-                    app.update(cx, |app, cx| app.delete_path(path, cx)).ok();
+                move |path, window, cx| {
+                    app.update(cx, |app, cx| app.confirm_delete_path(path, window, cx))
+                        .ok();
                 }
             }),
             on_resolve_submodule_conflict: std::rc::Rc::new({

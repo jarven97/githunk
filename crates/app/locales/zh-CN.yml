@@ -202,6 +202,8 @@ files.discard_all_confirm_description: "这将永久丢弃工作区中全部 %{c
 files.discarding: 正在丢弃改动…
 files.discarded: 已丢弃改动
 files.discard_changes: 丢弃改动
+files.discard_changes_confirm_title: 确认丢弃改动？
+files.discard_changes_confirm_description: "这将永久丢弃 %{path} 中的未提交改动，且无法撤销。"
 files.stash_file: 储藏此文件
 files.stashing_file: 正在储藏文件…
 files.stashed_file: 已储藏文件
@@ -217,6 +219,8 @@ files.copied_path: 已复制文件路径
 files.create_patch: 从文件改动创建补丁
 files.copied_patch: 已复制文件补丁
 files.delete_file: 删除文件
+files.delete_file_confirm_title: 确认删除文件？
+files.delete_file_confirm_description: "这将从磁盘永久删除 %{path}，且无法撤销。"
 files.deleted_file: 已删除文件
 commit.title: 提交
 commit.action: 提交
@@ -1222,6 +1226,8 @@ diff.hunk_counter: "变更块 %{current} / %{total}"
 diff.stage_hunk: 暂存此块
 diff.unstage_hunk: 取消暂存此块
 diff.discard_hunk: 丢弃此块
+diff.discard_hunk_confirm_title: 确认丢弃选中改动？
+diff.discard_hunk_confirm_description: "这将永久丢弃工作区中对应的变更块或选中行，且无法撤销。"
 diff.stage_lines: "暂存选中行 (L%{start}–L%{end})"
 diff.unstage_lines: "取消暂存选中行 (L%{start}–L%{end})"
 diff.discard_lines: "丢弃选中行 (L%{start}–L%{end})"

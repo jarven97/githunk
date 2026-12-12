@@ -33,6 +33,9 @@ arborium-scss = "2.18"
 [workspace.lints.rust]
 unsafe_code = "forbid"
 
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

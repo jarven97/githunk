@@ -678,7 +678,7 @@ pub(super) fn build_sidebar_context_menu(
             let copy_relative = relative.clone();
             let commit = SidebarGitAction::CommitSubmodule {
                 path: relative.clone(),
-                message: format!("update submodule {}", relative.display()),
+                message: default_submodule_commit_message(relative),
             };
             let discard = SidebarGitAction::DiscardSubmoduleChanges(relative.clone());
             let remove = SidebarGitAction::RemoveSubmodule(relative.clone());
@@ -782,5 +782,9 @@ pub(super) fn build_sidebar_context_menu(
         }
     }
     menu
+}
+
+pub(super) fn default_submodule_commit_message(relative: &Path) -> String {
+    format!("update submodule {}", relative.display())
 }
 

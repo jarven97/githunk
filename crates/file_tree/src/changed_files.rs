@@ -25,6 +25,7 @@ pub type FileTreeWindowActionCallback = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type FileTreeViewCallback = Rc<dyn Fn(FileTreeView, &mut App)>;
 pub type FileTreeBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 pub type FileTreePathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
+pub type FileTreeWindowPathCallback = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
 pub type FileTreePathFlagCallback = Rc<dyn Fn(PathBuf, bool, &mut App)>;
 pub type FileTreeStringCallback = Rc<dyn Fn(String, &mut App)>;
 pub type FileTreeSubmoduleConflictCallback =
@@ -97,14 +98,14 @@ pub struct FileTreeCallbacks {
     pub on_discard_all: FileTreeWindowActionCallback,
     pub on_stage_path: FileTreePathFlagCallback,
     pub on_select_path: FileTreePathFlagCallback,
-    pub on_discard_path: FileTreePathCallback,
+    pub on_discard_path: FileTreeWindowPathCallback,
     pub on_stash_path: FileTreePathCallback,
     pub on_ignore_pattern: FileTreeStringCallback,
     pub on_open_default: FileTreePathCallback,
     pub on_show_in_finder: FileTreePathCallback,
     pub on_copy_path: FileTreePathCallback,
     pub on_create_patch: FileTreePathFlagCallback,
-    pub on_delete_path: FileTreePathCallback,
+    pub on_delete_path: FileTreeWindowPathCallback,
     pub on_resolve_submodule_conflict: FileTreeSubmoduleConflictCallback,
 }
 
@@ -609,7 +610,7 @@ pub fn render_changed_files(
                                         .on_click({
                                             let on_discard = on_discard_menu.clone();
                                             let path = menu_path.clone();
-                                            move |_, _, cx| on_discard(path.clone(), cx)
+                                            move |_, window, cx| on_discard(path.clone(), window, cx)
                                         }),
                                 )
                                 .submenu(menu_labels.ignore.clone(), window, cx, {
@@ -693,7 +694,7 @@ pub fn render_changed_files(
                                     PopupMenuItem::new(menu_labels.delete_file.clone()).on_click({
                                         let on_delete = on_delete_menu.clone();
                                         let path = menu_path.clone();
-                                        move |_, _, cx| on_delete(path.clone(), cx)
+                                        move |_, window, cx| on_delete(path.clone(), window, cx)
                                     }),
                                 )
                             }
@@ -1233,7 +1234,7 @@ pub fn render_change_section_body(
                 PopupMenuItem::new(menu_labels.discard_changes.clone()).on_click({
                     let on_discard = on_discard_menu.clone();
                     let path = menu_path.clone();
-                    move |_, _, cx| on_discard(path.clone(), cx)
+                    move |_, window, cx| on_discard(path.clone(), window, cx)
                 }),
             )
             .submenu(menu_labels.ignore.clone(), window, cx, {
@@ -1303,7 +1304,7 @@ pub fn render_change_section_body(
                 PopupMenuItem::new(menu_labels.delete_file.clone()).on_click({
                     let on_delete = on_delete_menu.clone();
                     let path = menu_path.clone();
-                    move |_, _, cx| on_delete(path.clone(), cx)
+                    move |_, window, cx| on_delete(path.clone(), window, cx)
                 }),
             )
         })
