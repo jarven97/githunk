@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 use chrono::{Local, Timelike};
 
 use crate::model::{
-    PetGitEvent, PetHabitatMode, PetInteractionLabels, PetMood, PetScene, PetSettings, PetSpecies,
-    PetTouchZone, PetWanderZone, PetWeather, PetWeatherMode, default_roam_pos,
+    PetCompanionLabels, PetGitEvent, PetHabitatMode, PetInteractionLabels, PetLabels, PetMood,
+    PetRepoAlertState, PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetTouchZone,
+    PetWanderZone, PetWeather, PetWeatherMode, PetWorkspaceContext, default_roam_pos,
 };
 use crate::physics::PetPhysicsState;
 
@@ -33,6 +34,12 @@ pub const BELLY_TICKLE_DURATION: Duration = Duration::from_millis(1_200);
 pub const TAIL_POKE_DURATION: Duration = Duration::from_millis(1_100);
 pub const CURSOR_CHASE_MAX_DURATION: Duration = Duration::from_secs(30);
 pub const FEED_COMBO_WINDOW: Duration = Duration::from_secs(25);
+pub const TYPING_DURATION: Duration = Duration::from_millis(1_500);
+pub const TYPING_THROTTLE: Duration = Duration::from_millis(250);
+pub const ALERT_DURATION: Duration = Duration::from_millis(1_800);
+pub const LGTM_STAMP_DURATION: Duration = Duration::from_millis(2_400);
+pub const DIRTY_REMIND_COOLDOWN: Duration = Duration::from_secs(30 * 60);
+pub const DIRTY_REMIND_THRESHOLD: usize = 15;
 
 pub const ACTIVE_TICK_INTERVAL: Duration = Duration::from_millis(16);
 pub const AMBIENT_FX_TICK_INTERVAL: Duration = Duration::from_millis(33);
@@ -68,6 +75,10 @@ pub enum PetMotion {
     Trick,
     BellyTickle,
     TailPoke,
+    Typing,
+    Focusing,
+    EdgePerch,
+    Alert,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,6 +204,13 @@ pub struct PetRuntimeState {
     pub session_interactions: u32,
     pub pending_click_zone: Option<PetTouchZone>,
     last_scroll_at: Option<Instant>,
+    pub workspace: PetWorkspaceContext,
+    pub typing_until: Option<Instant>,
+    last_typing_pulse_at: Option<Instant>,
+    last_dirty_remind: Option<(String, Instant)>,
+    pub lgtm_stamp_until: Option<Instant>,
+    pub reduced_motion: bool,
+    pub quiet_mode: bool,
     pub physics: PetPhysicsState,
     pub anim_tick: u32,
     pub elapsed_secs: f32,
@@ -253,6 +271,13 @@ impl PetRuntimeState {
             session_interactions: 0,
             pending_click_zone: None,
             last_scroll_at: None,
+            workspace: PetWorkspaceContext::default(),
+            typing_until: None,
+            last_typing_pulse_at: None,
+            last_dirty_remind: None,
+            lgtm_stamp_until: None,
+            reduced_motion: false,
+            quiet_mode: false,
             physics: PetPhysicsState::new(),
             anim_tick: 0,
             elapsed_secs: 0.0,
@@ -265,6 +290,8 @@ impl PetRuntimeState {
         if let Some(fixed) = settings.weather_mode.fixed_weather() {
             state.weather = fixed;
         }
+        state.reduced_motion = settings.reduced_motion;
+        state.quiet_mode = settings.quiet_mode;
         state
     }
 
@@ -313,6 +340,9 @@ impl PetRuntimeState {
         if self.physics.is_rubbing_active() {
             return PetMotion::Rubbing;
         }
+        if self.typing_until.is_some_and(|until| now < until) {
+            return PetMotion::Typing;
+        }
         if self.habitat == PetHabitatMode::FreeRoam
             && let Some(toy) = self.active_toy
             && now < toy.expires_at
@@ -353,6 +383,7 @@ impl PetRuntimeState {
         self.busy_label = if is_busy { busy_label } else { None };
         if is_busy {
             self.target_norm = None;
+            self.typing_until = None;
             self.cursor_chase = false;
             self.cursor_chase_until = None;
             self.cursor_chase_moving = false;
@@ -784,12 +815,180 @@ impl PetRuntimeState {
                 self.transient_motion = Some((PetMotion::LevelUp, now + LEVEL_UP_DURATION));
                 self.physics.trigger_jump(1.75);
             }
-            _ => {}
+            PetGitEvent::ConflictResolved
+            | PetGitEvent::RebaseSuccess
+            | PetGitEvent::ReviewAllViewed => {
+                self.clear_scene();
+                self.transient_motion =
+                    Some((PetMotion::Celebrate, now + Duration::from_millis(1_800)));
+                self.physics.trigger_jump(1.45);
+            }
+            PetGitEvent::CherryPickSuccess
+            | PetGitEvent::RevertSuccess
+            | PetGitEvent::BisectFound => {
+                self.clear_scene();
+                self.transient_motion = Some((PetMotion::Celebrate, now + CELEBRATE_DURATION));
+                self.physics.trigger_jump(1.30);
+            }
+            PetGitEvent::ReviewSubmitted(verdict) => {
+                self.clear_scene();
+                match verdict {
+                    PetReviewVerdict::Approved => {
+                        self.transient_motion =
+                            Some((PetMotion::Celebrate, now + CELEBRATE_DURATION));
+                        self.lgtm_stamp_until = Some(now + LGTM_STAMP_DURATION);
+                        self.physics.trigger_jump(1.25);
+                    }
+                    PetReviewVerdict::ChangesRequested | PetReviewVerdict::Commented => {
+                        self.transient_motion =
+                            Some((PetMotion::Petted, now + Duration::from_millis(1_100)));
+                        self.physics.trigger_ear_twitch(true);
+                    }
+                }
+            }
+            PetGitEvent::BisectMarked
+            | PetGitEvent::StashPopped
+            | PetGitEvent::WorktreeSwitched
+            | PetGitEvent::SubmoduleEntered
+            | PetGitEvent::RepoOpened
+            | PetGitEvent::OperationAborted => {
+                self.clear_scene();
+                self.transient_motion =
+                    Some((PetMotion::Petted, now + Duration::from_millis(1_050)));
+                self.physics.trigger_jump(0.75);
+                self.physics.trigger_ear_twitch(false);
+            }
+            PetGitEvent::HardResetCompleted => {
+                self.clear_scene();
+                self.transient_motion = Some((PetMotion::Stumble, now + STUMBLE_DURATION));
+                self.physics.trigger_startle();
+            }
+            PetGitEvent::TerminalCommandFinished => {
+                self.clear_scene();
+                self.transient_motion = Some((PetMotion::Alert, now + ALERT_DURATION));
+                self.physics.trigger_jump(0.95);
+                self.physics.trigger_ear_twitch(true);
+                self.physics.trigger_ear_twitch(false);
+            }
         }
-        if let Some(msg) = message {
+        if let Some(msg) = message
+            && !self.quiet_mode
+        {
             self.speech_bubble = Some((msg, now + SPEECH_BUBBLE_DURATION));
         }
         self.motion = self.resolve_motion(mood, now);
+    }
+
+    pub fn conventional_commit_message(
+        summary: &str,
+        clabels: &PetCompanionLabels,
+        fallback: &str,
+    ) -> String {
+        let lower = summary.trim_start().to_ascii_lowercase();
+        let has_prefix = |kind: &str| {
+            lower
+                .strip_prefix(kind)
+                .is_some_and(|rest| rest.starts_with(':') || rest.starts_with('('))
+        };
+        if has_prefix("feat") {
+            clabels.commit_feat.to_string()
+        } else if has_prefix("fix") {
+            clabels.commit_fix.to_string()
+        } else if has_prefix("refactor") {
+            clabels.commit_refactor.to_string()
+        } else if has_prefix("docs") {
+            clabels.commit_docs.to_string()
+        } else if has_prefix("chore") {
+            clabels.commit_chore.to_string()
+        } else {
+            fallback.to_owned()
+        }
+    }
+
+    pub fn trigger_commit_with_summary(
+        &mut self,
+        summary: &str,
+        labels: &PetLabels,
+        clabels: &PetCompanionLabels,
+        mood: PetMood,
+        now: Instant,
+    ) {
+        let msg = Self::conventional_commit_message(summary, clabels, labels.event_commit.as_ref());
+        self.trigger_git_event(PetGitEvent::CommitSuccess, Some(msg), mood, now);
+    }
+
+    pub fn notify_typing_pulse(
+        &mut self,
+        settings: &PetSettings,
+        mood: PetMood,
+        now: Instant,
+    ) -> bool {
+        if !settings.typing_accompaniment || self.is_busy || self.dragging || mood.is_sleep_state()
+        {
+            return false;
+        }
+        if self
+            .last_typing_pulse_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) < TYPING_THROTTLE)
+        {
+            return false;
+        }
+        self.last_typing_pulse_at = Some(now);
+        self.typing_until = Some(now + TYPING_DURATION);
+        self.micro_action = PetMicroAction::None;
+        self.physics.head_nod.impulse(1.8);
+        self.motion = self.resolve_motion(mood, now);
+        true
+    }
+
+    pub fn sync_workspace_context(
+        &mut self,
+        next: PetWorkspaceContext,
+        settings: &PetSettings,
+        clabels: &PetCompanionLabels,
+        mood: PetMood,
+        now: Instant,
+    ) -> bool {
+        let prev = std::mem::replace(&mut self.workspace, next.clone());
+        if prev == next {
+            return false;
+        }
+        if settings.workspace_awareness && !self.quiet_mode && !self.is_busy {
+            let same_repo = !prev.repo_name.is_empty() && prev.repo_name == next.repo_name;
+            if same_repo
+                && prev.dirty_count > 0
+                && next.dirty_count == 0
+                && next.alert_state == PetRepoAlertState::Normal
+                && self.active_speech_bubble(now).is_none()
+            {
+                self.speech_bubble = Some((
+                    clabels.workspace_clean.to_string(),
+                    now + SPEECH_BUBBLE_DURATION,
+                ));
+            } else if next.dirty_count >= DIRTY_REMIND_THRESHOLD
+                && next.alert_state == PetRepoAlertState::Normal
+                && !mood.is_sleep_state()
+                && self.active_speech_bubble(now).is_none()
+            {
+                let cooldown_ok = self.last_dirty_remind.as_ref().is_none_or(|(repo, at)| {
+                    repo != &next.repo_name
+                        || now.saturating_duration_since(*at) >= DIRTY_REMIND_COOLDOWN
+                });
+                if cooldown_ok {
+                    self.last_dirty_remind = Some((next.repo_name, now));
+                    self.speech_bubble = Some((
+                        clabels.dirty_backlog_reminder.to_string(),
+                        now + SPEECH_BUBBLE_DURATION,
+                    ));
+                }
+            }
+        }
+        self.motion = self.resolve_motion(mood, now);
+        true
+    }
+
+    pub fn show_lgtm_stamp(&self, now: Instant) -> bool {
+        self.lgtm_stamp_until.is_some_and(|until| now < until)
     }
 
     pub fn set_habitat(&mut self, habitat: PetHabitatMode, mood: PetMood, now: Instant) {
@@ -1029,6 +1228,8 @@ impl PetRuntimeState {
             || self.physics.is_animating_actively()
             || self.active_toy.is_some()
             || self.active_treat.is_some()
+            || self.typing_until.is_some()
+            || self.lgtm_stamp_until.is_some()
             || self.cursor_chase
             || self.toss_vx_px.abs() > 8.0
             || self.micro_action != PetMicroAction::None
@@ -1043,6 +1244,8 @@ impl PetRuntimeState {
         if self.physics.is_animating_actively()
             || self.active_toy.is_some()
             || self.active_treat.is_some()
+            || self.typing_until.is_some()
+            || self.lgtm_stamp_until.is_some()
             || (self.cursor_chase && self.cursor_chase_moving)
             || self.toss_vx_px.abs() > 8.0
             || self.micro_action != PetMicroAction::None
@@ -1065,8 +1268,13 @@ impl PetRuntimeState {
             | PetMotion::TummyFull
             | PetMotion::Trick
             | PetMotion::BellyTickle
-            | PetMotion::TailPoke => Some(ACTIVE_TICK_INTERVAL),
-            PetMotion::BeachSunbathe | PetMotion::NightSleep => Some(AMBIENT_FX_TICK_INTERVAL),
+            | PetMotion::TailPoke
+            | PetMotion::Typing
+            | PetMotion::Alert => Some(ACTIVE_TICK_INTERVAL),
+            PetMotion::BeachSunbathe
+            | PetMotion::NightSleep
+            | PetMotion::Focusing
+            | PetMotion::EdgePerch => Some(AMBIENT_FX_TICK_INTERVAL),
             PetMotion::Idle | PetMotion::Sleep => {
                 if self.cursor_chase
                     || (self.habitat == PetHabitatMode::FreeRoam
@@ -1256,6 +1464,12 @@ impl PetRuntimeState {
         {
             self.transient_motion = None;
         }
+        if self.typing_until.is_some_and(|until| now >= until) {
+            self.typing_until = None;
+        }
+        if self.lgtm_stamp_until.is_some_and(|until| now >= until) {
+            self.lgtm_stamp_until = None;
+        }
         if let Some((_, until)) = self.speech_bubble
             && now >= until
         {
@@ -1296,7 +1510,11 @@ impl PetRuntimeState {
         }
 
         // Thunder 3-stage reaction: flash -> startled jump -> brief ear-cover cower
-        if self.weather == PetWeather::Thunder && self.habitat == PetHabitatMode::FreeRoam {
+        if self.weather == PetWeather::Thunder
+            && self.habitat == PetHabitatMode::FreeRoam
+            && !self.quiet_mode
+            && !self.reduced_motion
+        {
             if let Some(due) = self.next_lightning_at
                 && now >= due
             {
@@ -1522,7 +1740,7 @@ impl PetRuntimeState {
             && self.toss_vx_px.abs() <= 8.0
             && !self.physics.is_rubbing_active()
         {
-            if !settings.allow_wander || mood.is_sleep_state() {
+            if !settings.allow_wander || self.quiet_mode || mood.is_sleep_state() {
                 self.target_norm = None;
                 self.next_wander_at = None;
             } else if let Some(target) = self.target_norm {
@@ -1659,8 +1877,9 @@ impl PetRuntimeState {
             | PetMotion::Rubbing
             | PetMotion::Trick
             | PetMotion::BellyTickle => 11.5,
-            PetMotion::Busy | PetMotion::ToyChase | PetMotion::Eating => 10.0,
-            PetMotion::Walk => 7.5,
+            PetMotion::Busy | PetMotion::ToyChase | PetMotion::Eating | PetMotion::Typing => 10.0,
+            PetMotion::Walk | PetMotion::Alert => 7.5,
+            PetMotion::Focusing | PetMotion::EdgePerch => 2.2,
             _ if self.hovering_pet || self.physics.cursor_near => 5.8,
             _ => 2.8,
         };
@@ -1678,6 +1897,10 @@ impl PetRuntimeState {
             PetMotion::PickedUp => (0.0, 0.12, -0.28, -0.28),
             PetMotion::Stumble => (-0.12, -0.06, 0.24, -0.18),
             PetMotion::Mischief => (-0.15, 0.05, 0.10, -0.12),
+            PetMotion::Typing => (0.04, 0.12, 0.06, 0.06),
+            PetMotion::Alert => (-0.08, -0.08, 0.34, 0.34),
+            PetMotion::Focusing => (0.04, 0.08, -0.10, -0.10),
+            PetMotion::EdgePerch => (0.14, 0.04, 0.12, 0.12),
             _ if self.is_thunder_cowering(now) => (0.0, 0.14, -0.45, -0.45),
             _ if self.micro_action == PetMicroAction::LookAround => {
                 let s = (self.elapsed_secs * 3.0).sin();

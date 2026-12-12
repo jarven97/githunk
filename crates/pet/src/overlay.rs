@@ -14,8 +14,8 @@ use gpui_kit::{
 
 use crate::controller::PetController;
 use crate::model::{
-    PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetScene, PetSettings,
-    PetSpecies, PetWeatherMode,
+    PetCompanionLabels, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels,
+    PetRepoAlertState, PetScene, PetSettings, PetSpecies, PetWeatherMode,
 };
 use crate::painter::fx::paint_standalone_toy;
 use crate::runtime::{
@@ -94,6 +94,40 @@ pub fn compute_pet_floating_geometry(
         pet_main_y,
         pet_w,
         pet_h,
+    }
+}
+
+fn format_pet_tooltip(
+    nickname: &str,
+    level: u8,
+    mood_text: &str,
+    labels: &PetLabels,
+    clabels: &PetCompanionLabels,
+    growth: &PetGrowthSnapshot,
+    runtime: &PetRuntimeState,
+) -> String {
+    if let Some(busy_msg) = runtime.busy_label.as_deref() {
+        return format!("{nickname} · Lv.{level} · {busy_msg}");
+    }
+    let alert_part = match runtime.workspace.alert_state {
+        PetRepoAlertState::Normal => None,
+        PetRepoAlertState::Conflict => Some(format!(
+            "{}: {}",
+            clabels.alert_conflict_prefix, runtime.workspace.conflict_count
+        )),
+        PetRepoAlertState::Rebasing => Some(clabels.alert_rebasing.to_string()),
+        PetRepoAlertState::Bisecting => Some(clabels.alert_bisecting.to_string()),
+    };
+    if let Some(alert) = alert_part {
+        format!(
+            "{nickname} · Lv.{level} · {alert} · {mood_text} · {}: {}",
+            labels.today_commits_label, growth.today_commits
+        )
+    } else {
+        format!(
+            "{nickname} · Lv.{level} · {mood_text} · {}: {}",
+            labels.today_commits_label, growth.today_commits
+        )
     }
 }
 
@@ -673,14 +707,15 @@ impl Render for PetFloatingWindowView {
             .display_nickname(species_name.as_ref())
             .to_string();
         let mood_text = ctrl.labels.mood_name(ctrl.growth.mood);
-        let tooltip_text = if let Some(busy_msg) = ctrl.runtime.busy_label.as_deref() {
-            format!("{nickname} · Lv.{} · {busy_msg}", ctrl.growth.level)
-        } else {
-            format!(
-                "{nickname} · Lv.{} · {mood_text} · {}: {}",
-                ctrl.growth.level, ctrl.labels.today_commits_label, ctrl.growth.today_commits
-            )
-        };
+        let tooltip_text = format_pet_tooltip(
+            &nickname,
+            ctrl.growth.level,
+            &mood_text,
+            &ctrl.labels,
+            &ctrl.companion_labels,
+            &ctrl.growth,
+            &ctrl.runtime,
+        );
 
         let now = Instant::now();
         let bubble_text = ctrl.runtime.active_speech_bubble(now).map(str::to_owned);
@@ -698,7 +733,7 @@ impl Render for PetFloatingWindowView {
             scene: ctrl.runtime.active_scene,
             lightning_flash: ctrl.runtime.is_lightning_flashing(now),
             thunder_cowering: ctrl.runtime.is_thunder_cowering(now),
-            show_weather_fx: true,
+            show_weather_fx: !ctrl.settings.quiet_mode && !ctrl.settings.reduced_motion,
             is_dark_theme: is_dark,
             physics: ctrl.runtime.physics.clone(),
             elapsed_secs: ctrl.runtime.elapsed_secs,
@@ -708,6 +743,9 @@ impl Render for PetFloatingWindowView {
             toy_rel_offset: None,
             treat_progress: ctrl.runtime.active_treat.map(|t| t.progress),
             trick_progress: ctrl.runtime.trick_progress,
+            alert_state: ctrl.runtime.workspace.alert_state,
+            show_lgtm_stamp: ctrl.runtime.show_lgtm_stamp(now),
+            reduced_motion: ctrl.settings.reduced_motion,
         });
 
         let controller_weak = self.controller.downgrade();
@@ -1015,14 +1053,15 @@ pub fn render_pet_roam_overlay_with_toy(
     let species_name = labels.species_name(settings.species);
     let nickname = settings.display_nickname(species_name.as_ref()).to_string();
     let mood_text = labels.mood_name(growth.mood);
-    let tooltip_text = if let Some(busy_msg) = runtime.busy_label.as_deref() {
-        format!("{nickname} · Lv.{} · {busy_msg}", growth.level)
-    } else {
-        format!(
-            "{nickname} · Lv.{} · {mood_text} · {}: {}",
-            growth.level, labels.today_commits_label, growth.today_commits
-        )
-    };
+    let tooltip_text = format_pet_tooltip(
+        &nickname,
+        growth.level,
+        &mood_text,
+        labels,
+        &PetCompanionLabels::default(),
+        growth,
+        runtime,
+    );
 
     let now = Instant::now();
     let bubble_text = runtime.active_speech_bubble(now).map(str::to_owned);
@@ -1078,7 +1117,7 @@ pub fn render_pet_roam_overlay_with_toy(
         scene: runtime.active_scene,
         lightning_flash: runtime.is_lightning_flashing(now),
         thunder_cowering: runtime.is_thunder_cowering(now),
-        show_weather_fx: true,
+        show_weather_fx: !settings.quiet_mode && !settings.reduced_motion,
         is_dark_theme: is_dark,
         physics: runtime.physics.clone(),
         elapsed_secs: runtime.elapsed_secs,
@@ -1088,6 +1127,9 @@ pub fn render_pet_roam_overlay_with_toy(
         toy_rel_offset,
         treat_progress: runtime.active_treat.map(|t| t.progress),
         trick_progress: runtime.trick_progress,
+        alert_state: runtime.workspace.alert_state,
+        show_lgtm_stamp: runtime.show_lgtm_stamp(now),
+        reduced_motion: settings.reduced_motion,
     });
 
     let toy_element = runtime

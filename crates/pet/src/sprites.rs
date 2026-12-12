@@ -1,7 +1,9 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Bounds, Corners, Hsla, canvas, div, fill, point, px, size};
 
-use crate::model::{PetAccessory, PetMood, PetScene, PetSpecies, PetStage, PetWeather};
+use crate::model::{
+    PetAccessory, PetMood, PetRepoAlertState, PetScene, PetSpecies, PetStage, PetWeather,
+};
 use crate::painter::{PetRenderParams, paint_pet_scene};
 use crate::physics::PetPhysicsState;
 use crate::runtime::{PetFacing, PetMicroAction, PetMotion, PetToy};
@@ -29,6 +31,9 @@ pub struct PetSpriteParams {
     pub toy_rel_offset: Option<(f32, f32)>,
     pub treat_progress: Option<f32>,
     pub trick_progress: f32,
+    pub alert_state: PetRepoAlertState,
+    pub show_lgtm_stamp: bool,
+    pub reduced_motion: bool,
 }
 
 impl Default for PetSpriteParams {
@@ -55,6 +60,9 @@ impl Default for PetSpriteParams {
             toy_rel_offset: None,
             treat_progress: None,
             trick_progress: 0.0,
+            alert_state: PetRepoAlertState::Normal,
+            show_lgtm_stamp: false,
+            reduced_motion: false,
         }
     }
 }
@@ -126,6 +134,9 @@ pub fn render_pet_canvas(params: PetSpriteParams) -> AnyElement {
         toy_rel_offset: params.toy_rel_offset,
         treat_progress: params.treat_progress,
         trick_progress: params.trick_progress,
+        alert_state: params.alert_state,
+        show_lgtm_stamp: params.show_lgtm_stamp,
+        reduced_motion: params.reduced_motion,
     });
 
     canvas(

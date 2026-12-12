@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 
 use gpui_kit::{Hsla, Window};
 
-use crate::model::{PetScene, PetSpecies, PetStage, PetWeather};
+use crate::model::{PetRepoAlertState, PetScene, PetSpecies, PetStage, PetWeather};
 use crate::painter::{DrawCtx, PetRenderParams};
 use crate::rig::EvaluatedRig;
 use crate::runtime::PetMotion;
@@ -165,7 +165,7 @@ pub fn paint_front_fx_and_weather(
     let sleeping = matches!(params.motion, PetMotion::Sleep | PetMotion::NightSleep);
 
     // 1. Weather particles & cozy pastel yellow umbrella (roam & preview stages)
-    if params.show_weather_fx && !rig.lod_mini {
+    if params.show_weather_fx && !rig.lod_mini && !params.reduced_motion {
         match params.weather {
             PetWeather::Sunny => {
                 let tw = 0.028 + 0.010 * (params.elapsed_secs * 3.5).sin();
@@ -428,7 +428,112 @@ pub fn paint_front_fx_and_weather(
                 ctx.col(0xF97316, 0.96),
             );
         }
+        PetMotion::Typing if !rig.lod_mini && !params.reduced_motion => {
+            let p = (params.elapsed_secs * 6.0) % 1.0;
+            paint_sparkle(
+                ctx,
+                window,
+                0.78,
+                0.60 - p * 0.08,
+                0.024,
+                ctx.col(0x38BDF8, 1.0 - p * 0.5),
+            );
+            paint_sparkle(
+                ctx,
+                window,
+                0.86,
+                0.56 - ((p + 0.5) % 1.0) * 0.08,
+                0.020,
+                ctx.col(0xFACC15, 0.9),
+            );
+        }
+        PetMotion::Alert if !rig.lod_mini => {
+            let bob = if params.reduced_motion {
+                0.0
+            } else {
+                (params.elapsed_secs * 10.0).sin() * 0.015
+            };
+            ctx.poly(
+                window,
+                &[
+                    (0.79, 0.08 + bob),
+                    (0.84, 0.08 + bob),
+                    (0.825, 0.21 + bob),
+                    (0.805, 0.21 + bob),
+                ],
+                ctx.col(0x38BDF8, 0.96),
+            );
+            ctx.circle(window, 0.815, 0.255 + bob, 0.022, ctx.col(0x38BDF8, 0.96));
+        }
         _ => {}
+    }
+
+    // 2.2 Workspace alert badges (Conflict sweat drop, Bisecting magnifying glass, Rebasing blocks)
+    if !rig.lod_mini && !sleeping {
+        match params.alert_state {
+            PetRepoAlertState::Normal => {}
+            PetRepoAlertState::Conflict => {
+                ctx.circle(window, 0.20, 0.22, 0.034, ctx.col(0xF59E0B, 0.92));
+                ctx.poly(
+                    window,
+                    &[(0.185, 0.14), (0.215, 0.14), (0.20, 0.22)],
+                    ctx.col(0xF59E0B, 0.92),
+                );
+            }
+            PetRepoAlertState::Rebasing => {
+                ctx.oval(window, 0.19, 0.72, 0.038, 0.026, ctx.col(0x818CF8, 0.90));
+                ctx.oval(window, 0.21, 0.66, 0.036, 0.024, ctx.col(0x38BDF8, 0.90));
+            }
+            PetRepoAlertState::Bisecting => {
+                let gx = 0.78;
+                let gy = 0.62;
+                ctx.stroke_line(
+                    window,
+                    (gx - 0.03, gy + 0.03),
+                    (gx - 0.075, gy + 0.075),
+                    0.020,
+                    ctx.col(0x475569, 0.95),
+                );
+                ctx.ellipse_path(
+                    window,
+                    gx,
+                    gy,
+                    0.044,
+                    0.044,
+                    ctx.col(0xBAE6FD, 0.75),
+                    Some((0.016, ctx.col(0x334155, 0.95))),
+                );
+            }
+        }
+    }
+
+    // 2.3 LGTM approval stamp badge
+    if params.show_lgtm_stamp && !rig.lod_mini {
+        let sx = 0.80;
+        let sy = 0.56;
+        ctx.ellipse_path(
+            window,
+            sx,
+            sy,
+            0.070,
+            0.055,
+            ctx.col(0x22C55E, 0.92),
+            Some((0.014, ctx.col(0x14532D, 0.95))),
+        );
+        ctx.stroke_line(
+            window,
+            (sx - 0.030, sy + 0.002),
+            (sx - 0.008, sy + 0.024),
+            0.016,
+            ctx.col(0xFFFFFF, 0.98),
+        );
+        ctx.stroke_line(
+            window,
+            (sx - 0.008, sy + 0.024),
+            (sx + 0.032, sy - 0.020),
+            0.016,
+            ctx.col(0xFFFFFF, 0.98),
+        );
     }
 
     // 2.5. Species-specific edible treat being munched

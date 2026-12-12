@@ -12,7 +12,8 @@ use gpui_kit::{
 
 use crate::controller::PetController;
 use crate::model::{
-    PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetSettings, PetSpecies,
+    PetCompanionLabels, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels,
+    PetRepoAlertState, PetSettings, PetSpecies,
 };
 use crate::runtime::{PetFacing, PetRuntimeState};
 use crate::sprites::{PetSpriteParams, render_minimal_busy_indicator, render_pet_canvas};
@@ -280,8 +281,27 @@ pub fn render_status_bar_pet_slot(
     let species_name = labels.species_name(settings.species);
     let nickname = settings.display_nickname(species_name.as_ref()).to_string();
     let mood_text = labels.mood_name(growth.mood);
+    let alert_suffix = match runtime.workspace.alert_state {
+        PetRepoAlertState::Normal => None,
+        PetRepoAlertState::Conflict => Some(format!(
+            "{}: {}",
+            PetCompanionLabels::default().alert_conflict_prefix,
+            runtime.workspace.conflict_count
+        )),
+        PetRepoAlertState::Rebasing => {
+            Some(PetCompanionLabels::default().alert_rebasing.to_string())
+        }
+        PetRepoAlertState::Bisecting => {
+            Some(PetCompanionLabels::default().alert_bisecting.to_string())
+        }
+    };
     let tooltip_text = if let Some(busy_msg) = runtime.busy_label.as_deref() {
         format!("{nickname} · Lv.{} · {busy_msg}", growth.level)
+    } else if let Some(alert) = alert_suffix {
+        format!(
+            "{nickname} · Lv.{} · {alert} · {mood_text} · {}: {}",
+            growth.level, labels.today_commits_label, growth.today_commits
+        )
     } else {
         format!(
             "{nickname} · Lv.{} · {mood_text} · {}: {}",
@@ -329,6 +349,9 @@ pub fn render_status_bar_pet_slot(
         frame_tick: runtime.anim_tick,
         treat_progress: runtime.active_treat.map(|t| t.progress),
         trick_progress: runtime.trick_progress,
+        alert_state: runtime.workspace.alert_state,
+        show_lgtm_stamp: runtime.show_lgtm_stamp(now),
+        reduced_motion: settings.reduced_motion,
         ..PetSpriteParams::default()
     });
 

@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 use gpui_kit::{Context, EventEmitter, Task};
 
 use crate::model::{
-    PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetScene,
-    PetSettings, PetSpecies, PetTouchZone, PetWeatherMode,
+    PetCompanionLabels, PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels,
+    PetLabels, PetReviewVerdict, PetScene, PetSettings, PetSpecies, PetTouchZone, PetWeatherMode,
+    PetWorkspaceContext,
 };
 use crate::overlay::compute_pet_floating_geometry;
 use crate::runtime::{
@@ -29,6 +30,7 @@ pub struct PetController {
     pub runtime: PetRuntimeState,
     pub labels: PetLabels,
     pub interaction_labels: PetInteractionLabels,
+    pub companion_labels: PetCompanionLabels,
     pub window_size_px: (f32, f32),
     pub rem_scale: f32,
     pub cursor_px: Option<(f32, f32)>,
@@ -53,6 +55,7 @@ impl PetController {
             runtime,
             labels,
             interaction_labels: PetInteractionLabels::default(),
+            companion_labels: PetCompanionLabels::default(),
             window_size_px: (1280.0, 800.0),
             rem_scale: 1.0,
             cursor_px: None,
@@ -163,6 +166,8 @@ impl PetController {
         let species_changed = self.settings.species != next.species;
         let changed = self.settings != next;
         self.settings = next.clone();
+        self.runtime.reduced_motion = next.reduced_motion;
+        self.runtime.quiet_mode = next.quiet_mode;
 
         if habitat_changed {
             self.runtime
@@ -200,6 +205,61 @@ impl PetController {
 
     pub fn set_interaction_labels(&mut self, labels: PetInteractionLabels, cx: &mut Context<Self>) {
         self.interaction_labels = labels;
+        cx.notify();
+    }
+
+    pub fn set_companion_labels(&mut self, labels: PetCompanionLabels, cx: &mut Context<Self>) {
+        self.companion_labels = labels;
+        cx.notify();
+    }
+
+    pub fn sync_workspace_context(
+        &mut self,
+        workspace: PetWorkspaceContext,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Instant::now();
+        if self.runtime.sync_workspace_context(
+            workspace,
+            &self.settings,
+            &self.companion_labels,
+            self.growth.mood,
+            now,
+        ) {
+            if self.effective_tick_interval().is_some() {
+                self.ensure_ticker(cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn notify_typing_pulse(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .runtime
+            .notify_typing_pulse(&self.settings, self.growth.mood, now)
+        {
+            self.ensure_ticker(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn trigger_commit_with_summary(&mut self, summary: &str, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        self.runtime.trigger_commit_with_summary(
+            summary,
+            &self.labels,
+            &self.companion_labels,
+            self.growth.mood,
+            now,
+        );
+        self.ensure_ticker(cx);
         cx.notify();
     }
 
@@ -406,7 +466,52 @@ impl PetController {
             PetGitEvent::MergeConflict => Some(self.labels.event_conflict.to_string()),
             PetGitEvent::OperationFailed => Some(self.labels.stumble_default_message.to_string()),
             PetGitEvent::LevelUpOrUnlock => Some(self.labels.event_level_up.to_string()),
-            _ => None,
+            PetGitEvent::ConflictResolved => {
+                Some(self.companion_labels.event_conflict_resolved.to_string())
+            }
+            PetGitEvent::RebaseSuccess => {
+                Some(self.companion_labels.event_rebase_success.to_string())
+            }
+            PetGitEvent::OperationAborted => {
+                Some(self.companion_labels.event_operation_aborted.to_string())
+            }
+            PetGitEvent::CherryPickSuccess => {
+                Some(self.companion_labels.event_cherry_pick.to_string())
+            }
+            PetGitEvent::RevertSuccess => Some(self.companion_labels.event_revert.to_string()),
+            PetGitEvent::BisectMarked => {
+                Some(self.companion_labels.event_bisect_marked.to_string())
+            }
+            PetGitEvent::BisectFound => Some(self.companion_labels.event_bisect_found.to_string()),
+            PetGitEvent::StashPopped => Some(self.companion_labels.event_stash_popped.to_string()),
+            PetGitEvent::WorktreeSwitched => {
+                Some(self.companion_labels.event_worktree_switched.to_string())
+            }
+            PetGitEvent::SubmoduleEntered => {
+                Some(self.companion_labels.event_submodule_entered.to_string())
+            }
+            PetGitEvent::HardResetCompleted => {
+                Some(self.companion_labels.event_hard_reset.to_string())
+            }
+            PetGitEvent::RepoOpened => Some(self.companion_labels.event_repo_opened.to_string()),
+            PetGitEvent::ReviewAllViewed => {
+                Some(self.companion_labels.event_review_all_viewed.to_string())
+            }
+            PetGitEvent::ReviewSubmitted(verdict) => Some(match verdict {
+                PetReviewVerdict::Approved => {
+                    self.companion_labels.event_review_approved.to_string()
+                }
+                PetReviewVerdict::ChangesRequested => self
+                    .companion_labels
+                    .event_review_changes_requested
+                    .to_string(),
+                PetReviewVerdict::Commented => {
+                    self.companion_labels.event_review_commented.to_string()
+                }
+            }),
+            PetGitEvent::TerminalCommandFinished => {
+                Some(self.companion_labels.event_terminal_done.to_string())
+            }
         };
         self.runtime
             .trigger_git_event(event, msg, self.growth.mood, now);
