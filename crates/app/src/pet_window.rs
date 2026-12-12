@@ -618,6 +618,11 @@ impl PetFloatingWindowManager {
                 self.last_ignores_mouse = Some(ignores_mouse);
                 let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
                     pet_window_platform::set_pet_window_ignores_mouse(pet_window, ignores_mouse);
+                    if ignores_mouse {
+                        // Force a repaint so PetFloatingWindowView drops its tooltip
+                        // before macOS stops delivering mouse events to the window.
+                        pet_window.refresh();
+                    }
                 });
             }
             if !native_visible {
@@ -647,18 +652,26 @@ impl PetFloatingWindowManager {
                 });
             }
         } else {
+            let mut needs_refresh = false;
             if self.last_ignores_mouse != Some(true) {
                 self.last_ignores_mouse = Some(true);
+                needs_refresh = true;
                 let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
                     pet_window_platform::set_pet_window_ignores_mouse(pet_window, true);
                 });
             }
             if self.last_visible {
                 self.last_visible = false;
+                needs_refresh = true;
                 let _ = cx.update_window(self.main_window.into(), |_, main_window, cx| {
                     let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
                         pet_window_platform::set_pet_window_visible(main_window, pet_window, false);
                     });
+                });
+            }
+            if needs_refresh {
+                let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
+                    pet_window.refresh();
                 });
             }
             // While a context/dropdown menu, command palette, or modal dialog

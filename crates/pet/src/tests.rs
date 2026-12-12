@@ -1011,3 +1011,93 @@ fn floating_pet_window_visibility_pauses_and_resumes_ticks(cx: &mut gpui_kit::Te
         assert!(ctrl.effective_tick_interval().is_some());
     });
 }
+
+#[gpui_kit::test]
+fn floating_pet_tooltip_clears_when_pointer_leaves_or_dragging(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use std::rc::Rc;
+    use gpui_kit::{AppContext as _, Modifiers, VisualTestContext};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+
+    let settings = PetSettings {
+        species: PetSpecies::Cat,
+        habitat: PetHabitatMode::FreeRoam,
+        ..Default::default()
+    };
+    let controller = cx.new(|_| {
+        crate::PetController::new(
+            settings,
+            crate::PetGrowthSnapshot::default(),
+            crate::PetLabels::english_defaults(),
+        )
+    });
+    controller.update(cx, |ctrl, cx| {
+        ctrl.sync_viewport((1280.0, 800.0), 1.0, cx);
+    });
+
+    let ctrl_for_win = controller.clone();
+    let window = cx.add_window(|window, cx| {
+        let view = cx.new(|cx| {
+            crate::PetFloatingWindowView::new(
+                ctrl_for_win,
+                Rc::new(|_, _| {}),
+                Rc::new(|_, _, _| None),
+                cx,
+            )
+        });
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    vcx.run_until_parked();
+
+    // Initially pointer is not over the floating pet: tooltip must not attach.
+    vcx.read(|cx| {
+        assert!(!crate::PetFloatingWindowView::should_show_tooltip(
+            controller.read(cx)
+        ));
+    });
+
+    let hit_bounds = vcx
+        .debug_bounds("pet-roam-hit-box")
+        .expect("pet-roam-hit-box should be laid out");
+
+    // Moving pointer onto the pet hit box enables floating_pointer_over and tooltip.
+    vcx.simulate_mouse_move(hit_bounds.center(), None, Modifiers::default());
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert!(controller.read(cx).floating_pointer_over());
+        assert!(crate::PetFloatingWindowView::should_show_tooltip(
+            controller.read(cx)
+        ));
+    });
+
+    // Starting a drag hides the tooltip even while pointer stays over the pet.
+    controller.update(&mut vcx, |ctrl, cx| {
+        ctrl.runtime.dragging = true;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert!(!crate::PetFloatingWindowView::should_show_tooltip(
+            controller.read(cx)
+        ));
+    });
+
+    // Clearing floating pointer (mouse exit / passthrough) drops the tooltip
+    // even if the window's cached mouse_position has not moved outside hit_bounds.
+    controller.update(&mut vcx, |ctrl, cx| {
+        ctrl.runtime.dragging = false;
+        ctrl.clear_floating_pointer(cx);
+    });
+    vcx.run_until_parked();
+    vcx.read(|cx| {
+        assert!(!controller.read(cx).floating_pointer_over());
+        assert!(!crate::PetFloatingWindowView::should_show_tooltip(
+            controller.read(cx)
+        ));
+    });
+}

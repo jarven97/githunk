@@ -627,6 +627,10 @@ impl PetFloatingWindowView {
             _subscription: subscription,
         }
     }
+
+    pub fn should_show_tooltip(ctrl: &PetController) -> bool {
+        ctrl.floating_pointer_over() && !ctrl.runtime.dragging
+    }
 }
 
 fn resolve_floating_main_pos(
@@ -711,6 +715,7 @@ impl Render for PetFloatingWindowView {
         let on_context_menu = self.on_context_menu.clone();
         let to_main_pos = self.to_main_pos.clone();
         let dragging = ctrl.runtime.dragging;
+        let show_tooltip = Self::should_show_tooltip(ctrl);
 
         let pet_hit_box = div()
             .id("pet-floating-hit-box")
@@ -722,7 +727,9 @@ impl Render for PetFloatingWindowView {
             .h(px(geom.pet_h))
             .when(dragging, |el| el.cursor_grabbing())
             .when(!dragging, |el| el.cursor_grab())
-            .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+            .when(show_tooltip, |el| {
+                el.tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+            })
             .on_mouse_down(MouseButton::Left, {
                 let c = controller_weak.clone();
                 let geom_cell = last_geom.clone();
@@ -1135,7 +1142,9 @@ pub fn render_pet_roam_overlay_with_toy(
         .h(px(pet_h))
         .when(runtime.dragging, |el| el.cursor_grabbing())
         .when(!runtime.dragging, |el| el.cursor_grab())
-        .tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+        .when(!runtime.dragging, |el| {
+            el.tooltip(move |window, cx| Tooltip::new(tooltip_text.clone()).build(window, cx))
+        })
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             on_mouse_down(event, window, cx);
         })
