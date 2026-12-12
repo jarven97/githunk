@@ -48,16 +48,13 @@ pub(super) struct AuthorInitialKey {
     pub(super) fill_bits: [u32; 4],
 }
 
-pub(super) fn author_initials_key(initials: &str, fill: Hsla) -> AuthorInitialKey {
-    let mut chars = initials.chars();
-    let first = chars.next().unwrap_or('?');
-    let second = chars.next().unwrap_or('\0');
-    let len = if second == '\0' { 1 } else { 2 };
-    AuthorInitialKey {
-        initials: [first, second],
-        len,
-        fill_bits: hsla_bits(fill),
-    }
+pub(super) struct CachedWipLabel {
+    pub(super) change_count: usize,
+    pub(super) is_merging: bool,
+    pub(super) max_width_bits: u32,
+    pub(super) rem_size_bits: u32,
+    pub(super) color_bits: [u32; 4],
+    pub(super) fitted: FittedText,
 }
 
 pub(super) struct CommitTextCache {
@@ -66,7 +63,7 @@ pub(super) struct CommitTextCache {
     pub(super) rows: LruCache<CommitTextRowKey, Rc<PreparedCommitText>>,
     pub(super) branch_owners: Vec<Option<usize>>,
     pub(super) ghost_refs: LruCache<usize, Rc<PreparedRefSlot>>,
-    pub(super) wip_label: Option<FittedText>,
+    pub(super) wip_label: Option<CachedWipLabel>,
     pub(super) author_initials: LruCache<AuthorInitialKey, gpui_kit::ShapedLine>,
 }
 
@@ -104,7 +101,7 @@ impl CommitTextCache {
         search_query: &SharedString,
     ) {
         let palette_hash = lane_palette_hash(colors);
-        let locale = crate::i18n::current();
+        let locale = rust_i18n::locale();
         let column_widths_bits = column_widths.map(f32::to_bits);
         let rem_size_bits = f32::from(rem_size).to_bits();
         let fg_bits = hsla_bits(colors.foreground);
@@ -141,7 +138,7 @@ impl CommitTextCache {
             && current.author_filter_active == author_filter_active
             && &current.search_query == search_query
             && current.ref_metadata_fingerprint == ref_metadata.fingerprint
-            && current.locale == locale
+            && current.locale.as_str() == &*locale
         {
             return;
         }
@@ -158,7 +155,7 @@ impl CommitTextCache {
             author_filter_active,
             search_query: search_query.clone(),
             ref_metadata_fingerprint: ref_metadata.fingerprint,
-            locale,
+            locale: locale.to_string(),
         });
         self.rows.clear();
         self.ghost_refs.clear();
@@ -205,10 +202,18 @@ impl CommitTextCache {
         colors: ThemeColor,
         window: &mut gpui_kit::Window,
     ) -> &gpui_kit::ShapedLine {
-        let initials = author_initials(author_name);
-        let key = author_initials_key(&initials, node_fill);
+        let (initials, len) = author_initials_chars(author_name);
+        let key = AuthorInitialKey {
+            initials,
+            len,
+            fill_bits: hsla_bits(node_fill),
+        };
         let rem_size = window.rem_size();
         self.author_initials.get_or_insert(key, || {
+            let mut label = String::with_capacity(8);
+            for ch in key.initials.into_iter().take(usize::from(key.len)) {
+                label.push(ch);
+            }
             let text_color = contrasting_node_ink(node_fill, colors);
             let font_size = if key.len <= 1 {
                 rem_size * 0.625
@@ -216,7 +221,7 @@ impl CommitTextCache {
                 rem_size * 0.53125
             };
             let run = TextRun {
-                len: initials.len(),
+                len: label.len(),
                 font: gpui_kit::Font {
                     weight: gpui_kit::FontWeight::BOLD,
                     ..Default::default()
@@ -225,7 +230,7 @@ impl CommitTextCache {
                 ..Default::default()
             };
             window.text_system().shape_line(
-                initials.into(),
+                label.into(),
                 font_size,
                 std::slice::from_ref(&run),
                 None,
@@ -335,38 +340,55 @@ impl CommitTextCache {
         color: gpui_kit::Hsla,
         window: &mut gpui_kit::Window,
     ) -> &FittedText {
-        let prefix = if is_merging {
-            crate::t!("graph.merge_wip_label")
-        } else {
-            crate::t!("graph.wip_label")
-        };
-        let label = format!(
-            "{}  ·  {}",
-            prefix,
-            crate::t!("footer.changed", count = change_count)
-        );
         let max_width = column_text_width(column_widths, CommitGraphColumn::Description, rem_size);
-        let matches_cached = self
-            .wip_label
-            .as_ref()
-            .is_some_and(|cached| cached.text == label && cached.max_width == max_width);
+        let max_width_bits = f32::from(max_width).to_bits();
+        let rem_size_bits = f32::from(rem_size).to_bits();
+        let color_bits = hsla_bits(color);
+        let matches_cached = self.wip_label.as_ref().is_some_and(|cached| {
+            cached.change_count == change_count
+                && cached.is_merging == is_merging
+                && cached.max_width_bits == max_width_bits
+                && cached.rem_size_bits == rem_size_bits
+                && cached.color_bits == color_bits
+        });
         if !matches_cached {
-            self.wip_label = Some(fit_text_highlighted(
-                &label,
-                max_width,
-                rem_size * 0.875,
-                color,
-                gpui_kit::FontWeight::MEDIUM,
-                &[],
-                None,
-                window,
-            ));
+            let prefix = if is_merging {
+                crate::t!("graph.merge_wip_label")
+            } else {
+                crate::t!("graph.wip_label")
+            };
+            let label = format!(
+                "{}  ·  {}",
+                prefix,
+                crate::t!("footer.changed", count = change_count)
+            );
+            self.wip_label = Some(CachedWipLabel {
+                change_count,
+                is_merging,
+                max_width_bits,
+                rem_size_bits,
+                color_bits,
+                fitted: fit_text_highlighted(
+                    &label,
+                    max_width,
+                    rem_size * 0.875,
+                    color,
+                    gpui_kit::FontWeight::MEDIUM,
+                    &[],
+                    None,
+                    window,
+                ),
+            });
         }
-        self.wip_label.as_ref().expect("wip label was just shaped")
+        &self.wip_label.as_ref().expect("wip label was just shaped").fitted
     }
 }
 
-pub(super) fn author_initials(name: &str) -> String {
+fn uppercase_char(ch: char) -> char {
+    ch.to_uppercase().next().unwrap_or(ch)
+}
+
+pub(super) fn author_initials_chars(name: &str) -> ([char; 2], u8) {
     let trimmed = name.trim();
     let trimmed = trimmed
         .split('<')
@@ -374,37 +396,51 @@ pub(super) fn author_initials(name: &str) -> String {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .unwrap_or(trimmed);
-    let tokens: Vec<&str> = trimmed
+    let mut tokens = trimmed
         .split(|ch: char| ch.is_whitespace() || matches!(ch, '_' | '-' | '.'))
-        .filter(|part| part.chars().any(char::is_alphanumeric))
-        .collect();
-    let uppercase_char = |ch: char| -> char { ch.to_uppercase().next().unwrap_or(ch) };
-    if tokens.len() >= 2 {
-        let first = tokens[0].chars().find(|ch| ch.is_alphanumeric());
-        let second = tokens[1].chars().find(|ch| ch.is_alphanumeric());
-        let mut result = String::with_capacity(2);
-        if let Some(ch) = first {
-            result.push(uppercase_char(ch));
-        }
-        if let Some(ch) = second {
-            result.push(uppercase_char(ch));
-        }
-        if !result.is_empty() {
-            return result;
+        .filter(|part| part.chars().any(char::is_alphanumeric));
+    let Some(first_token) = tokens.next() else {
+        return (['?', '\0'], 1);
+    };
+    if let Some(second_token) = tokens.next() {
+        let first = first_token.chars().find(|ch| ch.is_alphanumeric());
+        let second = second_token.chars().find(|ch| ch.is_alphanumeric());
+        match (first, second) {
+            (Some(a), Some(b)) => return ([uppercase_char(a), uppercase_char(b)], 2),
+            (Some(a), None) => return ([uppercase_char(a), '\0'], 1),
+            (None, Some(b)) => return ([uppercase_char(b), '\0'], 1),
+            (None, None) => {}
         }
     }
-    if let Some(word) = tokens.first() {
-        let mut chars = word.chars().filter(|ch| ch.is_alphanumeric());
-        if let Some(first) = chars.next() {
-            let rest: Vec<char> = chars.collect();
-            let has_lowercase = first.is_lowercase() || rest.iter().any(|ch| ch.is_lowercase());
-            if has_lowercase && let Some(camel) = rest.into_iter().find(|ch| ch.is_uppercase()) {
-                return format!("{}{}", uppercase_char(first), camel);
+    let mut chars = first_token.chars().filter(|ch| ch.is_alphanumeric());
+    if let Some(first) = chars.next() {
+        let mut has_lowercase = first.is_lowercase();
+        let mut first_camel_upper = None;
+        for ch in chars {
+            if ch.is_lowercase() {
+                has_lowercase = true;
+            } else if first_camel_upper.is_none() && ch.is_uppercase() {
+                first_camel_upper = Some(ch);
             }
-            return uppercase_char(first).to_string();
         }
+        if has_lowercase
+            && let Some(camel) = first_camel_upper
+        {
+            return ([uppercase_char(first), camel], 2);
+        }
+        return ([uppercase_char(first), '\0'], 1);
     }
-    "?".to_owned()
+    (['?', '\0'], 1)
+}
+
+#[cfg(test)]
+pub(super) fn author_initials(name: &str) -> String {
+    let (initials, len) = author_initials_chars(name);
+    let mut result = String::with_capacity(8);
+    for ch in initials.into_iter().take(usize::from(len)) {
+        result.push(ch);
+    }
+    result
 }
 
 pub(super) fn rgba_luminance(rgb: gpui_kit::Rgba) -> f32 {
