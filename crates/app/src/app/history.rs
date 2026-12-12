@@ -1141,20 +1141,32 @@ impl GitHunk {
         // A commit picked in the sidebar may only have become addressable now
         // that the page (or the full history) holding it has arrived.
         self.apply_pending_reveal(cx);
-        let (center_view, comparison_target, selected_commit) = {
+        let (center_view, comparison_target, selected_commit, preview_to_reload) = {
             let tab = current.read(cx);
+            let preview_to_reload = (tab.center_view() == CenterView::FilePreview
+                && tab.file_preview().is_none())
+            .then(|| tab.file_preview_path().map(Path::to_path_buf))
+            .flatten();
             (
                 tab.center_view(),
                 tab.comparison_target(),
                 tab.selected_commit(),
+                preview_to_reload,
             )
         };
         if center_view == CenterView::Diff {
-            self.load_active_diff(current, cx);
-        } else if let Some(target) = comparison_target {
+            self.load_active_diff(current.clone(), cx);
+        } else if let Some(path) = preview_to_reload
+            && self.active_tab().is_some_and(|active| active == current)
+        {
+            self.open_repo_file(path, cx);
+        }
+        if let Some(target) = comparison_target {
             self.load_comparison_files(current.clone(), target, cx);
             self.sync_commit_file_tree(cx);
-            self.load_comparison_diff(current, cx);
+            if center_view != CenterView::Diff {
+                self.load_comparison_diff(current, cx);
+            }
         } else if let Some(oid) = selected_commit {
             self.load_commit_files(current, oid, cx);
         }

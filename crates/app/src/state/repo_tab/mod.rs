@@ -297,6 +297,7 @@ impl WorktreeReview {
         self.repo_files_loaded = false;
         self.repo_files_loading = false;
         self.file_preview = None;
+        self.file_preview_generation += 1;
         self.commit_authors = OnceLock::new();
         self.commit_author_oids = OnceLock::new();
         self.commit_index_by_oid = OnceLock::new();
@@ -314,6 +315,7 @@ impl WorktreeReview {
             self.base_commit_colors = Arc::new(HashMap::new());
             self.history_loaded = false;
             self.history_loading = false;
+            self.history_generation += 1;
             self.history_head = None;
             self.history_refs = None;
             self.loaded_history_visibility = None;
@@ -705,7 +707,9 @@ impl RepoTab {
         self.snapshot = None;
         self.ref_metadata_cache = OnceLock::new();
         self.snapshot_cache.clear();
-        self.reviews.clear();
+        for review in self.reviews.values_mut() {
+            review.evict_reloadable_caches(true, false);
+        }
         self.loading = false;
         self.refreshing = false;
         self.manual_refreshing = false;
@@ -1000,10 +1004,25 @@ impl RepoTab {
     }
 
     pub(crate) fn apply_local_refs(&mut self, local: githunk_git_core::LocalRefsSnapshot) {
+        let should_prune = !self.remote_refs_loading;
         if let Some(snapshot) = self.snapshot.as_mut() {
             githunk_git_core::apply_local_refs(snapshot, local);
             let fingerprint = snapshot.refs_fingerprint;
-            self.review_mut().history_refs = Some(fingerprint);
+            let prune_refs = should_prune.then(|| {
+                (
+                    snapshot.branches.clone(),
+                    snapshot.remote_branches.clone(),
+                    snapshot.remotes.clone(),
+                    snapshot.tags.clone(),
+                )
+            });
+            let review = self.review_mut();
+            review.history_refs = Some(fingerprint);
+            if let Some((branches, remote_branches, remotes, tags)) = prune_refs {
+                review
+                    .history_visibility
+                    .prune(&branches, &remote_branches, &remotes, &tags);
+            }
         }
         self.ref_metadata_cache = OnceLock::new();
         self.local_refs_loading = false;
@@ -1019,18 +1038,25 @@ impl RepoTab {
         &mut self,
         remote_tags: githunk_git_core::RemoteAndTagRefsSnapshot,
     ) {
+        let should_prune = !self.local_refs_loading;
         if let Some(snapshot) = self.snapshot.as_mut() {
             githunk_git_core::apply_remote_and_tag_refs(snapshot, remote_tags);
             let fingerprint = snapshot.refs_fingerprint;
-            let branches = snapshot.branches.clone();
-            let remote_branches = snapshot.remote_branches.clone();
-            let remotes = snapshot.remotes.clone();
-            let tags = snapshot.tags.clone();
+            let prune_refs = should_prune.then(|| {
+                (
+                    snapshot.branches.clone(),
+                    snapshot.remote_branches.clone(),
+                    snapshot.remotes.clone(),
+                    snapshot.tags.clone(),
+                )
+            });
             let review = self.review_mut();
             review.history_refs = Some(fingerprint);
-            review
-                .history_visibility
-                .prune(&branches, &remote_branches, &remotes, &tags);
+            if let Some((branches, remote_branches, remotes, tags)) = prune_refs {
+                review
+                    .history_visibility
+                    .prune(&branches, &remote_branches, &remotes, &tags);
+            }
         }
         self.ref_metadata_cache = OnceLock::new();
         self.remote_refs_loading = false;
@@ -1114,12 +1140,14 @@ impl RepoTab {
         if self.common_dir.is_none() {
             self.common_dir = Some(snapshot.context.common_dir.clone());
         }
-        self.review_mut().history_visibility.prune(
-            &snapshot.branches,
-            &snapshot.remote_branches,
-            &snapshot.remotes,
-            &snapshot.tags,
-        );
+        if !self.local_refs_loading && !self.remote_refs_loading {
+            self.review_mut().history_visibility.prune(
+                &snapshot.branches,
+                &snapshot.remote_branches,
+                &snapshot.remotes,
+                &snapshot.tags,
+            );
+        }
         let branch_changed = prev_branch.as_deref() != Some(snapshot.branch.as_str());
         let repointed_in_place = self.try_repoint_history_head_in_place(
             snapshot.head,
