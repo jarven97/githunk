@@ -1276,3 +1276,215 @@ fn non_conflict_submodule_diff_hides_conflict_resolution_bar() {
         run_non_conflict_submodule_diff_hides_conflict_resolution_bar,
     );
 }
+
+fn run_push_rejected_dialog_suppresses_log_panel_and_pull_button_triggers_pull(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::component::WindowExt as _;
+
+    rust_i18n::set_locale("en");
+    let mut repo = test_repo();
+    let cli = GitCli::default();
+    let base_dir = repo
+        .path
+        .parent()
+        .expect("repo parent dir")
+        .to_path_buf();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let remote_dir = base_dir.join(format!("githunk-push-rej-remote-{nonce}.git"));
+    let peer_dir = base_dir.join(format!("githunk-push-rej-peer-{nonce}"));
+
+    cli.run(&base_dir, &["init", "--bare", remote_dir.to_str().unwrap()])
+        .expect("init bare remote");
+    cli.run(
+        &repo.path,
+        &["remote", "add", "origin", remote_dir.to_str().unwrap()],
+    )
+    .expect("add origin");
+    cli.run(&repo.path, &["push", "-u", "origin", "main"])
+        .expect("initial push");
+
+    // Advance origin/main from a peer clone so local push is rejected (fetch first).
+    cli.run(
+        &base_dir,
+        &[
+            "clone",
+            remote_dir.to_str().unwrap(),
+            peer_dir.to_str().unwrap(),
+        ],
+    )
+    .expect("clone peer");
+    fs::write(peer_dir.join("remote-only.txt"), "from remote\n").expect("write peer file");
+    cli.run(&peer_dir, &["add", "remote-only.txt"])
+        .expect("stage peer file");
+    cli.output(
+        &peer_dir,
+        &[
+            "-c",
+            "user.name=Peer",
+            "-c",
+            "user.email=peer@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Remote commit",
+        ],
+        None,
+    )
+    .expect("commit peer");
+    cli.run(&peer_dir, &["push", "origin", "main"])
+        .expect("push peer");
+
+    // Create a diverging local commit.
+    fs::write(repo.path.join("local-only.txt"), "from local\n").expect("write local file");
+    cli.run(&repo.path, &["add", "local-only.txt"])
+        .expect("stage local file");
+    cli.output(
+        &repo.path,
+        &[
+            "-c",
+            "user.name=Local",
+            "-c",
+            "user.email=local@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Local commit",
+        ],
+        None,
+    )
+    .expect("commit local");
+    cli.run(&repo.path, &["config", "pull.rebase", "false"])
+        .expect("configure merge pull");
+
+    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    draw_frames(cx);
+
+    app.update(cx, |app, cx| app.run_push_action(cx));
+    for _ in 0..8 {
+        draw_frames(cx);
+        if cx.debug_bounds("push-rejected-dialog").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert!(
+        cx.debug_bounds("push-rejected-dialog").is_some(),
+        "non-fast-forward push should open the push-rejected dialog"
+    );
+    assert!(
+        cx.update(|window, cx| window.has_active_dialog(cx)),
+        "push-rejected dialog should be active"
+    );
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            !app_ref.bottom_panel.log_panel_open,
+            "push-rejected dialog must NOT auto-open the bottom log panel"
+        );
+        let tab = app_ref.active_tab().expect("active tab").read(cx);
+        assert_eq!(tab.error, None);
+    });
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+
+    // Click the Pull button in the dialog: it must be enabled/clickable, close the dialog,
+    // and pull the remote commit into the local worktree.
+    let pull_btn = cx
+        .debug_bounds("push-rejected-pull")
+        .expect("push-rejected pull button");
+    cx.simulate_click(pull_btn.center(), gpui_kit::Modifiers::default());
+    for _ in 0..10 {
+        draw_frames(cx);
+        if repo.path.join("remote-only.txt").exists()
+            && !cx.update(|window, cx| window.has_active_dialog(cx))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    assert!(
+        !cx.update(|window, cx| window.has_active_dialog(cx)),
+        "clicking Pull should close the push-rejected dialog"
+    );
+    assert!(
+        repo.path.join("remote-only.txt").exists(),
+        "clicking Pull in push-rejected dialog should actually run git pull"
+    );
+
+    let _ = fs::remove_dir_all(&remote_dir);
+    let _ = fs::remove_dir_all(&peer_dir);
+}
+
+#[test]
+fn push_rejected_dialog_suppresses_log_panel_and_pull_button_triggers_pull() {
+    with_test_context(
+        "push_rejected_dialog_suppresses_log_panel_and_pull_button_triggers_pull",
+        run_push_rejected_dialog_suppresses_log_panel_and_pull_button_triggers_pull,
+    );
+}
+
+fn run_sync_repo_error_to_console_ignores_error_when_dialog_is_active(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use gpui_kit::ParentElement as _;
+    use gpui_kit::component::WindowExt as _;
+
+    let repo = test_repo();
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    draw_frames(cx);
+
+    cx.update(|window, cx| {
+        window.open_dialog(cx, |dialog, _, _| {
+            dialog.title("Test Modal").child("Modal body")
+        });
+    });
+    draw_frames(cx);
+    assert!(cx.update(|window, cx| window.has_active_dialog(cx)));
+
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.error = Some("validation failed inside dialog".to_owned());
+            cx.notify();
+        });
+    });
+    draw_frames(cx);
+
+    with_app(cx, |cx| {
+        assert!(
+            !app.read(cx).bottom_panel.log_panel_open,
+            "errors raised while a modal dialog is active must not auto-open the log panel"
+        );
+    });
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+}
+
+#[test]
+fn sync_repo_error_to_console_ignores_error_when_dialog_is_active() {
+    with_test_context(
+        "sync_repo_error_to_console_ignores_error_when_dialog_is_active",
+        run_sync_repo_error_to_console_ignores_error_when_dialog_is_active,
+    );
+}

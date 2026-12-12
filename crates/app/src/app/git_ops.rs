@@ -2405,10 +2405,7 @@ impl GitHunk {
                     if let (Err(error), Some(branch_target)) = (&result, &push_branch_target)
                         && githunk_git_core::is_push_rejected_non_fast_forward(error)
                     {
-                        app.pending_push_rejected = Some(PendingPushRejected {
-                            tab: current.clone(),
-                            branch_target: branch_target.clone(),
-                        });
+                        app.queue_push_rejected_dialog(&current, branch_target.clone(), cx);
                     } else if let (Err(error), Some(None)) = (&result, &push_branch_target) {
                         app.maybe_queue_remote_branch_prompt(
                             &current,
@@ -2549,6 +2546,22 @@ impl GitHunk {
         }
     }
 
+    pub(crate) fn queue_push_rejected_dialog(
+        &mut self,
+        tab: &Entity<RepoTab>,
+        branch_target: Option<(String, String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        tab.update(cx, |tab, cx| {
+            tab.error = None;
+            cx.notify();
+        });
+        self.pending_push_rejected = Some(PendingPushRejected {
+            tab: tab.clone(),
+            branch_target,
+        });
+    }
+
     pub(crate) fn open_push_rejected_dialog(
         &mut self,
         pending: PendingPushRejected,
@@ -2596,31 +2609,29 @@ impl GitHunk {
                         let cancel_label = cancel_label.clone();
                         move |button| button.label(cancel_label.clone())
                     }))
-                    .child(DialogClose::new().trigger({
-                        let pull_label = pull_label.clone();
-                        move |button| {
-                            button
-                                .secondary()
-                                .label(pull_label.clone())
-                                .debug_selector(|| "push-rejected-pull".into())
-                                .on_click({
-                                    let pull_app = pull_app.clone();
-                                    let pull_tab = pull_tab.clone();
-                                    let pull_target = pull_target.clone();
-                                    move |_, _, cx| {
-                                        pull_app
-                                            .update(cx, |app, cx| {
-                                                app.run_pull_after_push_rejected(
-                                                    pull_tab.clone(),
-                                                    pull_target.clone(),
-                                                    cx,
-                                                );
-                                            })
-                                            .ok();
-                                    }
-                                })
-                        }
-                    }))
+                    .child(
+                        Button::new("push-rejected-pull")
+                            .secondary()
+                            .label(pull_label.clone())
+                            .debug_selector(|| "push-rejected-pull".into())
+                            .on_click({
+                                let pull_app = pull_app.clone();
+                                let pull_tab = pull_tab.clone();
+                                let pull_target = pull_target.clone();
+                                move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    pull_app
+                                        .update(cx, |app, cx| {
+                                            app.run_pull_after_push_rejected(
+                                                pull_tab.clone(),
+                                                pull_target.clone(),
+                                                cx,
+                                            );
+                                        })
+                                        .ok();
+                                }
+                            }),
+                    )
                     .child(
                         DialogAction::new().child(
                             Button::new("push-rejected-force-push")
@@ -3291,10 +3302,7 @@ impl GitHunk {
                         if log_detail == "push"
                             && githunk_git_core::is_push_rejected_non_fast_forward(error)
                         {
-                            app.pending_push_rejected = Some(PendingPushRejected {
-                                tab: current.clone(),
-                                branch_target: None,
-                            });
+                            app.queue_push_rejected_dialog(&current, None, cx);
                         } else if log_detail == "push" {
                             app.maybe_queue_remote_branch_prompt(
                                 &current,
@@ -3658,35 +3666,33 @@ impl GitHunk {
                     move |button| button.label(cancel_label.clone())
                 }));
                 if !already_checked_out {
-                    footer = footer.child(DialogClose::new().trigger({
-                        let switch_label = switch_label.clone();
-                        move |button| {
-                            button
-                                .secondary()
-                                .label(switch_label.clone())
-                                .debug_selector(|| "remote-checkout-switch-local".into())
-                                .on_click({
-                                    let switch_app = switch_app.clone();
-                                    let switch_tab = switch_tab.clone();
-                                    let switch_remote = switch_remote.clone();
-                                    let switch_local = switch_local.clone();
-                                    move |_, _, cx| {
-                                        switch_app
-                                            .update(cx, |app, cx| {
-                                                app.execute_remote_branch_checkout(
-                                                    switch_tab.clone(),
-                                                    switch_remote.clone(),
-                                                    switch_local.clone(),
-                                                    false,
-                                                    false,
-                                                    cx,
-                                                );
-                                            })
-                                            .ok();
-                                    }
-                                })
-                        }
-                    }));
+                    footer = footer.child(
+                        Button::new("remote-checkout-switch-local")
+                            .secondary()
+                            .label(switch_label.clone())
+                            .debug_selector(|| "remote-checkout-switch-local".into())
+                            .on_click({
+                                let switch_app = switch_app.clone();
+                                let switch_tab = switch_tab.clone();
+                                let switch_remote = switch_remote.clone();
+                                let switch_local = switch_local.clone();
+                                move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    switch_app
+                                        .update(cx, |app, cx| {
+                                            app.execute_remote_branch_checkout(
+                                                switch_tab.clone(),
+                                                switch_remote.clone(),
+                                                switch_local.clone(),
+                                                false,
+                                                false,
+                                                cx,
+                                            );
+                                        })
+                                        .ok();
+                                }
+                            }),
+                    );
                 }
                 footer = footer.child(
                     DialogAction::new().child(

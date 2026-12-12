@@ -945,10 +945,21 @@ impl GitHunk {
                 || tab.snapshot.as_ref().is_some_and(|s| s.rebase_in_progress)
                 || git_dir_in_conflict
         };
+        let has_active_dialog = window
+            .root::<gpui_kit::component::Root>()
+            .flatten()
+            .is_some()
+            && window.has_active_dialog(cx);
+        let has_dialog_handling_error = has_active_dialog
+            || self.pending_push_rejected.is_some()
+            || self.pending_remote_branch_prompt.is_some();
         let is_expected_conflict_error = has_conflict_ui || is_conflict_error_message(&error);
         self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
         if is_expected_conflict_error {
             self.pet_git_event(githunk_pet::PetGitEvent::MergeConflict, cx);
+            return;
+        }
+        if has_dialog_handling_error {
             return;
         }
         self.pet_git_event(githunk_pet::PetGitEvent::OperationFailed, cx);

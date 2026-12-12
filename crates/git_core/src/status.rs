@@ -260,8 +260,9 @@ pub fn count_tracked_changes(repo: &gix::Repository) -> Result<usize, StatusErro
             }
             gix::status::Item::IndexWorktree(gix::status::index_worktree::Item::Modification {
                 rela_path,
+                status,
                 ..
-            }) => {
+            }) if !matches!(status, EntryStatus::NeedsUpdate(_)) => {
                 seen.insert(rela_path);
             }
             _ => {}
@@ -284,10 +285,11 @@ pub fn is_dirty_tracked(repo: &gix::Repository) -> bool {
     };
     for item in iter.flatten() {
         match item {
-            gix::status::Item::TreeIndex(_)
-            | gix::status::Item::IndexWorktree(gix::status::index_worktree::Item::Modification {
+            gix::status::Item::TreeIndex(_) => return true,
+            gix::status::Item::IndexWorktree(gix::status::index_worktree::Item::Modification {
+                status,
                 ..
-            }) => return true,
+            }) if !matches!(status, EntryStatus::NeedsUpdate(_)) => return true,
             _ => {}
         }
     }
@@ -346,7 +348,7 @@ fn list_changes_with_untracked_files(
                             ChangeKind::Modified
                         }
                         EntryStatus::IntentToAdd => ChangeKind::Added,
-                        EntryStatus::NeedsUpdate(_) => ChangeKind::Modified,
+                        EntryStatus::NeedsUpdate(_) => continue,
                     };
                     let path = path_from_bstring(rela_path.as_ref())?;
                     changes.entry(path).or_default().unstaged = Some(kind);
@@ -549,6 +551,20 @@ mod tests {
             .find(|change| change.path == *"tracked.txt")
             .unwrap();
         assert_eq!(conflict.unstaged, Some(ChangeKind::Conflict));
+
+        // Resolve and stage externally: the file must leave unstaged/conflicts and move to staged.
+        std::fs::write(repo.1.join("tracked.txt"), "resolved\n").unwrap();
+        git(&repo.1, &["add", "tracked.txt"]);
+
+        let cached = crate::open_repo_cached(&repo.1).unwrap();
+        let changes = list_changes(&cached).unwrap();
+        let resolved = changes
+            .iter()
+            .find(|change| change.path == *"tracked.txt")
+            .unwrap();
+        assert_eq!(resolved.staged, Some(ChangeKind::Modified));
+        assert_eq!(resolved.unstaged, None);
+        assert!(!resolved.is_conflict());
     }
 
     #[cfg(unix)]

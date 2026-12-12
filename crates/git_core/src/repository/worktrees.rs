@@ -122,7 +122,11 @@ pub(super) fn worktrees_with_options(
 
 /// Fallback tracked-change counter if `gix` cannot open the linked worktree.
 fn count_tracked_changes_cli(cli: &GitCli, dir: &std::path::Path) -> usize {
-    let Ok(output) = cli.output(dir, &["status", "--porcelain=v1", "-uno"], None) else {
+    let Ok(output) = cli.output(
+        dir,
+        &["--no-optional-locks", "status", "--porcelain=v1", "-uno"],
+        None,
+    ) else {
         return 0;
     };
     String::from_utf8_lossy(&output.stdout)

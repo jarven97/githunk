@@ -190,10 +190,21 @@ fn classify_change(path: &Path, work_roots: &[PathBuf], metadata_paths: &[PathBu
         let Ok(relative) = path.strip_prefix(metadata_root) else {
             return WatchScope::ALL;
         };
-        if relative.file_name().is_some_and(|name| {
-            matches!(name.to_str(), Some("index")) || name.to_string_lossy().ends_with(".lock")
-        }) {
+        if relative
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().ends_with(".lock"))
+        {
             return WatchScope::EMPTY;
+        }
+        if relative == Path::new("index")
+            || (relative
+                .components()
+                .next()
+                .and_then(|c| c.as_os_str().to_str())
+                == Some("worktrees")
+                && relative.file_name().and_then(|n| n.to_str()) == Some("index"))
+        {
+            return WatchScope::WORKTREE_FILES;
         }
         let rel_str = relative.to_string_lossy();
         if rel_str == "logs/refs/stash" || rel_str == "logs\\refs\\stash" {
@@ -428,12 +439,24 @@ mod tests {
             .contains(WatchScope::WORKTREES_META)
         );
 
+        // Index updates (e.g. external `git add` after resolving conflicts) refresh worktree status.
+        for index_path in [
+            "/workspace/build/repo/.git/index",
+            "/workspace/build/repo/.git/worktrees/linked/index",
+        ] {
+            assert_eq!(
+                classify_change(Path::new(index_path), &work_roots, &metadata),
+                WatchScope::WORKTREE_FILES,
+                "expected {index_path} to refresh worktree files"
+            );
+        }
+
         // Ignored internal git files
         for ignored in [
-            "/workspace/build/repo/.git/index",
+            "/workspace/build/repo/.git/index.lock",
             "/workspace/build/repo/.git/objects/ab/cd",
             "/workspace/build/repo/.git/refs/heads/main.lock",
-            "/workspace/build/repo/.git/worktrees/linked/index",
+            "/workspace/build/repo/.git/worktrees/linked/index.lock",
             "/workspace/build/repo/.git/logs/HEAD",
             "/workspace/build/repo/.git/objects/pack/pack.pack",
         ] {
@@ -443,5 +466,58 @@ mod tests {
                 "expected {ignored} to be ignored"
             );
         }
+    }
+
+    #[test]
+    fn reports_external_index_staging_after_conflict_resolution() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let repo = WatchRepo(std::env::temp_dir().join(format!(
+            "githunk-watch-index-{}-{nonce}",
+            std::process::id()
+        )));
+        std::fs::create_dir_all(&repo.0).unwrap();
+        git(&repo.0, &["init", "-q"]);
+        git(&repo.0, &["config", "user.name", "GitHunk Test"]);
+        git(&repo.0, &["config", "user.email", "test@example.com"]);
+        std::fs::write(repo.0.join("file.txt"), "base\n").unwrap();
+        git(&repo.0, &["add", "file.txt"]);
+        git(&repo.0, &["commit", "-qm", "base"]);
+
+        let branch = String::from_utf8(
+            Command::new("git")
+                .current_dir(&repo.0)
+                .args(["branch", "--show-current"])
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let branch = branch.trim();
+        git(&repo.0, &["checkout", "-qb", "other"]);
+        std::fs::write(repo.0.join("file.txt"), "other\n").unwrap();
+        git(&repo.0, &["commit", "-qam", "other"]);
+        git(&repo.0, &["checkout", "-q", branch]);
+        std::fs::write(repo.0.join("file.txt"), "main\n").unwrap();
+        git(&repo.0, &["commit", "-qam", "main"]);
+        let merge_status = Command::new("git")
+            .current_dir(&repo.0)
+            .args(["merge", "other"])
+            .status()
+            .unwrap();
+        assert!(!merge_status.success());
+        std::fs::write(repo.0.join("file.txt"), "resolved\n").unwrap();
+
+        let (_watcher, receiver) = spawn_watcher(vec![repo.0.clone()]);
+        while receiver.try_recv().is_ok() {}
+
+        // Only `.git/index` changes when an external tool stages an already-edited file.
+        git(&repo.0, &["add", "file.txt"]);
+        assert!(matches!(
+            receiver.recv_timeout(Duration::from_secs(5)),
+            Ok(WatchEvent::Changed(scope)) if scope.intersects(WatchScope::WORKTREE_FILES)
+        ));
     }
 }
