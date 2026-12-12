@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -335,15 +336,178 @@ fn update_submodules_after_pull(cli: &GitCli, context: &RepoContext, old_head: O
     }
     if trees_differ_on_submodules(context, old_head, "HEAD") {
         let _ = cli.run(&context.work_dir, &["submodule", "update", "--recursive"]);
-        let current_branch = crate::open_repo_cached(&context.work_dir)
-            .ok()
-            .and_then(|repo| repo.head_name().ok().flatten())
-            .and_then(|name| {
-                name.as_bstr()
-                    .strip_prefix(b"refs/heads/")
-                    .map(|b| String::from_utf8_lossy(b).into_owned())
-            });
+        let current_branch = current_local_branch(&context.work_dir);
         attach_submodules_to_branches(cli, context, current_branch.as_deref());
+    }
+}
+
+pub(crate) fn current_local_branch(dir: &Path) -> Option<String> {
+    let repo = gix::open(dir).ok()?;
+    let name = repo.head_name().ok().flatten()?;
+    name.as_bstr()
+        .strip_prefix(b"refs/heads/")
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .map(str::to_owned)
+}
+
+fn submodule_head_state(sub_dir: &Path) -> (Option<String>, Option<gix::ObjectId>) {
+    let Ok(sub_repo) = gix::open(sub_dir) else {
+        return (None, None);
+    };
+    let Ok(head) = sub_repo.head() else {
+        return (None, None);
+    };
+    let branch = head
+        .referent_name()
+        .and_then(|name| name.as_bstr().strip_prefix(b"refs/heads/"))
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .map(str::to_owned);
+    let oid = head.id().map(|id| id.detach());
+    (branch, oid)
+}
+
+fn read_gitmodules_entries(context: &RepoContext) -> Vec<(String, Option<String>)> {
+    if !repo_has_submodules(context) {
+        return Vec::new();
+    }
+    let Ok(gitmodules) = std::fs::read_to_string(context.work_dir.join(".gitmodules")) else {
+        return Vec::new();
+    };
+    parse_gitmodules_entries(&gitmodules)
+}
+
+pub(crate) fn snapshot_submodule_branches(context: &RepoContext) -> HashMap<String, String> {
+    let mut branches = HashMap::new();
+    for (sub_path, _) in read_gitmodules_entries(context) {
+        let sub_dir = context.work_dir.join(&sub_path);
+        if !sub_dir.join(".git").exists() {
+            continue;
+        }
+        if let (Some(branch), _) = submodule_head_state(&sub_dir) {
+            branches.insert(sub_path, branch);
+        }
+    }
+    branches
+}
+
+fn configured_submodule_branch(context: &RepoContext, normalized_path: &str) -> Option<String> {
+    read_gitmodules_entries(context)
+        .into_iter()
+        .find(|(path, _)| path == normalized_path)
+        .and_then(|(_, branch)| branch)
+}
+
+fn submodule_gitlink_oids(
+    context: &RepoContext,
+    spec: &str,
+    paths: &[String],
+) -> HashMap<String, gix::ObjectId> {
+    let mut oids = HashMap::new();
+    let Ok(repo) = gix::open(&context.work_dir) else {
+        return oids;
+    };
+    let Some(tree) = repo
+        .rev_parse_single(spec)
+        .ok()
+        .and_then(|id| id.object().ok())
+        .and_then(|obj| obj.peel_to_tree().ok())
+    else {
+        return oids;
+    };
+    for path in paths {
+        if let Some(entry) = tree.lookup_entry_by_path(path).ok().flatten() {
+            oids.insert(path.clone(), entry.object_id());
+        }
+    }
+    oids
+}
+
+fn find_matching_submodule_branch(
+    sub_dir: &Path,
+    target_oid: gix::ObjectId,
+    previous_branch: Option<&str>,
+    preferred_branch: Option<&str>,
+    configured_branch: Option<&str>,
+) -> Option<String> {
+    let sub_repo = gix::open(sub_dir).ok()?;
+    let refs = sub_repo.references().ok()?;
+    let all_refs = refs.all().ok()?;
+    let mut matching = Vec::new();
+    for mut reference in all_refs.flatten() {
+        let Some(branch_name) = reference
+            .name()
+            .as_bstr()
+            .strip_prefix(b"refs/heads/")
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if let Ok(commit) = reference.peel_to_commit()
+            && commit.id == target_oid
+        {
+            matching.push(branch_name);
+        }
+    }
+    previous_branch
+        .filter(|prev| matching.iter().any(|b| b == prev))
+        .map(str::to_owned)
+        .or_else(|| {
+            preferred_branch
+                .filter(|pb| matching.iter().any(|b| b == pb))
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            configured_branch
+                .filter(|cb| matching.iter().any(|b| b == cb))
+                .map(str::to_owned)
+        })
+        .or_else(|| (matching.len() == 1).then(|| matching[0].clone()))
+}
+
+fn attach_submodule_to_branch(
+    cli: &GitCli,
+    sub_dir: &Path,
+    previous_branch: Option<&str>,
+    preferred_branch: Option<&str>,
+    configured_branch: Option<&str>,
+) {
+    let (cur_branch, cur_oid) = submodule_head_state(sub_dir);
+    if cur_branch.is_some() {
+        return;
+    }
+    let Some(head_oid) = cur_oid else {
+        return;
+    };
+    if let Some(target_branch) = find_matching_submodule_branch(
+        sub_dir,
+        head_oid,
+        previous_branch,
+        preferred_branch,
+        configured_branch,
+    ) {
+        let _ = cli.output_unchecked(sub_dir, &["switch", "--quiet", "--", &target_branch], None);
+    }
+}
+
+pub(crate) fn attach_submodules_to_branches_with_previous(
+    cli: &GitCli,
+    context: &RepoContext,
+    preferred_branch: Option<&str>,
+    previous_branches: &HashMap<String, String>,
+) {
+    for (sub_path, configured_branch) in read_gitmodules_entries(context) {
+        let sub_dir = context.work_dir.join(&sub_path);
+        if !sub_dir.join(".git").exists() {
+            continue;
+        }
+        attach_submodule_to_branch(
+            cli,
+            &sub_dir,
+            previous_branches.get(&sub_path).map(String::as_str),
+            preferred_branch,
+            configured_branch.as_deref(),
+        );
     }
 }
 
@@ -352,67 +516,14 @@ fn attach_submodules_to_branches(
     context: &RepoContext,
     preferred_branch: Option<&str>,
 ) {
-    if !repo_has_submodules(context) {
-        return;
-    }
-    let Ok(gitmodules) = std::fs::read_to_string(context.work_dir.join(".gitmodules")) else {
-        return;
-    };
-    for (sub_path, configured_branch) in parse_gitmodules_entries(&gitmodules) {
-        let sub_dir = context.work_dir.join(&sub_path);
-        if !sub_dir.join(".git").exists() {
-            continue;
-        }
-        let Ok(sub_repo) = gix::open(&sub_dir) else {
-            continue;
-        };
-        let Ok(head) = sub_repo.head() else {
-            continue;
-        };
-        if head.referent_name().is_some() {
-            continue;
-        }
-        let Some(head_oid) = head.id().map(|id| id.detach()) else {
-            continue;
-        };
-        let Ok(refs) = sub_repo.references() else {
-            continue;
-        };
-        let Ok(all_refs) = refs.all() else {
-            continue;
-        };
-        let mut matching = Vec::new();
-        for mut reference in all_refs.flatten() {
-            let Some(branch_name) = reference
-                .name()
-                .as_bstr()
-                .strip_prefix(b"refs/heads/")
-                .and_then(|bytes| std::str::from_utf8(bytes).ok())
-                .map(str::to_owned)
-            else {
-                continue;
-            };
-            if let Ok(commit) = reference.peel_to_commit()
-                && commit.id == head_oid
-            {
-                matching.push(branch_name);
-            }
-        }
-        let target = preferred_branch
-            .filter(|pb| matching.iter().any(|b| b == pb))
-            .map(str::to_owned)
-            .or_else(|| {
-                configured_branch
-                    .as_deref()
-                    .filter(|cb| matching.iter().any(|b| b == cb))
-                    .map(str::to_owned)
-            })
-            .or_else(|| (matching.len() == 1).then(|| matching[0].clone()));
-        if let Some(target_branch) = target {
-            let _ =
-                cli.output_unchecked(&sub_dir, &["switch", "--quiet", "--", &target_branch], None);
-        }
-    }
+    attach_submodules_to_branches_with_previous(cli, context, preferred_branch, &HashMap::new());
+}
+
+fn is_submodule_worktree_clean(cli: &GitCli, sub_dir: &Path) -> bool {
+    cli.output_unchecked(sub_dir, &["status", "--porcelain"], None)
+        .is_ok_and(|out| {
+            out.status.success() && String::from_utf8_lossy(&out.stdout).trim().is_empty()
+        })
 }
 
 /// Validates a local branch name in-process using `gix`'s ref-format validator
@@ -958,12 +1069,78 @@ pub fn merge_branch(cli: &GitCli, context: &RepoContext, branch: &str) -> Result
     if branch.trim().is_empty() || branch.starts_with('-') {
         return Err(invalid_remote_input("invalid branch reference"));
     }
-    run_merge_ort_command(cli, context, &["merge", "--no-stat", "--", branch])
+    let prev_branches = snapshot_submodule_branches(context);
+    run_merge_ort_command(cli, context, &["merge", "--no-stat", "--", branch])?;
+    if repo_has_submodules(context) {
+        let current_branch = current_local_branch(&context.work_dir);
+        attach_submodules_to_branches_with_previous(
+            cli,
+            context,
+            current_branch.as_deref(),
+            &prev_branches,
+        );
+    }
+    Ok(())
 }
 
 /// Aborts an in-progress merge and restores the pre-merge state.
 pub fn abort_merge(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["merge", "--abort"])
+    let gitmodules_entries = read_gitmodules_entries(context);
+    let (prev_submodule_branches, merge_head_gitlinks) = if !gitmodules_entries.is_empty() {
+        let paths: Vec<String> = gitmodules_entries.iter().map(|(p, _)| p.clone()).collect();
+        (
+            snapshot_submodule_branches(context),
+            submodule_gitlink_oids(context, "MERGE_HEAD", &paths),
+        )
+    } else {
+        (HashMap::new(), HashMap::new())
+    };
+    cli.run(&context.work_dir, &["merge", "--abort"])?;
+    if !gitmodules_entries.is_empty() {
+        let superproject_branch = current_local_branch(&context.work_dir);
+        let paths: Vec<String> = gitmodules_entries.iter().map(|(p, _)| p.clone()).collect();
+        let head_gitlinks = submodule_gitlink_oids(context, "HEAD", &paths);
+        for (sub_path, configured_branch) in &gitmodules_entries {
+            let sub_dir = context.work_dir.join(sub_path);
+            if !sub_dir.join(".git").exists() {
+                continue;
+            }
+            let prev_branch = prev_submodule_branches.get(sub_path).map(String::as_str);
+            let (cur_branch, cur_oid) = submodule_head_state(&sub_dir);
+            if cur_branch.is_none()
+                && let Some(cur_oid) = cur_oid
+                && let Some(&head_oid) = head_gitlinks.get(sub_path)
+                && cur_oid != head_oid
+                && merge_head_gitlinks.get(sub_path) == Some(&cur_oid)
+                && is_submodule_worktree_clean(cli, &sub_dir)
+            {
+                if let Some(branch) = find_matching_submodule_branch(
+                    &sub_dir,
+                    head_oid,
+                    prev_branch,
+                    superproject_branch.as_deref(),
+                    configured_branch.as_deref(),
+                ) {
+                    let _ =
+                        cli.output_unchecked(&sub_dir, &["switch", "--quiet", "--", &branch], None);
+                } else {
+                    let _ = cli.output_unchecked(
+                        &sub_dir,
+                        &["checkout", "--detach", &head_oid.to_string()],
+                        None,
+                    );
+                }
+            }
+            attach_submodule_to_branch(
+                cli,
+                &sub_dir,
+                prev_branch,
+                superproject_branch.as_deref(),
+                configured_branch.as_deref(),
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Completes an in-progress merge after all conflicts have been resolved and staged.
@@ -1142,6 +1319,13 @@ pub fn init_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Resul
 
 pub fn update_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
     validate_relative_submodule_path(path)?;
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let sub_dir = context.work_dir.join(path);
+    let prev_branch = if sub_dir.join(".git").exists() {
+        current_local_branch(&sub_dir)
+    } else {
+        None
+    };
     cli.run(
         &context.work_dir,
         &[
@@ -1150,7 +1334,19 @@ pub fn update_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Res
             OsStr::new("--"),
             path.as_os_str(),
         ],
-    )
+    )?;
+    if sub_dir.join(".git").exists() {
+        let superproject_branch = current_local_branch(&context.work_dir);
+        let configured_branch = configured_submodule_branch(context, &normalized);
+        attach_submodule_to_branch(
+            cli,
+            &sub_dir,
+            prev_branch.as_deref(),
+            superproject_branch.as_deref(),
+            configured_branch.as_deref(),
+        );
+    }
+    Ok(())
 }
 
 pub fn remove_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
@@ -1218,8 +1414,10 @@ pub fn discard_submodule_changes(
         &context.work_dir,
         &[OsStr::new("reset"), OsStr::new("--"), path.as_os_str()],
     );
+    let normalized = path.to_string_lossy().replace('\\', "/");
     let sub_dir = context.work_dir.join(path);
     if sub_dir.join(".git").exists() {
+        let prev_branch = current_local_branch(&sub_dir);
         cli.run(&sub_dir, &["reset", "--hard", "HEAD"])?;
         cli.run(&sub_dir, &["clean", "-fd"])?;
         cli.run(
@@ -1232,6 +1430,15 @@ pub fn discard_submodule_changes(
                 path.as_os_str(),
             ],
         )?;
+        let superproject_branch = current_local_branch(&context.work_dir);
+        let configured_branch = configured_submodule_branch(context, &normalized);
+        attach_submodule_to_branch(
+            cli,
+            &sub_dir,
+            prev_branch.as_deref(),
+            superproject_branch.as_deref(),
+            configured_branch.as_deref(),
+        );
     }
     Ok(())
 }
@@ -1319,21 +1526,67 @@ pub fn resolve_submodule_conflict(
             ],
         )?;
         if sub_dir.join(".git").exists() {
-            let checked_out = cli
-                .output_unchecked(&sub_dir, &["checkout", "--force", "--detach", &oid], None)
-                .is_ok_and(|out| out.status.success());
-            if !checked_out {
-                let _ = cli.output_unchecked(
-                    &context.work_dir,
-                    &[
-                        OsStr::new("submodule"),
-                        OsStr::new("update"),
-                        OsStr::new("--force"),
-                        OsStr::new("--"),
-                        path.as_os_str(),
-                    ],
-                    None,
-                );
+            let (cur_branch, cur_oid) = submodule_head_state(&sub_dir);
+            let superproject_branch = current_local_branch(&context.work_dir);
+            let configured_branch = configured_submodule_branch(context, &normalized);
+            let target_oid = gix::ObjectId::from_hex(oid.as_bytes()).ok();
+            if target_oid.is_some() && cur_oid == target_oid {
+                if cur_branch.is_none() {
+                    attach_submodule_to_branch(
+                        cli,
+                        &sub_dir,
+                        None,
+                        superproject_branch.as_deref(),
+                        configured_branch.as_deref(),
+                    );
+                }
+            } else {
+                let matching_branch = target_oid.and_then(|target| {
+                    find_matching_submodule_branch(
+                        &sub_dir,
+                        target,
+                        cur_branch.as_deref(),
+                        superproject_branch.as_deref(),
+                        configured_branch.as_deref(),
+                    )
+                });
+                let switched_to_branch = matching_branch.as_deref().is_some_and(|branch| {
+                    cli.output_unchecked(
+                        &sub_dir,
+                        &["switch", "--force", "--quiet", "--", branch],
+                        None,
+                    )
+                    .is_ok_and(|out| out.status.success())
+                });
+                if !switched_to_branch {
+                    let checked_out = cli
+                        .output_unchecked(
+                            &sub_dir,
+                            &["checkout", "--force", "--detach", &oid],
+                            None,
+                        )
+                        .is_ok_and(|out| out.status.success());
+                    if !checked_out {
+                        let _ = cli.output_unchecked(
+                            &context.work_dir,
+                            &[
+                                OsStr::new("submodule"),
+                                OsStr::new("update"),
+                                OsStr::new("--force"),
+                                OsStr::new("--"),
+                                path.as_os_str(),
+                            ],
+                            None,
+                        );
+                    }
+                    attach_submodule_to_branch(
+                        cli,
+                        &sub_dir,
+                        cur_branch.as_deref(),
+                        superproject_branch.as_deref(),
+                        configured_branch.as_deref(),
+                    );
+                }
             }
         }
     } else {

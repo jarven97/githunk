@@ -969,23 +969,58 @@ fn display_args(args: &[impl AsRef<OsStr>]) -> String {
         .join(" ")
 }
 
+const MAX_STDOUT_DIAGNOSTIC_BYTES: usize = 4096;
+
+fn diagnostic_stdout_snippet(stdout_trimmed: &str) -> (String, bool) {
+    if stdout_trimmed.len() <= MAX_STDOUT_DIAGNOSTIC_BYTES {
+        return (stdout_trimmed.to_owned(), false);
+    }
+    let half = MAX_STDOUT_DIAGNOSTIC_BYTES / 2;
+    let mut head_end = half.min(stdout_trimmed.len());
+    while head_end > 0 && !stdout_trimmed.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = stdout_trimmed.len().saturating_sub(half);
+    while tail_start < stdout_trimmed.len() && !stdout_trimmed.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    if head_end >= tail_start {
+        return (stdout_trimmed.to_owned(), false);
+    }
+    let head = stdout_trimmed[..head_end].trim_end();
+    let tail = stdout_trimmed[tail_start..].trim_start();
+    (format!("{head}\n...\n{tail}"), true)
+}
+
 fn failure_message_from_output(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if !stderr.trim().is_empty() {
-        return stderr.into_owned();
-    }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    if !stdout.trim().is_empty() {
-        return stdout.into_owned();
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(signal) = output.status.signal() {
-            return format!("terminated by signal {signal}");
+    let stderr_trimmed = stderr.trim();
+    let stdout_trimmed = stdout.trim();
+    match (!stderr_trimmed.is_empty(), !stdout_trimmed.is_empty()) {
+        (true, true) => {
+            let (stdout_snippet, truncated) = diagnostic_stdout_snippet(stdout_trimmed);
+            if stdout_snippet.contains(stderr_trimmed) {
+                stdout_snippet
+            } else if !truncated && stderr_trimmed.contains(stdout_trimmed) {
+                stderr.into_owned()
+            } else {
+                format!("{stdout_snippet}\n{stderr_trimmed}")
+            }
+        }
+        (true, false) => stderr.into_owned(),
+        (false, true) => stdout.into_owned(),
+        (false, false) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                if let Some(signal) = output.status.signal() {
+                    return format!("terminated by signal {signal}");
+                }
+            }
+            String::new()
         }
     }
-    String::new()
 }
 
 fn git_subcommand(args: &[impl AsRef<OsStr>]) -> Option<String> {
@@ -1400,5 +1435,55 @@ mod tests {
             started.elapsed()
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failure_message_preserves_both_stdout_and_stderr() {
+        #[cfg(unix)]
+        let status = {
+            use std::os::unix::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(1 << 8)
+        };
+        #[cfg(windows)]
+        let status = {
+            use std::os::windows::process::ExitStatusExt;
+            std::process::ExitStatus::from_raw(1)
+        };
+
+        let make_output = |stdout: &[u8], stderr: &[u8]| Output {
+            status,
+            stdout: stdout.to_vec(),
+            stderr: stderr.to_vec(),
+        };
+
+        let combined = failure_message_from_output(&make_output(
+            b"Failed to merge submodule earth-web\nCONFLICT (submodule): Merge conflict in earth-web\nAutomatic merge failed; fix conflicts and then commit the result.\n",
+            b"hint: Recursive merging with submodules currently only supports trivial cases.\n",
+        ));
+        assert!(combined.contains("CONFLICT (submodule): Merge conflict in earth-web"));
+        assert!(combined.contains("Automatic merge failed; fix conflicts"));
+        assert!(combined.contains("hint: Recursive merging with submodules"));
+
+        let stderr_only = failure_message_from_output(&make_output(b"  \n", b"fatal: bad ref\n"));
+        assert_eq!(stderr_only, "fatal: bad ref\n");
+
+        let stdout_only = failure_message_from_output(&make_output(b"CONFLICT (content)\n", b""));
+        assert_eq!(stdout_only, "CONFLICT (content)\n");
+
+        let empty = failure_message_from_output(&make_output(b"", b""));
+        assert_eq!(empty, "");
+
+        let long_middle = "中".repeat(3000);
+        let long_stdout = format!(
+            "Failed to merge submodule earth-web\n{long_middle}\nAutomatic merge failed; fix conflicts and then commit the result.\n"
+        );
+        let truncated = failure_message_from_output(&make_output(
+            long_stdout.as_bytes(),
+            b"hint: Please manually handle the merging of each conflicted submodule.\n",
+        ));
+        assert!(truncated.starts_with("Failed to merge submodule earth-web"));
+        assert!(truncated.contains("\n...\n"));
+        assert!(truncated.contains("Automatic merge failed; fix conflicts"));
+        assert!(truncated.contains("hint: Please manually handle the merging"));
     }
 }

@@ -907,12 +907,9 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
-        let (tab_id, error, has_conflict_ui) = {
+        let (tab_id, error) = {
             let tab = tab.read(cx);
-            let conflict_state = tab.merge_head().is_some()
-                || tab.changes().iter().any(|c| c.is_conflict())
-                || tab.snapshot.as_ref().is_some_and(|s| s.rebase_in_progress);
-            (tab.id, tab.error.clone(), conflict_state)
+            (tab.id, tab.error.clone())
         };
         let Some(error) = error else {
             if self
@@ -933,6 +930,21 @@ impl GitHunk {
         {
             return;
         }
+        let has_conflict_ui = {
+            let tab = tab.read(cx);
+            let git_dir_in_conflict = tab.snapshot.as_ref().is_some_and(|s| {
+                let git_dir = &s.context.git_dir;
+                git_dir.join("MERGE_HEAD").exists()
+                    || git_dir.join("CHERRY_PICK_HEAD").exists()
+                    || git_dir.join("REVERT_HEAD").exists()
+                    || git_dir.join("rebase-merge").exists()
+                    || git_dir.join("rebase-apply").exists()
+            });
+            tab.merge_head().is_some()
+                || tab.changes().iter().any(|c| c.is_conflict())
+                || tab.snapshot.as_ref().is_some_and(|s| s.rebase_in_progress)
+                || git_dir_in_conflict
+        };
         let is_expected_conflict_error = has_conflict_ui || is_conflict_error_message(&error);
         self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
         if is_expected_conflict_error {
@@ -1661,11 +1673,15 @@ pub(crate) fn is_conflict_error_message(error: &str) -> bool {
         "automatic merge failed",
         "fix conflicts",
         "resolve all conflicts",
+        "resolve any other conflicts",
+        "after resolving the conflicts",
         "unresolved conflict",
         "unmerged files",
         "unmerged paths",
         "needs merge",
         "failed to merge submodule",
+        "conflicted submodule",
+        "submodulemergeconflict",
         "could not apply",
         "合并冲突",
     ];

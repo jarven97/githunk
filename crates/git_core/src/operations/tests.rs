@@ -2329,3 +2329,287 @@ fn merge_branch_with_submodule_criss_cross_and_commit_graph_completes_without_si
         "clean merge or conflict must not leave stale index.lock"
     );
 }
+
+fn setup_divergent_submodule_repo(cli: &GitCli) -> (TestRepo, TestRepo, String, String) {
+    let parent = TestRepo::new(true);
+    let sub_origin = TestRepo::new(true);
+    cli.run(
+        &parent.0,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--quiet",
+            sub_origin.0.to_str().unwrap(),
+            "vendor/lib",
+        ],
+    )
+    .unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "add submodule"])
+        .unwrap();
+
+    let sub_dir = parent.0.join("vendor/lib");
+    cli.run(&sub_dir, &["config", "user.name", "GitHunk Test"])
+        .unwrap();
+    cli.run(&sub_dir, &["config", "user.email", "test@example.com"])
+        .unwrap();
+    cli.run(&sub_dir, &["config", "commit.gpgsign", "false"])
+        .unwrap();
+    let rev_parse_head = |dir: &Path| -> String {
+        String::from_utf8(
+            cli.output(dir, &["rev-parse", "HEAD"], None)
+                .unwrap()
+                .stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_owned()
+    };
+    let base_oid = rev_parse_head(&sub_dir);
+
+    cli.run(&parent.0, &["switch", "-q", "-c", "theirs"])
+        .unwrap();
+    cli.run(&sub_dir, &["checkout", "--detach", &base_oid])
+        .unwrap();
+    std::fs::write(sub_dir.join("tracked.txt"), "theirs\n").unwrap();
+    cli.run(&sub_dir, &["add", "tracked.txt"]).unwrap();
+    cli.run(&sub_dir, &["commit", "-qm", "sub theirs"]).unwrap();
+    let theirs_oid = rev_parse_head(&sub_dir);
+    cli.run(&parent.0, &["add", "vendor/lib"]).unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "bump theirs"])
+        .unwrap();
+
+    cli.run(&parent.0, &["switch", "-q", "main"]).unwrap();
+    cli.run(&sub_dir, &["switch", "-q", "-c", "feature/sub", &base_oid])
+        .unwrap();
+    std::fs::write(sub_dir.join("tracked.txt"), "ours\n").unwrap();
+    cli.run(&sub_dir, &["add", "tracked.txt"]).unwrap();
+    cli.run(&sub_dir, &["commit", "-qm", "sub ours"]).unwrap();
+    let ours_oid = rev_parse_head(&sub_dir);
+    cli.run(&parent.0, &["add", "vendor/lib"]).unwrap();
+    cli.run(&parent.0, &["commit", "-qm", "bump ours"]).unwrap();
+
+    (parent, sub_origin, ours_oid, theirs_oid)
+}
+
+fn submodule_head_branch(cli: &GitCli, sub_dir: &Path) -> Option<String> {
+    let out = cli
+        .output_unchecked(sub_dir, &["symbolic-ref", "--short", "HEAD"], None)
+        .unwrap();
+    if out.status.success() {
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    } else {
+        None
+    }
+}
+
+fn submodule_head_oid(cli: &GitCli, sub_dir: &Path) -> String {
+    String::from_utf8(
+        cli.output(sub_dir, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .unwrap()
+    .trim()
+    .to_owned()
+}
+
+#[test]
+fn merge_branch_submodule_conflict_error_includes_stdout_and_stderr() {
+    let cli = GitCli::default();
+    let (parent, _sub, _ours_oid, _theirs_oid) = setup_divergent_submodule_repo(&cli);
+    let ctx = context(&parent);
+
+    let err = merge_branch(&cli, &ctx, "theirs").unwrap_err();
+    match err {
+        CliError::Failed { stderr, .. } => {
+            assert!(
+                stderr.contains("CONFLICT (submodule)")
+                    || stderr.contains("Automatic merge failed"),
+                "expected stdout conflict summary to be preserved, got: {stderr}"
+            );
+            assert!(
+                stderr.contains("hint:"),
+                "expected stderr submodule merge hint to be preserved alongside stdout, got: {stderr}"
+            );
+        }
+        other => panic!("expected CliError::Failed, got {other:?}"),
+    }
+}
+
+#[test]
+fn resolve_submodule_conflict_preserves_and_reattaches_submodule_branches() {
+    let cli = GitCli::default();
+
+    // 1. Submodule already on `feature/sub` at `ours_oid`: Current must keep it attached.
+    {
+        let (parent, _sub, ours_oid, _theirs_oid) = setup_divergent_submodule_repo(&cli);
+        let sub_dir = parent.0.join("vendor/lib");
+        assert_eq!(
+            submodule_head_branch(&cli, &sub_dir).as_deref(),
+            Some("feature/sub")
+        );
+        let ctx = context(&parent);
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success());
+
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Current,
+        )
+        .unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), ours_oid);
+        assert_eq!(
+            submodule_head_branch(&cli, &sub_dir).as_deref(),
+            Some("feature/sub")
+        );
+    }
+
+    // 2. Submodule detached at `ours_oid`: Current re-attaches it to `feature/sub`.
+    {
+        let (parent, _sub, ours_oid, _theirs_oid) = setup_divergent_submodule_repo(&cli);
+        let sub_dir = parent.0.join("vendor/lib");
+        cli.run(&sub_dir, &["checkout", "--detach", &ours_oid])
+            .unwrap();
+        assert_eq!(submodule_head_branch(&cli, &sub_dir), None);
+        let ctx = context(&parent);
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success());
+
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Current,
+        )
+        .unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), ours_oid);
+        assert_eq!(
+            submodule_head_branch(&cli, &sub_dir).as_deref(),
+            Some("feature/sub")
+        );
+    }
+
+    // 3. Incoming commit has local branch `theirs-sub`: Incoming attaches directly onto it.
+    {
+        let (parent, _sub, _ours_oid, theirs_oid) = setup_divergent_submodule_repo(&cli);
+        let sub_dir = parent.0.join("vendor/lib");
+        cli.run(&sub_dir, &["branch", "theirs-sub", &theirs_oid])
+            .unwrap();
+        let ctx = context(&parent);
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success());
+
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Incoming,
+        )
+        .unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), theirs_oid);
+        assert_eq!(
+            submodule_head_branch(&cli, &sub_dir).as_deref(),
+            Some("theirs-sub")
+        );
+    }
+}
+
+#[test]
+fn abort_merge_reattaches_submodule_branch_and_restores_incoming_resolution() {
+    let cli = GitCli::default();
+
+    // A. Detached at `ours_oid` with `submodule.recurse=true`: aborting re-attaches `feature/sub`.
+    {
+        let (parent, _sub, ours_oid, _theirs_oid) = setup_divergent_submodule_repo(&cli);
+        let sub_dir = parent.0.join("vendor/lib");
+        cli.run(&parent.0, &["config", "submodule.recurse", "true"])
+            .unwrap();
+        cli.run(&sub_dir, &["checkout", "--detach", &ours_oid])
+            .unwrap();
+        assert_eq!(submodule_head_branch(&cli, &sub_dir), None);
+
+        let ctx = context(&parent);
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success());
+
+        abort_merge(&cli, &ctx).unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), ours_oid);
+        assert_eq!(
+            submodule_head_branch(&cli, &sub_dir).as_deref(),
+            Some("feature/sub")
+        );
+    }
+
+    // B. Resolved via Incoming (detached `theirs_oid`, clean), then aborted: moves back to `ours_oid` on `feature/sub`.
+    {
+        let (parent, _sub, ours_oid, theirs_oid) = setup_divergent_submodule_repo(&cli);
+        let sub_dir = parent.0.join("vendor/lib");
+        let ctx = context(&parent);
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success());
+
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Incoming,
+        )
+        .unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), theirs_oid);
+        assert_eq!(submodule_head_branch(&cli, &sub_dir), None);
+
+        abort_merge(&cli, &ctx).unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), ours_oid);
+        assert_eq!(
+            submodule_head_branch(&cli, &sub_dir).as_deref(),
+            Some("feature/sub")
+        );
+        let snap = crate::load_snapshot(&parent.0, &cli).unwrap();
+        assert!(
+            snap.changes.is_empty(),
+            "expected clean superproject after abort_merge, got: {:?}",
+            snap.changes
+        );
+    }
+
+    // C. Safety: detached at `theirs_oid` with dirty tracked worktree edit: abort_merge must not overwrite it.
+    {
+        let (parent, _sub, _ours_oid, theirs_oid) = setup_divergent_submodule_repo(&cli);
+        let sub_dir = parent.0.join("vendor/lib");
+        let ctx = context(&parent);
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success());
+
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Incoming,
+        )
+        .unwrap();
+        std::fs::write(sub_dir.join("tracked.txt"), "uncommitted local work\n").unwrap();
+
+        abort_merge(&cli, &ctx).unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), theirs_oid);
+        assert_eq!(
+            std::fs::read_to_string(sub_dir.join("tracked.txt")).unwrap(),
+            "uncommitted local work\n"
+        );
+    }
+}

@@ -765,6 +765,7 @@ fn conflict_error_messages_are_recognized_without_false_positives() {
         "error: Committing is not possible because you have unmerged files.",
         "U\tvendor/lib\nvendor/lib: needs merge",
         "Failed to merge submodule vendor/lib",
+        "hint: Please manually handle the merging of each conflicted submodule.\nhint: Disable this message with \"git config set advice.submoduleMergeConflict false\"",
         "error: could not apply 1234567... feature commit",
         "Resolve all conflicts manually, mark them as resolved",
         "无法加载差异：合并冲突",
@@ -848,6 +849,81 @@ fn sync_repo_error_to_console_ignores_conflict_errors_and_opens_on_non_conflict_
     with_test_context(
         "sync_repo_error_to_console_ignores_conflict_errors_and_opens_on_non_conflict_errors",
         run_sync_repo_error_to_console_ignores_conflict_errors_and_opens_on_non_conflict_errors,
+    );
+}
+
+fn run_sync_repo_error_to_console_ignores_error_when_git_dir_has_merge_head(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    draw_frames(cx);
+
+    let git_dir = app.read_with(cx, |app, cx| {
+        app.active_tab()
+            .and_then(|tab| {
+                tab.read(cx)
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.context.git_dir.clone())
+            })
+            .expect("git_dir")
+    });
+    let head_hex = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&repo.path)
+        .output()
+        .expect("rev-parse HEAD");
+    std::fs::write(git_dir.join("MERGE_HEAD"), &head_hex.stdout).expect("write MERGE_HEAD");
+
+    // Even with an unfamiliar error message before the snapshot reloads MERGE_HEAD,
+    // checking `git_dir/MERGE_HEAD` suppresses auto-opening the log panel.
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.error = Some("git merge exited with exit status: 1".to_owned());
+            cx.notify();
+        });
+    });
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        assert!(
+            !app.read(cx).bottom_panel.log_panel_open,
+            "MERGE_HEAD on disk must prevent auto-opening the log panel before snapshot refresh"
+        );
+    });
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+
+    std::fs::remove_file(git_dir.join("MERGE_HEAD")).expect("remove MERGE_HEAD");
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.error =
+                Some("fatal: repository 'https://example.invalid/repo.git' not found".to_owned());
+            cx.notify();
+        });
+    });
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        assert!(
+            app.read(cx).bottom_panel.log_panel_open,
+            "non-conflict error without MERGE_HEAD should open the log panel"
+        );
+    });
+}
+
+#[test]
+fn sync_repo_error_to_console_ignores_error_when_git_dir_has_merge_head() {
+    with_test_context(
+        "sync_repo_error_to_console_ignores_error_when_git_dir_has_merge_head",
+        run_sync_repo_error_to_console_ignores_error_when_git_dir_has_merge_head,
     );
 }
 
