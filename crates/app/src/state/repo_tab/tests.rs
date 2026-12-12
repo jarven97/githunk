@@ -24,6 +24,7 @@ fn snapshot(work_dir: &str, file: &str) -> RepoSnapshot {
         remote_url: None,
         refs_fingerprint: 0,
         sidebar_fingerprint: 0,
+        remote_and_tag_refs_stamp: None,
         stashes: Vec::new(),
         worktrees: Vec::new(),
         submodules: Vec::new(),

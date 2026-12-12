@@ -1560,6 +1560,7 @@ fn persisted_tab_path_keeps_parent_repository_when_viewing_submodule() {
         submodules: Vec::new(),
         refs_fingerprint: 0,
         sidebar_fingerprint: 0,
+        remote_and_tag_refs_stamp: None,
     };
     tab.apply_snapshot(sub_snapshot);
     assert_eq!(GitHunk::persisted_tab_path_fast(&tab), parent);

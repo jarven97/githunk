@@ -51,6 +51,7 @@ fn tab() -> RepoTab {
         remote_url: None,
         refs_fingerprint: 1,
         sidebar_fingerprint: 1,
+        remote_and_tag_refs_stamp: None,
         stashes: vec![StashInfo {
             oid: [1; 20],
             reference: "stash@{0}".into(),
