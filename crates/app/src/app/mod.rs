@@ -1236,6 +1236,7 @@ fn apply_app_theme_defaults(theme: &mut gpui_kit::component::Theme, zoom: f32) {
     theme.focus_ring = false;
     theme.scrollbar_mode = gpui_kit::component::scroll::ScrollbarMode::Hover;
     theme.colors.scrollbar = theme.transparent;
+    theme.tokens.scrollbar = theme.transparent.into();
 }
 
 pub(crate) fn apply_ui_zoom_to_window(scale: f32, window: &mut Window, cx: &mut App) {
