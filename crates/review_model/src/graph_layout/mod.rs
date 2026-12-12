@@ -513,11 +513,29 @@ impl LaneAllocator {
         known_commits: &HashSet<[u8; 20]>,
         pinned_colors: Option<&HashMap<[u8; 20], usize>>,
         parent_lanes: &mut HashMap<[u8; 20], Vec<(usize, usize)>>,
-    ) -> (LaneList, LaneList) {
+    ) -> (LaneList, LaneList, LaneList) {
         let mut outgoing_lanes = LaneList::new();
         let mut outgoing_colors = LaneList::new();
+        let mut reused_lanes = LaneList::new();
         for (parent_index_in_commit, parent) in parents.iter().enumerate() {
             if !keep_missing_parents && !known_commits.contains(parent) {
+                continue;
+            }
+            if parent_index_in_commit > 0
+                && let Some(&(existing_lane, existing_color)) = parent_lanes
+                    .get(parent)
+                    .and_then(|entries| {
+                        entries
+                            .iter()
+                            .min_by_key(|&&(candidate, _)| (candidate.abs_diff(lane), candidate))
+                    })
+            {
+                let existing_lane_idx = existing_lane as LaneIndex;
+                if !outgoing_lanes.contains(&existing_lane_idx) {
+                    outgoing_lanes.push(existing_lane_idx);
+                    outgoing_colors.push(existing_color as LaneIndex);
+                    reused_lanes.push(existing_lane_idx);
+                }
                 continue;
             }
             let parent_lane = if parent_index_in_commit == 0 {
@@ -545,7 +563,7 @@ impl LaneAllocator {
         if self.lane_states[lane] != LaneState::Active {
             self.lane_states[lane] = LaneState::Retired;
         }
-        (outgoing_lanes, outgoing_colors)
+        (outgoing_lanes, outgoing_colors, reused_lanes)
     }
 }
 
@@ -553,6 +571,7 @@ fn update_dashed_lanes(
     dashed_lanes: &mut HashSet<usize>,
     incoming_entries: &[(usize, usize)],
     outgoing_lanes: &LaneList,
+    reused_lanes: &LaneList,
     lane: usize,
     is_stash: bool,
 ) -> Option<Box<DashedRowLanes>> {
@@ -590,10 +609,12 @@ fn update_dashed_lanes(
             if !dashed_outgoing_lanes.contains(&outgoing) {
                 dashed_outgoing_lanes.push(outgoing);
             }
-            if !row_dashed_lanes.contains(&outgoing) {
-                row_dashed_lanes.push(outgoing);
+            if !reused_lanes.contains(&outgoing) {
+                if !row_dashed_lanes.contains(&outgoing) {
+                    row_dashed_lanes.push(outgoing);
+                }
+                dashed_lanes.insert(usize::from(outgoing));
             }
-            dashed_lanes.insert(usize::from(outgoing));
         }
     }
     if row_dashed_lanes.is_empty()
@@ -646,7 +667,7 @@ fn layout_graph_with_options<'a>(
                 .and_then(|colors| colors.get(&parents[0]).copied())
                 .map(|color| color % GRAPH_COLOR_COUNT)
                 .unwrap_or(allocator.lane_colors[lane]);
-            let (outgoing_lanes, outgoing_colors) = allocator.route_parents(
+            let (outgoing_lanes, outgoing_colors, reused_lanes) = allocator.route_parents(
                 lane,
                 lane_color,
                 parents,
@@ -655,7 +676,14 @@ fn layout_graph_with_options<'a>(
                 pinned_colors,
                 &mut parent_lanes,
             );
-            let dashed = update_dashed_lanes(&mut dashed_lanes, &[], &outgoing_lanes, lane, true);
+            let dashed = update_dashed_lanes(
+                &mut dashed_lanes,
+                &[],
+                &outgoing_lanes,
+                &reused_lanes,
+                lane,
+                true,
+            );
             GraphRow {
                 lane: lane as LaneIndex,
                 color: lane_color as LaneIndex,
@@ -710,7 +738,7 @@ fn layout_graph_with_options<'a>(
             .map(|color| color % GRAPH_COLOR_COUNT)
             .unwrap_or(allocator.lane_colors[lane]);
 
-        let (outgoing_lanes, outgoing_colors) = allocator.route_parents(
+        let (outgoing_lanes, outgoing_colors, reused_lanes) = allocator.route_parents(
             lane,
             lane_color,
             parents,
@@ -725,6 +753,7 @@ fn layout_graph_with_options<'a>(
             &mut dashed_lanes,
             &incoming_entries,
             &outgoing_lanes,
+            &reused_lanes,
             lane,
             is_stash,
         );

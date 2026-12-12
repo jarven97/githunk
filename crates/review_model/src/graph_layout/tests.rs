@@ -738,3 +738,40 @@ fn wip_commit_with_merge_head_marks_both_parent_edges_dashed() {
     assert!(layout.rows[1].dashed_incoming_lanes().contains(&0));
     assert!(layout.rows[1].dashed_outgoing_lanes().is_empty());
 }
+
+#[test]
+fn merge_second_parent_reuses_existing_active_lane_without_rightward_detour() {
+    // Reproduces multiple branches merging the same feature commit (oid 5) that
+    // is already tracked on an active lane to the left:
+    // - row 0 (lane 0): merge into branch A (first parent oid 10, second parent oid 5 -> lane 1)
+    // - row 1 (lane 2): merge into branch B (first parent oid 20, second parent oid 5 -> reuses lane 1!)
+    // - row 2 (lane 3): merge into branch C (first parent oid 30, second parent oid 5 -> reuses lane 1!)
+    // - row 3 (lane 1): feature commit oid 5
+    let commits = [
+        (oid(1), vec![oid(10), oid(5)], refs(&["branch-a"])),
+        (oid(2), vec![oid(20), oid(5)], refs(&["branch-b"])),
+        (oid(3), vec![oid(30), oid(5)], refs(&["branch-c"])),
+        (oid(5), vec![oid(99)], refs(&["feature"])),
+        (oid(10), vec![oid(99)], refs(&[])),
+        (oid(20), vec![oid(99)], refs(&[])),
+        (oid(30), vec![oid(99)], refs(&[])),
+        (oid(99), vec![], refs(&[])),
+    ];
+    let layout = layout_graph(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+    );
+
+    // Only 4 lanes total (0, 1, 2, 3) — no temporary detour lanes allocated on the right.
+    assert_eq!(layout.lane_count, 4);
+    assert_eq!(layout.rows[0].lane, 0);
+    assert_eq!(layout.rows[0].outgoing_lanes, lanes(&[0, 1]));
+    assert_eq!(layout.rows[1].lane, 2);
+    assert_eq!(layout.rows[1].outgoing_lanes, lanes(&[2, 1]));
+    assert_eq!(layout.rows[2].lane, 3);
+    assert_eq!(layout.rows[2].outgoing_lanes, lanes(&[3, 1]));
+    // Feature commit sits on lane 1 with a single deduplicated incoming lane 1.
+    assert_eq!(layout.rows[3].lane, 1);
+    assert_eq!(layout.rows[3].incoming_lanes, lanes(&[1]));
+}

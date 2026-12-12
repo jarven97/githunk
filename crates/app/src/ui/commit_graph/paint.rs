@@ -5,9 +5,10 @@ pub(super) fn blend_head_tint(
     is_head: bool,
     highlight: Option<CommitHighlight>,
     is_search_match: bool,
+    has_active_selection: bool,
     tint: gpui_kit::Hsla,
 ) -> gpui_kit::Hsla {
-    if is_head && highlight.is_none() && !is_search_match {
+    if is_head && highlight.is_none() && !is_search_match && !has_active_selection {
         background.blend(tint)
     } else {
         background
@@ -320,6 +321,9 @@ pub(super) fn paint_history(
     let scale_factor = window.scale_factor();
     let lane_step = px(snap_physical_pixels(f32::from(lane_step), scale_factor));
     let head_oid = commits.head;
+    let has_active_selection = !selected.is_empty()
+        || comparison_pair.is_some()
+        || (wip_row.is_some() && working_tree_selected);
     let visuals = |index: usize| -> RowVisuals {
         let commit = &commits.commits[index];
         let is_selected = selected.contains(commit.oid);
@@ -353,6 +357,7 @@ pub(super) fn paint_history(
                 is_head,
                 highlight,
                 is_search_match,
+                has_active_selection,
                 head_tint,
             ),
             is_search_match,
@@ -385,12 +390,6 @@ pub(super) fn paint_history(
         window.paint_quad(
             fill(painted_row_bounds, wip_bg).corner_radii(Corners::all(clipped_radius)),
         );
-        if working_tree_selected {
-            window.paint_quad(fill(
-                Bounds::new(row_bounds.origin, size(px(2.0), row_height)),
-                wip_lane_color,
-            ));
-        }
     }
 
     for (offset, row) in layout.rows[first_row..last_row].iter().enumerate() {
