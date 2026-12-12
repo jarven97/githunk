@@ -6,11 +6,11 @@ use crate::painter::Affine2D;
 use crate::{
     ACTIVE_TICK_INTERVAL, BubbleHorizontalAlign, CURSOR_AVOID_RADIUS_PX, CURSOR_LOOK_RADIUS_PX,
     IDLE_TICK_INTERVAL, PetAccessory, PetAchievement, PetActivityDay, PetActivitySummary,
-    PetBondState, PetBondTier, PetCompanionLabels, PetDailyJournal, PetFacing, PetFocusState,
-    PetFocusStatus, PetGitEvent, PetHabitatMode, PetInteractionLabels, PetLabels, PetMicroAction,
-    PetMood, PetMotion, PetPhysicsState, PetPointerReleaseOutcome, PetRepoAlertState,
-    PetReviewVerdict, PetRuntimeState, PetSettings, PetSpecies, PetStage, PetTouchZone,
-    PetWanderZone, PetWorkspaceContext, Spring1D, bubble_horizontal_align,
+    PetBondState, PetBondTier, PetBubbleAction, PetCompanionLabels, PetDailyJournal, PetFacing,
+    PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode, PetInteractionLabels, PetLabels,
+    PetMicroAction, PetMood, PetMotion, PetPhysicsState, PetPointerReleaseOutcome,
+    PetRepoAlertState, PetReviewVerdict, PetRuntimeState, PetSettings, PetSpecies, PetStage,
+    PetTouchZone, PetWanderZone, PetWorkspaceContext, Spring1D, bubble_horizontal_align,
     compute_achievement_progress, compute_pet_growth, detect_touch_zone, evaluate_rig,
 };
 
@@ -1468,4 +1468,15 @@ fn conventional_commit_prefix_and_extended_git_events_work() {
         now + Duration::from_secs(6),
     );
     assert_eq!(rt.motion, PetMotion::Alert);
+    assert_eq!(
+        rt.active_bubble_action(now + Duration::from_secs(6)),
+        Some(PetBubbleAction::OpenTerminal)
+    );
+    // An unrelated bubble replaces and clears any pending terminal action.
+    rt.trigger_petted(
+        "petted".to_string(),
+        PetMood::Chill,
+        now + Duration::from_secs(7),
+    );
+    assert_eq!(rt.active_bubble_action(now + Duration::from_secs(7)), None);
 }

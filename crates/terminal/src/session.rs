@@ -27,6 +27,7 @@ pub(super) enum TerminalEvent {
     ResetTitle,
     PtyWrite(String),
     ClipboardStore(String),
+    Bell,
     Exit,
     ChildExit(i32),
 }
@@ -56,8 +57,8 @@ impl EventListener for TerminalEventProxy {
             AlacEvent::ClipboardStore(_, text) => TerminalEvent::ClipboardStore(text),
             AlacEvent::Exit => TerminalEvent::Exit,
             AlacEvent::ChildExit(code) => TerminalEvent::ChildExit(code),
-            AlacEvent::Bell
-            | AlacEvent::MouseCursorDirty
+            AlacEvent::Bell => TerminalEvent::Bell,
+            AlacEvent::MouseCursorDirty
             | AlacEvent::ClipboardLoad(_, _)
             | AlacEvent::ColorRequest(_, _)
             | AlacEvent::TextAreaSizeRequest(_)

@@ -1280,7 +1280,7 @@ impl GitHunk {
             .unwrap_or_else(std::env::temp_dir)
     }
 
-    fn active_terminal_scope(&self, cx: &App) -> (Option<(u64, PathBuf)>, PathBuf) {
+    pub(crate) fn active_terminal_scope(&self, cx: &App) -> (Option<(u64, PathBuf)>, PathBuf) {
         if let Some(tab) = self.active_tab() {
             let tab = tab.read(cx);
             let dir = tab.active_worktree.clone();
@@ -1300,10 +1300,15 @@ impl GitHunk {
         let labels = Self::terminal_labels();
         let view = cx.new(|cx| ui::TerminalView::with_labels(dir, labels, cx));
         let _subscription = cx.observe(&view, |_, _, cx| cx.notify());
+        let _event_subscription =
+            cx.subscribe(&view, |app, view, _event: &ui::TerminalViewEvent, cx| {
+                app.notify_terminal_pet_alert(&view, cx);
+            });
         TerminalInstance {
             id,
             view,
             _subscription,
+            _event_subscription,
         }
     }
 

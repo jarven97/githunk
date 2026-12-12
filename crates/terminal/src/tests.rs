@@ -151,3 +151,27 @@ fn terminal_session_spawns_and_echoes_output(cx: &mut gpui_kit::TestAppContext) 
     }
     assert!(saw_output, "expected PTY output to contain githunk_pty_ok");
 }
+
+#[gpui_kit::test]
+fn terminal_emits_bell_and_exit_view_events(cx: &mut gpui_kit::TestAppContext) {
+    let dir = std::env::temp_dir();
+    let terminal = cx.new(|cx| TerminalView::new(dir, cx));
+    let emitted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let emitted_ref = emitted.clone();
+    let _sub = cx.update(|cx| {
+        cx.subscribe(&terminal, move |_, event: &TerminalViewEvent, _| {
+            emitted_ref.borrow_mut().push(*event);
+        })
+    });
+
+    terminal.update(cx, |view, cx| {
+        view.apply_event(TerminalEvent::Bell, cx);
+        view.apply_event(TerminalEvent::ChildExit(0), cx);
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        *emitted.borrow(),
+        vec![TerminalViewEvent::Bell, TerminalViewEvent::Exited(Some(0))]
+    );
+}

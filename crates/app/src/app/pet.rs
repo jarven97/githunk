@@ -453,6 +453,23 @@ impl GitHunk {
     }
 
     pub(crate) fn sync_pet_runtime(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let (term_scope, _) = self.active_terminal_scope(cx);
+        let active_term_view = match term_scope {
+            Some(ref key) => self
+                .bottom_panel
+                .terminal_sessions
+                .get(key)
+                .and_then(TerminalSessionGroup::active_view),
+            None => self.bottom_panel.fallback_terminal_sessions.active_view(),
+        };
+        self.bottom_panel.terminal_focused = self.bottom_panel.log_panel_open
+            && !self.bottom_panel.log_panel_minimized
+            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+            && active_term_view.is_some_and(|view| {
+                use gpui_kit::Focusable;
+                view.read(cx).focus_handle(cx).is_focused(window)
+            });
+
         let viewport = window.viewport_size();
         let win_size = (f32::from(viewport.width), f32::from(viewport.height));
         let rem_scale = f32::from(window.rem_size()) / 16.0;
@@ -546,6 +563,37 @@ impl GitHunk {
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.trigger_git_event(event, cx);
         });
+    }
+
+    pub(crate) fn notify_terminal_pet_alert(
+        &mut self,
+        _view: &Entity<ui::TerminalView>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.settings_form.settings.pet.species.is_visible()
+            || self.settings_form.settings.pet.quiet_mode
+        {
+            return;
+        }
+        let terminal_visible_and_focused = self.bottom_panel.log_panel_open
+            && !self.bottom_panel.log_panel_minimized
+            && self.bottom_panel.bottom_panel_tab == BottomPanelTab::Terminal
+            && self.bottom_panel.terminal_focused;
+        if terminal_visible_and_focused {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if self
+            .bottom_panel
+            .last_terminal_pet_alert
+            .is_some_and(|prev| {
+                now.saturating_duration_since(prev) < std::time::Duration::from_secs(15)
+            })
+        {
+            return;
+        }
+        self.bottom_panel.last_terminal_pet_alert = Some(now);
+        self.pet_git_event(PetGitEvent::TerminalCommandFinished, cx);
     }
 
     pub(crate) fn notify_pet_typing_pulse(&mut self, cx: &mut Context<Self>) {
