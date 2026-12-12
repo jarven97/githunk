@@ -242,8 +242,8 @@ impl SidebarCache {
                     let prev_fps = self.group_fingerprints;
                     for group in SidebarGroup::ALL {
                         let idx = group.index();
-                        let changed = force_all
-                            || prev_fps.is_none_or(|prev| prev[idx] != fps[idx]);
+                        let changed =
+                            force_all || prev_fps.is_none_or(|prev| prev[idx] != fps[idx]);
                         if changed {
                             let scroll_handle = self.groups[idx].scroll_handle.clone();
                             let mut updated = build_single_group_cache(tab, key, group);
@@ -579,11 +579,29 @@ pub(super) fn build_single_group_cache(
                 .filter_map(|relative| {
                     let path = submodule_target(work_dir, Path::new(relative))?;
                     let initialized = path.join(".git").exists();
-                    let dirty = snapshot.changes.iter().any(|c| c.path == *relative);
-                    let tooltip = match (initialized, dirty) {
-                        (false, _) => Some(crate::t!("sidebar.submodule_uninitialized").to_string().into()),
-                        (true, true) => Some(crate::t!("sidebar.submodule_uncommitted").to_string().into()),
-                        (true, false) => None,
+                    let conflicted = snapshot
+                        .changes
+                        .iter()
+                        .any(|c| c.path == *relative && c.is_conflict());
+                    let dirty = snapshot
+                        .changes
+                        .iter()
+                        .any(|c| c.path == *relative && !c.is_conflict());
+                    let tooltip = match (initialized, conflicted, dirty) {
+                        (false, _, _) => Some(
+                            crate::t!("sidebar.submodule_uninitialized")
+                                .to_string()
+                                .into(),
+                        ),
+                        (true, true, _) => {
+                            Some(crate::t!("sidebar.submodule_conflicted").to_string().into())
+                        }
+                        (true, false, true) => Some(
+                            crate::t!("sidebar.submodule_uncommitted")
+                                .to_string()
+                                .into(),
+                        ),
+                        (true, false, false) => None,
                     };
                     Some(SidebarEntry {
                         id: entry_id(key.tab_id, SidebarGroup::Submodules, relative),
@@ -594,7 +612,11 @@ pub(super) fn build_single_group_cache(
                         tooltip,
                         suffix: None,
                         worktree_meta: None,
-                        submodule_meta: Some(SubmoduleEntryMeta { initialized, dirty }),
+                        submodule_meta: Some(SubmoduleEntryMeta {
+                            initialized,
+                            dirty,
+                            conflicted,
+                        }),
                         active: false,
                         depth: 0,
                         folder: None,
@@ -609,6 +631,7 @@ pub(super) fn build_single_group_cache(
                             relative: relative.clone().into(),
                             initialized,
                             dirty,
+                            conflicted,
                         }),
                     })
                 })

@@ -108,6 +108,7 @@ pub(super) struct WorktreeEntryMeta {
 pub(super) struct SubmoduleEntryMeta {
     pub(super) initialized: bool,
     pub(super) dirty: bool,
+    pub(super) conflicted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +155,7 @@ pub(crate) enum SidebarTarget {
         relative: PathBuf,
         initialized: bool,
         dirty: bool,
+        conflicted: bool,
     },
 }
 
@@ -215,6 +217,10 @@ pub(crate) enum SidebarGitAction {
     AddSubmodule {
         url: String,
         path: Option<String>,
+    },
+    ResolveSubmoduleConflict {
+        path: PathBuf,
+        resolution: githunk_git_core::SubmoduleConflictResolution,
     },
 }
 
@@ -329,6 +335,9 @@ impl SidebarGitAction {
             }
             Self::RemoveSubmodule(path) => format!("remove submodule {}", path.display()),
             Self::AddSubmodule { url, .. } => format!("add submodule {url}"),
+            Self::ResolveSubmoduleConflict { path, resolution } => {
+                format!("resolve-submodule {} ({resolution:?})", path.display())
+            }
         }
     }
 
@@ -353,12 +362,17 @@ impl SidebarGitAction {
             Self::RemoveWorktree(_) => crate::t!("sidebar_menu.removing_worktree").to_string(),
             Self::InitSubmodule(_) => crate::t!("sidebar_menu.initializing_submodule").to_string(),
             Self::UpdateSubmodule(_) => crate::t!("sidebar_menu.updating_submodule").to_string(),
-            Self::CommitSubmodule { .. } => crate::t!("sidebar_menu.committing_submodule").to_string(),
+            Self::CommitSubmodule { .. } => {
+                crate::t!("sidebar_menu.committing_submodule").to_string()
+            }
             Self::DiscardSubmoduleChanges(_) => {
                 crate::t!("sidebar_menu.discarding_submodule").to_string()
             }
             Self::RemoveSubmodule(_) => crate::t!("sidebar_menu.removing_submodule").to_string(),
             Self::AddSubmodule { .. } => crate::t!("sidebar_menu.adding_submodule").to_string(),
+            Self::ResolveSubmoduleConflict { .. } => {
+                crate::t!("conflict.saving_resolved").to_string()
+            }
         }
     }
 
@@ -383,12 +397,19 @@ impl SidebarGitAction {
             Self::RemoveWorktree(_) => crate::t!("sidebar_menu.worktree_removed").to_string(),
             Self::InitSubmodule(_) => crate::t!("sidebar_menu.submodule_initialized").to_string(),
             Self::UpdateSubmodule(_) => crate::t!("sidebar_menu.submodule_updated").to_string(),
-            Self::CommitSubmodule { .. } => crate::t!("sidebar_menu.submodule_committed").to_string(),
+            Self::CommitSubmodule { .. } => {
+                crate::t!("sidebar_menu.submodule_committed").to_string()
+            }
             Self::DiscardSubmoduleChanges(_) => {
                 crate::t!("sidebar_menu.submodule_discarded").to_string()
             }
             Self::RemoveSubmodule(_) => crate::t!("sidebar_menu.submodule_removed").to_string(),
             Self::AddSubmodule { .. } => crate::t!("sidebar_menu.submodule_added").to_string(),
+            Self::ResolveSubmoduleConflict { path, .. } => crate::t!(
+                "conflict.submodule_resolved",
+                path = path.display().to_string()
+            )
+            .to_string(),
         }
     }
 

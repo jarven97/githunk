@@ -886,10 +886,7 @@ impl GitHunk {
         {
             return;
         }
-        let is_expected_conflict_error = has_conflict_ui
-            || error.contains("CONFLICT (")
-            || error.contains("Automatic merge failed")
-            || error.contains("fix conflicts");
+        let is_expected_conflict_error = has_conflict_ui || is_conflict_error_message(&error);
         self.bottom_panel.last_handled_repo_error = Some((tab_id, error));
         if is_expected_conflict_error {
             return;
@@ -1573,4 +1570,23 @@ impl GitHunk {
         }
         directories
     }
+}
+
+pub(crate) fn is_conflict_error_message(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    const PATTERNS: &[&str] = &[
+        "conflict (",
+        "merge conflict",
+        "automatic merge failed",
+        "fix conflicts",
+        "resolve all conflicts",
+        "unresolved conflict",
+        "unmerged files",
+        "unmerged paths",
+        "needs merge",
+        "failed to merge submodule",
+        "could not apply",
+        "合并冲突",
+    ];
+    PATTERNS.iter().any(|pattern| lower.contains(pattern))
 }

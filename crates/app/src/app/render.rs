@@ -26,8 +26,15 @@ fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<u
             discard_all: t!("files.discard_all").to_string(),
             unstaged: t!("files.unstaged").to_string(),
             staged: t!("files.staged").to_string(),
+            conflicted: t!("files.conflicted").to_string(),
+            resolved: t!("files.resolved").to_string(),
             empty_unstaged: t!("files.empty_unstaged").to_string(),
             empty_staged: t!("files.empty_staged").to_string(),
+            empty_conflicted: t!("files.empty_conflicted").to_string(),
+            empty_resolved: t!("files.empty_resolved").to_string(),
+            conflict_accept_current: t!("conflict.accept_current").to_string(),
+            conflict_accept_incoming: t!("conflict.accept_incoming").to_string(),
+            conflict_use_worktree: t!("conflict.submodule_use_worktree").to_string(),
             stage_all: t!("files.stage_all").to_string(),
             unstage_all: t!("files.unstage_all").to_string(),
             open_file: t!("files.open_file").to_string(),
@@ -1003,21 +1010,19 @@ impl GitHunk {
                         .sync_key(ui::image_view_key_for_diff(img_diff));
                 }
                 let change_is_conflict = change.as_ref().is_some_and(|c| c.is_conflict());
+                let is_submodule_diff = active_diff.as_ref().is_some_and(|d| d.submodule.is_some());
+                let is_text_conflict = is_worktree && change_is_conflict && !is_submodule_diff;
                 let remaining_conflicted_files = tab
                     .read(cx)
                     .changes()
                     .iter()
                     .filter(|c| c.is_conflict())
                     .count();
-                if is_worktree
-                    && change_is_conflict
-                    && let Some(diff) = active_diff.as_ref()
-                {
+                if is_text_conflict && let Some(diff) = active_diff.as_ref() {
                     let worktree = tab.read(cx).active_worktree.clone();
                     self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
                 }
-                let showing_structured_conflict = is_worktree
-                    && change_is_conflict
+                let showing_structured_conflict = is_text_conflict
                     && self.file_tree_diff.conflict_view_mode
                         != settings::ConflictViewMode::Inline
                     && self.file_tree_diff.conflict_model.is_some();
@@ -1049,7 +1054,7 @@ impl GitHunk {
                     );
                 }
                 let selected_range = self.active_code_selection_range(cx);
-                let conflict_result_textarea = (is_worktree && change_is_conflict)
+                let conflict_result_textarea = is_text_conflict
                     .then(|| self.ensure_conflict_result_textarea(window, cx));
                 let image_view = self.file_tree_diff.image_view.clone();
                 let app_weak = cx.weak_entity();
@@ -1308,6 +1313,15 @@ impl GitHunk {
                             move |path, _, cx| {
                                 app.update(cx, |app, cx| app.enter_submodule(tab_id, path, cx))
                                     .ok();
+                            }
+                        }),
+                        on_resolve_submodule_conflict: std::rc::Rc::new({
+                            let app = app_weak.clone();
+                            move |path, resolution, _, cx| {
+                                app.update(cx, |app, cx| {
+                                    app.resolve_submodule_conflict(path, resolution, cx);
+                                })
+                                .ok();
                             }
                         }),
                         on_toggle_viewed: std::rc::Rc::new({
@@ -1971,10 +1985,23 @@ impl GitHunk {
         let push_after_commit = tab_ref.push_after_commit();
         let index = Arc::clone(&self.file_tree_diff.changed_files_index);
         let staged = index.staged_count;
+        let submodules = tab_ref
+            .snapshot
+            .as_ref()
+            .map(|s| s.submodules.as_slice())
+            .unwrap_or(&[]);
+        let in_conflict = tab_ref.merge_head().is_some()
+            || tab_ref
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.rebase_in_progress)
+            || changes.iter().any(|c| c.is_conflict());
         let app_weak = cx.weak_entity();
 
         let props = ui::FileTreeProps {
             changes,
+            submodules,
+            in_conflict,
             index,
             reviewed_paths: Arc::clone(reviewed_paths),
             reviewed_count,
@@ -2099,6 +2126,15 @@ impl GitHunk {
                 let app = app_weak.clone();
                 move |path, cx| {
                     app.update(cx, |app, cx| app.delete_path(path, cx)).ok();
+                }
+            }),
+            on_resolve_submodule_conflict: std::rc::Rc::new({
+                let app = app_weak.clone();
+                move |path, resolution, cx| {
+                    app.update(cx, |app, cx| {
+                        app.resolve_submodule_conflict(path, resolution, cx);
+                    })
+                    .ok();
                 }
             }),
         };

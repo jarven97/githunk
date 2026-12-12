@@ -506,6 +506,8 @@ pub(crate) type DiffCodeContextMenuCallback = Rc<
     ) -> gpui_kit::component::menu::PopupMenu,
 >;
 pub(crate) type DiffSaveResolvedCallback = Rc<dyn Fn(PathBuf, String, &mut Window, &mut App)>;
+pub(crate) type DiffSubmoduleConflictCallback =
+    Rc<dyn Fn(PathBuf, githunk_git_core::SubmoduleConflictResolution, &mut Window, &mut App)>;
 pub(crate) type DiffSelectHunkCallback = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 #[derive(Clone)]
@@ -541,6 +543,7 @@ pub(crate) struct DiffViewerCallbacks {
     pub(crate) pointer: CodePointerCallbacks,
     pub(crate) on_copy_patch: DiffPatchCallback,
     pub(crate) on_enter_submodule: DiffSubmoduleCallback,
+    pub(crate) on_resolve_submodule_conflict: DiffSubmoduleConflictCallback,
     pub(crate) on_toggle_viewed: DiffClickCallback,
     pub(crate) on_stage_selected: DiffClickCallback,
     pub(crate) on_select_hunk: DiffSelectHunkCallback,
@@ -610,6 +613,7 @@ pub(crate) fn render_diff(
     let has_markdown = markdown_preview.is_some() || markdown_before.is_some();
     let has_image = image.is_some();
     let is_submodule = submodule.is_some();
+    let is_submodule_conflict = is_worktree && change_is_conflict && has_diff && is_submodule;
     let is_conflict_view =
         is_worktree && change_is_conflict && has_diff && !is_submodule && !has_image;
     let conflict_mode = conflict
@@ -939,11 +943,107 @@ pub(crate) fn render_diff(
             })
     });
 
+    let submodule_conflict_bar = is_submodule_conflict.then(|| {
+        let path = selected_path.clone();
+        let on_resolve = callbacks.on_resolve_submodule_conflict.clone();
+        div()
+            .debug_selector(|| "diff-submodule-conflict-bar".into())
+            .flex_shrink_0()
+            .px_3()
+            .py_1p5()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .bg(colors.warning.opacity(0.08))
+            .border_b_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_xs()
+                    .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                    .text_color(colors.warning)
+                    .child(
+                        Icon::new(AssetIconName::TriangleAlert)
+                            .size_3p5()
+                            .text_color(colors.warning),
+                    )
+                    .child(crate::t!("conflict.submodule_banner").to_string()),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("submodule-conflict-accept-current")
+                    .debug_selector(|| "submodule-conflict-accept-current".into())
+                    .label(crate::t!("conflict.accept_current").to_string())
+                    .secondary()
+                    .compact()
+                    .disabled(busy)
+                    .on_click({
+                        let path = path.clone();
+                        let on_resolve = on_resolve.clone();
+                        move |_, window, cx| {
+                            if let Some(path) = path.clone() {
+                                on_resolve(
+                                    path,
+                                    githunk_git_core::SubmoduleConflictResolution::Current,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                    }),
+            )
+            .child(
+                Button::new("submodule-conflict-accept-incoming")
+                    .debug_selector(|| "submodule-conflict-accept-incoming".into())
+                    .label(crate::t!("conflict.accept_incoming").to_string())
+                    .secondary()
+                    .compact()
+                    .disabled(busy)
+                    .on_click({
+                        let path = path.clone();
+                        let on_resolve = on_resolve.clone();
+                        move |_, window, cx| {
+                            if let Some(path) = path.clone() {
+                                on_resolve(
+                                    path,
+                                    githunk_git_core::SubmoduleConflictResolution::Incoming,
+                                    window,
+                                    cx,
+                                );
+                            }
+                        }
+                    }),
+            )
+            .child(
+                Button::new("submodule-conflict-use-worktree")
+                    .debug_selector(|| "submodule-conflict-use-worktree".into())
+                    .label(crate::t!("conflict.submodule_use_worktree").to_string())
+                    .ghost()
+                    .compact()
+                    .disabled(busy || !submodule_exists)
+                    .on_click(move |_, window, cx| {
+                        if let Some(path) = path.clone() {
+                            on_resolve(
+                                path,
+                                githunk_git_core::SubmoduleConflictResolution::WorkingTree,
+                                window,
+                                cx,
+                            );
+                        }
+                    }),
+            )
+    });
+
     let content: AnyElement = if let Some(sub) = submodule {
         render_submodule_diff(
             selected_path.as_deref(),
             &sub,
             submodule_exists,
+            is_submodule_conflict,
             callbacks.on_enter_submodule.clone(),
             colors,
         )
@@ -1778,6 +1878,7 @@ pub(crate) fn render_diff(
                 ),
         )
         .children(conflict_bar)
+        .children(submodule_conflict_bar)
         .children(
             (is_worktree
                 && has_change
@@ -4190,9 +4291,20 @@ fn render_submodule_diff(
     path: Option<&Path>,
     sub: &SubmoduleDiff,
     submodule_exists: bool,
+    is_conflict: bool,
     on_enter_submodule: DiffSubmoduleCallback,
     colors: ThemeColor,
 ) -> AnyElement {
+    let before_label = if is_conflict {
+        crate::t!("conflict.pane_current").to_string()
+    } else {
+        crate::t!("diff.submodule_before").to_string()
+    };
+    let after_label = if is_conflict {
+        crate::t!("conflict.pane_incoming").to_string()
+    } else {
+        crate::t!("diff.submodule_after").to_string()
+    };
     let path_buf = path.map(Path::to_path_buf);
     let side_card = |selector: &'static str,
                      label: String,
@@ -4297,14 +4409,14 @@ fn render_submodule_diff(
                 .min_w_0()
                 .child(side_card(
                     "diff-submodule-before",
-                    crate::t!("diff.submodule_before").to_string(),
+                    before_label,
                     sub.before_oid.as_deref(),
                     colors.danger,
                     false,
                 ))
                 .child(side_card(
                     "diff-submodule-after",
-                    crate::t!("diff.submodule_after").to_string(),
+                    after_label,
                     sub.after_oid.as_deref(),
                     colors.success,
                     sub.dirty,
@@ -5450,6 +5562,7 @@ mod tests {
                             dirty: true,
                         },
                         true,
+                        false,
                         super::Rc::new(|_, _, _| {}),
                         colors,
                     ),
@@ -5601,6 +5714,7 @@ mod tests {
                             pointer: super::CodePointerCallbacks::default(),
                             on_copy_patch: super::Rc::new(|_, _, _| {}),
                             on_enter_submodule: super::Rc::new(|_, _, _| {}),
+                            on_resolve_submodule_conflict: super::Rc::new(|_, _, _, _| {}),
                             on_toggle_viewed: super::Rc::new(|_, _, _| {}),
                             on_stage_selected: super::Rc::new(|_, _, _| {}),
                             on_select_hunk: super::Rc::new(|_, _, _| {}),
@@ -5832,6 +5946,7 @@ mod tests {
                             pointer: super::CodePointerCallbacks::default(),
                             on_copy_patch: super::Rc::new(|_, _, _| {}),
                             on_enter_submodule: super::Rc::new(|_, _, _| {}),
+                            on_resolve_submodule_conflict: super::Rc::new(|_, _, _, _| {}),
                             on_toggle_viewed: super::Rc::new(|_, _, _| {}),
                             on_stage_selected: super::Rc::new(|_, _, _| {}),
                             on_select_hunk: super::Rc::new(|_, _, _| {}),

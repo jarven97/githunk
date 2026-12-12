@@ -236,7 +236,8 @@ pub(super) fn render_sidebar<V: Render>(
         let local_count = group_match_count(cached);
         let remote_count = group_match_count(remote_cached);
         let local_body = render_group_body(SidebarGroup::Local, cached, local_loading, cx);
-        let remote_body = render_group_body(SidebarGroup::Remote, remote_cached, remote_loading, cx);
+        let remote_body =
+            render_group_body(SidebarGroup::Remote, remote_cached, remote_loading, cx);
 
         let toggle_local_view = view_entity.clone();
         let on_toggle_local: Rc<dyn Fn(&mut App)> = Rc::new(move |cx| {
@@ -1308,7 +1309,7 @@ pub(super) fn render_submodule_indicators(
     selected_or_active: bool,
     colors: ThemeColor,
 ) -> Option<gpui_kit::AnyElement> {
-    if meta.initialized && !meta.dirty {
+    if meta.initialized && !meta.dirty && !meta.conflicted {
         return None;
     }
     let mut row = div().flex_none().h_full().flex().items_center().gap_1();
@@ -1330,7 +1331,25 @@ pub(super) fn render_submodule_indicators(
                 .child(crate::t!("sidebar.submodule_uninitialized").to_string()),
         );
     }
-    if meta.dirty {
+    if meta.conflicted {
+        let color = if selected_or_active {
+            colors.accent_foreground
+        } else {
+            colors.danger
+        };
+        row = row.child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .text_xs()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(color)
+                .child("!")
+                .child(crate::t!("sidebar.submodule_conflicted").to_string()),
+        );
+    } else if meta.dirty {
         let color = if selected_or_active {
             colors.accent_foreground
         } else {

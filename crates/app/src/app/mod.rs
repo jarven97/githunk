@@ -89,6 +89,8 @@ pub(crate) use diff_trees::{
 #[cfg(test)]
 pub(crate) use git_ops::custom_command_result_is_stale;
 pub(crate) use githunk_git_core::{stage_all_changes, unstage_all_changes};
+#[cfg(test)]
+pub(crate) use settings_panels::is_conflict_error_message;
 pub(crate) use types::*;
 
 /// Default number of inactive repository tabs kept warm in memory alongside

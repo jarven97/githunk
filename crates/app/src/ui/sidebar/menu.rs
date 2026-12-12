@@ -141,7 +141,8 @@ impl SidebarMenuTarget {
             | SidebarGitAction::CommitSubmodule { .. }
             | SidebarGitAction::DiscardSubmoduleChanges(_)
             | SidebarGitAction::RemoveSubmodule(_)
-            | SidebarGitAction::AddSubmodule { .. } => true,
+            | SidebarGitAction::AddSubmodule { .. }
+            | SidebarGitAction::ResolveSubmoduleConflict { .. } => true,
         }
     }
 }
@@ -666,6 +667,7 @@ pub(super) fn build_sidebar_context_menu(
             relative,
             initialized,
             dirty,
+            conflicted,
         } => {
             let open_target = target.clone();
             let open_work_dir = work_dir.clone();
@@ -677,6 +679,38 @@ pub(super) fn build_sidebar_context_menu(
             let commit_relative = relative.clone();
             let discard = SidebarGitAction::DiscardSubmoduleChanges(relative.clone());
             let remove = SidebarGitAction::RemoveSubmodule(relative.clone());
+            if *conflicted {
+                for (label, icon, resolution) in [
+                    (
+                        crate::t!("conflict.accept_current").to_string(),
+                        AssetIconName::GitBranch,
+                        githunk_git_core::SubmoduleConflictResolution::Current,
+                    ),
+                    (
+                        crate::t!("conflict.accept_incoming").to_string(),
+                        AssetIconName::Download,
+                        githunk_git_core::SubmoduleConflictResolution::Incoming,
+                    ),
+                    (
+                        crate::t!("conflict.submodule_use_worktree").to_string(),
+                        AssetIconName::FolderCheck,
+                        githunk_git_core::SubmoduleConflictResolution::WorkingTree,
+                    ),
+                ] {
+                    let resolve = SidebarGitAction::ResolveSubmoduleConflict {
+                        path: relative.clone(),
+                        resolution,
+                    };
+                    menu = menu.item(sidebar_menu_action(
+                        label,
+                        icon,
+                        target,
+                        resolve.clone(),
+                        busy_or_stale || !target.can_run(&resolve, cx),
+                    ));
+                }
+                menu = menu.separator();
+            }
             menu = menu
                 .item(
                     PopupMenuItem::new(crate::t!("sidebar_menu.open_submodule").to_string())
@@ -767,7 +801,11 @@ fn open_commit_submodule_dialog(
     let default_message = format!("chore: update submodule {path_str}");
     let message_input = cx.new(|cx| {
         InputState::new(window, cx).placeholder(
-            crate::t!("submodule_dialog.commit_message_placeholder", path = &path_str).to_string(),
+            crate::t!(
+                "submodule_dialog.commit_message_placeholder",
+                path = &path_str
+            )
+            .to_string(),
         )
     });
     message_input.update(cx, |input, cx| {

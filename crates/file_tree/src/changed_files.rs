@@ -1,9 +1,9 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use githunk_git_core::{FileChange, ignore_patterns_for_path};
+use githunk_git_core::{FileChange, SubmoduleConflictResolution, ignore_patterns_for_path};
 use gpui_kit::assets::IconName as AssetIconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::list::ListItem;
@@ -26,6 +26,8 @@ pub type FileTreeBoolCallback = Rc<dyn Fn(bool, &mut App)>;
 pub type FileTreePathCallback = Rc<dyn Fn(PathBuf, &mut App)>;
 pub type FileTreePathFlagCallback = Rc<dyn Fn(PathBuf, bool, &mut App)>;
 pub type FileTreeStringCallback = Rc<dyn Fn(String, &mut App)>;
+pub type FileTreeSubmoduleConflictCallback =
+    Rc<dyn Fn(PathBuf, SubmoduleConflictResolution, &mut App)>;
 
 pub struct FileTreeLabels {
     pub changed_count: String,
@@ -38,8 +40,15 @@ pub struct FileTreeLabels {
     pub discard_all: String,
     pub unstaged: String,
     pub staged: String,
+    pub conflicted: String,
+    pub resolved: String,
     pub empty_unstaged: String,
     pub empty_staged: String,
+    pub empty_conflicted: String,
+    pub empty_resolved: String,
+    pub conflict_accept_current: String,
+    pub conflict_accept_incoming: String,
+    pub conflict_use_worktree: String,
     pub stage_all: String,
     pub unstage_all: String,
     pub open_file: String,
@@ -62,6 +71,8 @@ pub struct FileTreeLabels {
 
 pub struct FileTreeProps<'a> {
     pub changes: &'a [FileChange],
+    pub submodules: &'a [String],
+    pub in_conflict: bool,
     pub index: Arc<ChangedFilesIndex>,
     pub reviewed_paths: Arc<HashSet<PathBuf>>,
     pub reviewed_count: usize,
@@ -93,6 +104,7 @@ pub struct FileTreeCallbacks {
     pub on_copy_path: FileTreePathCallback,
     pub on_create_patch: FileTreePathFlagCallback,
     pub on_delete_path: FileTreePathCallback,
+    pub on_resolve_submodule_conflict: FileTreeSubmoduleConflictCallback,
 }
 
 pub fn render_changed_files(
@@ -107,6 +119,8 @@ pub fn render_changed_files(
     let discarding_all = props.discarding_all;
     let working_tree_loading = props.working_tree_loading;
     let view = props.view;
+    let in_conflict = props.in_conflict;
+    let (conflicted_paths, conflicted_submodules) = conflict_sets(props.changes, props.submodules);
     let viewed = Arc::clone(&props.reviewed_paths);
     let index = Arc::clone(&props.index);
     let section_counts = [index.unstaged_count, index.staged_count];
@@ -225,7 +239,10 @@ pub fn render_changed_files(
                     let on_stage_all_menu = on_stage_all.clone();
                     let on_unstage_all_menu = on_unstage_all.clone();
                     let on_stage_menu = on_stage_path.clone();
+                    let on_resolve_submodule_menu = callbacks.on_resolve_submodule_conflict.clone();
                     let menu_labels = labels.clone();
+                    let row_conflicted_paths = Rc::clone(&conflicted_paths);
+                    let menu_conflicted_submodules = Rc::clone(&conflicted_submodules);
                     this.child(
                         Tree::new(&tree_state.clone(), move |_, entry, _, window, cx| {
                             let item = entry.item();
@@ -250,10 +267,7 @@ pub fn render_changed_files(
 
                             if let Some(section) = section_from_group_id(&id) {
                                 let count = section_counts[section as usize];
-                                let label = match section {
-                                    ChangeSection::Unstaged => labels.unstaged.clone(),
-                                    ChangeSection::Staged => labels.staged.clone(),
-                                };
+                                let label = section_title(&labels, section, in_conflict);
                                 let mut actions =
                                     div().flex_shrink_0().flex().items_center().gap_1();
                                 if count > 0 {
@@ -324,10 +338,8 @@ pub fn render_changed_files(
                             }
 
                             if let Some(section) = section_from_empty_id(&id) {
-                                let empty_label = match section {
-                                    ChangeSection::Unstaged => labels.empty_unstaged.clone(),
-                                    ChangeSection::Staged => labels.empty_staged.clone(),
-                                };
+                                let empty_label =
+                                    section_empty_title(&labels, section, in_conflict);
                                 return ListItem::new(id)
                                     .disabled(true)
                                     .h_10()
@@ -430,6 +442,7 @@ pub fn render_changed_files(
                             if let Some(path) = &file_path {
                                 let status = ChangeStatus::for_section(
                                     section.unwrap_or(ChangeSection::Unstaged),
+                                    row_conflicted_paths.contains(path.as_path()),
                                 );
                                 let mut trailing = div()
                                     .w_12()
@@ -573,6 +586,18 @@ pub fn render_changed_files(
                                     menu_labels.stage.clone()
                                 };
                                 let sub_labels = menu_labels.clone();
+                                let menu = if !selection_staged
+                                    && menu_conflicted_submodules.contains(menu_path.as_path())
+                                {
+                                    prepend_submodule_conflict_menu_items(
+                                        menu,
+                                        &menu_path,
+                                        &menu_labels,
+                                        &on_resolve_submodule_menu,
+                                    )
+                                } else {
+                                    menu
+                                };
                                 menu.item(PopupMenuItem::new(stage_label).on_click({
                                     let on_stage = on_stage_menu.clone();
                                     let path = menu_path.clone();
@@ -620,20 +645,22 @@ pub fn render_changed_files(
                                         sub
                                     }
                                 })
-                                .item(
-                                    PopupMenuItem::new(menu_labels.stash_file.clone()).on_click({
+                                .item(PopupMenuItem::new(menu_labels.stash_file.clone()).on_click(
+                                    {
                                         let on_stash = on_stash_menu.clone();
                                         let path = menu_path.clone();
                                         move |_, _, cx| on_stash(path.clone(), cx)
-                                    }),
-                                )
+                                    },
+                                ))
                                 .separator()
                                 .item(
-                                    PopupMenuItem::new(menu_labels.open_default.clone()).on_click({
-                                        let on_open = on_open_menu.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_open(path.clone(), cx)
-                                    }),
+                                    PopupMenuItem::new(menu_labels.open_default.clone()).on_click(
+                                        {
+                                            let on_open = on_open_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, _, cx| on_open(path.clone(), cx)
+                                        },
+                                    ),
                                 )
                                 .item(
                                     PopupMenuItem::new(menu_labels.show_in_finder.clone())
@@ -644,19 +671,21 @@ pub fn render_changed_files(
                                         }),
                                 )
                                 .separator()
+                                .item(PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                                    let on_copy = on_copy_menu.clone();
+                                    let path = menu_path.clone();
+                                    move |_, _, cx| on_copy(path.clone(), cx)
+                                }))
                                 .item(
-                                    PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
-                                        let on_copy = on_copy_menu.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_copy(path.clone(), cx)
-                                    }),
-                                )
-                                .item(
-                                    PopupMenuItem::new(menu_labels.create_patch.clone()).on_click({
-                                        let on_patch = on_patch_menu.clone();
-                                        let path = menu_path.clone();
-                                        move |_, _, cx| on_patch(path.clone(), selection_staged, cx)
-                                    }),
+                                    PopupMenuItem::new(menu_labels.create_patch.clone()).on_click(
+                                        {
+                                            let on_patch = on_patch_menu.clone();
+                                            let path = menu_path.clone();
+                                            move |_, _, cx| {
+                                                on_patch(path.clone(), selection_staged, cx)
+                                            }
+                                        },
+                                    ),
                                 )
                                 .separator()
                                 .item(
@@ -678,7 +707,78 @@ fn status_color(status: ChangeStatus, colors: ThemeColor) -> gpui_kit::Hsla {
     match status {
         ChangeStatus::Staged => colors.success,
         ChangeStatus::Unstaged => colors.warning,
+        ChangeStatus::Conflicted => colors.danger,
     }
+}
+
+fn section_title(labels: &FileTreeLabels, section: ChangeSection, in_conflict: bool) -> String {
+    match (section, in_conflict) {
+        (ChangeSection::Unstaged, true) => labels.conflicted.clone(),
+        (ChangeSection::Staged, true) => labels.resolved.clone(),
+        (ChangeSection::Unstaged, false) => labels.unstaged.clone(),
+        (ChangeSection::Staged, false) => labels.staged.clone(),
+    }
+}
+
+fn section_empty_title(
+    labels: &FileTreeLabels,
+    section: ChangeSection,
+    in_conflict: bool,
+) -> String {
+    match (section, in_conflict) {
+        (ChangeSection::Unstaged, true) => labels.empty_conflicted.clone(),
+        (ChangeSection::Staged, true) => labels.empty_resolved.clone(),
+        (ChangeSection::Unstaged, false) => labels.empty_unstaged.clone(),
+        (ChangeSection::Staged, false) => labels.empty_staged.clone(),
+    }
+}
+
+fn conflict_sets(
+    changes: &[FileChange],
+    submodules: &[String],
+) -> (Rc<HashSet<PathBuf>>, Rc<HashSet<PathBuf>>) {
+    let mut conflicted_paths = HashSet::new();
+    let mut conflicted_submodules = HashSet::new();
+    let submodule_set: HashSet<&Path> = submodules.iter().map(Path::new).collect();
+    for change in changes {
+        if change.is_conflict() {
+            conflicted_paths.insert(change.path.clone());
+            if submodule_set.contains(change.path.as_path()) {
+                conflicted_submodules.insert(change.path.clone());
+            }
+        }
+    }
+    (Rc::new(conflicted_paths), Rc::new(conflicted_submodules))
+}
+
+fn prepend_submodule_conflict_menu_items(
+    menu: PopupMenu,
+    path: &Path,
+    labels: &FileTreeLabels,
+    on_resolve: &FileTreeSubmoduleConflictCallback,
+) -> PopupMenu {
+    menu.item(
+        PopupMenuItem::new(labels.conflict_accept_current.clone()).on_click({
+            let on_resolve = on_resolve.clone();
+            let path = path.to_path_buf();
+            move |_, _, cx| on_resolve(path.clone(), SubmoduleConflictResolution::Current, cx)
+        }),
+    )
+    .item(
+        PopupMenuItem::new(labels.conflict_accept_incoming.clone()).on_click({
+            let on_resolve = on_resolve.clone();
+            let path = path.to_path_buf();
+            move |_, _, cx| on_resolve(path.clone(), SubmoduleConflictResolution::Incoming, cx)
+        }),
+    )
+    .item(
+        PopupMenuItem::new(labels.conflict_use_worktree.clone()).on_click({
+            let on_resolve = on_resolve.clone();
+            let path = path.to_path_buf();
+            move |_, _, cx| on_resolve(path.clone(), SubmoduleConflictResolution::WorkingTree, cx)
+        }),
+    )
+    .separator()
 }
 
 pub fn render_changed_files_toolbar(
@@ -787,11 +887,10 @@ pub fn render_change_section_pane(
     let viewed = Arc::clone(&props.reviewed_paths);
     let index = Arc::clone(&props.index);
     let count = index.section_count(section);
+    let in_conflict = props.in_conflict;
+    let (conflicted_paths, conflicted_submodules) = conflict_sets(props.changes, props.submodules);
 
-    let label = match section {
-        ChangeSection::Unstaged => props.labels.unstaged.clone(),
-        ChangeSection::Staged => props.labels.staged.clone(),
-    };
+    let label = section_title(&props.labels, section, in_conflict);
     let mut actions = div().flex_shrink_0().flex().items_center().gap_1();
     if count > 0 {
         let (action_id, action_label, action_icon, action_loading) = match section {
@@ -830,7 +929,10 @@ pub fn render_change_section_pane(
     }
 
     let header = div()
-        .id(SharedString::from(format!("section-pane-header:{}", section.id())))
+        .id(SharedString::from(format!(
+            "section-pane-header:{}",
+            section.id()
+        )))
         .debug_selector(move || format!("section-pane-header-{}", section.id()))
         .h_9()
         .w_full()
@@ -872,10 +974,7 @@ pub fn render_change_section_pane(
     let body = if working_tree_loading {
         file_list_skeleton().into_any_element()
     } else if count == 0 {
-        let empty_label = match section {
-            ChangeSection::Unstaged => props.labels.empty_unstaged.clone(),
-            ChangeSection::Staged => props.labels.empty_staged.clone(),
-        };
+        let empty_label = section_empty_title(&props.labels, section, in_conflict);
         div()
             .size_full()
             .flex()
@@ -899,7 +998,10 @@ pub fn render_change_section_pane(
         let on_copy_menu = callbacks.on_copy_path.clone();
         let on_patch_menu = callbacks.on_create_patch.clone();
         let on_delete_menu = callbacks.on_delete_path.clone();
+        let on_resolve_submodule_menu = callbacks.on_resolve_submodule_conflict.clone();
         let menu_labels = labels.clone();
+        let row_conflicted_paths = Rc::clone(&conflicted_paths);
+        let menu_conflicted_submodules = Rc::clone(&conflicted_submodules);
         let tree_for_click = tree_state.clone();
 
         Tree::new(&tree_state, move |_, entry, _, window, cx| {
@@ -1000,7 +1102,10 @@ pub fn render_change_section_pane(
                                 }),
                         ),
                 );
-                let status = ChangeStatus::for_section(section);
+                let status = ChangeStatus::for_section(
+                    section,
+                    row_conflicted_paths.contains(path.as_path()),
+                );
                 let mut trailing = div()
                     .w_12()
                     .flex_shrink_0()
@@ -1052,10 +1157,7 @@ pub fn render_change_section_pane(
                 return menu;
             };
             if entry.is_folder() {
-                let dir_pat = format!(
-                    "{}/",
-                    menu_path.to_string_lossy().trim_end_matches('/')
-                );
+                let dir_pat = format!("{}/", menu_path.to_string_lossy().trim_end_matches('/'));
                 return menu
                     .item(
                         PopupMenuItem::new((menu_labels.ignore_dir)(&dir_pat)).on_click({
@@ -1079,13 +1181,11 @@ pub fn render_change_section_pane(
                         }),
                     )
                     .separator()
-                    .item(
-                        PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
-                            let on_copy = on_copy_menu.clone();
-                            let path = menu_path.clone();
-                            move |_, _, cx| on_copy(path.clone(), cx)
-                        }),
-                    );
+                    .item(PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                        let on_copy = on_copy_menu.clone();
+                        let path = menu_path.clone();
+                        move |_, _, cx| on_copy(path.clone(), cx)
+                    }));
             }
             let selection_staged = section == ChangeSection::Staged;
             let (exact_pat, ext_pat, dir_pat) = ignore_patterns_for_path(&menu_path);
@@ -1100,6 +1200,17 @@ pub fn render_change_section_pane(
                 menu_labels.stage.clone()
             };
             let sub_labels = menu_labels.clone();
+            let menu =
+                if !selection_staged && menu_conflicted_submodules.contains(menu_path.as_path()) {
+                    prepend_submodule_conflict_menu_items(
+                        menu,
+                        &menu_path,
+                        &menu_labels,
+                        &on_resolve_submodule_menu,
+                    )
+                } else {
+                    menu
+                };
             menu.item(PopupMenuItem::new(stage_label).on_click({
                 let on_stage = on_stage_menu.clone();
                 let path = menu_path.clone();
@@ -1123,20 +1234,18 @@ pub fn render_change_section_pane(
                         }),
                     );
                     if let Some(ext) = ext_pat.clone() {
-                        sub = sub.item(
-                            PopupMenuItem::new((sub_labels.ignore_ext)(&ext)).on_click({
+                        sub =
+                            sub.item(PopupMenuItem::new((sub_labels.ignore_ext)(&ext)).on_click({
                                 let on_ignore = on_ignore_sub.clone();
                                 move |_, _, cx| on_ignore(ext.clone(), cx)
-                            }),
-                        );
+                            }));
                     }
                     if let Some(dir) = dir_pat.clone() {
-                        sub = sub.item(
-                            PopupMenuItem::new((sub_labels.ignore_dir)(&dir)).on_click({
+                        sub =
+                            sub.item(PopupMenuItem::new((sub_labels.ignore_dir)(&dir)).on_click({
                                 let on_ignore = on_ignore_sub.clone();
                                 move |_, _, cx| on_ignore(dir.clone(), cx)
-                            }),
-                        );
+                            }));
                     }
                     sub
                 }
@@ -1164,13 +1273,11 @@ pub fn render_change_section_pane(
                 }),
             )
             .separator()
-            .item(
-                PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
-                    let on_copy = on_copy_menu.clone();
-                    let path = menu_path.clone();
-                    move |_, _, cx| on_copy(path.clone(), cx)
-                }),
-            )
+            .item(PopupMenuItem::new(menu_labels.copy_path.clone()).on_click({
+                let on_copy = on_copy_menu.clone();
+                let path = menu_path.clone();
+                move |_, _, cx| on_copy(path.clone(), cx)
+            }))
             .item(
                 PopupMenuItem::new(menu_labels.create_patch.clone()).on_click({
                     let on_patch = on_patch_menu.clone();
