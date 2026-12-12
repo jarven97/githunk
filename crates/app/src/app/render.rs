@@ -1,5 +1,79 @@
 use super::*;
 
+fn sync_cached_observer<T: 'static, V: 'static>(
+    slot: &mut Option<(gpui_kit::EntityId, Subscription)>,
+    entity: Option<Entity<T>>,
+    cx: &mut Context<V>,
+) -> bool {
+    let next_id = entity.as_ref().map(Entity::entity_id);
+    if slot.as_ref().map(|(id, _)| *id) == next_id {
+        return false;
+    }
+    *slot = entity.map(|entity| {
+        let id = entity.entity_id();
+        let sub = cx.observe(&entity, |_, _, cx| cx.notify());
+        (id, sub)
+    });
+    true
+}
+
+/// Cached central diff/conflict viewer isolated from unrelated `GitHunk` updates
+/// (such as typing in the right-hand commit message box).
+pub(crate) struct DiffCenterView {
+    app: WeakEntity<GitHunk>,
+    last_key: Option<u64>,
+    diff_state_obs: Option<(gpui_kit::EntityId, Subscription)>,
+    conflict_editor_obs: Option<(gpui_kit::EntityId, Subscription)>,
+    search_left_obs: Option<(gpui_kit::EntityId, Subscription)>,
+    search_right_obs: Option<(gpui_kit::EntityId, Subscription)>,
+    review_comment_obs: Option<(gpui_kit::EntityId, Subscription)>,
+}
+
+impl DiffCenterView {
+    pub(crate) fn new(app: WeakEntity<GitHunk>) -> Self {
+        Self {
+            app,
+            last_key: None,
+            diff_state_obs: None,
+            conflict_editor_obs: None,
+            search_left_obs: None,
+            search_right_obs: None,
+            review_comment_obs: None,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync(
+        &mut self,
+        key: u64,
+        diff_state: Entity<DiffState>,
+        conflict_editor: Option<Entity<EditorState>>,
+        search_left: Entity<InputState>,
+        search_right: Entity<InputState>,
+        review_comment: Option<Entity<TextareaState>>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = self.last_key != Some(key);
+        changed |= sync_cached_observer(&mut self.diff_state_obs, Some(diff_state), cx);
+        changed |= sync_cached_observer(&mut self.conflict_editor_obs, conflict_editor, cx);
+        changed |= sync_cached_observer(&mut self.search_left_obs, Some(search_left), cx);
+        changed |= sync_cached_observer(&mut self.search_right_obs, Some(search_right), cx);
+        changed |= sync_cached_observer(&mut self.review_comment_obs, review_comment, cx);
+        if changed {
+            self.last_key = Some(key);
+            cx.notify();
+        }
+    }
+}
+
+impl Render for DiffCenterView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let app = self.app.clone();
+        app.update(cx, |app, cx| app.render_diff_center_body(window, cx))
+            .unwrap_or_else(|_| div().into_any_element())
+    }
+}
+
 fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<ui::FileTreeLabels> {
     use std::cell::RefCell;
     type FileTreeLabelsCacheEntry = (String, usize, usize, std::rc::Rc<ui::FileTreeLabels>);
@@ -963,460 +1037,57 @@ impl GitHunk {
                     return div().into_any_element();
                 };
                 let target = tab.read(cx).active_diff_target();
-                let selected_path = target.as_ref().map(|target| target.path().to_path_buf());
-                let has_diff = tab.read(cx).diff().is_some();
-                let error = tab.read(cx).error.clone();
                 let is_worktree = matches!(target, Some(ActiveDiff::Worktree { .. }));
                 let change = match target.as_ref() {
                     Some(ActiveDiff::Worktree { .. }) => tab.read(cx).selected_change().cloned(),
                     _ => None,
                 };
-                let (tab_id, active_diff, submodule_exists, busy, active_op, viewed) = {
+                let (tab_id, active_diff, worktree) = {
                     let tab_ref = tab.read(cx);
                     let active_diff = match target.as_ref() {
                         Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
                         _ => tab_ref.diff().cloned(),
                     };
-                    let submodule_exists = active_diff
-                        .as_ref()
-                        .and_then(|diff| diff.submodule.as_ref().map(|_| diff.path.as_path()))
-                        .is_some_and(|sub_path| {
-                            tab_ref
-                                .snapshot
-                                .as_ref()
-                                .is_some_and(|s| s.submodules.iter().any(|p| p == sub_path))
-                        });
-                    let busy = tab_ref.busy.is_some();
-                    let active_op = tab_ref.active_toolbar_op;
-                    let viewed = selected_path
-                        .as_ref()
-                        .is_some_and(|path| tab_ref.is_viewed(path));
-                    (
-                        tab_ref.id,
-                        active_diff,
-                        submodule_exists,
-                        busy,
-                        active_op,
-                        viewed,
-                    )
+                    (tab_ref.id, active_diff, tab_ref.active_worktree.clone())
                 };
-                let (added, removed, diff_state) = match target.as_ref() {
+                let diff_state = match target.as_ref() {
                     Some(ActiveDiff::Comparison { comparison, path }) => {
-                        let stats = active_diff
-                            .as_ref()
-                            .map(|diff| (diff.added, diff.removed))
-                            .unwrap_or((0, 0));
-                        (
-                            stats.0,
-                            stats.1,
-                            self.comparison_diff_state(&tab, *comparison, path, cx),
-                        )
+                        self.comparison_diff_state(&tab, *comparison, path, cx)
                     }
-                    _ => {
-                        let stats = active_diff
-                            .as_ref()
-                            .map(|diff| (diff.added, diff.removed))
-                            .unwrap_or((0, 0));
-                        (stats.0, stats.1, self.diff_state(&tab, cx))
-                    }
+                    _ => self.diff_state(&tab, cx),
                 };
-                let colors = cx.theme().colors;
-                let active_patch_arc = active_diff.as_ref().map(|d| {
-                    if !d.full_patch.is_empty() {
-                        Arc::clone(&d.full_patch)
-                    } else {
-                        Arc::clone(&d.patch)
-                    }
-                });
-                let active_patch = active_patch_arc.as_deref().map(String::as_str);
                 if let Some(img_diff) = active_diff.as_ref().and_then(|d| d.image.as_ref()) {
                     self.file_tree_diff
                         .image_view
                         .sync_key(ui::image_view_key_for_diff(img_diff));
                 }
                 let change_is_conflict = change.as_ref().is_some_and(|c| c.is_conflict());
-                let is_submodule_diff = active_diff.as_ref().is_some_and(|d| d.submodule.is_some());
+                let is_submodule_diff =
+                    active_diff.as_ref().is_some_and(|d| d.submodule.is_some());
                 let is_text_conflict = is_worktree && change_is_conflict && !is_submodule_diff;
-                let remaining_conflicted_files = tab
-                    .read(cx)
-                    .changes()
-                    .iter()
-                    .filter(|c| c.is_conflict())
-                    .count();
                 if is_text_conflict && let Some(diff) = active_diff.as_ref() {
-                    let worktree = tab.read(cx).active_worktree.clone();
                     self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
                 }
-                let showing_structured_conflict = is_text_conflict
-                    && self.file_tree_diff.conflict_view_mode != settings::ConflictViewMode::Inline
-                    && self.file_tree_diff.conflict_model.is_some();
-                let (span_highlights, mut decorations, search_overlays, search_open) =
-                    if showing_structured_conflict
-                        && let Some(model) = self.file_tree_diff.conflict_model.as_ref()
-                    {
-                        let conflict_path = selected_path
-                            .as_ref()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default();
-                        self.search_inputs
-                            .diff_search
-                            .sync_for_conflict_model(&conflict_path, model);
-                        self.build_code_search_overlays(DiffMode::Split, colors, cx)
-                    } else {
-                        self.prepare_code_search(&diff_state, active_patch, colors, cx)
-                    };
-                if let Some(cursor) = self.active_code_cursor(cx) {
-                    decorations.insert(
-                        0,
-                        DiffDecoration::new(DiffLineRange::new(
-                            cursor.path().clone(),
-                            cursor.side(),
-                            cursor.line(),
-                            cursor.line(),
-                        ))
-                        .with_background(colors.primary.opacity(0.16)),
-                    );
-                }
-                let selected_range = self.active_code_selection_range(cx);
                 let conflict_result_textarea =
                     is_text_conflict.then(|| self.ensure_conflict_result_textarea(window, cx));
-                let image_view = self.file_tree_diff.image_view.clone();
-                let app_weak = cx.weak_entity();
-                let conflict_cursor = self.active_code_cursor(cx).and_then(|pos| {
-                    let conflict_side = match pos.side() {
-                        DiffSide::Original => ui::ConflictSide::Current,
-                        DiffSide::Modified => ui::ConflictSide::Incoming,
-                    };
-                    (selected_path
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .as_deref()
-                        == Some(pos.path().as_str()))
-                    .then_some((conflict_side, pos.line()))
-                });
-                let conflict_focus_handle = self.file_tree_diff.conflict_focus_handle.clone();
-                let conflict_layer = conflict_result_textarea.map(|result_textarea| {
-                    let diff_state_for_nav = diff_state.clone();
-                    ui::ConflictViewLayer {
-                        mode: self.file_tree_diff.conflict_view_mode,
-                        show_base: self.file_tree_diff.conflict_show_base,
-                        remaining_conflicted_files,
-                        model: self.file_tree_diff.conflict_model.clone(),
-                        result_textarea,
-                        cursor: conflict_cursor,
-                        focus_handle: Some(conflict_focus_handle.clone()),
-                        current_scroll: self.file_tree_diff.conflict_current_scroll.clone(),
-                        incoming_scroll: self.file_tree_diff.conflict_incoming_scroll.clone(),
-                        on_set_mode: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |mode, _, cx| {
-                                app.update(cx, |app, cx| app.set_conflict_view_mode(mode, cx))
-                                    .ok();
-                            }
-                        }),
-                        on_toggle_show_base: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, _, cx| {
-                                app.update(cx, |app, cx| app.toggle_conflict_show_base(cx))
-                                    .ok();
-                            }
-                        }),
-                        on_step_unresolved: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |forward, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.conflict_step_unresolved(&diff_state_for_nav, forward, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_toggle_side: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |hunk_ix, side, window, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.conflict_toggle_hunk_side(hunk_ix, side, window, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_set_choice: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |hunk_ix, choice, window, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.conflict_set_hunk_choice(hunk_ix, choice, window, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_apply_all: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |choice, window, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.conflict_apply_all_choice(choice, window, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_sync_result_from_choices: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, window, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.conflict_sync_result_from_choices(window, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_click_line: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |side, line, window, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.conflict_click_line(side, line, window, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_select_word: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |side, line, byte_offset, word, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.conflict_select_word(side, line, byte_offset, word, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_line_context_menu: Some(std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            let diff_state = diff_state.clone();
-                            move |side, line, line_text, hunk_index, menu, window, cx| {
-                                let Some(app) = app.upgrade() else {
-                                    return menu;
-                                };
-                                let ds = diff_state.clone();
-                                app.update(cx, |app, cx| {
-                                    app.build_conflict_context_menu(
-                                        ds,
-                                        super::code_context_menu::ConflictLineMenuTarget {
-                                            side,
-                                            line_no: line,
-                                            line_text,
-                                            hunk_index,
-                                        },
-                                        menu,
-                                        window,
-                                        cx,
-                                    )
-                                })
-                            }
-                        })),
-                    }
-                });
-                ui::render_diff(
-                    ui::DiffViewerProps {
-                        selected_path,
-                        has_diff,
-                        error,
-                        is_worktree,
-                        has_change: change.is_some(),
-                        change_is_staged: change.as_ref().is_some_and(|c| c.is_staged()),
-                        change_is_conflict,
-                        added,
-                        removed,
+                let key = self.diff_center_cache_key(&tab, &diff_state, window, cx);
+                let search_left = self.search_inputs.diff_search_left_input.clone();
+                let search_right = self.search_inputs.diff_search_right_input.clone();
+                let review_comment = self.review.comment_input.clone();
+                let view = self.file_tree_diff.diff_center_view.clone();
+                view.update(cx, |view, cx| {
+                    view.sync(
+                        key,
                         diff_state,
-                        busy,
-                        staging_selected: active_op
-                            == Some(state::ActiveToolbarOperation::StageSelected),
-                        saving_resolved: active_op
-                            == Some(state::ActiveToolbarOperation::SaveResolved),
-                        viewed,
-                        submodule: active_diff.as_ref().and_then(|d| d.submodule.clone()),
-                        submodule_exists,
-                        image: active_diff.as_ref().and_then(|d| d.image.clone()),
-                        markdown_preview: active_diff
-                            .as_ref()
-                            .and_then(|d| d.markdown_preview.clone()),
-                        markdown_before: active_diff
-                            .as_ref()
-                            .and_then(|d| d.markdown_before.clone()),
-                        patch: active_diff.as_ref().map(|d| Arc::clone(&d.patch)),
-                        overview_patch: active_patch_arc,
-                        active_hunk_index: self.file_tree_diff.active_hunk_index,
-                        markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
-                        split_ratio: self.file_tree_diff.diff_split_ratio,
-                        full_context: self.file_tree_diff.diff_full_context,
-                        inline_mode: self.file_tree_diff.diff_inline_mode,
-                        search_open,
-                        span_highlights,
-                        decorations,
-                        selected_range,
-                        search_overlays,
-                        image_view,
-                        review: self.review_diff_layer(cx),
-                        blame: Some(self.blame_view_layer(cx)),
-                        file_history: Some(self.file_history_view_layer(cx)),
-                        conflict: conflict_layer,
-                    },
-                    ui::DiffViewerCallbacks {
-                        on_set_mode: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |state, mode, _, cx| {
-                                app.update(cx, |app, cx| app.set_diff_mode(&state, mode, cx))
-                                    .ok();
-                            }
-                        }),
-                        on_set_split_ratio: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |ratio, persist, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.set_diff_split_ratio(ratio, persist, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_toggle_markdown_preview: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, _, cx| {
-                                app.update(cx, |app, cx| app.toggle_diff_markdown_preview(cx))
-                                    .ok();
-                            }
-                        }),
-                        on_toggle_full_context: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |state, _, cx| {
-                                app.update(cx, |app, cx| app.toggle_diff_full_context(&state, cx))
-                                    .ok();
-                            }
-                        }),
-                        on_set_inline_mode: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |state, mode, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.set_diff_inline_mode(&state, mode, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_toggle_search: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, window, cx| {
-                                app.update(cx, |app, cx| app.toggle_diff_search(window, cx))
-                                    .ok();
-                            }
-                        }),
-                        on_text_hover: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |pos, _, cx| {
-                                app.update(cx, |app, _| app.record_diff_text_hover(pos))
-                                    .ok();
-                            }
-                        }),
-                        on_line_click: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |pos, window, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.record_diff_line_click(pos, window, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        pointer: Self::code_pointer_callbacks(
-                            app_weak.clone(),
-                            Some(std::rc::Rc::new({
-                                let app = app_weak.clone();
-                                move |menu, window, cx| {
-                                    let Some(app) = app.upgrade() else {
-                                        return menu;
-                                    };
-                                    app.update(cx, |app, cx| {
-                                        app.build_diff_context_menu(menu, window, cx)
-                                    })
-                                }
-                            })),
-                        ),
-                        on_copy_patch: std::rc::Rc::new(move |patch, _, cx| {
-                            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(patch));
-                        }),
-                        on_enter_submodule: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |path, _, cx| {
-                                app.update(cx, |app, cx| app.enter_submodule(tab_id, path, cx))
-                                    .ok();
-                            }
-                        }),
-                        on_resolve_submodule_conflict: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |path, resolution, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.resolve_submodule_conflict(path, resolution, cx);
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_toggle_viewed: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, _, cx| {
-                                app.update(cx, |app, cx| app.toggle_viewed(cx)).ok();
-                            }
-                        }),
-                        on_stage_selected: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, _, cx| {
-                                app.update(cx, |app, cx| app.stage_selected(cx)).ok();
-                            }
-                        }),
-                        on_select_hunk: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |index, _, cx| {
-                                app.update(cx, |app, cx| app.set_active_hunk_index(index, cx))
-                                    .ok();
-                            }
-                        }),
-                        on_stage_patch: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |patch, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.apply_partial_patch(patch, PartialPatchKind::Stage, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_unstage_patch: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |patch, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.apply_partial_patch(patch, PartialPatchKind::Unstage, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_discard_patch: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |patch, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.apply_partial_patch(patch, PartialPatchKind::Discard, cx)
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_save_resolved: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |path, content, _, cx| {
-                                app.update(cx, |app, cx| {
-                                    app.save_and_stage_resolved_conflict(path, content, cx);
-                                })
-                                .ok();
-                            }
-                        }),
-                        on_close: std::rc::Rc::new({
-                            let app = app_weak.clone();
-                            move |_, _, cx| {
-                                app.update(cx, |app, cx| app.show_graph(cx)).ok();
-                            }
-                        }),
-                        image_view: Self::image_view_callbacks(app_weak),
-                    },
-                    cx,
-                )
-                .into_any_element()
+                        conflict_result_textarea,
+                        search_left,
+                        search_right,
+                        review_comment,
+                        cx,
+                    );
+                });
+                view.cached(gpui_kit::StyleRefinement::default().size_full())
+                    .into_any_element()
             }
             CenterView::FilePreview => {
                 let Some(tab) = self.active_tab() else {
@@ -1670,6 +1341,709 @@ impl GitHunk {
                         .update(cx, |app, cx| app.select_working_tree(cx))
                         .ok();
                 }),
+            },
+            cx,
+        )
+        .into_any_element()
+    }
+
+
+    fn diff_center_cache_key(
+        &self,
+        tab: &Entity<RepoTab>,
+        diff_state: &Entity<DiffState>,
+        window: &Window,
+        cx: &App,
+    ) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+
+        let tab_ref = tab.read(cx);
+        tab_ref.id.hash(&mut h);
+        tab_ref.active_worktree.hash(&mut h);
+        let target = tab_ref.active_diff_target();
+        target.hash(&mut h);
+        tab_ref.diff().is_some().hash(&mut h);
+        tab_ref.error.hash(&mut h);
+        tab_ref.busy.is_some().hash(&mut h);
+        tab_ref
+            .active_toolbar_op
+            .map(|op| std::mem::discriminant(&op))
+            .hash(&mut h);
+        if let Some(path) = target.as_ref().map(|t| t.path()) {
+            tab_ref.is_viewed(path).hash(&mut h);
+        }
+        let active_diff = match target.as_ref() {
+            Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff(),
+            _ => tab_ref.diff(),
+        };
+        if let Some(diff) = active_diff {
+            diff.path.hash(&mut h);
+            diff.added.hash(&mut h);
+            diff.removed.hash(&mut h);
+            (Arc::as_ptr(&diff.patch) as usize).hash(&mut h);
+            diff.patch.len().hash(&mut h);
+            (Arc::as_ptr(&diff.full_patch) as usize).hash(&mut h);
+            diff.full_patch.len().hash(&mut h);
+            diff.submodule.is_some().hash(&mut h);
+            if let Some(sub) = &diff.submodule {
+                sub.before_oid.hash(&mut h);
+                sub.after_oid.hash(&mut h);
+                sub.dirty.hash(&mut h);
+                tab_ref
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.submodules.iter().any(|p| p == &diff.path))
+                    .hash(&mut h);
+            }
+            diff.image
+                .as_ref()
+                .map(ui::image_view_key_for_diff)
+                .hash(&mut h);
+            diff.markdown_preview
+                .as_ref()
+                .map(|m| (Arc::as_ptr(m) as usize, m.len()))
+                .hash(&mut h);
+            diff.markdown_before
+                .as_ref()
+                .map(|m| (Arc::as_ptr(m) as usize, m.len()))
+                .hash(&mut h);
+        } else {
+            0u8.hash(&mut h);
+        }
+        if matches!(target, Some(ActiveDiff::Worktree { .. })) {
+            if let Some(change) = tab_ref.selected_change() {
+                change.path.hash(&mut h);
+                change
+                    .staged
+                    .map(|k| std::mem::discriminant(&k))
+                    .hash(&mut h);
+                change
+                    .unstaged
+                    .map(|k| std::mem::discriminant(&k))
+                    .hash(&mut h);
+                change.is_conflict().hash(&mut h);
+            }
+            tab_ref
+                .changes()
+                .iter()
+                .filter(|c| c.is_conflict())
+                .count()
+                .hash(&mut h);
+        }
+        let ds = diff_state.read(cx);
+        diff_state.entity_id().hash(&mut h);
+        ds.files().len().hash(&mut h);
+        std::mem::discriminant(&ds.mode()).hash(&mut h);
+        if let Some(sel) = ds.selected_lines() {
+            sel.path().hash(&mut h);
+            std::mem::discriminant(&sel.side()).hash(&mut h);
+            sel.start().hash(&mut h);
+            sel.end().hash(&mut h);
+        }
+
+        let ftd = &self.file_tree_diff;
+        std::mem::discriminant(&ftd.diff_mode).hash(&mut h);
+        ftd.active_hunk_index.hash(&mut h);
+        ftd.diff_markdown_preview.hash(&mut h);
+        ftd.diff_split_ratio.to_bits().hash(&mut h);
+        ftd.diff_full_context.hash(&mut h);
+        std::mem::discriminant(&ftd.diff_inline_mode).hash(&mut h);
+        ftd.diff_blame_enabled.hash(&mut h);
+        ftd.blame_expanded_line.hash(&mut h);
+        ftd.blame_rev_override.hash(&mut h);
+        ftd.blame_rev_stack.len().hash(&mut h);
+        if ftd.diff_blame_enabled
+            && let Some(key) = self.active_blame_key(cx)
+        {
+            match ftd.blame_cache.peek(&key) {
+                None => 0u8.hash(&mut h),
+                Some(BlameCacheEntry::Loading) => 1u8.hash(&mut h),
+                Some(BlameCacheEntry::Loaded(b)) => {
+                    2u8.hash(&mut h);
+                    (Arc::as_ptr(b) as usize).hash(&mut h);
+                }
+                Some(BlameCacheEntry::Failed(err)) => {
+                    3u8.hash(&mut h);
+                    err.hash(&mut h);
+                }
+            }
+        }
+        ftd.file_history_open.hash(&mut h);
+        ftd.file_history_range.hash(&mut h);
+        ftd.file_history_expanded_oid.hash(&mut h);
+        if ftd.file_history_open
+            && let Some(key) = self.active_file_history_key(cx)
+        {
+            match ftd.file_history_cache.peek(&key) {
+                None => 0u8.hash(&mut h),
+                Some(FileHistoryCacheEntry::Loading) => 1u8.hash(&mut h),
+                Some(FileHistoryCacheEntry::Loaded(list)) => {
+                    2u8.hash(&mut h);
+                    (Arc::as_ptr(list) as usize).hash(&mut h);
+                }
+                Some(FileHistoryCacheEntry::Failed(err)) => {
+                    3u8.hash(&mut h);
+                    err.hash(&mut h);
+                }
+            }
+        }
+        ftd.image_view.zoom.to_bits().hash(&mut h);
+        ftd.image_view.pan_x.to_bits().hash(&mut h);
+        ftd.image_view.pan_y.to_bits().hash(&mut h);
+        ftd.image_view.is_dragging().hash(&mut h);
+        ftd.image_view.key.hash(&mut h);
+
+        std::mem::discriminant(&ftd.conflict_view_mode).hash(&mut h);
+        ftd.conflict_show_base.hash(&mut h);
+        ftd.conflict_model_key.hash(&mut h);
+        if let Some(model) = ftd.conflict_model.as_ref() {
+            model.id.hash(&mut h);
+            model.active_hunk.hash(&mut h);
+            model.is_ready_to_save().hash(&mut h);
+            model
+                .manual_override
+                .as_ref()
+                .map(|s| (s.len(), s.as_ptr() as usize))
+                .hash(&mut h);
+            for seg in &model.segments {
+                if let ui::ConflictSegment::Conflict(hunk) = seg {
+                    std::mem::discriminant(&hunk.choice).hash(&mut h);
+                }
+            }
+        }
+        ftd.conflict_result_textarea
+            .as_ref()
+            .map(Entity::entity_id)
+            .hash(&mut h);
+        self.active_code_cursor(cx).hash(&mut h);
+        ftd.code_text_dragging.hash(&mut h);
+        ftd.code_text_drag_anchor.hash(&mut h);
+        ftd.code_text_drag_focus.hash(&mut h);
+
+        let ds_search = &self.search_inputs.diff_search;
+        for side in [&ds_search.left, &ds_search.right] {
+            side.open.hash(&mut h);
+            side.query.hash(&mut h);
+            side.options.case_sensitive.hash(&mut h);
+            side.options.whole_word.hash(&mut h);
+            side.options.regex.hash(&mut h);
+            side.matches.len().hash(&mut h);
+            side.active_index.hash(&mut h);
+            side.regex_error.hash(&mut h);
+        }
+        ds_search.selection_term.hash(&mut h);
+        ds_search.selection_side.map(|s| std::mem::discriminant(&s)).hash(&mut h);
+        ds_search.multi_selected.len().hash(&mut h);
+        ds_search.multi_cursor.hash(&mut h);
+
+        self.review.annotations_visible.hash(&mut h);
+        if let Some(pop) = self.review.active_popover.as_ref() {
+            pop.anchor.hash(&mut h);
+            std::mem::discriminant(&pop.mode).hash(&mut h);
+        }
+        if let Some(pending) = self.review.pending.as_ref() {
+            pending.path.hash(&mut h);
+            pending.side.hash(&mut h);
+            pending.start_line.hash(&mut h);
+            pending.end_line.hash(&mut h);
+        }
+        std::mem::discriminant(&self.review.pending_severity).hash(&mut h);
+        std::mem::discriminant(&self.review.pending_category).hash(&mut h);
+        self.review.editing_comment_id.hash(&mut h);
+        self.review
+            .comment_input
+            .as_ref()
+            .map(Entity::entity_id)
+            .hash(&mut h);
+        if let Some(ctx) = self.review_context(cx) {
+            ctx.key.hash(&mut h);
+            if let Some(draft) = self.review.drafts.get(&ctx.key) {
+                draft.comments.len().hash(&mut h);
+                for c in &draft.comments {
+                    c.id.hash(&mut h);
+                    c.resolved.hash(&mut h);
+                    std::mem::discriminant(&c.severity).hash(&mut h);
+                    std::mem::discriminant(&c.category).hash(&mut h);
+                    c.body.hash(&mut h);
+                    c.start_line.hash(&mut h);
+                    c.end_line.hash(&mut h);
+                }
+            }
+        }
+
+        let theme = cx.theme();
+        std::mem::discriminant(&theme.mode).hash(&mut h);
+        theme.colors.primary.h.to_bits().hash(&mut h);
+        theme.colors.primary.s.to_bits().hash(&mut h);
+        theme.colors.primary.l.to_bits().hash(&mut h);
+        theme.colors.background.l.to_bits().hash(&mut h);
+        crate::i18n::current().hash(&mut h);
+        current_ui_zoom(cx).to_bits().hash(&mut h);
+        f32::from(window.rem_size()).to_bits().hash(&mut h);
+
+        h.finish()
+    }
+
+    pub(crate) fn render_diff_center_body(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(tab) = self.active_tab() else {
+            return div().into_any_element();
+        };
+        let target = tab.read(cx).active_diff_target();
+        let selected_path = target.as_ref().map(|target| target.path().to_path_buf());
+        let has_diff = tab.read(cx).diff().is_some();
+        let error = tab.read(cx).error.clone();
+        let is_worktree = matches!(target, Some(ActiveDiff::Worktree { .. }));
+        let change = match target.as_ref() {
+            Some(ActiveDiff::Worktree { .. }) => tab.read(cx).selected_change().cloned(),
+            _ => None,
+        };
+        let (tab_id, active_diff, submodule_exists, busy, active_op, viewed) = {
+            let tab_ref = tab.read(cx);
+            let active_diff = match target.as_ref() {
+                Some(ActiveDiff::Comparison { .. }) => tab_ref.comparison_diff().cloned(),
+                _ => tab_ref.diff().cloned(),
+            };
+            let submodule_exists = active_diff
+                .as_ref()
+                .and_then(|diff| diff.submodule.as_ref().map(|_| diff.path.as_path()))
+                .is_some_and(|sub_path| {
+                    tab_ref
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.submodules.iter().any(|p| p == sub_path))
+                });
+            let busy = tab_ref.busy.is_some();
+            let active_op = tab_ref.active_toolbar_op;
+            let viewed = selected_path
+                .as_ref()
+                .is_some_and(|path| tab_ref.is_viewed(path));
+            (
+                tab_ref.id,
+                active_diff,
+                submodule_exists,
+                busy,
+                active_op,
+                viewed,
+            )
+        };
+        let (added, removed, diff_state) = match target.as_ref() {
+            Some(ActiveDiff::Comparison { comparison, path }) => {
+                let stats = active_diff
+                    .as_ref()
+                    .map(|diff| (diff.added, diff.removed))
+                    .unwrap_or((0, 0));
+                (
+                    stats.0,
+                    stats.1,
+                    self.comparison_diff_state(&tab, *comparison, path, cx),
+                )
+            }
+            _ => {
+                let stats = active_diff
+                    .as_ref()
+                    .map(|diff| (diff.added, diff.removed))
+                    .unwrap_or((0, 0));
+                (stats.0, stats.1, self.diff_state(&tab, cx))
+            }
+        };
+        let colors = cx.theme().colors;
+        let active_patch_arc = active_diff.as_ref().map(|d| {
+            if !d.full_patch.is_empty() {
+                Arc::clone(&d.full_patch)
+            } else {
+                Arc::clone(&d.patch)
+            }
+        });
+        let active_patch = active_patch_arc.as_deref().map(String::as_str);
+        if let Some(img_diff) = active_diff.as_ref().and_then(|d| d.image.as_ref()) {
+            self.file_tree_diff
+                .image_view
+                .sync_key(ui::image_view_key_for_diff(img_diff));
+        }
+        let change_is_conflict = change.as_ref().is_some_and(|c| c.is_conflict());
+        let is_submodule_diff = active_diff.as_ref().is_some_and(|d| d.submodule.is_some());
+        let is_text_conflict = is_worktree && change_is_conflict && !is_submodule_diff;
+        let remaining_conflicted_files = tab
+            .read(cx)
+            .changes()
+            .iter()
+            .filter(|c| c.is_conflict())
+            .count();
+        if is_text_conflict && let Some(diff) = active_diff.as_ref() {
+            let worktree = tab.read(cx).active_worktree.clone();
+            self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
+        }
+        let showing_structured_conflict = is_text_conflict
+            && self.file_tree_diff.conflict_view_mode != settings::ConflictViewMode::Inline
+            && self.file_tree_diff.conflict_model.is_some();
+        let (span_highlights, mut decorations, search_overlays, search_open) =
+            if showing_structured_conflict
+                && let Some(model) = self.file_tree_diff.conflict_model.as_ref()
+            {
+                let conflict_path = selected_path
+                    .as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                self.search_inputs
+                    .diff_search
+                    .sync_for_conflict_model(&conflict_path, model);
+                self.build_code_search_overlays(DiffMode::Split, colors, cx)
+            } else {
+                self.prepare_code_search(&diff_state, active_patch, colors, cx)
+            };
+        if let Some(cursor) = self.active_code_cursor(cx) {
+            decorations.insert(
+                0,
+                DiffDecoration::new(DiffLineRange::new(
+                    cursor.path().clone(),
+                    cursor.side(),
+                    cursor.line(),
+                    cursor.line(),
+                ))
+                .with_background(colors.primary.opacity(0.16)),
+            );
+        }
+        let selected_range = self.active_code_selection_range(cx);
+        let conflict_result_textarea =
+            is_text_conflict.then(|| self.ensure_conflict_result_textarea(window, cx));
+        let image_view = self.file_tree_diff.image_view.clone();
+        let app_weak = cx.weak_entity();
+        let conflict_cursor = self.active_code_cursor(cx).and_then(|pos| {
+            let conflict_side = match pos.side() {
+                DiffSide::Original => ui::ConflictSide::Current,
+                DiffSide::Modified => ui::ConflictSide::Incoming,
+            };
+            (selected_path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .as_deref()
+                == Some(pos.path().as_str()))
+            .then_some((conflict_side, pos.line()))
+        });
+        let conflict_focus_handle = self.file_tree_diff.conflict_focus_handle.clone();
+        let conflict_layer = conflict_result_textarea.map(|result_textarea| {
+            let diff_state_for_nav = diff_state.clone();
+            ui::ConflictViewLayer {
+                mode: self.file_tree_diff.conflict_view_mode,
+                show_base: self.file_tree_diff.conflict_show_base,
+                remaining_conflicted_files,
+                model: self.file_tree_diff.conflict_model.clone(),
+                result_textarea,
+                cursor: conflict_cursor,
+                focus_handle: Some(conflict_focus_handle.clone()),
+                current_scroll: self.file_tree_diff.conflict_current_scroll.clone(),
+                incoming_scroll: self.file_tree_diff.conflict_incoming_scroll.clone(),
+                on_set_mode: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |mode, _, cx| {
+                        app.update(cx, |app, cx| app.set_conflict_view_mode(mode, cx))
+                            .ok();
+                    }
+                }),
+                on_toggle_show_base: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, _, cx| {
+                        app.update(cx, |app, cx| app.toggle_conflict_show_base(cx))
+                            .ok();
+                    }
+                }),
+                on_step_unresolved: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |forward, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.conflict_step_unresolved(&diff_state_for_nav, forward, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_toggle_side: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |hunk_ix, side, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.conflict_toggle_hunk_side(hunk_ix, side, window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_set_choice: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |hunk_ix, choice, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.conflict_set_hunk_choice(hunk_ix, choice, window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_apply_all: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |choice, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.conflict_apply_all_choice(choice, window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_sync_result_from_choices: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.conflict_sync_result_from_choices(window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_click_line: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |side, line, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.conflict_click_line(side, line, window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_select_word: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |side, line, byte_offset, word, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.conflict_select_word(side, line, byte_offset, word, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_line_context_menu: Some(std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    let diff_state = diff_state.clone();
+                    move |side, line, line_text, hunk_index, menu, window, cx| {
+                        let Some(app) = app.upgrade() else {
+                            return menu;
+                        };
+                        let ds = diff_state.clone();
+                        app.update(cx, |app, cx| {
+                            app.build_conflict_context_menu(
+                                ds,
+                                super::code_context_menu::ConflictLineMenuTarget {
+                                    side,
+                                    line_no: line,
+                                    line_text,
+                                    hunk_index,
+                                },
+                                menu,
+                                window,
+                                cx,
+                            )
+                        })
+                    }
+                })),
+            }
+        });
+        ui::render_diff(
+            ui::DiffViewerProps {
+                selected_path,
+                has_diff,
+                error,
+                is_worktree,
+                has_change: change.is_some(),
+                change_is_staged: change.as_ref().is_some_and(|c| c.is_staged()),
+                change_is_conflict,
+                added,
+                removed,
+                diff_state,
+                busy,
+                staging_selected: active_op
+                    == Some(state::ActiveToolbarOperation::StageSelected),
+                saving_resolved: active_op
+                    == Some(state::ActiveToolbarOperation::SaveResolved),
+                viewed,
+                submodule: active_diff.as_ref().and_then(|d| d.submodule.clone()),
+                submodule_exists,
+                image: active_diff.as_ref().and_then(|d| d.image.clone()),
+                markdown_preview: active_diff
+                    .as_ref()
+                    .and_then(|d| d.markdown_preview.clone()),
+                markdown_before: active_diff
+                    .as_ref()
+                    .and_then(|d| d.markdown_before.clone()),
+                patch: active_diff.as_ref().map(|d| Arc::clone(&d.patch)),
+                overview_patch: active_patch_arc,
+                active_hunk_index: self.file_tree_diff.active_hunk_index,
+                markdown_preview_active: self.file_tree_diff.diff_markdown_preview,
+                split_ratio: self.file_tree_diff.diff_split_ratio,
+                full_context: self.file_tree_diff.diff_full_context,
+                inline_mode: self.file_tree_diff.diff_inline_mode,
+                search_open,
+                span_highlights,
+                decorations,
+                selected_range,
+                search_overlays,
+                image_view,
+                review: self.review_diff_layer(cx),
+                blame: Some(self.blame_view_layer(cx)),
+                file_history: Some(self.file_history_view_layer(cx)),
+                conflict: conflict_layer,
+            },
+            ui::DiffViewerCallbacks {
+                on_set_mode: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |state, mode, _, cx| {
+                        app.update(cx, |app, cx| app.set_diff_mode(&state, mode, cx))
+                            .ok();
+                    }
+                }),
+                on_set_split_ratio: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |ratio, persist, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.set_diff_split_ratio(ratio, persist, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_toggle_markdown_preview: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, _, cx| {
+                        app.update(cx, |app, cx| app.toggle_diff_markdown_preview(cx))
+                            .ok();
+                    }
+                }),
+                on_toggle_full_context: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |state, _, cx| {
+                        app.update(cx, |app, cx| app.toggle_diff_full_context(&state, cx))
+                            .ok();
+                    }
+                }),
+                on_set_inline_mode: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |state, mode, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.set_diff_inline_mode(&state, mode, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_toggle_search: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, window, cx| {
+                        app.update(cx, |app, cx| app.toggle_diff_search(window, cx))
+                            .ok();
+                    }
+                }),
+                on_text_hover: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |pos, _, cx| {
+                        app.update(cx, |app, _| app.record_diff_text_hover(pos))
+                            .ok();
+                    }
+                }),
+                on_line_click: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |pos, window, cx| {
+                        app.update(cx, |app, cx| {
+                            app.record_diff_line_click(pos, window, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                pointer: Self::code_pointer_callbacks(
+                    app_weak.clone(),
+                    Some(std::rc::Rc::new({
+                        let app = app_weak.clone();
+                        move |menu, window, cx| {
+                            let Some(app) = app.upgrade() else {
+                                return menu;
+                            };
+                            app.update(cx, |app, cx| {
+                                app.build_diff_context_menu(menu, window, cx)
+                            })
+                        }
+                    })),
+                ),
+                on_copy_patch: std::rc::Rc::new(move |patch, _, cx| {
+                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(patch));
+                }),
+                on_enter_submodule: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, _, cx| {
+                        app.update(cx, |app, cx| app.enter_submodule(tab_id, path, cx))
+                            .ok();
+                    }
+                }),
+                on_resolve_submodule_conflict: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, resolution, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.resolve_submodule_conflict(path, resolution, cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_toggle_viewed: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, _, cx| {
+                        app.update(cx, |app, cx| app.toggle_viewed(cx)).ok();
+                    }
+                }),
+                on_stage_selected: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, _, cx| {
+                        app.update(cx, |app, cx| app.stage_selected(cx)).ok();
+                    }
+                }),
+                on_select_hunk: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |index, _, cx| {
+                        app.update(cx, |app, cx| app.set_active_hunk_index(index, cx))
+                            .ok();
+                    }
+                }),
+                on_stage_patch: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |patch, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.apply_partial_patch(patch, PartialPatchKind::Stage, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_unstage_patch: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |patch, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.apply_partial_patch(patch, PartialPatchKind::Unstage, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_discard_patch: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |patch, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.apply_partial_patch(patch, PartialPatchKind::Discard, cx)
+                        })
+                        .ok();
+                    }
+                }),
+                on_save_resolved: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |path, content, _, cx| {
+                        app.update(cx, |app, cx| {
+                            app.save_and_stage_resolved_conflict(path, content, cx);
+                        })
+                        .ok();
+                    }
+                }),
+                on_close: std::rc::Rc::new({
+                    let app = app_weak.clone();
+                    move |_, _, cx| {
+                        app.update(cx, |app, cx| app.show_graph(cx)).ok();
+                    }
+                }),
+                image_view: Self::image_view_callbacks(app_weak),
             },
             cx,
         )

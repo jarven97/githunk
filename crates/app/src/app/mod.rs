@@ -367,6 +367,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) cd_commits_collapsed: bool,
     pub(crate) wt_pane_stack: Entity<ui::AccordionPaneStackState>,
     pub(crate) cd_pane_stack: Entity<ui::AccordionPaneStackState>,
+    pub(crate) diff_center_view: Entity<render::DiffCenterView>,
     pub(crate) _tree_subscription: Subscription,
     pub(crate) _tree_observer: Subscription,
     pub(crate) _unstaged_tree_subscription: Subscription,
@@ -588,6 +589,8 @@ impl FileTreeDiffState {
         cx.observe(&wt_pane_stack, |_, _, cx| cx.notify()).detach();
         let cd_pane_stack = cx.new(|_| ui::AccordionPaneStackState::default());
         cx.observe(&cd_pane_stack, |_, _, cx| cx.notify()).detach();
+        let app_weak = cx.weak_entity();
+        let diff_center_view = cx.new(|_| render::DiffCenterView::new(app_weak));
         Self {
             file_tree,
             unstaged_file_tree,
@@ -663,6 +666,7 @@ impl FileTreeDiffState {
             cd_commits_collapsed: false,
             wt_pane_stack,
             cd_pane_stack,
+            diff_center_view,
             _tree_subscription,
             _tree_observer,
             _unstaged_tree_subscription,
