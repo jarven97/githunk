@@ -149,6 +149,17 @@ fn copy_text(text: String, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text));
 }
 
+pub(super) fn flatten_single_line(text: &str) -> String {
+    if !text.contains(['\n', '\r']) {
+        return text.to_owned();
+    }
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn bottom_tab_item(selector: &'static str, icon: AssetIconName, label: String) -> Tab {
     Tab::new().aria_label(label.clone()).child(
         div()
