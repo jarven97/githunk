@@ -1534,6 +1534,7 @@ impl PetRuntimeState {
     }
 
     pub fn is_visually_animating(&self) -> bool {
+        let ambient_fx_allowed = !self.quiet_mode && !self.reduced_motion;
         self.is_busy
             || self.dragging
             || self.physics.is_animating_actively()
@@ -1541,12 +1542,14 @@ impl PetRuntimeState {
             || self.active_treat.is_some()
             || self.typing_until.is_some()
             || self.lgtm_stamp_until.is_some()
-            || self.rainbow_until.is_some()
-            || self.cursor_chase
+            || (ambient_fx_allowed && self.rainbow_until.is_some())
+            || (self.cursor_chase && self.cursor_chase_moving)
             || self.toss_vx_px.abs() > 8.0
             || self.micro_action != PetMicroAction::None
             || !matches!(self.motion, PetMotion::Idle | PetMotion::Sleep)
-            || (self.habitat == PetHabitatMode::FreeRoam && self.weather != PetWeather::Sunny)
+            || (ambient_fx_allowed
+                && self.habitat == PetHabitatMode::FreeRoam
+                && self.weather != PetWeather::Sunny)
     }
 
     pub fn desired_tick_interval(&self, species: PetSpecies) -> Option<Duration> {

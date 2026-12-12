@@ -24,6 +24,8 @@ pub enum PetControllerEvent {
     FloatingPointerOverChanged(bool),
 }
 
+const GREETING_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+
 /// Self-ticking Entity owning the pet's runtime physics & animation loop.
 /// Only lightweight pet views observe this entity, so 60fps pet animation
 /// never triggers a full main-window re-render.
@@ -43,6 +45,7 @@ pub struct PetController {
     ticker_interval: Option<Duration>,
     last_tick_at: Option<Instant>,
     last_roam_sync_at: Option<Instant>,
+    last_greeting_check_at: Option<Instant>,
     floating_pointer_px: Option<(f32, f32)>,
     floating_pointer_over: bool,
     last_rub_bond_at: Option<Instant>,
@@ -70,11 +73,42 @@ impl PetController {
             ticker_interval: None,
             last_tick_at: None,
             last_roam_sync_at: None,
+            last_greeting_check_at: None,
             floating_pointer_px: None,
             floating_pointer_over: false,
             last_rub_bond_at: None,
             window_visible: true,
         }
+    }
+
+    fn maybe_check_time_greeting(&mut self, now: Instant) -> bool {
+        if !self.window_visible
+            || self.modal_open
+            || !self.settings.species.is_visible()
+            || self.settings.quiet_mode
+            || self.runtime.is_busy
+            || self.runtime.dragging
+            || self.growth.mood.is_sleep_state()
+        {
+            return false;
+        }
+        if self
+            .last_greeting_check_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) < GREETING_CHECK_INTERVAL)
+        {
+            return false;
+        }
+        self.last_greeting_check_at = Some(now);
+        let local_now = Local::now();
+        let date_str = local_now.date_naive().format("%Y-%m-%d").to_string();
+        self.runtime.maybe_trigger_time_greeting(
+            &date_str,
+            local_now.hour(),
+            local_now.minute(),
+            &self.companion_labels,
+            self.growth.mood,
+            now,
+        )
     }
 
     pub fn is_window_visible(&self) -> bool {
@@ -303,7 +337,8 @@ impl PetController {
         let now = Instant::now();
         let prev_motion = self.runtime.motion;
         let prev_busy = self.runtime.is_busy;
-        let prev_label = self.runtime.busy_label.clone();
+        let expected_label = if is_busy { busy_label.as_deref() } else { None };
+        let label_changed = self.runtime.busy_label.as_deref() != expected_label;
         let prev_window_size = self.window_size_px;
         let prev_rem_scale = self.rem_scale;
         let prev_modal_open = self.modal_open;
@@ -323,20 +358,7 @@ impl PetController {
         self.runtime
             .sync_weather_mode(self.settings.weather_mode, now);
 
-        let greeted = if self.window_visible && self.settings.species.is_visible() && !modal_open {
-            let local_now = Local::now();
-            let date_str = local_now.date_naive().format("%Y-%m-%d").to_string();
-            self.runtime.maybe_trigger_time_greeting(
-                &date_str,
-                local_now.hour(),
-                local_now.minute(),
-                &self.companion_labels,
-                self.growth.mood,
-                now,
-            )
-        } else {
-            false
-        };
+        let greeted = self.maybe_check_time_greeting(now);
 
         if self.effective_tick_interval().is_some() {
             self.ensure_ticker(cx);
@@ -351,7 +373,7 @@ impl PetController {
 
         if prev_motion != self.runtime.motion
             || prev_busy != self.runtime.is_busy
-            || prev_label != self.runtime.busy_label
+            || label_changed
             || prev_modal_open != self.modal_open
             || cursor_chase_cancelled
             || greeted
@@ -454,18 +476,7 @@ impl PetController {
                             this.modal_open,
                             now,
                         );
-                        if !this.modal_open && this.settings.species.is_visible() {
-                            let local_now = Local::now();
-                            let date_str = local_now.date_naive().format("%Y-%m-%d").to_string();
-                            this.runtime.maybe_trigger_time_greeting(
-                                &date_str,
-                                local_now.hour(),
-                                local_now.minute(),
-                                &this.companion_labels,
-                                this.growth.mood,
-                                now,
-                            );
-                        }
+                        this.maybe_check_time_greeting(now);
                         let mut focus_completed = false;
                         if let Some(mins) = this.runtime.pending_focus_completed_minutes.take() {
                             focus_completed = true;
