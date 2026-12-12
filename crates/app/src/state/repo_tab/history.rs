@@ -453,7 +453,10 @@ impl RepoTab {
         let Some(history_arc) = review.history.as_mut() else {
             return false;
         };
-        let history = Arc::make_mut(history_arc);
+        // Always allocate a fresh `Arc` rather than mutating in place via
+        // `Arc::make_mut`, so `Arc::ptr_eq` checks in `CommitGraphBodyState`
+        // and `CommitTextCache` always observe the updated `HEAD -> ...` badge.
+        let mut history = (**history_arc).clone();
         if let Some(old_idx) = old_idx
             && let Some(commit) = history.commits.get_mut(old_idx)
         {
@@ -488,7 +491,9 @@ impl RepoTab {
             }
         }
         history.head = next_head;
+        *history_arc = Arc::new(history);
         review.history_head = next_head;
+        review.history_generation += 1;
         review.branch_owners_cache.clear();
         true
     }

@@ -1733,3 +1733,49 @@ fn entering_submodule_preserves_parent_history_for_instant_return() {
     assert!(tab.history().is_some());
     assert!(tab.graph_layout().is_some());
 }
+
+#[test]
+fn repointing_head_in_place_allocates_new_history_arc_for_cache_invalidation() {
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-switch"));
+    let oid = [0x44; 20];
+
+    let mut detached = snapshot("/repo-switch", "a.rs");
+    detached.branch = "HEAD".to_owned();
+    detached.head = Some(oid);
+    detached.changes.clear();
+    tab.apply_snapshot(detached);
+
+    let history = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-10T00:00:00Z".into(),
+            subject: "tip".into(),
+            body: Default::default(),
+            refs: ["HEAD".to_owned(), "feature".to_owned()].into_iter().collect(),
+        }],
+        head: Some(oid),
+        truncated: false,
+    };
+    tab.apply_history(history, GraphLayout::default());
+
+    let prev_ptr = Arc::as_ptr(tab.history().expect("history loaded"));
+    let prev_gen = tab.review().history_generation;
+
+    let mut attached = snapshot("/repo-switch", "a.rs");
+    attached.branch = "feature".to_owned();
+    attached.head = Some(oid);
+    attached.changes.clear();
+    tab.apply_snapshot(attached);
+
+    let next_history = tab.history().expect("history still loaded");
+    assert_ne!(
+        Arc::as_ptr(next_history),
+        prev_ptr,
+        "in-place HEAD repoint must allocate a fresh Arc so ptr_eq caches invalidate"
+    );
+    assert!(tab.review().history_generation > prev_gen);
+    assert_eq!(next_history.commits[0].refs.as_slice(), &["HEAD -> feature"]);
+}

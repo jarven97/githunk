@@ -1034,6 +1034,10 @@ impl RepoTab {
         let had_changes = !self.changes().is_empty();
         let had_merge_head = self.merge_head();
         let prev_head = self.snapshot.as_ref().and_then(|existing| existing.head);
+        let prev_branch = self
+            .snapshot
+            .as_ref()
+            .map(|existing| existing.branch.clone());
         self.active_worktree = snapshot.context.work_dir.clone();
         self.parent_stack = snapshot.context.parent_stack.clone();
         if self.common_dir.is_none() {
@@ -1045,6 +1049,7 @@ impl RepoTab {
             &snapshot.remotes,
             &snapshot.tags,
         );
+        let branch_changed = prev_branch.as_deref() != Some(snapshot.branch.as_str());
         let repointed_in_place = self.try_repoint_history_head_in_place(
             snapshot.head,
             &snapshot.branch,
@@ -1053,6 +1058,7 @@ impl RepoTab {
         if !repointed_in_place
             && self.review().history_loaded
             && (self.review().history_head != snapshot.head
+                || branch_changed
                 || self.review().history_refs != Some(snapshot.refs_fingerprint)
                 || self.review().loaded_history_visibility.as_ref()
                     != Some(&self.review().history_visibility))
@@ -1067,6 +1073,7 @@ impl RepoTab {
         } else if !repointed_in_place
             && self.review().history_loading
             && (self.review().history_head != snapshot.head
+                || branch_changed
                 || self.review().history_refs != Some(snapshot.refs_fingerprint))
         {
             let review = self.review_mut();
