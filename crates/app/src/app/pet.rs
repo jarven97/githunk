@@ -1,8 +1,10 @@
-use chrono::Local;
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
 use githunk_pet::{
-    PetAccessory, PetActivityScope, PetActivitySummary, PetCompanionLabels, PetGitEvent,
-    PetHabitatMode, PetLabels, PetRepoAlertState, PetSpecies, PetWanderZone, PetWorkspaceContext,
-    compute_pet_growth,
+    PetAccessory, PetActivityDay, PetActivityScope, PetActivitySummary, PetCompanionLabels,
+    PetGitEvent, PetHabitatMode, PetLabels, PetRepoAlertState, PetSpecies, PetWanderZone,
+    PetWorkspaceContext, compute_pet_growth,
 };
 
 use super::*;
@@ -246,16 +248,141 @@ impl GitHunk {
     }
 }
 
-/// In-memory per-repository header scan cache keyed by `common_dir` and
-/// `refs_fingerprint` so unchanged repositories skip spawning `git log`.
+/// Compact per-repository activity digest retained in memory for the desktop pet.
+///
+/// Storing pre-aggregated daily commit counts, early-bird/night-owl totals, and
+/// active ISO weeks avoids keeping full `RepoActivityHeaderScan` commit arrays
+/// for every open and recent repository in RAM.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PetRepoActivityDigest {
+    pub(crate) refs_fingerprint: u64,
+    pub(crate) days: Vec<(NaiveDate, u32)>,
+    pub(crate) early_bird_commits: u32,
+    pub(crate) night_owl_commits: u32,
+    pub(crate) active_weeks: Vec<(i32, u32)>,
+}
+
+/// In-memory per-repository activity digest cache keyed by `common_dir` and
+/// `refs_fingerprint` so unchanged repositories skip loading disk caches or
+/// spawning `git log`, without retaining raw commit arrays in memory.
 #[derive(Clone, Default)]
 pub(crate) struct PetActivityHeaderCache {
     pub(crate) branch_scope: Option<githunk_git_core::ActivityBranchScope>,
     pub(crate) use_mailmap: bool,
-    pub(crate) repos: HashMap<PathBuf, Arc<githunk_git_core::RepoActivityHeaderScan>>,
+    pub(crate) date_basis: githunk_activity::ActivityDateBasis,
+    pub(crate) author_alias_groups: Vec<githunk_activity::AuthorAliasGroupConfig>,
+    pub(crate) self_emails: Vec<String>,
+    pub(crate) local_offset_secs: i64,
+    pub(crate) repos: HashMap<PathBuf, PetRepoActivityDigest>,
 }
 
 const PET_ACTIVITY_REFRESH_DEBOUNCE: Duration = Duration::from_millis(300);
+
+pub(crate) fn digest_repo_activity_scan(
+    scan: &githunk_git_core::RepoActivityHeaderScan,
+    resolver: &githunk_activity::AuthorIdentityResolver,
+    date_basis: githunk_activity::ActivityDateBasis,
+    local_offset_secs: i64,
+) -> PetRepoActivityDigest {
+    let author_is_me: Vec<bool> = scan
+        .authors
+        .iter()
+        .map(|raw| resolver.resolve(&raw.name, &raw.email).is_me)
+        .collect();
+    let any_me = author_is_me.iter().any(|&v| v);
+
+    let mut day_counts: BTreeMap<NaiveDate, u32> = BTreeMap::new();
+    let mut active_weeks: HashSet<(i32, u32)> = HashSet::new();
+    let mut early_bird_commits: u32 = 0;
+    let mut night_owl_commits: u32 = 0;
+
+    for commit in &scan.commits {
+        if commit.is_merge {
+            continue;
+        }
+        if any_me
+            && !author_is_me
+                .get(commit.author_ix as usize)
+                .copied()
+                .unwrap_or(false)
+        {
+            continue;
+        }
+        let ts = match date_basis {
+            githunk_activity::ActivityDateBasis::AuthorDate => commit.authored_ts,
+            githunk_activity::ActivityDateBasis::CommitterDate => commit.committed_ts,
+        };
+        let Some(dt) = DateTime::from_timestamp(ts.saturating_add(local_offset_secs), 0) else {
+            continue;
+        };
+        let date = dt.date_naive();
+        let hour = dt.hour();
+        let minute = dt.minute();
+
+        day_counts
+            .entry(date)
+            .and_modify(|count| *count = count.saturating_add(1))
+            .or_insert(1);
+
+        if (hour == 6) || (hour == 7) || (hour == 8 && minute <= 30) {
+            early_bird_commits = early_bird_commits.saturating_add(1);
+        }
+        if !(3..23).contains(&hour) {
+            night_owl_commits = night_owl_commits.saturating_add(1);
+        }
+
+        let iso = date.iso_week();
+        active_weeks.insert((iso.year(), iso.week()));
+    }
+
+    let mut active_weeks: Vec<(i32, u32)> = active_weeks.into_iter().collect();
+    active_weeks.sort_unstable();
+
+    PetRepoActivityDigest {
+        refs_fingerprint: scan.refs_fingerprint,
+        days: day_counts.into_iter().collect(),
+        early_bird_commits,
+        night_owl_commits,
+        active_weeks,
+    }
+}
+
+pub(crate) fn merge_pet_activity_digests(
+    digests: &[&PetRepoActivityDigest],
+) -> githunk_pet::PetActivitySummary {
+    let mut day_map: BTreeMap<NaiveDate, PetActivityDay> = BTreeMap::new();
+    let mut weekly_repo_counts: HashMap<(i32, u32), usize> = HashMap::new();
+    let mut early_bird_commits: u32 = 0;
+    let mut night_owl_commits: u32 = 0;
+
+    for digest in digests {
+        for &(date, commits) in &digest.days {
+            day_map
+                .entry(date)
+                .and_modify(|day| day.commits = day.commits.saturating_add(commits))
+                .or_insert(PetActivityDay {
+                    date,
+                    commits,
+                    insertions: 0,
+                    deletions: 0,
+                });
+        }
+        early_bird_commits = early_bird_commits.saturating_add(digest.early_bird_commits);
+        night_owl_commits = night_owl_commits.saturating_add(digest.night_owl_commits);
+        for &week in &digest.active_weeks {
+            *weekly_repo_counts.entry(week).or_insert(0) += 1;
+        }
+    }
+
+    let max_weekly_repos = weekly_repo_counts.values().copied().max().unwrap_or(0);
+
+    PetActivitySummary {
+        days: day_map.into_values().collect(),
+        early_bird_commits,
+        night_owl_commits,
+        max_weekly_repos,
+    }
+}
 
 pub(crate) fn scan_pet_activity_with_cache(
     cli: &GitCli,
@@ -270,96 +397,100 @@ pub(crate) fn scan_pet_activity_with_cache(
     PetActivityHeaderCache,
     usize,
 ) {
+    let batch =
+        githunk_activity::scanner::resolve_repos_and_self_emails(cli, open_paths, recent_paths);
+    let mut sorted_self_emails: Vec<String> = batch.self_emails.iter().cloned().collect();
+    sorted_self_emails.sort_unstable();
+    let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
+
     let reusable_repos = if cache.branch_scope.as_ref() == Some(&prefs.branch_scope)
         && cache.use_mailmap == prefs.use_mailmap
+        && cache.date_basis == prefs.date_basis
+        && cache.author_alias_groups == prefs.author_alias_groups
+        && cache.self_emails == sorted_self_emails
+        && cache.local_offset_secs == local_offset_secs
     {
         Some(&cache.repos)
     } else {
         None
     };
 
-    let batch =
-        githunk_activity::scanner::resolve_repos_and_self_emails(cli, open_paths, recent_paths);
     let resolver = githunk_activity::AuthorIdentityResolver::new(
         &prefs.author_alias_groups,
         &batch.self_emails,
     );
 
-    let mut next_repos: HashMap<PathBuf, Arc<githunk_git_core::RepoActivityHeaderScan>> =
-        reusable_repos.cloned().unwrap_or_default();
-    let mut scanned: Vec<(
-        githunk_git_core::RepoContext,
-        String,
-        Arc<githunk_git_core::RepoActivityHeaderScan>,
-    )> = Vec::new();
+    let mut next_repos: HashMap<PathBuf, PetRepoActivityDigest> = HashMap::new();
+    let mut active_common_dirs: Vec<PathBuf> = Vec::new();
     let mut rescanned_count = 0usize;
 
     for entry in batch.entries {
-        let githunk_git_core::ActivityRepoStatus::Ready {
-            context,
-            display_name,
-            ..
-        } = entry.status
-        else {
+        let githunk_git_core::ActivityRepoStatus::Ready { context, .. } = entry.status else {
             continue;
         };
+        let cached_digest = reusable_repos.and_then(|map| map.get(&context.common_dir));
         if let Some(target) = scope_repo
             && &context.common_dir != target
         {
+            if let Some(digest) = cached_digest {
+                next_repos.insert(context.common_dir.clone(), digest.clone());
+            }
             continue;
         }
-        let cached_scan = reusable_repos.and_then(|map| map.get(&context.common_dir));
+
+        let fingerprint_matches = cached_digest.is_some_and(|digest| {
+            githunk_git_core::compute_activity_refs_fingerprint(&context, &prefs.branch_scope)
+                .is_ok_and(|fp| fp == digest.refs_fingerprint)
+        });
+        if fingerprint_matches {
+            if let Some(digest) = cached_digest {
+                next_repos.insert(context.common_dir.clone(), digest.clone());
+                active_common_dirs.push(context.common_dir);
+            }
+            continue;
+        }
+
         let outcome = githunk_activity::scanner::scan_repo_headers_or_cached(
             cli,
             cache_dir,
             &context,
             &prefs.branch_scope,
             prefs.use_mailmap,
-            cached_scan.map(Arc::as_ref),
+            None,
         );
         match outcome.result {
             Ok(Some(fresh_scan)) => {
-                let fresh_arc = Arc::new(fresh_scan);
-                next_repos.insert(context.common_dir.clone(), Arc::clone(&fresh_arc));
-                scanned.push((context, display_name, fresh_arc));
+                let digest = digest_repo_activity_scan(
+                    &fresh_scan,
+                    &resolver,
+                    prefs.date_basis,
+                    local_offset_secs,
+                );
+                next_repos.insert(context.common_dir.clone(), digest);
+                active_common_dirs.push(context.common_dir);
                 rescanned_count += 1;
             }
-            Ok(None) => {
-                if let Some(cached) = cached_scan {
-                    scanned.push((context, display_name, Arc::clone(cached)));
-                }
-            }
-            Err(_) => {
-                if let Some(cached) = cached_scan {
-                    scanned.push((context, display_name, Arc::clone(cached)));
+            Ok(None) | Err(_) => {
+                if let Some(digest) = cached_digest {
+                    next_repos.insert(context.common_dir.clone(), digest.clone());
+                    active_common_dirs.push(context.common_dir);
                 }
             }
         }
     }
 
-    let empty_stats = HashMap::new();
-    let inputs: Vec<githunk_activity::model::RepoActivityInput<'_>> = scanned
+    let selected_digests: Vec<&PetRepoActivityDigest> = active_common_dirs
         .iter()
-        .map(
-            |(ctx, name, scan)| githunk_activity::model::RepoActivityInput {
-                common_dir: ctx.common_dir.as_path(),
-                work_dir: ctx.work_dir.as_path(),
-                display_name: name.as_str(),
-                scan: scan.as_ref(),
-                line_stats: &empty_stats,
-            },
-        )
+        .filter_map(|dir| next_repos.get(dir))
         .collect();
-    let scope_set = scope_repo.map(|path| HashSet::from([path.clone()]));
-    let summary = githunk_activity::build_pet_activity_summary(
-        &inputs,
-        &resolver,
-        prefs.date_basis,
-        scope_set.as_ref(),
-    );
+    let summary = merge_pet_activity_digests(&selected_digests);
     let next_cache = PetActivityHeaderCache {
         branch_scope: Some(prefs.branch_scope.clone()),
         use_mailmap: prefs.use_mailmap,
+        date_basis: prefs.date_basis,
+        author_alias_groups: prefs.author_alias_groups.clone(),
+        self_emails: sorted_self_emails,
+        local_offset_secs,
         repos: next_repos,
     };
     (summary, next_cache, rescanned_count)
@@ -766,5 +897,131 @@ impl GitHunk {
             self.sync_pet_controller_settings(cx);
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+    use std::path::{Path, PathBuf};
+
+    use chrono::{Local, NaiveDate};
+
+    use super::{digest_repo_activity_scan, merge_pet_activity_digests};
+
+    fn make_commit(
+        oid_byte: u8,
+        author_ix: u32,
+        ts: i64,
+        is_merge: bool,
+    ) -> githunk_git_core::ActivityCommitRecord {
+        let mut oid = [0u8; 20];
+        oid[0] = oid_byte;
+        githunk_git_core::ActivityCommitRecord {
+            oid,
+            author_ix,
+            authored_ts: ts,
+            committed_ts: ts,
+            is_merge,
+        }
+    }
+
+    #[test]
+    fn pet_activity_digest_matches_build_pet_activity_summary() {
+        let local_offset_secs = i64::from(Local::now().offset().local_minus_utc());
+        let ts_for = |date: NaiveDate, h: u32, m: u32| -> i64 {
+            date.and_hms_opt(h, m, 0)
+                .unwrap()
+                .and_utc()
+                .timestamp()
+                .saturating_sub(local_offset_secs)
+        };
+
+        let day_a = NaiveDate::from_ymd_opt(2026, 4, 13).unwrap();
+        let day_b = NaiveDate::from_ymd_opt(2026, 4, 15).unwrap();
+        let day_c = NaiveDate::from_ymd_opt(2026, 4, 21).unwrap();
+
+        let scan_a = githunk_git_core::RepoActivityHeaderScan {
+            common_dir: PathBuf::from("/tmp/repo-a/.git"),
+            refs_fingerprint: 111,
+            tip_oids: Vec::new(),
+            authors: vec![
+                githunk_git_core::RawActivityAuthor {
+                    name: "Me".into(),
+                    email: "me@example.com".into(),
+                },
+                githunk_git_core::RawActivityAuthor {
+                    name: "Other".into(),
+                    email: "other@example.com".into(),
+                },
+            ],
+            commits: vec![
+                make_commit(1, 0, ts_for(day_a, 7, 15), false),
+                make_commit(2, 0, ts_for(day_a, 23, 30), false),
+                make_commit(3, 0, ts_for(day_a, 12, 0), true),
+                make_commit(4, 1, ts_for(day_b, 10, 0), false),
+                make_commit(5, 0, ts_for(day_c, 14, 0), false),
+            ],
+        };
+
+        let scan_b = githunk_git_core::RepoActivityHeaderScan {
+            common_dir: PathBuf::from("/tmp/repo-b/.git"),
+            refs_fingerprint: 222,
+            tip_oids: Vec::new(),
+            authors: vec![githunk_git_core::RawActivityAuthor {
+                name: "Me".into(),
+                email: "me@example.com".into(),
+            }],
+            commits: vec![
+                make_commit(6, 0, ts_for(day_b, 8, 30), false),
+                make_commit(7, 0, ts_for(day_b, 2, 59), false),
+            ],
+        };
+
+        let self_emails = HashSet::from(["me@example.com".to_string()]);
+        let resolver = githunk_activity::AuthorIdentityResolver::new(&[], &self_emails);
+        let empty_stats = HashMap::new();
+        let inputs = vec![
+            githunk_activity::model::RepoActivityInput {
+                common_dir: scan_a.common_dir.as_path(),
+                work_dir: Path::new("/tmp/repo-a"),
+                display_name: "repo-a",
+                scan: &scan_a,
+                line_stats: &empty_stats,
+            },
+            githunk_activity::model::RepoActivityInput {
+                common_dir: scan_b.common_dir.as_path(),
+                work_dir: Path::new("/tmp/repo-b"),
+                display_name: "repo-b",
+                scan: &scan_b,
+                line_stats: &empty_stats,
+            },
+        ];
+
+        let expected = githunk_activity::build_pet_activity_summary(
+            &inputs,
+            &resolver,
+            githunk_activity::ActivityDateBasis::AuthorDate,
+            None,
+        );
+
+        let digest_a = digest_repo_activity_scan(
+            &scan_a,
+            &resolver,
+            githunk_activity::ActivityDateBasis::AuthorDate,
+            local_offset_secs,
+        );
+        let digest_b = digest_repo_activity_scan(
+            &scan_b,
+            &resolver,
+            githunk_activity::ActivityDateBasis::AuthorDate,
+            local_offset_secs,
+        );
+        let actual = merge_pet_activity_digests(&[&digest_a, &digest_b]);
+
+        assert_eq!(actual, expected);
+        assert_eq!(actual.early_bird_commits, 2);
+        assert_eq!(actual.night_owl_commits, 2);
+        assert_eq!(actual.max_weekly_repos, 2);
     }
 }
