@@ -906,3 +906,90 @@ fn stash_and_merge_on_non_head_commit_use_separate_lanes_without_sharing_dashed_
     );
     assert!(target_row.dashed_outgoing_lanes().is_empty());
 }
+
+#[test]
+fn clean_head_with_stashes_and_merge_routes_merge_straight_to_lane_zero_without_detour_or_overlap()
+{
+    let head = oid(10);
+    let commits = [
+        (oid(20), vec![head], refs(&["refs/stash@{0}"])),
+        (oid(21), vec![head], refs(&["refs/stash@{1}"])),
+        (oid(30), vec![oid(31), head], refs(&["main"])),
+        (oid(40), vec![oid(31)], refs(&["other"])),
+        (head, vec![oid(99)], refs(&["HEAD -> feature"])),
+        (oid(31), vec![oid(99)], refs(&[])),
+        (oid(99), vec![], refs(&[])),
+    ];
+    let layout = layout_graph_with_head(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        Some(head),
+        false,
+        false,
+    );
+
+    // Newest stash borrows lane 0; second stash keeps its own separate dashed lane.
+    assert_eq!(layout.rows[0].lane, 0);
+    let second_stash_lane = layout.rows[1].lane;
+    assert_ne!(second_stash_lane, 0);
+
+    // Merge commit must route directly into lane 0 (NO rightward detour lane,
+    // and NEVER reusing the second stash's private dashed lane).
+    let merge_row = &layout.rows[2];
+    assert!(
+        merge_row.outgoing_lanes.contains(&0),
+        "merge targeting HEAD must reuse lane 0 directly without a detour lane"
+    );
+    assert!(!merge_row.outgoing_lanes.contains(&second_stash_lane));
+    assert!(merge_row.dashed_outgoing_lanes().is_empty());
+
+    // Below the merge commit, lane 0 turns solid while the second stash stays dashed.
+    let intermediate_row = &layout.rows[3];
+    assert!(!intermediate_row.dashed_lanes().contains(&0));
+    assert!(intermediate_row.dashed_lanes().contains(&second_stash_lane));
+
+    // HEAD sits on lane 0 with ONLY lane 0 (solid from merge) and second_stash_lane (dashed).
+    // No extra horizontal merge lane exists on HEAD's row to overlap with the stash!
+    let head_row = &layout.rows[4];
+    assert_eq!(head_row.lane, 0);
+    assert_eq!(head_row.incoming_lanes.len(), 2);
+    assert!(head_row.incoming_lanes.contains(&0));
+    assert!(head_row.incoming_lanes.contains(&second_stash_lane));
+    assert_eq!(
+        head_row.dashed_incoming_lanes(),
+        lanes(&[second_stash_lane]).as_slice()
+    );
+}
+
+#[test]
+fn clean_head_without_stash_routes_merge_straight_to_lane_zero_without_detour() {
+    let head = oid(10);
+    let commits = [
+        (oid(30), vec![oid(31), head], refs(&["main"])),
+        (oid(40), vec![oid(31)], refs(&["other"])),
+        (head, vec![oid(99)], refs(&["HEAD -> feature"])),
+        (oid(31), vec![oid(99)], refs(&[])),
+        (oid(99), vec![], refs(&[])),
+    ];
+    let layout = layout_graph_with_head(
+        commits
+            .iter()
+            .map(|(id, parents, refs)| (id, parents.as_slice(), refs.as_slice())),
+        Some(head),
+        false,
+        false,
+    );
+
+    let merge_row = &layout.rows[0];
+    assert_ne!(merge_row.lane, 0);
+    assert!(
+        merge_row.outgoing_lanes.contains(&0),
+        "merge targeting clean HEAD should route straight into reserved lane 0"
+    );
+    assert!(layout.rows[1].dashed_lanes().is_empty());
+
+    let head_row = &layout.rows[2];
+    assert_eq!(head_row.lane, 0);
+    assert_eq!(head_row.incoming_lanes, lanes(&[0]));
+}
