@@ -2396,3 +2396,67 @@ fn commit_menu_quick_compares_against_default_branch_and_merge_base() {
         });
     });
 }
+
+#[test]
+fn solo_resets_commit_graph_horizontal_scroll_to_left() {
+    with_test_context("solo_resets_commit_graph_horizontal_scroll_to_left", |cx| {
+        let mut repo = test_repo_with_parent();
+        let cli = GitCli::default();
+        let parent_hex = githunk_git_core::oid_hex(&repo.history.commits[1].oid);
+        cli.run(&repo.path, &["branch", "feature/solo-scroll", &parent_hex])
+            .expect("create feature branch");
+        reload_test_repo(&mut repo);
+
+        let (app, cx) = mount_repo(cx, &repo);
+        let tab = with_app(cx, |cx| app.read(cx).active_tab().expect("active tab"));
+
+        app.update(cx, |app, cx| {
+            app.graph_ui
+                .commit_graph_scroll
+                .set_offset(gpui_kit::point(gpui_kit::px(0.0), gpui_kit::px(-120.0)));
+            app.graph_ui
+                .commit_graph_horizontal_scroll
+                .set_offset(gpui_kit::point(gpui_kit::px(-96.0), gpui_kit::px(0.0)));
+            app.graph_ui.commit_graph_offset_y = 120.0;
+            app.toggle_solo(
+                &tab,
+                githunk_git_core::VisibilityTarget::LocalBranch("feature/solo-scroll".into()),
+                cx,
+            );
+        });
+
+        with_app(cx, |cx| {
+            let app_ref = app.read(cx);
+            assert_eq!(
+                app_ref.graph_ui.commit_graph_scroll.offset().y,
+                gpui_kit::px(0.0)
+            );
+            assert_eq!(
+                app_ref.graph_ui.commit_graph_horizontal_scroll.offset().x,
+                gpui_kit::px(0.0)
+            );
+            assert_eq!(app_ref.graph_ui.commit_graph_offset_y, 0.0);
+        });
+
+        app.update(cx, |app, cx| {
+            app.graph_ui
+                .commit_graph_horizontal_scroll
+                .set_offset(gpui_kit::point(gpui_kit::px(-84.0), gpui_kit::px(0.0)));
+            app.add_solo_targets(
+                &tab,
+                vec![githunk_git_core::VisibilityTarget::LocalBranch(
+                    "main".into(),
+                )],
+                cx,
+            );
+        });
+
+        with_app(cx, |cx| {
+            let app_ref = app.read(cx);
+            assert_eq!(
+                app_ref.graph_ui.commit_graph_horizontal_scroll.offset().x,
+                gpui_kit::px(0.0)
+            );
+        });
+    });
+}
