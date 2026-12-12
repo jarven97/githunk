@@ -696,28 +696,3 @@ fn paint_treat(
         );
     }
 }
-
-/// Paints a soft pulsing crimson laser pointer dot for cursor-chase play.
-pub fn paint_laser_dot(
-    bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
-    elapsed_secs: f32,
-    window: &mut Window,
-) {
-    let ctx = DrawCtx::new(bounds, false, 1.0, false);
-    let pulse = 0.5 + 0.5 * (elapsed_secs * 12.0).sin();
-    ctx.raw_circle(
-        window,
-        0.50,
-        0.50,
-        0.34 + pulse * 0.10,
-        ctx.col(0xEF4444, 0.30),
-    );
-    ctx.raw_circle(
-        window,
-        0.50,
-        0.50,
-        0.19 + pulse * 0.04,
-        ctx.col(0xF43F5E, 0.95),
-    );
-    ctx.raw_circle(window, 0.45, 0.45, 0.07, ctx.col(0xFFFFFF, 0.90));
-}
