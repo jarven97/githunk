@@ -226,7 +226,6 @@ impl RepoTab {
             if !review.history_loaded
                 || review.history_refs != Some(refs_fingerprint)
                 || review.loaded_history_visibility.as_ref() != Some(&review.history_visibility)
-                || review.history_head == next_head
             {
                 return false;
             }
@@ -237,6 +236,28 @@ impl RepoTab {
                 },
                 None => None,
             };
+            if review.history_head == next_head {
+                let already_matches = match (new_idx, review.history.as_ref()) {
+                    (None, _) => true,
+                    (Some(idx), Some(history)) => history.commits.get(idx).is_some_and(|commit| {
+                        if !next_branch.is_empty() && next_branch != "HEAD" {
+                            let expected = format!("HEAD -> {next_branch}");
+                            commit.refs.iter().any(|r| r == &expected)
+                                && !commit
+                                    .refs
+                                    .iter()
+                                    .any(|r| r == "HEAD" || (r.starts_with("HEAD -> ") && r != &expected))
+                        } else {
+                            commit.refs.iter().any(|r| r == "HEAD")
+                                && !commit.refs.iter().any(|r| r.starts_with("HEAD -> "))
+                        }
+                    }),
+                    (Some(_), None) => return false,
+                };
+                if already_matches {
+                    return false;
+                }
+            }
             let old_idx = review.history_head.and_then(|oid| review.commit_index(oid));
             (old_idx, new_idx)
         };

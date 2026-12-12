@@ -1533,7 +1533,7 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
     // Switch HEAD to `feature` with unchanged refs_fingerprint.
     snap.branch = "feature".to_owned();
     snap.head = Some(feature_oid);
-    tab.apply_snapshot(snap);
+    tab.apply_snapshot(snap.clone());
 
     assert!(
         !tab.history_needs_load(),
@@ -1548,4 +1548,23 @@ fn switching_branch_repoints_history_head_in_place_without_relayout() {
     assert_eq!(updated.head, Some(feature_oid));
     assert_eq!(updated.commits[0].refs, vec!["HEAD -> feature".to_owned()]);
     assert_eq!(updated.commits[1].refs, vec!["main".to_owned()]);
+
+    // Checkout detached HEAD at the same commit (`feature_oid`) -> `HEAD` badge replaces `HEAD -> feature`.
+    snap.branch = "HEAD".to_owned();
+    snap.head = Some(feature_oid);
+    tab.apply_snapshot(snap.clone());
+    assert!(!tab.history_needs_load());
+    let detached = tab.history().expect("history");
+    assert_eq!(
+        detached.commits[0].refs,
+        vec!["HEAD".to_owned(), "feature".to_owned()]
+    );
+
+    // Switch back to `feature` at the same commit -> `HEAD` is removed and `HEAD -> feature` returns.
+    snap.branch = "feature".to_owned();
+    snap.head = Some(feature_oid);
+    tab.apply_snapshot(snap);
+    assert!(!tab.history_needs_load());
+    let reattached = tab.history().expect("history");
+    assert_eq!(reattached.commits[0].refs, vec!["HEAD -> feature".to_owned()]);
 }
