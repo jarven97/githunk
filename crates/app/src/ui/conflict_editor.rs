@@ -105,6 +105,15 @@ pub(crate) enum ConflictSegment {
 
 static NEXT_CONFLICT_MODEL_ID: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConflictUndoSnapshot {
+    choices: Vec<ConflictHunkChoice>,
+    manual_override: Option<String>,
+    active_hunk: Option<usize>,
+}
+
+const MAX_CONFLICT_UNDO_HISTORY: usize = 100;
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ThreeWayConflictModel {
     pub(crate) id: u64,
@@ -113,6 +122,8 @@ pub(crate) struct ThreeWayConflictModel {
     pub(crate) has_base_stage: bool,
     pub(crate) active_hunk: Option<usize>,
     pub(crate) manual_override: Option<String>,
+    undo_stack: Vec<ConflictUndoSnapshot>,
+    redo_stack: Vec<ConflictUndoSnapshot>,
 }
 
 impl ThreeWayConflictModel {
@@ -272,6 +283,84 @@ impl ThreeWayConflictModel {
             has_base_stage,
             active_hunk,
             manual_override: None,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+        }
+    }
+
+    fn snapshot_state(&self) -> ConflictUndoSnapshot {
+        let choices = self
+            .segments
+            .iter()
+            .filter_map(|seg| match seg {
+                ConflictSegment::Conflict(hunk) => Some(hunk.choice),
+                ConflictSegment::Common { .. } => None,
+            })
+            .collect();
+        ConflictUndoSnapshot {
+            choices,
+            manual_override: self.manual_override.clone(),
+            active_hunk: self.active_hunk,
+        }
+    }
+
+    fn restore_snapshot(&mut self, snapshot: ConflictUndoSnapshot) {
+        let mut choice_iter = snapshot.choices.into_iter();
+        for seg in &mut self.segments {
+            if let ConflictSegment::Conflict(hunk) = seg
+                && let Some(choice) = choice_iter.next()
+            {
+                hunk.choice = choice;
+            }
+        }
+        self.manual_override = snapshot.manual_override;
+        self.active_hunk = snapshot.active_hunk;
+    }
+
+    fn push_undo_snapshot(&mut self) {
+        let snap = self.snapshot_state();
+        if self.undo_stack.last() == Some(&snap) {
+            return;
+        }
+        if self.undo_stack.len() >= MAX_CONFLICT_UNDO_HISTORY {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(snap);
+        self.redo_stack.clear();
+    }
+
+    pub(crate) fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub(crate) fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    pub(crate) fn undo(&mut self) -> bool {
+        let Some(prev) = self.undo_stack.pop() else {
+            return false;
+        };
+        let current = self.snapshot_state();
+        self.redo_stack.push(current);
+        self.restore_snapshot(prev);
+        true
+    }
+
+    pub(crate) fn redo(&mut self) -> bool {
+        let Some(next) = self.redo_stack.pop() else {
+            return false;
+        };
+        let current = self.snapshot_state();
+        self.undo_stack.push(current);
+        self.restore_snapshot(next);
+        true
+    }
+
+    pub(crate) fn clear_manual_override(&mut self) {
+        if self.manual_override.is_some() {
+            self.push_undo_snapshot();
+            self.manual_override = None;
         }
     }
 
@@ -290,6 +379,13 @@ impl ThreeWayConflictModel {
     }
 
     pub(crate) fn toggle_side(&mut self, hunk_index: usize, side: ConflictSide) {
+        let found = self.segments.iter().any(|seg| {
+            matches!(seg, ConflictSegment::Conflict(hunk) if hunk.index == hunk_index)
+        });
+        if !found {
+            return;
+        }
+        self.push_undo_snapshot();
         for seg in &mut self.segments {
             if let ConflictSegment::Conflict(hunk) = seg
                 && hunk.index == hunk_index
@@ -303,6 +399,18 @@ impl ThreeWayConflictModel {
     }
 
     pub(crate) fn set_choice(&mut self, hunk_index: usize, choice: ConflictHunkChoice) {
+        let changed = self.segments.iter().any(|seg| {
+            matches!(
+                seg,
+                ConflictSegment::Conflict(hunk)
+                    if hunk.index == hunk_index
+                        && (hunk.choice != choice || self.manual_override.is_some())
+            )
+        });
+        if !changed {
+            return;
+        }
+        self.push_undo_snapshot();
         for seg in &mut self.segments {
             if let ConflictSegment::Conflict(hunk) = seg
                 && hunk.index == hunk_index
@@ -316,6 +424,14 @@ impl ThreeWayConflictModel {
     }
 
     pub(crate) fn apply_all(&mut self, choice: ConflictHunkChoice) {
+        let changed = self.manual_override.is_some()
+            || self.segments.iter().any(|seg| {
+                matches!(seg, ConflictSegment::Conflict(hunk) if hunk.choice != choice)
+            });
+        if !changed {
+            return;
+        }
+        self.push_undo_snapshot();
         for seg in &mut self.segments {
             if let ConflictSegment::Conflict(hunk) = seg {
                 hunk.choice = choice;
@@ -594,6 +710,7 @@ pub(crate) struct ConflictWorkspaceProps<'a> {
     pub(crate) path: Option<&'a Path>,
     pub(crate) mode: ConflictViewMode,
     pub(crate) show_base: bool,
+    pub(crate) inline_editing: bool,
     pub(crate) busy: bool,
     pub(crate) model: &'a ThreeWayConflictModel,
     pub(crate) result_textarea: &'a Entity<EditorState>,
@@ -609,6 +726,7 @@ pub(crate) struct ConflictWorkspaceCallbacks {
     pub(crate) on_toggle_side: ConflictHunkSideCallback,
     pub(crate) on_set_choice: ConflictHunkChoiceCallback,
     pub(crate) on_sync_result_from_choices: ConflictActionCallback,
+    pub(crate) on_toggle_inline_editing: ConflictActionCallback,
     pub(crate) on_click_line: ConflictLineClickCallback,
     pub(crate) on_select_word: ConflictWordSelectCallback,
     pub(crate) on_line_context_menu: Option<ConflictLineContextMenuCallback>,
@@ -975,6 +1093,282 @@ pub(crate) fn conflict_row_index_for_hunk(
     hunk_to_row.get(&hunk_index).copied()
 }
 
+#[derive(Clone)]
+enum InlineDisplayRow {
+    CommonLine {
+        line_no: usize,
+        text: SharedString,
+        byte_range: Option<Range<usize>>,
+    },
+    HunkHeader {
+        hunk_index: usize,
+        current_label: SharedString,
+        incoming_label: SharedString,
+        choice: ConflictHunkChoice,
+    },
+    SectionLabel {
+        #[allow(dead_code)]
+        hunk_index: usize,
+        side: Option<ConflictSide>,
+        label: SharedString,
+    },
+    CurrentLine {
+        hunk_index: usize,
+        line_no: usize,
+        text: SharedString,
+        byte_range: Option<Range<usize>>,
+    },
+    BaseLine {
+        line_no: usize,
+        text: SharedString,
+    },
+    IncomingLine {
+        hunk_index: usize,
+        line_no: usize,
+        text: SharedString,
+        byte_range: Option<Range<usize>>,
+    },
+    ResolvedLine {
+        hunk_index: usize,
+        side: ConflictSide,
+        line_no: usize,
+        text: SharedString,
+        byte_range: Option<Range<usize>>,
+    },
+    EmptyNote {
+        label: SharedString,
+    },
+}
+
+fn inline_display_rows_for(
+    show_base: bool,
+    model: &ThreeWayConflictModel,
+    current_ranges: &HashMap<usize, Range<usize>>,
+    incoming_ranges: &HashMap<usize, Range<usize>>,
+) -> (Vec<InlineDisplayRow>, usize, HashMap<usize, usize>) {
+    let mut rows = Vec::new();
+    let mut max_line_chars = 0usize;
+    let mut hunk_to_row = HashMap::new();
+
+    for seg in &model.segments {
+        match seg {
+            ConflictSegment::Common {
+                lines,
+                current_start_line,
+                ..
+            } => {
+                for (ix, line) in lines.iter().enumerate() {
+                    let line_no = current_start_line + ix;
+                    max_line_chars = max_line_chars.max(line.chars().count());
+                    rows.push(InlineDisplayRow::CommonLine {
+                        line_no,
+                        text: SharedString::from(line.clone()),
+                        byte_range: current_ranges.get(&line_no).cloned(),
+                    });
+                }
+            }
+            ConflictSegment::Conflict(hunk) => {
+                hunk_to_row.insert(hunk.index, rows.len());
+                rows.push(InlineDisplayRow::HunkHeader {
+                    hunk_index: hunk.index,
+                    current_label: SharedString::from(hunk.current_label.clone()),
+                    incoming_label: SharedString::from(hunk.incoming_label.clone()),
+                    choice: hunk.choice,
+                });
+
+                match hunk.choice {
+                    ConflictHunkChoice::Unresolved => {
+                        rows.push(InlineDisplayRow::SectionLabel {
+                            hunk_index: hunk.index,
+                            side: Some(ConflictSide::Current),
+                            label: SharedString::from(format!(
+                                "{} ({})",
+                                crate::t!("conflict.pane_current"),
+                                hunk.current_label
+                            )),
+                        });
+                        if hunk.current_lines.is_empty() {
+                            rows.push(InlineDisplayRow::EmptyNote {
+                                label: SharedString::from(
+                                    crate::t!("conflict.empty_side").to_string(),
+                                ),
+                            });
+                        } else {
+                            for (ix, line) in hunk.current_lines.iter().enumerate() {
+                                let line_no = hunk.current_start_line + ix;
+                                max_line_chars = max_line_chars.max(line.chars().count());
+                                rows.push(InlineDisplayRow::CurrentLine {
+                                    hunk_index: hunk.index,
+                                    line_no,
+                                    text: SharedString::from(line.clone()),
+                                    byte_range: current_ranges.get(&line_no).cloned(),
+                                });
+                            }
+                        }
+
+                        if show_base && let Some(base_lines) = hunk.base_lines.as_deref() {
+                            rows.push(InlineDisplayRow::SectionLabel {
+                                hunk_index: hunk.index,
+                                side: None,
+                                label: SharedString::from(
+                                    crate::t!("conflict.base_ancestor").to_string(),
+                                ),
+                            });
+                            if base_lines.is_empty() {
+                                rows.push(InlineDisplayRow::EmptyNote {
+                                    label: SharedString::from(
+                                        crate::t!("conflict.base_empty").to_string(),
+                                    ),
+                                });
+                            } else {
+                                for (ix, line) in base_lines.iter().enumerate() {
+                                    max_line_chars = max_line_chars.max(line.chars().count());
+                                    rows.push(InlineDisplayRow::BaseLine {
+                                        line_no: ix + 1,
+                                        text: SharedString::from(line.clone()),
+                                    });
+                                }
+                            }
+                        }
+
+                        rows.push(InlineDisplayRow::SectionLabel {
+                            hunk_index: hunk.index,
+                            side: Some(ConflictSide::Incoming),
+                            label: SharedString::from(format!(
+                                "{} ({})",
+                                crate::t!("conflict.pane_incoming"),
+                                hunk.incoming_label
+                            )),
+                        });
+                        if hunk.incoming_lines.is_empty() {
+                            rows.push(InlineDisplayRow::EmptyNote {
+                                label: SharedString::from(
+                                    crate::t!("conflict.empty_side").to_string(),
+                                ),
+                            });
+                        } else {
+                            for (ix, line) in hunk.incoming_lines.iter().enumerate() {
+                                let line_no = hunk.incoming_start_line + ix;
+                                max_line_chars = max_line_chars.max(line.chars().count());
+                                rows.push(InlineDisplayRow::IncomingLine {
+                                    hunk_index: hunk.index,
+                                    line_no,
+                                    text: SharedString::from(line.clone()),
+                                    byte_range: incoming_ranges.get(&line_no).cloned(),
+                                });
+                            }
+                        }
+                    }
+                    ConflictHunkChoice::Current => {
+                        if hunk.current_lines.is_empty() {
+                            rows.push(InlineDisplayRow::EmptyNote {
+                                label: SharedString::from(
+                                    crate::t!("conflict.empty_side").to_string(),
+                                ),
+                            });
+                        } else {
+                            for (ix, line) in hunk.current_lines.iter().enumerate() {
+                                let line_no = hunk.current_start_line + ix;
+                                max_line_chars = max_line_chars.max(line.chars().count());
+                                rows.push(InlineDisplayRow::ResolvedLine {
+                                    hunk_index: hunk.index,
+                                    side: ConflictSide::Current,
+                                    line_no,
+                                    text: SharedString::from(line.clone()),
+                                    byte_range: current_ranges.get(&line_no).cloned(),
+                                });
+                            }
+                        }
+                    }
+                    ConflictHunkChoice::Incoming => {
+                        if hunk.incoming_lines.is_empty() {
+                            rows.push(InlineDisplayRow::EmptyNote {
+                                label: SharedString::from(
+                                    crate::t!("conflict.empty_side").to_string(),
+                                ),
+                            });
+                        } else {
+                            for (ix, line) in hunk.incoming_lines.iter().enumerate() {
+                                let line_no = hunk.incoming_start_line + ix;
+                                max_line_chars = max_line_chars.max(line.chars().count());
+                                rows.push(InlineDisplayRow::ResolvedLine {
+                                    hunk_index: hunk.index,
+                                    side: ConflictSide::Incoming,
+                                    line_no,
+                                    text: SharedString::from(line.clone()),
+                                    byte_range: incoming_ranges.get(&line_no).cloned(),
+                                });
+                            }
+                        }
+                    }
+                    ConflictHunkChoice::BothCurrentFirst => {
+                        for (ix, line) in hunk.current_lines.iter().enumerate() {
+                            let line_no = hunk.current_start_line + ix;
+                            max_line_chars = max_line_chars.max(line.chars().count());
+                            rows.push(InlineDisplayRow::ResolvedLine {
+                                hunk_index: hunk.index,
+                                side: ConflictSide::Current,
+                                line_no,
+                                text: SharedString::from(line.clone()),
+                                byte_range: current_ranges.get(&line_no).cloned(),
+                            });
+                        }
+                        for (ix, line) in hunk.incoming_lines.iter().enumerate() {
+                            let line_no = hunk.incoming_start_line + ix;
+                            max_line_chars = max_line_chars.max(line.chars().count());
+                            rows.push(InlineDisplayRow::ResolvedLine {
+                                hunk_index: hunk.index,
+                                side: ConflictSide::Incoming,
+                                line_no,
+                                text: SharedString::from(line.clone()),
+                                byte_range: incoming_ranges.get(&line_no).cloned(),
+                            });
+                        }
+                    }
+                    ConflictHunkChoice::BothIncomingFirst => {
+                        for (ix, line) in hunk.incoming_lines.iter().enumerate() {
+                            let line_no = hunk.incoming_start_line + ix;
+                            max_line_chars = max_line_chars.max(line.chars().count());
+                            rows.push(InlineDisplayRow::ResolvedLine {
+                                hunk_index: hunk.index,
+                                side: ConflictSide::Incoming,
+                                line_no,
+                                text: SharedString::from(line.clone()),
+                                byte_range: incoming_ranges.get(&line_no).cloned(),
+                            });
+                        }
+                        for (ix, line) in hunk.current_lines.iter().enumerate() {
+                            let line_no = hunk.current_start_line + ix;
+                            max_line_chars = max_line_chars.max(line.chars().count());
+                            rows.push(InlineDisplayRow::ResolvedLine {
+                                hunk_index: hunk.index,
+                                side: ConflictSide::Current,
+                                line_no,
+                                text: SharedString::from(line.clone()),
+                                byte_range: current_ranges.get(&line_no).cloned(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (rows, max_line_chars, hunk_to_row)
+}
+
+pub(crate) fn conflict_inline_row_index_for_hunk(
+    model: &ThreeWayConflictModel,
+    show_base: bool,
+    hunk_index: usize,
+) -> Option<usize> {
+    let (_, current_ranges, _) = side_highlighter_for(None, ConflictSide::Current, model);
+    let (_, incoming_ranges, _) = side_highlighter_for(None, ConflictSide::Incoming, model);
+    let (_, _, hunk_to_row) =
+        inline_display_rows_for(show_base, model, &current_ranges, &incoming_ranges);
+    hunk_to_row.get(&hunk_index).copied()
+}
+
 pub(crate) fn conflict_side_line_numbers(
     model: &ThreeWayConflictModel,
     side: ConflictSide,
@@ -1045,6 +1439,7 @@ pub(crate) fn render_conflict_workspace(
         cx,
     );
     let result_pane = render_result_pane(
+        props.mode,
         props.busy,
         props.model,
         props.result_textarea,
@@ -1124,7 +1519,40 @@ pub(crate) fn render_conflict_workspace(
                     ),
             )
             .children(props.search_overlays),
-        ConflictViewMode::Inline => div(),
+        ConflictViewMode::Inline => {
+            let inline_body = if props.inline_editing {
+                result_pane
+            } else {
+                render_inline_pane(
+                    props.path,
+                    props.show_base,
+                    props.busy,
+                    props.model,
+                    props.cursor,
+                    props.current_scroll,
+                    props.span_highlights,
+                    &callbacks,
+                    colors,
+                    cx,
+                )
+            };
+            div()
+                .debug_selector(|| "conflict-workspace-inline".into())
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .size_full()
+                .overflow_hidden()
+                .bg(colors.background)
+                .flex()
+                .flex_col()
+                .when_some(props.focus_handle, |el, handle| {
+                    el.track_focus(handle).key_context("CodeCursorView")
+                })
+                .child(inline_body)
+                .children(props.search_overlays)
+        }
     };
     workspace.into_any_element()
 }
@@ -1687,7 +2115,469 @@ fn render_side_pane(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
+fn render_inline_pane(
+    path: Option<&Path>,
+    show_base: bool,
+    busy: bool,
+    model: &ThreeWayConflictModel,
+    cursor: Option<(ConflictSide, usize)>,
+    scroll: &ConflictPaneScroll,
+    span_highlights: &[DiffSpanHighlight],
+    callbacks: &ConflictWorkspaceCallbacks,
+    _colors: ThemeColor,
+    cx: &App,
+) -> AnyElement {
+    let theme = cx.theme();
+    let zoom = crate::app::current_ui_zoom(cx);
+    let font_size = theme.mono_font_size * zoom;
+    let row_height = px((f32::from(font_size) * 1.65).round().max(20.0));
+
+    let (current_hl, current_ranges, max_curr_line) =
+        side_highlighter_for(path, ConflictSide::Current, model);
+    let (incoming_hl, incoming_ranges, max_inc_line) =
+        side_highlighter_for(path, ConflictSide::Incoming, model);
+    let (display_rows, max_line_chars, _) =
+        inline_display_rows_for(show_base, model, &current_ranges, &incoming_ranges);
+    let display_rows = Arc::new(display_rows);
+    let total_rows = display_rows.len();
+    let max_line_no = max_curr_line.max(max_inc_line);
+    let digits = max_line_no.max(1).to_string().len().max(2);
+    let char_width = f32::from(font_size) * 0.62;
+    let line_number_width = px((digits as f32 * char_width + 18.0).ceil());
+    let content_min_width = px(
+        (f32::from(line_number_width) + max_line_chars as f32 * char_width + 48.0)
+            .ceil()
+            .max(320.0),
+    );
+
+    let mut current_search: HashMap<usize, Vec<(Range<usize>, Option<gpui_kit::Hsla>)>> =
+        HashMap::new();
+    let mut incoming_search: HashMap<usize, Vec<(Range<usize>, Option<gpui_kit::Hsla>)>> =
+        HashMap::new();
+    for h in span_highlights {
+        match h.position().side() {
+            DiffSide::Original => {
+                current_search
+                    .entry(h.position().line())
+                    .or_default()
+                    .push((h.span().clone(), h.background()));
+            }
+            DiffSide::Modified => {
+                incoming_search
+                    .entry(h.position().line())
+                    .or_default()
+                    .push((h.span().clone(), h.background()));
+            }
+        }
+    }
+    let current_search = Arc::new(current_search);
+    let incoming_search = Arc::new(incoming_search);
+
+    let vertical_scroll = scroll.vertical.clone();
+    let horizontal_scroll = scroll.horizontal.clone();
+    let horizontal_for_rows = horizontal_scroll.clone();
+    let pane_origin_x = Rc::new(std::cell::Cell::new(px(0.0)));
+    let pane_origin_for_canvas = Rc::clone(&pane_origin_x);
+    let active_hunk = model.active_hunk;
+    let on_set_choice = callbacks.on_set_choice.clone();
+    let on_toggle_inline_editing = callbacks.on_toggle_inline_editing.clone();
+    let on_click_line = callbacks.on_click_line.clone();
+    let on_select_word = callbacks.on_select_word.clone();
+    let on_line_context_menu = callbacks.on_line_context_menu.clone();
+
+    div()
+        .debug_selector(|| "conflict-pane-inline".into())
+        .relative()
+        .flex_1()
+        .size_full()
+        .min_w_0()
+        .min_h_0()
+        .overflow_hidden()
+        .child(crate::ui::diff_viewer::render_viewport_height_observer(
+            "conflict-inline",
+            callbacks.on_request_redraw.clone(),
+        ))
+        .child(
+            gpui_kit::canvas(
+                |_, _, _| {},
+                move |bounds, _, _, _| {
+                    pane_origin_for_canvas.set(bounds.origin.x);
+                },
+            )
+            .absolute()
+            .size_full(),
+        )
+        .child(
+            div()
+                .id("conflict-pane-inline-scroll")
+                .debug_selector(|| "conflict-pane-inline-scroll".into())
+                .size_full()
+                .overflow_x_hidden()
+                .track_scroll(&horizontal_scroll)
+                .on_scroll({
+                    let horizontal_scroll = horizontal_scroll.clone();
+                    let vertical_scroll = vertical_scroll.clone();
+                    let on_request_redraw = callbacks.on_request_redraw.clone();
+                    move |event, window, cx| {
+                        let delta = event.delta.pixel_delta(px(16.0));
+                        if delta.x != px(0.0) {
+                            if delta.y == px(0.0) {
+                                let inner = vertical_scroll.0.borrow();
+                                let v_off = inner.base_handle.offset();
+                                let max_y = inner.base_handle.max_offset().y;
+                                inner.base_handle.set_offset(gpui_kit::point(
+                                    v_off.x,
+                                    (v_off.y - delta.x).clamp(-max_y, px(0.0)),
+                                ));
+                            }
+                            let max_x = horizontal_scroll.max_offset().x;
+                            let current = horizontal_scroll.offset();
+                            let next_x = (current.x + delta.x).clamp(-max_x, px(0.0));
+                            if next_x != current.x {
+                                horizontal_scroll.set_offset(gpui_kit::point(next_x, current.y));
+                                if let Some(cb) = on_request_redraw.as_ref() {
+                                    cb(cx);
+                                } else {
+                                    window.refresh();
+                                }
+                            }
+                        }
+                    }
+                })
+                .child(
+                    gpui_kit::uniform_list(
+                        "conflict-pane-inline-list",
+                        total_rows,
+                        move |range, _, cx| {
+                            let theme = cx.theme();
+                            let colors = theme.colors;
+                            let scroll_x = (-horizontal_for_rows.offset().x).max(px(0.0));
+                            let current_style = CodeLineStyle {
+                                font_family: theme.mono_font_family.clone(),
+                                font_size,
+                                row_height,
+                                line_number_width,
+                                pane_origin_x: Rc::clone(&pane_origin_x),
+                                horizontal_scroll: horizontal_for_rows.clone(),
+                                highlighter: current_hl.as_deref(),
+                                highlight_theme: theme.highlight_theme.as_ref(),
+                                colors,
+                            };
+                            let incoming_style = CodeLineStyle {
+                                font_family: theme.mono_font_family.clone(),
+                                font_size,
+                                row_height,
+                                line_number_width,
+                                pane_origin_x: Rc::clone(&pane_origin_x),
+                                horizontal_scroll: horizontal_for_rows.clone(),
+                                highlighter: incoming_hl.as_deref(),
+                                highlight_theme: theme.highlight_theme.as_ref(),
+                                colors,
+                            };
+                            range
+                                .map(|ix| {
+                                    let el = match &display_rows[ix] {
+                                        InlineDisplayRow::CommonLine {
+                                            line_no,
+                                            text,
+                                            byte_range,
+                                        } => render_code_line(
+                                            ("conflict-inline-common", ix),
+                                            ConflictSide::Current,
+                                            *line_no,
+                                            None,
+                                            text,
+                                            byte_range.as_ref(),
+                                            cursor == Some((ConflictSide::Current, *line_no)),
+                                            None,
+                                            None,
+                                            current_search.get(line_no).map(Vec::as_slice),
+                                            Some(&on_click_line),
+                                            Some(&on_select_word),
+                                            on_line_context_menu.as_ref(),
+                                            &current_style,
+                                        ),
+                                        InlineDisplayRow::HunkHeader {
+                                            hunk_index,
+                                            current_label,
+                                            incoming_label,
+                                            choice,
+                                        } => {
+                                            let h_ix = *hunk_index;
+                                            let is_active = active_hunk == Some(h_ix);
+                                            let resolved = choice.is_resolved();
+                                            let header_bg = if resolved {
+                                                colors.success.opacity(0.10)
+                                            } else if is_active {
+                                                colors.warning.opacity(0.16)
+                                            } else {
+                                                colors.warning.opacity(0.10)
+                                            };
+                                            let choose_btn = |id: &'static str,
+                                                              label: String,
+                                                              target: ConflictHunkChoice,
+                                                              selected: bool| {
+                                                let on_set = on_set_choice.clone();
+                                                Button::new((id, h_ix))
+                                                    .label(label)
+                                                    .compact()
+                                                    .when(selected, |b| b.secondary())
+                                                    .when(!selected, |b| b.ghost())
+                                                    .disabled(busy)
+                                                    .on_click(move |_, window, cx| {
+                                                        on_set(h_ix, target, window, cx);
+                                                    })
+                                            };
+                                            let on_edit = on_toggle_inline_editing.clone();
+                                            let status_badge = match choice {
+                                                ConflictHunkChoice::Unresolved => None,
+                                                ConflictHunkChoice::Current => Some(
+                                                    crate::t!("conflict.accepted_current")
+                                                        .to_string(),
+                                                ),
+                                                ConflictHunkChoice::Incoming => Some(
+                                                    crate::t!("conflict.accepted_incoming")
+                                                        .to_string(),
+                                                ),
+                                                ConflictHunkChoice::BothCurrentFirst => Some(
+                                                    crate::t!("conflict.both_current_first")
+                                                        .to_string(),
+                                                ),
+                                                ConflictHunkChoice::BothIncomingFirst => Some(
+                                                    crate::t!("conflict.both_incoming_first")
+                                                        .to_string(),
+                                                ),
+                                            };
+                                            div()
+                                                .h(row_height)
+                                                .w_full()
+                                                .pl(scroll_x + px(8.0))
+                                                .pr_2()
+                                                .bg(header_bg)
+                                                .border_t_1()
+                                                .border_b_1()
+                                                .border_color(if resolved {
+                                                    colors.success.opacity(0.35)
+                                                } else {
+                                                    colors.warning.opacity(0.35)
+                                                })
+                                                .flex()
+                                                .items_center()
+                                                .gap_1p5()
+                                                .text_xs()
+                                                .child(
+                                                    div()
+                                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                                        .text_color(if resolved {
+                                                            colors.success
+                                                        } else {
+                                                            colors.warning
+                                                        })
+                                                        .child(format!("#{} ", h_ix + 1)),
+                                                )
+                                                .when_some(status_badge, |row, badge| {
+                                                    row.child(
+                                                        div()
+                                                            .px_1p5()
+                                                            .rounded_xs()
+                                                            .bg(colors.success.opacity(0.15))
+                                                            .text_color(colors.success)
+                                                            .child(badge),
+                                                    )
+                                                })
+                                                .when(!resolved, |row| {
+                                                    row.child(
+                                                        div()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child(format!(
+                                                                "{current_label} ↔ {incoming_label}"
+                                                            )),
+                                                    )
+                                                })
+                                                .child(choose_btn(
+                                                    "inline-accept-current",
+                                                    crate::t!("conflict.accept_current").to_string(),
+                                                    ConflictHunkChoice::Current,
+                                                    *choice == ConflictHunkChoice::Current,
+                                                ))
+                                                .child(choose_btn(
+                                                    "inline-accept-incoming",
+                                                    crate::t!("conflict.accept_incoming")
+                                                        .to_string(),
+                                                    ConflictHunkChoice::Incoming,
+                                                    *choice == ConflictHunkChoice::Incoming,
+                                                ))
+                                                .child(choose_btn(
+                                                    "inline-accept-both-ci",
+                                                    crate::t!("conflict.both_current_first")
+                                                        .to_string(),
+                                                    ConflictHunkChoice::BothCurrentFirst,
+                                                    *choice == ConflictHunkChoice::BothCurrentFirst,
+                                                ))
+                                                .when(resolved, |row| {
+                                                    row.child(choose_btn(
+                                                        "inline-undo-hunk",
+                                                        crate::t!("conflict.undo").to_string(),
+                                                        ConflictHunkChoice::Unresolved,
+                                                        false,
+                                                    ))
+                                                })
+                                                .child(
+                                                    Button::new(("inline-edit-hunk", h_ix))
+                                                        .label(
+                                                            crate::t!("conflict.edit_inline")
+                                                                .to_string(),
+                                                        )
+                                                        .ghost()
+                                                        .compact()
+                                                        .disabled(busy)
+                                                        .on_click(move |event, window, cx| {
+                                                            on_edit(event, window, cx);
+                                                        }),
+                                                )
+                                                .into_any_element()
+                                        }
+                                        InlineDisplayRow::SectionLabel { side, label, .. } => {
+                                            let accent = match side {
+                                                Some(ConflictSide::Current) => colors.success,
+                                                Some(ConflictSide::Incoming) => colors.info,
+                                                None => colors.muted_foreground,
+                                            };
+                                            div()
+                                                .h(row_height)
+                                                .w_full()
+                                                .pl(scroll_x + px(12.0))
+                                                .pr_2()
+                                                .bg(accent.opacity(0.08))
+                                                .flex()
+                                                .items_center()
+                                                .text_xs()
+                                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                                .text_color(accent)
+                                                .child(label.clone())
+                                                .into_any_element()
+                                        }
+                                        InlineDisplayRow::CurrentLine {
+                                            hunk_index,
+                                            line_no,
+                                            text,
+                                            byte_range,
+                                        } => render_code_line(
+                                            ("conflict-inline-current", ix),
+                                            ConflictSide::Current,
+                                            *line_no,
+                                            Some(*hunk_index),
+                                            text,
+                                            byte_range.as_ref(),
+                                            cursor == Some((ConflictSide::Current, *line_no)),
+                                            Some(colors.success.opacity(0.11)),
+                                            Some(colors.success),
+                                            current_search.get(line_no).map(Vec::as_slice),
+                                            Some(&on_click_line),
+                                            Some(&on_select_word),
+                                            on_line_context_menu.as_ref(),
+                                            &current_style,
+                                        ),
+                                        InlineDisplayRow::BaseLine { line_no, text } => {
+                                            render_code_line(
+                                                ("conflict-inline-base", ix),
+                                                ConflictSide::Current,
+                                                *line_no,
+                                                None,
+                                                text,
+                                                None,
+                                                false,
+                                                Some(colors.muted.opacity(0.28)),
+                                                Some(colors.muted_foreground.opacity(0.5)),
+                                                None,
+                                                None,
+                                                None,
+                                                None,
+                                                &current_style,
+                                            )
+                                        }
+                                        InlineDisplayRow::IncomingLine {
+                                            hunk_index,
+                                            line_no,
+                                            text,
+                                            byte_range,
+                                        } => render_code_line(
+                                            ("conflict-inline-incoming", ix),
+                                            ConflictSide::Incoming,
+                                            *line_no,
+                                            Some(*hunk_index),
+                                            text,
+                                            byte_range.as_ref(),
+                                            cursor == Some((ConflictSide::Incoming, *line_no)),
+                                            Some(colors.info.opacity(0.11)),
+                                            Some(colors.info),
+                                            incoming_search.get(line_no).map(Vec::as_slice),
+                                            Some(&on_click_line),
+                                            Some(&on_select_word),
+                                            on_line_context_menu.as_ref(),
+                                            &incoming_style,
+                                        ),
+                                        InlineDisplayRow::ResolvedLine {
+                                            hunk_index,
+                                            side,
+                                            line_no,
+                                            text,
+                                            byte_range,
+                                        } => {
+                                            let (style, search_map) = match side {
+                                                ConflictSide::Current => {
+                                                    (&current_style, &current_search)
+                                                }
+                                                ConflictSide::Incoming => {
+                                                    (&incoming_style, &incoming_search)
+                                                }
+                                            };
+                                            render_code_line(
+                                                ("conflict-inline-resolved", ix),
+                                                *side,
+                                                *line_no,
+                                                Some(*hunk_index),
+                                                text,
+                                                byte_range.as_ref(),
+                                                cursor == Some((*side, *line_no)),
+                                                Some(colors.success.opacity(0.06)),
+                                                Some(colors.success.opacity(0.6)),
+                                                search_map.get(line_no).map(Vec::as_slice),
+                                                Some(&on_click_line),
+                                                Some(&on_select_word),
+                                                on_line_context_menu.as_ref(),
+                                                style,
+                                            )
+                                        }
+                                        InlineDisplayRow::EmptyNote { label } => div()
+                                            .h(row_height)
+                                            .w_full()
+                                            .pl(scroll_x + line_number_width + px(8.0))
+                                            .flex()
+                                            .items_center()
+                                            .text_xs()
+                                            .italic()
+                                            .text_color(colors.muted_foreground)
+                                            .child(label.clone())
+                                            .into_any_element(),
+                                    };
+                                    div().min_w(content_min_width).w_full().child(el)
+                                })
+                                .collect::<Vec<_>>()
+                        },
+                    )
+                    .size_full()
+                    .track_scroll(&vertical_scroll),
+                ),
+        )
+        .vertical_scrollbar(&vertical_scroll)
+        .horizontal_scrollbar(&horizontal_scroll)
+        .into_any_element()
+}
+
 fn render_result_pane(
+    mode: ConflictViewMode,
     busy: bool,
     model: &ThreeWayConflictModel,
     result_textarea: &Entity<EditorState>,
@@ -1698,6 +2588,7 @@ fn render_result_pane(
     let ready = model.is_ready_to_save();
     let is_manual = model.manual_override.is_some();
     let on_sync = callbacks.on_sync_result_from_choices.clone();
+    let on_back_to_hunks = callbacks.on_toggle_inline_editing.clone();
     let status_color = if ready {
         colors.success
     } else {
@@ -1753,6 +2644,18 @@ fn render_result_pane(
                     )
                 })
                 .child(div().flex_1())
+                .when(mode == ConflictViewMode::Inline, |hdr| {
+                    hdr.child(
+                        Button::new("conflict-inline-back-to-hunks")
+                            .label(crate::t!("conflict.back_to_hunks").to_string())
+                            .ghost()
+                            .compact()
+                            .disabled(busy)
+                            .on_click(move |event, window, cx| {
+                                on_back_to_hunks(event, window, cx);
+                            }),
+                    )
+                })
                 .when(is_manual, |hdr| {
                     hdr.child(
                         Button::new("conflict-sync-from-choices")
@@ -2181,6 +3084,7 @@ mod tests {
                             path: Some(Path::new("src/demo.rs")),
                             mode: ConflictViewMode::TwoPlusOne,
                             show_base: false,
+                            inline_editing: false,
                             busy: false,
                             model: &self.model,
                             result_textarea: &self.result_editor,
@@ -2195,6 +3099,7 @@ mod tests {
                             on_toggle_side: Rc::new(|_, _, _, _| {}),
                             on_set_choice: Rc::new(|_, _, _, _| {}),
                             on_sync_result_from_choices: Rc::new(|_, _, _| {}),
+                            on_toggle_inline_editing: Rc::new(|_, _, _| {}),
                             on_click_line: Rc::new(|_, _, _, _| {}),
                             on_select_word: Rc::new(|_, _, _, _, _, _| {}),
                             on_line_context_menu: None,
@@ -2387,5 +3292,91 @@ mod tests {
             conflict_row_index_for_line(&model, ConflictSide::Incoming, false, 3),
             Some(3)
         );
+    }
+
+    #[test]
+    fn three_way_model_undo_redo_tracks_choices_and_overrides() {
+        let choice_at = |model: &ThreeWayConflictModel, idx: usize| {
+            model.segments.iter().find_map(|seg| match seg {
+                ConflictSegment::Conflict(h) if h.index == idx => Some(h.choice),
+                _ => None,
+            })
+        };
+        let working = "top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feat\nbottom\n";
+        let mut model = ThreeWayConflictModel::parse(working, None);
+        assert!(!model.can_undo());
+        assert!(!model.can_redo());
+
+        model.toggle_side(0, ConflictSide::Current);
+        assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Current));
+        assert!(model.can_undo());
+        assert!(!model.can_redo());
+
+        model.set_choice(0, ConflictHunkChoice::BothCurrentFirst);
+        assert_eq!(
+            choice_at(&model, 0),
+            Some(ConflictHunkChoice::BothCurrentFirst)
+        );
+        assert_eq!(model.live_result(), "top\nours\ntheirs\nbottom\n");
+
+        assert!(model.undo());
+        assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Current));
+        assert!(model.can_redo());
+
+        assert!(model.undo());
+        assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Unresolved));
+        assert!(!model.can_undo());
+
+        assert!(model.redo());
+        assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Current));
+
+        // New edit clears redo history.
+        model.apply_all(ConflictHunkChoice::Incoming);
+        assert_eq!(choice_at(&model, 0), Some(ConflictHunkChoice::Incoming));
+        assert!(!model.can_redo());
+
+        // Clearing manual override is undoable.
+        model.manual_override = Some("custom\n".to_owned());
+        model.clear_manual_override();
+        assert!(model.manual_override.is_none());
+        assert!(model.undo());
+        assert_eq!(model.manual_override.as_deref(), Some("custom\n"));
+    }
+
+    #[test]
+    fn inline_display_rows_and_hunk_index_reflect_resolved_and_base_states() {
+        let working = "ctx\n<<<<<<< HEAD\nours\n||||||| base\nbase_line\n=======\ntheirs\n>>>>>>> feat\nend\n";
+        let mut model = ThreeWayConflictModel::parse(working, None);
+        let empty_ranges = HashMap::new();
+
+        let (rows_no_base, _, _) =
+            inline_display_rows_for(false, &model, &empty_ranges, &empty_ranges);
+        assert_eq!(conflict_inline_row_index_for_hunk(&model, false, 0), Some(1));
+        assert!(rows_no_base
+            .iter()
+            .any(|r| matches!(r, InlineDisplayRow::HunkHeader { hunk_index: 0, .. })));
+        assert!(!rows_no_base
+            .iter()
+            .any(|r| matches!(r, InlineDisplayRow::BaseLine { .. })));
+
+        let (rows_with_base, _, _) =
+            inline_display_rows_for(true, &model, &empty_ranges, &empty_ranges);
+        assert!(rows_with_base
+            .iter()
+            .any(|r| matches!(r, InlineDisplayRow::BaseLine { .. })));
+
+        model.set_choice(0, ConflictHunkChoice::Incoming);
+        let (resolved_rows, _, _) =
+            inline_display_rows_for(false, &model, &empty_ranges, &empty_ranges);
+        assert_eq!(conflict_inline_row_index_for_hunk(&model, false, 0), Some(1));
+        assert!(resolved_rows.iter().any(|r| matches!(
+            r,
+            InlineDisplayRow::ResolvedLine { side: ConflictSide::Incoming, text, .. }
+                if text.as_ref() == "theirs"
+        )));
+        assert!(!resolved_rows.iter().any(|r| matches!(
+            r,
+            InlineDisplayRow::CurrentLine { text, .. } if text.as_ref() == "ours"
+        )));
     }
 }

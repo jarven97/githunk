@@ -265,11 +265,22 @@ fn file_preview_context_menu_moves_cursor_copies_line_ref_and_toggles_blame() {
             });
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
-            assert!(cx.debug_bounds("file-preview-text").is_some());
+            let preview_bounds = cx
+                .debug_bounds("file-preview-text")
+                .expect("file-preview-text mounted");
+            let click_pt = gpui_kit::point(
+                preview_bounds.left() + gpui_kit::px(80.0),
+                preview_bounds.top() + gpui_kit::px(10.0),
+            );
+            cx.simulate_click(click_pt, gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            cx.simulate_keystrokes("down");
+            cx.simulate_keystrokes("down");
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
 
-            let l3_pt = cx
-                .update(|window, _| window.within(("new", 2usize)).find("source").bounds())
-                .center();
+            let l3_pt = preview_bounds.center();
             right_click_point(cx, l3_pt);
 
             assert_eq!(

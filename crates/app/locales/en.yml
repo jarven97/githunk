@@ -1185,6 +1185,10 @@ conflict.base_empty: (empty in base)
 conflict.empty_side: (empty)
 conflict.manual_edited: Edited
 conflict.sync_from_choices: Reset Edits
+conflict.edit_inline: Edit
+conflict.back_to_hunks: Conflict Blocks
+conflict.undo: Undo
+conflict.redo: Redo
 conflict.rebase_banner_conflicts: "Rebase in progress · %{count} conflicted"
 conflict.rebase_banner_ready: "Rebase ready — all conflicts resolved"
 conflict.submodule_banner: "Submodule conflict — choose which commit to stage"

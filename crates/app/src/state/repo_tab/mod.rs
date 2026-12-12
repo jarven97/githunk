@@ -831,6 +831,14 @@ impl RepoTab {
     }
 
     fn set_active_diff(&mut self, target: ActiveDiff) {
+        self.set_active_diff_inner(target, true);
+    }
+
+    fn set_active_diff_preserving(&mut self, target: ActiveDiff) {
+        self.set_active_diff_inner(target, false);
+    }
+
+    fn set_active_diff_inner(&mut self, target: ActiveDiff, clear_contents: bool) {
         self.diff_generation += 1;
         if self.center_view() != CenterView::Diff && !self.sidebar_collapsed {
             self.sidebar_collapsed = true;
@@ -839,7 +847,9 @@ impl RepoTab {
         let review = self.review_mut();
         review.center_view = CenterView::Diff;
         review.active_diff = Some(target);
-        review.clear_diff_contents();
+        if clear_contents {
+            review.clear_diff_contents();
+        }
     }
 
     #[cfg(test)]

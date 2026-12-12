@@ -74,11 +74,12 @@ use githunk_review_model::layout_graph_with_wip_and_colors;
 
 use crate::{
     ClearCommitSearch, ClearSidebarSearch, CloseDiff, CloseDiffSearch, CodeCursorDown,
-    CodeCursorUp, CommitActive, DiffSelectNextMatch, FocusBranchSearch, FocusCommitSearch,
-    NextCommitSearchMatch, NextDiffSearchMatch, OpenActivity, OpenCommandPalette, OpenRepository,
-    PreviousCommitSearchMatch, PreviousDiffSearchMatch, Refresh, ZoomIn, ZoomOut, ZoomReset,
-    app_log, custom_commands, i18n, open_in, recent_repositories, settings, shell_environment,
-    state, tray, ui,
+    CodeCursorUp, CommitActive, ConflictRedo, ConflictUndo, DiffSelectNextMatch,
+    FocusBranchSearch, FocusCommitSearch, NextCommitSearchMatch, NextDiffSearchMatch,
+    OpenActivity, OpenCommandPalette, OpenRepository, PreviousCommitSearchMatch,
+    PreviousDiffSearchMatch, Refresh, SaveResolvedConflict, ZoomIn, ZoomOut, ZoomReset, app_log,
+    custom_commands, i18n, open_in, recent_repositories, settings, shell_environment, state, tray,
+    ui,
 };
 
 #[cfg(test)]
@@ -315,6 +316,7 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) diff_mode: DiffMode,
     pub(crate) conflict_view_mode: settings::ConflictViewMode,
     pub(crate) conflict_show_base: bool,
+    pub(crate) conflict_inline_editing: bool,
     pub(crate) conflict_model_key: Option<(u64, PathBuf, PathBuf, u64)>,
     pub(crate) conflict_model: Option<ui::ThreeWayConflictModel>,
     pub(crate) conflict_result_textarea: Option<Entity<EditorState>>,
@@ -339,7 +341,8 @@ pub(crate) struct FileTreeDiffState {
     pub(crate) file_history_cache: LruCache<FileHistoryCacheKey, FileHistoryCacheEntry>,
     pub(crate) file_history_expanded_oid: Option<[u8; 20]>,
     pub(crate) empty_diff_state: Entity<DiffState>,
-    pub(crate) file_preview_diff_state: Entity<DiffState>,
+    pub(crate) file_preview_editor: Option<Entity<EditorState>>,
+    pub(crate) file_preview_editor_key: Option<(u64, PathBuf, PathBuf, usize, usize)>,
     pub(crate) image_view: ui::ImageViewState,
     pub(crate) comparison_diff_states:
         LruCache<(u64, PathBuf, PathBuf, Comparison), Entity<DiffState>>,
@@ -592,12 +595,6 @@ impl FileTreeDiffState {
                     );
             }
         });
-        let file_preview_diff_state =
-            cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(DiffMode::Unified));
-        cx.subscribe(&file_preview_diff_state, |app, _, event: &DiffEvent, cx| {
-            app.handle_diff_event(event, cx);
-        })
-        .detach();
         let wt_pane_stack = cx.new(|_| ui::AccordionPaneStackState::default());
         cx.observe(&wt_pane_stack, |_, _, cx| cx.notify()).detach();
         let cd_pane_stack = cx.new(|_| ui::AccordionPaneStackState::default());
@@ -647,6 +644,7 @@ impl FileTreeDiffState {
             diff_mode,
             conflict_view_mode: settings.conflict_view_mode,
             conflict_show_base: settings.conflict_show_base,
+            conflict_inline_editing: false,
             conflict_model_key: None,
             conflict_model: None,
             conflict_result_textarea: None,
@@ -673,7 +671,8 @@ impl FileTreeDiffState {
             file_history_cache: bounded_cache(FILE_HISTORY_CACHE_CAPACITY),
             file_history_expanded_oid: None,
             empty_diff_state: cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode)),
-            file_preview_diff_state,
+            file_preview_editor: None,
+            file_preview_editor_key: None,
             image_view: ui::ImageViewState::default(),
             comparison_diff_states: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
             comparison_diffs: bounded_cache(COMPARISON_DIFF_CACHE_CAPACITY),
@@ -1401,6 +1400,10 @@ impl GitHunk {
             KeyBinding::new("cmd-shift-f", FocusBranchSearch, Some("GitHunk")),
             KeyBinding::new("cmd-d", DiffSelectNextMatch, Some("GitHunk")),
             KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
+            KeyBinding::new("cmd-s", SaveResolvedConflict, Some("GitHunk")),
+            KeyBinding::new("ctrl-s", SaveResolvedConflict, Some("GitHunk")),
+            KeyBinding::new("cmd-z", ConflictUndo, Some("CodeCursorView")),
+            KeyBinding::new("cmd-shift-z", ConflictRedo, Some("CodeCursorView")),
             KeyBinding::new("cmd-shift-a", OpenActivity, Some("GitHunk")),
             KeyBinding::new("cmd-k", OpenCommandPalette, None),
             KeyBinding::new("cmd-shift-p", OpenCommandPalette, None),
@@ -1415,6 +1418,10 @@ impl GitHunk {
             KeyBinding::new("ctrl-f", FocusCommitSearch, Some("GitHunk")),
             KeyBinding::new("ctrl-shift-f", FocusBranchSearch, Some("GitHunk")),
             KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
+            KeyBinding::new("ctrl-s", SaveResolvedConflict, Some("GitHunk")),
+            KeyBinding::new("ctrl-z", ConflictUndo, Some("CodeCursorView")),
+            KeyBinding::new("ctrl-y", ConflictRedo, Some("CodeCursorView")),
+            KeyBinding::new("ctrl-shift-z", ConflictRedo, Some("CodeCursorView")),
             KeyBinding::new("ctrl-shift-a", OpenActivity, Some("GitHunk")),
             KeyBinding::new("ctrl-k", OpenCommandPalette, None),
             KeyBinding::new("ctrl-shift-p", OpenCommandPalette, None),

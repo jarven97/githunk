@@ -1185,6 +1185,10 @@ conflict.base_empty: （Base 中为空）
 conflict.empty_side: （空）
 conflict.manual_edited: 已手动编辑
 conflict.sync_from_choices: 恢复为勾选结果
+conflict.edit_inline: 手动编辑
+conflict.back_to_hunks: 返回冲突块
+conflict.undo: 撤销
+conflict.redo: 重做
 conflict.rebase_banner_conflicts: "正在变基 · %{count} 个冲突文件"
 conflict.rebase_banner_ready: "冲突已全部解决，可以继续变基"
 conflict.submodule_banner: "子模块冲突 — 请选择要暂存的提交"
