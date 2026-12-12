@@ -59,6 +59,37 @@ fn cached_file_tree_labels(total: usize, reviewed_count: usize) -> std::rc::Rc<u
     })
 }
 
+fn cached_repo_files_labels() -> std::rc::Rc<githunk_file_tree::RepoFilesLabels> {
+    use std::cell::RefCell;
+    thread_local! {
+        static CACHE: RefCell<Option<(String, std::rc::Rc<githunk_file_tree::RepoFilesLabels>)>> =
+            const { RefCell::new(None) };
+    }
+    let locale = rust_i18n::locale();
+    CACHE.with(|cache| {
+        if let Some((cached_locale, labels)) = cache.borrow().as_ref()
+            && cached_locale.as_str() == &*locale
+        {
+            return std::rc::Rc::clone(labels);
+        }
+        let labels = std::rc::Rc::new(githunk_file_tree::RepoFilesLabels {
+            title: t!("sidebar.repo_files_title").to_string(),
+            search_placeholder: t!("sidebar.repo_files_search").to_string(),
+            empty_message: t!("sidebar.repo_files_empty").to_string(),
+            refresh: t!("common.refresh").to_string(),
+            list_view: t!("files.list_view").to_string(),
+            tree_view: t!("files.tree_view").to_string(),
+            expand_all: t!("files.expand_all").to_string(),
+            collapse_all: t!("files.collapse_all").to_string(),
+            open_default: t!("files.open_default").to_string(),
+            show_in_finder: t!("files.show_in_finder").to_string(),
+            copy_path: t!("files.copy_path").to_string(),
+        });
+        *cache.borrow_mut() = Some((locale.to_string(), std::rc::Rc::clone(&labels)));
+        labels
+    })
+}
+
 impl GitHunk {
     pub(crate) fn commit_menu_host(app: WeakEntity<Self>) -> ui::CommitMenuHost {
         ui::CommitMenuHost {
@@ -2924,17 +2955,27 @@ impl Render for GitHunk {
             })
             .unwrap_or((false, None, false, false, false));
         let active = self.active_app_tab().map(|tab| tab.id);
-        let mut name_counts: HashMap<String, usize> =
-            HashMap::with_capacity(self.tab_state.tabs.len());
-        for tab in &self.tab_state.tabs {
-            if let Some(repository) = &tab.repository {
-                *name_counts.entry(repository.read(cx).repo_name()).or_insert(0) += 1;
+        let repo_tab_count = self
+            .tab_state
+            .tabs
+            .iter()
+            .filter(|tab| tab.repository.is_some())
+            .count();
+        let duplicate_repository_names = if repo_tab_count <= 1 {
+            HashSet::new()
+        } else {
+            let mut seen = HashSet::with_capacity(repo_tab_count);
+            let mut duplicates = HashSet::new();
+            for tab in &self.tab_state.tabs {
+                if let Some(repository) = &tab.repository {
+                    let name = repository.read(cx).repo_name();
+                    if !seen.insert(name.clone()) {
+                        duplicates.insert(name);
+                    }
+                }
             }
-        }
-        let duplicate_repository_names = name_counts
-            .into_iter()
-            .filter_map(|(name, count)| (count > 1).then_some(name))
-            .collect::<HashSet<_>>();
+            duplicates
+        };
         let tab_names: Vec<_> = self
             .tab_state
             .tabs
@@ -2975,7 +3016,7 @@ impl Render for GitHunk {
         let tab_bar_app = cx.weak_entity();
         let is_dark = cx.theme().is_dark();
         let hub_selected = active == Some(AppTabId::Hub);
-        let workspaces_snapshot = self.tab_state.workspaces.workspaces().to_vec();
+        let workspaces_slice = self.tab_state.workspaces.workspaces();
         let should_group_tabs = self.tab_state.workspaces.should_group()
             && self.settings_form.settings.tab_bar_display_mode
                 == TabBarDisplayMode::WorkspaceGroups;
@@ -3081,12 +3122,22 @@ impl Render for GitHunk {
                         let open_in_app_id = selected_open_in_app.id;
                         let open_in_app_label = open_in::display_label(&selected_open_in_app);
                         let menu_app = cx.weak_entity();
-                        let ws_list_for_tabs = workspaces_snapshot.clone();
+                        let ws_list_for_tabs: std::rc::Rc<[(String, String)]> =
+                            if workspaces_slice.is_empty() {
+                                std::rc::Rc::from([])
+                            } else {
+                                std::rc::Rc::from(
+                                    workspaces_slice
+                                        .iter()
+                                        .map(|ws| (ws.id.clone(), ws.name.clone()))
+                                        .collect::<Vec<_>>(),
+                                )
+                            };
 
                         let mut ordered_entries: Vec<(Option<crate::workspaces::Workspace>, Vec<(usize, AppTabId, String, Option<PathBuf>)>)> = Vec::new();
                         if should_group_tabs {
                             let mut remaining = scrollable_tabs;
-                            for ws in &workspaces_snapshot {
+                            for ws in workspaces_slice {
                                 let mut grouped_for_ws = Vec::new();
                                 let mut next_remaining = Vec::new();
                                 for entry in remaining {
@@ -3273,7 +3324,7 @@ impl Render for GitHunk {
                                 let menu_app = menu_app.clone();
                                 let menu_path = path.clone();
                                 let menu_open_in_label = open_in_app_label.clone();
-                                let menu_ws_list = ws_list_for_tabs.clone();
+                                let menu_ws_list = std::rc::Rc::clone(&ws_list_for_tabs);
                                 let current_repo_ws_id = path.as_deref().and_then(|p| {
                                     self.tab_state
                                         .workspaces
@@ -3505,17 +3556,17 @@ impl Render for GitHunk {
                                                 && let Some(ws_repo_path) = menu_path.clone()
                                             {
                                                 menu = menu.separator();
-                                                for ws in &menu_ws_list {
+                                                for (ws_id, ws_name) in menu_ws_list.iter() {
                                                     let app_assign = menu_app.clone();
                                                     let assign_path = ws_repo_path.clone();
-                                                    let target_ws_id = ws.id.clone();
+                                                    let target_ws_id = ws_id.clone();
                                                     let is_member = current_repo_ws_id.as_deref()
-                                                        == Some(ws.id.as_str());
+                                                        == Some(ws_id.as_str());
                                                     menu = menu.item(
                                                         PopupMenuItem::new(format!(
                                                             "{}: {}",
                                                             t!("workspace.move_to"),
-                                                            ws.name
+                                                            ws_name
                                                         ))
                                                         .checked(is_member)
                                                         .on_click(move |_, _, cx| {
@@ -4788,20 +4839,7 @@ impl Render for GitHunk {
                                     search_input: repo_search_input.clone(),
                                     view: repo_view,
                                     busy: repo_busy,
-                                    labels: githunk_file_tree::RepoFilesLabels {
-                                        title: t!("sidebar.repo_files_title").to_string(),
-                                        search_placeholder: t!("sidebar.repo_files_search")
-                                            .to_string(),
-                                        empty_message: t!("sidebar.repo_files_empty").to_string(),
-                                        refresh: t!("common.refresh").to_string(),
-                                        list_view: t!("files.list_view").to_string(),
-                                        tree_view: t!("files.tree_view").to_string(),
-                                        expand_all: t!("files.expand_all").to_string(),
-                                        collapse_all: t!("files.collapse_all").to_string(),
-                                        open_default: t!("files.open_default").to_string(),
-                                        show_in_finder: t!("files.show_in_finder").to_string(),
-                                        copy_path: t!("files.copy_path").to_string(),
-                                    },
+                                    labels: cached_repo_files_labels(),
                                 },
                                 githunk_file_tree::RepoFilesCallbacks {
                                     on_refresh: std::rc::Rc::new({
