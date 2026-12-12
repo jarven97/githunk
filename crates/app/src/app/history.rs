@@ -451,6 +451,9 @@ impl GitHunk {
             self.graph_ui
                 .commit_graph_scroll
                 .set_offset(point(px(0.0), px(0.0)));
+            self.graph_ui
+                .commit_graph_horizontal_scroll
+                .set_offset(point(px(0.0), px(0.0)));
             self.graph_ui.commit_graph_offset_y = 0.0;
         }
     }
