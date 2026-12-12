@@ -670,16 +670,25 @@ fn stash_with_untracked_files_hides_internal_index_and_untracked_parents() {
 #[test]
 fn first_page_stays_marked_truncated_after_stripping_stash_helpers() {
     let (temp, context, cli) = initialized_repo("stash-truncated-page");
+    let dated_cli = |when: &str| {
+        let env = HashMap::from([
+            ("GIT_AUTHOR_DATE".to_string(), when.to_string()),
+            ("GIT_COMMITTER_DATE".to_string(), when.to_string()),
+        ]);
+        GitCli::with_environment(crate::ShellEnvironment(std::sync::Arc::new(env)))
+    };
     for i in 0..4 {
-        cli.run(
-            &temp.0,
-            &["commit", "--allow-empty", "-qm", &format!("commit {i}")],
-        )
-        .unwrap();
+        dated_cli(&format!("2030-01-01T00:00:{:02}Z", i + 1))
+            .run(
+                &temp.0,
+                &["commit", "--allow-empty", "-qm", &format!("commit {i}")],
+            )
+            .unwrap();
     }
     std::fs::write(temp.0.join("tracked.txt"), "modified\n").unwrap();
     std::fs::write(temp.0.join("untracked.txt"), "untracked\n").unwrap();
-    cli.run(&temp.0, &["stash", "push", "-u", "-qm", "paged stash"])
+    dated_cli("2030-01-01T00:00:10Z")
+        .run(&temp.0, &["stash", "push", "-u", "-qm", "paged stash"])
         .unwrap();
 
     let limit = 4;

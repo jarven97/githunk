@@ -1773,29 +1773,38 @@ fn first_page_graph_layout_matches_full_history_prefix() {
 fn first_page_with_stash_keeps_truncated_flag_and_outgoing_lanes() {
     let mut repo = test_repo();
     let cli = GitCli::default();
+    let dated_cli = |when: &str| {
+        let env = std::collections::HashMap::from([
+            ("GIT_AUTHOR_DATE".to_string(), when.to_string()),
+            ("GIT_COMMITTER_DATE".to_string(), when.to_string()),
+        ]);
+        GitCli::with_environment(ShellEnvironment(Arc::new(env)))
+    };
     for index in 0..4 {
         fs::write(repo.path.join("notes.txt"), format!("step {index}\n")).expect("write file");
         cli.run(&repo.path, &["add", "."]).expect("stage file");
-        cli.output(
-            &repo.path,
-            &[
-                "-c",
-                "user.name=GitHunk Tests",
-                "-c",
-                "user.email=githunk@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-qm",
-                &format!("commit {index}"),
-            ],
-            None,
-        )
-        .expect("commit step");
+        dated_cli(&format!("2030-01-01T00:00:{:02}Z", index + 1))
+            .output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-qm",
+                    &format!("commit {index}"),
+                ],
+                None,
+            )
+            .expect("commit step");
     }
     fs::write(repo.path.join("notes.txt"), "dirty tracked\n").expect("dirty tracked");
     fs::write(repo.path.join("untracked.txt"), "untracked\n").expect("untracked");
-    cli.run(&repo.path, &["stash", "push", "-u", "-qm", "stash page"])
+    dated_cli("2030-01-01T00:00:10Z")
+        .run(&repo.path, &["stash", "push", "-u", "-qm", "stash page"])
         .expect("create stash with untracked files");
     repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload snapshot");
 
@@ -2516,25 +2525,35 @@ fn ctrl_click_commit_expands_collapsed_inspector() {
 fn paginated_history_repo() -> (TestRepo, [u8; 20]) {
     let mut repo = test_repo();
     let cli = GitCli::default();
+    // Use strictly increasing commit timestamps so `rev_walk` by commit time
+    // never ties between `v0-older` and newer `main` tips on fast CI runners.
+    let dated_cli = |when: &str| {
+        let env = std::collections::HashMap::from([
+            ("GIT_AUTHOR_DATE".to_string(), when.to_string()),
+            ("GIT_COMMITTER_DATE".to_string(), when.to_string()),
+        ]);
+        GitCli::with_environment(ShellEnvironment(Arc::new(env)))
+    };
     fs::write(repo.path.join("notes.txt"), "older target\n").expect("write older target");
     cli.run(&repo.path, &["add", "."])
         .expect("stage older target");
-    cli.output(
-        &repo.path,
-        &[
-            "-c",
-            "user.name=Older Author",
-            "-c",
-            "user.email=older@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "commit",
-            "-m",
-            "older-target-commit",
-        ],
-        None,
-    )
-    .expect("commit older target");
+    dated_cli("2030-01-01T00:00:01Z")
+        .output(
+            &repo.path,
+            &[
+                "-c",
+                "user.name=Older Author",
+                "-c",
+                "user.email=older@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                "older-target-commit",
+            ],
+            None,
+        )
+        .expect("commit older target");
     cli.run(&repo.path, &["tag", "v0-older"])
         .expect("tag older target");
 
@@ -2546,22 +2565,23 @@ fn paginated_history_repo() -> (TestRepo, [u8; 20]) {
         .expect("write recent commit");
         cli.run(&repo.path, &["add", "."])
             .expect("stage recent commit");
-        cli.output(
-            &repo.path,
-            &[
-                "-c",
-                "user.name=GitHunk Tests",
-                "-c",
-                "user.email=githunk@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-                "commit",
-                "-m",
-                &format!("recent step {index:02}"),
-            ],
-            None,
-        )
-        .expect("commit recent step");
+        dated_cli(&format!("2030-01-01T00:00:{:02}Z", index + 1))
+            .output(
+                &repo.path,
+                &[
+                    "-c",
+                    "user.name=GitHunk Tests",
+                    "-c",
+                    "user.email=githunk@example.invalid",
+                    "-c",
+                    "commit.gpgsign=false",
+                    "commit",
+                    "-m",
+                    &format!("recent step {index:02}"),
+                ],
+                None,
+            )
+            .expect("commit recent step");
     }
 
     repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload paginated snapshot");
