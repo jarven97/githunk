@@ -1016,6 +1016,7 @@ pub(crate) struct PendingRemoteBranchPrompt {
 pub(crate) struct TitlebarProgressState {
     pub(crate) active: bool,
     pub(crate) progress: f32,
+    pub(crate) opacity: f32,
     pub(crate) finishing: bool,
     pub(crate) generation: u64,
 }
@@ -1506,15 +1507,17 @@ impl GitHunk {
         should_be_active: bool,
         cx: &mut Context<Self>,
     ) {
+        const FRAME_INTERVAL: Duration = Duration::from_millis(16);
         if should_be_active {
             let (spawn_ticker, generation) = {
                 let state = self.titlebar_progress.entry(tab_id).or_default();
                 if !state.active || state.finishing {
                     state.active = true;
                     state.finishing = false;
-                    if state.progress < 0.08 || state.progress >= 1.0 {
-                        state.progress = 0.08;
+                    if state.progress < 0.04 || state.progress >= 1.0 {
+                        state.progress = 0.04;
                     }
+                    state.opacity = state.opacity.max(0.35);
                     state.generation += 1;
                     (true, state.generation)
                 } else {
@@ -1524,9 +1527,7 @@ impl GitHunk {
             if spawn_ticker {
                 cx.spawn(async move |app, cx| {
                     loop {
-                        cx.background_executor()
-                            .timer(Duration::from_millis(80))
-                            .await;
+                        cx.background_executor().timer(FRAME_INTERVAL).await;
                         let keep_going = app
                             .update(cx, |app, cx| {
                                 let Some(state) = app.titlebar_progress.get_mut(&tab_id) else {
@@ -1538,9 +1539,10 @@ impl GitHunk {
                                 {
                                     return false;
                                 }
-                                let current = state.progress;
-                                let next = current + (0.92 - current) * 0.12;
-                                state.progress = next.min(0.92);
+                                state.opacity = (state.opacity + 0.14).min(1.0);
+                                let remaining = (0.92 - state.progress).max(0.0);
+                                let step = (remaining * 0.028).max(0.0012);
+                                state.progress = (state.progress + step).min(0.92);
                                 if app
                                     .active_tab()
                                     .is_some_and(|tab| tab.read(cx).id == tab_id)
@@ -1562,27 +1564,43 @@ impl GitHunk {
             && !state.finishing
         {
             state.finishing = true;
-            state.progress = 1.0;
             state.generation += 1;
             let generation = state.generation;
             cx.spawn(async move |app, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(160))
-                    .await;
-                let _ = app.update(cx, |app, cx| {
-                    let should_remove = app.titlebar_progress.get(&tab_id).is_some_and(|state| {
-                        state.generation == generation && state.finishing
-                    });
-                    if should_remove {
-                        app.titlebar_progress.remove(&tab_id);
-                        if app
-                            .active_tab()
-                            .is_some_and(|tab| tab.read(cx).id == tab_id)
-                        {
-                            cx.notify();
-                        }
+                loop {
+                    cx.background_executor().timer(FRAME_INTERVAL).await;
+                    let keep_going = app
+                        .update(cx, |app, cx| {
+                            let Some(state) = app.titlebar_progress.get_mut(&tab_id) else {
+                                return false;
+                            };
+                            if state.generation != generation || !state.finishing {
+                                return false;
+                            }
+                            if state.progress < 1.0 {
+                                state.opacity = (state.opacity + 0.25).min(1.0);
+                                let step = ((1.0 - state.progress) * 0.45).max(0.08);
+                                state.progress = (state.progress + step).min(1.0);
+                            } else {
+                                state.opacity = (state.opacity - 0.22).max(0.0);
+                            }
+                            let done = state.progress >= 1.0 && state.opacity <= 0.001;
+                            if done {
+                                app.titlebar_progress.remove(&tab_id);
+                            }
+                            if app
+                                .active_tab()
+                                .is_some_and(|tab| tab.read(cx).id == tab_id)
+                            {
+                                cx.notify();
+                            }
+                            !done
+                        })
+                        .unwrap_or(false);
+                    if !keep_going {
+                        break;
                     }
-                });
+                }
             })
             .detach();
         }
