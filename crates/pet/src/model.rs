@@ -683,7 +683,7 @@ impl Default for PetInteractionLabels {
             trick_dino: "Mini flame roar! Rawr~".into(),
             belly_tickle: "Hehe, that tickles!".into(),
             tail_poke: "Hey! Watch the tail!".into(),
-            chase_start: "Ooh, laser dot! Chase!".into(),
+            chase_start: "Ooh, chase the cursor!".into(),
             chase_stop: "Phew, taking a breather~".into(),
             event_stash: "Tucked away safely in stash!".into(),
             event_tag: "Shiny new tag stamped!".into(),

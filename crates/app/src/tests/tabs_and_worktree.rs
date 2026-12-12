@@ -2600,8 +2600,8 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
         assert_ne!(ctrl.runtime.facing, facing_before);
     });
 
-    // 4. Cursor chase toggles on in FreeRoam, updates the laser dot immediately
-    // on mouse move anywhere in the window, and auto-cancels when command palette opens.
+    // 4. Cursor chase toggles on in FreeRoam, tracks cursor movement directly
+    // anywhere in the window without a laser dot, and auto-cancels when command palette opens.
     app.update(cx, |app, cx| {
         app.pet_controller.update(cx, |ctrl, cx| {
             ctrl.set_habitat(githunk_pet::PetHabitatMode::FreeRoam, cx);
@@ -2617,9 +2617,9 @@ fn desktop_pet_supports_feed_treat_trick_cursor_chase_and_zone_petting(
         });
     });
     assert_eq!(
-        cx.read(|cx| app.read(cx).pet_controller.read(cx).runtime.laser_dot_px),
+        cx.read(|cx| app.read(cx).pet_controller.read(cx).cursor_px),
         Some((640.0, 360.0)),
-        "laser dot must immediately follow cursor movement during cursor chase"
+        "cursor chase must track cursor movement directly without a laser dot"
     );
 
     app.update(cx, |app, cx| {

@@ -17,7 +17,7 @@ use crate::model::{
     PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetScene, PetSettings,
     PetSpecies, PetWeatherMode,
 };
-use crate::painter::fx::{paint_laser_dot, paint_standalone_toy};
+use crate::painter::fx::paint_standalone_toy;
 use crate::runtime::{
     BubbleHorizontalAlign, PetRuntimeState, ROAM_PET_BASE_H_PX, ROAM_PET_BASE_W_PX,
     bubble_horizontal_align, detect_touch_zone,
@@ -355,7 +355,7 @@ pub fn build_pet_context_menu(
 /// When `floating_window_active` is `true`, the pet sprite and speech bubble are
 /// rendered inside an independent transparent floating window so pet animation
 /// causes zero main-window redraws; this overlay only wakes up for full-window
-/// effects (thrown toy and cursor-chase laser dot).
+/// effects (thrown toy).
 pub struct PetRoamOverlayView {
     controller: Entity<PetController>,
     floating_window_active: bool,
@@ -424,7 +424,7 @@ impl PetRoamOverlayView {
     }
 
     fn has_main_window_fx(runtime: &PetRuntimeState) -> bool {
-        runtime.active_toy.is_some() || (runtime.cursor_chase && runtime.laser_dot_px.is_some())
+        runtime.active_toy.is_some()
     }
 }
 
@@ -960,43 +960,8 @@ fn render_pet_main_window_fx_only(
                 )
         });
 
-    let laser_element = if runtime.cursor_chase
-        && let Some((lx, ly)) = runtime.laser_dot_px
-    {
-        let dot_size = (14.0 * rem_scale).round();
-        let elapsed = runtime.elapsed_secs;
-        Some(
-            div()
-                .absolute()
-                .left(px(lx - dot_size * 0.5))
-                .top(px(ly - dot_size * 0.5))
-                .w(px(dot_size))
-                .h(px(dot_size))
-                .child(
-                    canvas(
-                        move |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            paint_laser_dot(bounds, elapsed, window);
-                        },
-                    )
-                    .size_full(),
-                ),
-        )
-    } else {
-        None
-    };
-
-    if toy_element.is_none() && laser_element.is_none() {
-        return None;
-    }
-
-    let mut layer = div().absolute().inset_0();
-    if let Some(toy_el) = toy_element {
-        layer = layer.child(toy_el);
-    }
-    if let Some(laser_el) = laser_element {
-        layer = layer.child(laser_el);
-    }
+    let toy_el = toy_element?;
+    let layer = div().absolute().inset_0().child(toy_el);
     Some(deferred(layer).with_priority(2).into_any_element())
 }
 
@@ -1360,41 +1325,8 @@ pub fn render_pet_roam_overlay_with_toy(
             )
         });
 
-    let laser_element = if runtime.cursor_chase
-        && let Some((lx, ly)) = runtime.laser_dot_px
-    {
-        let dot_size = (14.0 * rem_scale).round();
-        let elapsed = runtime.elapsed_secs;
-        Some(
-            div()
-                .absolute()
-                .left(px(lx - dot_size * 0.5))
-                .top(px(ly - dot_size * 0.5))
-                .w(px(dot_size))
-                .h(px(dot_size))
-                .child(
-                    canvas(
-                        move |_, _, _| {},
-                        move |bounds, _, window, _| {
-                            paint_laser_dot(bounds, elapsed, window);
-                        },
-                    )
-                    .size_full(),
-                ),
-        )
-    } else {
-        None
-    };
-
-    if toy_element.is_some() || laser_element.is_some() {
-        let mut layer = div().absolute().inset_0();
-        if let Some(toy_el) = toy_element {
-            layer = layer.child(toy_el);
-        }
-        if let Some(laser_el) = laser_element {
-            layer = layer.child(laser_el);
-        }
-        layer = layer.child(pet_hit_box);
+    if let Some(toy_el) = toy_element {
+        let layer = div().absolute().inset_0().child(toy_el).child(pet_hit_box);
         Some(deferred(layer).with_priority(2).into_any_element())
     } else {
         Some(deferred(pet_hit_box).with_priority(2).into_any_element())

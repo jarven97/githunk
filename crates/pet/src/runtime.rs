@@ -186,7 +186,6 @@ pub struct PetRuntimeState {
     pub cursor_chase: bool,
     pub cursor_chase_until: Option<Instant>,
     pub cursor_chase_moving: bool,
-    pub laser_dot_px: Option<(f32, f32)>,
     pub toss_vx_px: f32,
     last_drag_sample: Option<(f32, Instant)>,
     last_drag_vx_px: f32,
@@ -247,7 +246,6 @@ impl PetRuntimeState {
             cursor_chase: false,
             cursor_chase_until: None,
             cursor_chase_moving: false,
-            laser_dot_px: None,
             toss_vx_px: 0.0,
             last_drag_sample: None,
             last_drag_vx_px: 0.0,
@@ -1383,7 +1381,7 @@ impl PetRuntimeState {
             pos_changed = true;
         }
 
-        // Cursor-chase laser pointer mode
+        // Cursor-chase mode
         if self.cursor_chase {
             let expired = self.cursor_chase_until.is_some_and(|until| now >= until);
             if modal_open
@@ -1395,9 +1393,7 @@ impl PetRuntimeState {
                 self.cursor_chase = false;
                 self.cursor_chase_until = None;
                 self.cursor_chase_moving = false;
-                self.laser_dot_px = None;
             } else if let Some(cursor) = cursor_px {
-                self.laser_dot_px = Some(cursor);
                 let pet_size = (
                     ROAM_PET_BASE_W_PX * rem_scale,
                     ROAM_PET_BASE_H_PX * rem_scale,
@@ -1450,11 +1446,9 @@ impl PetRuntimeState {
                 }
             } else {
                 self.cursor_chase_moving = false;
-                self.laser_dot_px = None;
             }
         } else {
             self.cursor_chase_moving = false;
-            self.laser_dot_px = None;
         }
 
         // Toy arc + chase behavior
