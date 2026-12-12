@@ -2368,3 +2368,88 @@ fn reset_soft_or_mixed_suppresses_wip_row_until_refreshed_history_arrives() {
     assert_eq!(tab.graph_wip_display(), (1, None));
     assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
 }
+
+#[test]
+fn merge_conflict_with_unseen_merge_head_suppresses_wip_row_until_history_arrives() {
+    let head_oid = [0x61; 20];
+    let merge_head_oid = [0x62; 20];
+
+    let mut tab = RepoTab::new(1, PathBuf::from("/repo-merge-wip"));
+    let mut clean = snapshot("/repo-merge-wip", "conflict.rs");
+    clean.head = Some(head_oid);
+    clean.refs_fingerprint = 40;
+    clean.changes.clear();
+    tab.apply_snapshot(clean);
+
+    let initial_history = CommitHistory {
+        commits: vec![githunk_git_core::CommitInfo {
+            oid: head_oid,
+            parents: Default::default(),
+            author_name: "Alice".into(),
+            author_email: "alice@example.com".into(),
+            authored_at: "2026-12-11T00:00:00Z".into(),
+            subject: "head".into(),
+            body: Default::default(),
+            refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+        }],
+        head: Some(head_oid),
+        truncated: false,
+    };
+    let initial_layout =
+        crate::app::layout_history_graph_with_colors(&initial_history, false, false, None, None);
+    tab.apply_history(initial_history, initial_layout);
+    assert_eq!(tab.graph_wip_display(), (0, None));
+
+    // A pull/merge conflict introduces a new `MERGE_HEAD` not yet in loaded history
+    // and invalidates history (`refs_fingerprint` changed).
+    let mut conflict = snapshot("/repo-merge-wip", "conflict.rs");
+    conflict.head = Some(head_oid);
+    conflict.merge_head = Some(merge_head_oid);
+    conflict.refs_fingerprint = 41;
+    tab.apply_snapshot(conflict);
+
+    assert!(tab.history_needs_load());
+    assert_eq!(
+        tab.graph_wip_display(),
+        (0, None),
+        "must suppress WIP row until refreshed history contains MERGE_HEAD"
+    );
+
+    // Once refreshed history arrives with `MERGE_HEAD`, WIP appears atomically with both parents.
+    let next_history = CommitHistory {
+        commits: vec![
+            githunk_git_core::CommitInfo {
+                oid: merge_head_oid,
+                parents: Default::default(),
+                author_name: "Bob".into(),
+                author_email: "bob@example.com".into(),
+                authored_at: "2026-12-11T01:00:00Z".into(),
+                subject: "incoming".into(),
+                body: Default::default(),
+                refs: ["origin/main".to_owned()].into_iter().collect(),
+            },
+            githunk_git_core::CommitInfo {
+                oid: head_oid,
+                parents: Default::default(),
+                author_name: "Alice".into(),
+                author_email: "alice@example.com".into(),
+                authored_at: "2026-12-11T00:00:00Z".into(),
+                subject: "head".into(),
+                body: Default::default(),
+                refs: ["HEAD -> main".to_owned()].into_iter().collect(),
+            },
+        ],
+        head: Some(head_oid),
+        truncated: false,
+    };
+    let next_layout = crate::app::layout_history_graph_with_colors(
+        &next_history,
+        true,
+        true,
+        Some(merge_head_oid),
+        None,
+    );
+    tab.apply_history(next_history, next_layout);
+    assert_eq!(tab.graph_wip_display(), (1, Some(merge_head_oid)));
+    assert!(tab.graph_layout().is_some_and(|l| l.wip_row.is_some()));
+}

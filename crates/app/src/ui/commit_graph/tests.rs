@@ -3521,6 +3521,7 @@ fn wip_row_tracks_head_lane_only_when_working_tree_has_changes() {
     let merge_wip =
         wip_row_for(&history, &layout, 2, Some(history.commits[0].oid)).expect("merge wip row");
     assert_eq!(merge_wip.head_commit_index, Some(1));
+    assert!(merge_wip.is_merging);
     assert_eq!(
         merge_wip.merge_parent,
         Some(MergeParentState {
@@ -3529,6 +3530,14 @@ fn wip_row_tracks_head_lane_only_when_working_tree_has_changes() {
             color: usize::from(layout.rows[0].color),
         })
     );
+
+    // Even when MERGE_HEAD lies outside a truncated history window, `is_merging`
+    // stays true so the WIP row still renders the warning color and "Merging" label.
+    let unseen_merge_head = [0xEE; 20];
+    let truncated_merge_wip =
+        wip_row_for(&history, &layout, 2, Some(unseen_merge_head)).expect("truncated merge wip");
+    assert!(truncated_merge_wip.is_merging);
+    assert_eq!(truncated_merge_wip.merge_parent, None);
 }
 
 #[test]

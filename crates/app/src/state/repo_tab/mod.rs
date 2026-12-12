@@ -1248,9 +1248,12 @@ impl RepoTab {
                 .graph_layout
                 .as_ref()
                 .is_some_and(|layout| layout.wip_row.is_some());
+        let unseen_merge_head = self
+            .merge_head()
+            .is_some_and(|oid| self.review().commit_index(oid).is_none());
         let awaiting_wip_insertion_history = !repointed_in_place
             && !self.review().history_loaded
-            && (removed_visible_stash || prev_head != next_head)
+            && (removed_visible_stash || prev_head != next_head || unseen_merge_head)
             && has_wip
             && !had_changes
             && had_merge_head.is_none()
