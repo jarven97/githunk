@@ -513,6 +513,7 @@ impl LaneAllocator {
         known_commits: &HashSet<[u8; 20]>,
         pinned_colors: Option<&HashMap<[u8; 20], usize>>,
         stash_lanes: &HashSet<usize>,
+        reserved_head_lane_zero: Option<[u8; 20]>,
         parent_lanes: &mut HashMap<[u8; 20], Vec<(usize, usize)>>,
     ) -> (LaneList, LaneList, LaneList) {
         let mut outgoing_lanes = LaneList::new();
@@ -544,6 +545,12 @@ impl LaneAllocator {
             }
             let parent_lane = if parent_index_in_commit == 0 {
                 lane
+            } else if reserved_head_lane_zero == Some(*parent)
+                && self.lane_states.first() != Some(&LaneState::Active)
+            {
+                // Route secondary merge edges targeting HEAD straight into HEAD's
+                // reserved lane 0 instead of allocating a temporary detour lane.
+                0
             } else {
                 self.pop_or_alloc()
             };
@@ -699,6 +706,7 @@ fn layout_graph_with_options<'a>(
                 &known_commits,
                 pinned_colors,
                 &stash_lanes,
+                None,
                 &mut parent_lanes,
             );
             let dashed = update_dashed_lanes(
@@ -737,7 +745,8 @@ fn layout_graph_with_options<'a>(
         let incoming_entries = parent_lanes.remove(*oid).unwrap_or_default();
         let force_lane_zero = reservation.reserve_lane_zero
             && (reservation.head_row_index == Some(row_index)
-                || reservation.first_head_stash_index == Some(row_index));
+                || (reservation.first_head_stash_index == Some(row_index)
+                    && allocator.lane_states.first() != Some(&LaneState::Active)));
         let lane = if force_lane_zero {
             0
         } else if let Some(&(min_incoming, _)) = incoming_entries
@@ -766,6 +775,8 @@ fn layout_graph_with_options<'a>(
             .map(|color| color % GRAPH_COLOR_COUNT)
             .unwrap_or(allocator.lane_colors[lane]);
 
+        let reserved_head_lane_zero = reserved_head
+            .filter(|_| reservation.reserve_lane_zero && !reserve_wip_lane);
         let (outgoing_lanes, outgoing_colors, reused_lanes) = allocator.route_parents(
             lane,
             lane_color,
@@ -774,10 +785,15 @@ fn layout_graph_with_options<'a>(
             &known_commits,
             pinned_colors,
             &stash_lanes,
+            reserved_head_lane_zero,
             &mut parent_lanes,
         );
 
         let is_stash = refs.iter().any(|reference| is_stash_ref(reference));
+        // When the first stash on HEAD borrows HEAD's reserved lane 0, keep lane 0
+        // eligible for merge commits targeting HEAD (just like WIP on lane 0) so
+        // merges route straight down lane 0 instead of allocating a rightward detour.
+        let is_private_stash_lane = is_stash && !force_lane_zero;
         let dashed = update_dashed_lanes(
             &mut dashed_lanes,
             &mut stash_lanes,
@@ -786,7 +802,7 @@ fn layout_graph_with_options<'a>(
             &reused_lanes,
             lane,
             is_stash,
-            is_stash,
+            is_private_stash_lane,
         );
 
         rows.push(GraphRow {
