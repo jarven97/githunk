@@ -121,11 +121,12 @@ impl RepoTab {
     }
 
     pub(crate) fn set_commit_author_filter(&mut self, identities: &[String]) {
+        let truncated = self.history_is_truncated();
         let review = self.review_mut();
         let index = review.commit_author_index();
         review.commit_author_filter.clear();
         for identity in identities {
-            if index.contains_key(identity) {
+            if truncated || index.contains_key(identity) {
                 review.commit_author_filter.insert(identity.clone());
             }
         }

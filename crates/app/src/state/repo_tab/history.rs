@@ -31,9 +31,14 @@ impl RepoTab {
         // A load already in flight was started for the previous filter, so its
         // result must not be applied: bumping the generation retires it and
         // lets the reload for the new filter start right away.
+        let keep_full = !self.review().commit_search_query.trim().is_empty()
+            || !self.review().commit_author_filter.is_empty();
         let review = self.review_mut();
         review.history_loading = false;
         review.history_generation += 1;
+        review.loaded_history_limit = None;
+        review.history_target_limit =
+            (!keep_full).then_some(githunk_git_core::HISTORY_INITIAL_WINDOW);
     }
 
     fn ensure_base_commit_colors_captured(&mut self) {
@@ -123,6 +128,81 @@ impl RepoTab {
         self.review().graph_layout.as_ref()
     }
 
+    pub(crate) fn history_target_limit(&self) -> Option<usize> {
+        self.review().history_target_limit
+    }
+
+    pub(crate) fn history_is_truncated(&self) -> bool {
+        self.review()
+            .history
+            .as_ref()
+            .is_some_and(|history| history.truncated)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_history_target_limit(&mut self, limit: Option<usize>) {
+        let review = self.review_mut();
+        review.history_target_limit = limit;
+    }
+
+    fn history_needs_expansion(&self) -> bool {
+        let review = self.review();
+        let Some(history) = &review.history else {
+            return false;
+        };
+        if !history.truncated {
+            return false;
+        }
+        match (review.loaded_history_limit, review.history_target_limit) {
+            (Some(_), None) => true,
+            (Some(loaded), Some(target)) => target > loaded,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn request_more_history(&mut self) -> bool {
+        if self
+            .review()
+            .history
+            .as_ref()
+            .is_some_and(|history| history.is_complete())
+        {
+            return false;
+        }
+        let Some(current_limit) = self.review().history_target_limit else {
+            return false;
+        };
+        let next_limit = githunk_git_core::next_history_window(current_limit);
+        let review = self.review_mut();
+        review.history_target_limit = next_limit;
+        if review.history_loading {
+            review.history_loading = false;
+            review.history_generation += 1;
+        }
+        true
+    }
+
+    pub(crate) fn request_full_history(&mut self) -> bool {
+        if self
+            .review()
+            .history
+            .as_ref()
+            .is_some_and(|history| history.is_complete())
+        {
+            return false;
+        }
+        if self.review().history_target_limit.is_none() {
+            return false;
+        }
+        let review = self.review_mut();
+        review.history_target_limit = None;
+        if review.history_loading {
+            review.history_loading = false;
+            review.history_generation += 1;
+        }
+        true
+    }
+
     pub(crate) fn history_needs_load(&self) -> bool {
         let review = self.review();
         let snapshot = self.snapshot.as_ref();
@@ -130,7 +210,8 @@ impl RepoTab {
             && (!review.history_loaded
                 || review.history_head != snapshot.and_then(|snapshot| snapshot.head)
                 || review.history_refs != snapshot.map(|snapshot| snapshot.refs_fingerprint)
-                || review.loaded_history_visibility.as_ref() != Some(&review.history_visibility))
+                || review.loaded_history_visibility.as_ref() != Some(&review.history_visibility)
+                || self.history_needs_expansion())
     }
 
     pub(crate) fn is_visibility_change_pending(&self) -> bool {
@@ -174,7 +255,7 @@ impl RepoTab {
     /// Apply a complete history result and end the load session.
     #[cfg(test)]
     pub(crate) fn apply_history(&mut self, history: CommitHistory, graph_layout: GraphLayout) {
-        self.apply_history_inner(history, graph_layout, None, None);
+        self.apply_history_inner(history, graph_layout, None, None, None);
         let review = self.review_mut();
         review.history_loading = false;
         review.history_generation += 1;
@@ -186,8 +267,15 @@ impl RepoTab {
         graph_layout: GraphLayout,
         authors: Arc<Vec<CommitAuthor>>,
         commit_index: HashMap<[u8; 20], usize>,
+        loaded_limit: Option<usize>,
     ) {
-        self.apply_history_inner(history, graph_layout, Some(authors), Some(commit_index));
+        self.apply_history_inner(
+            history,
+            graph_layout,
+            Some(authors),
+            Some(commit_index),
+            loaded_limit,
+        );
         let review = self.review_mut();
         review.history_loading = false;
         review.history_generation += 1;
@@ -198,7 +286,7 @@ impl RepoTab {
     /// same generation guard.
     #[cfg(test)]
     pub(crate) fn apply_history_page(&mut self, history: CommitHistory, graph_layout: GraphLayout) {
-        self.apply_history_inner(history, graph_layout, None, None);
+        self.apply_history_inner(history, graph_layout, None, None, None);
     }
 
     pub(crate) fn apply_history_page_with_authors(
@@ -208,7 +296,13 @@ impl RepoTab {
         authors: Arc<Vec<CommitAuthor>>,
         commit_index: HashMap<[u8; 20], usize>,
     ) {
-        self.apply_history_inner(history, graph_layout, Some(authors), Some(commit_index));
+        self.apply_history_inner(
+            history,
+            graph_layout,
+            Some(authors),
+            Some(commit_index),
+            None,
+        );
     }
 
     /// Moves `HEAD` and its `HEAD -> <branch>` decoration in-place when only
@@ -385,6 +479,7 @@ impl RepoTab {
         graph_layout: GraphLayout,
         precomputed_authors: Option<Arc<Vec<CommitAuthor>>>,
         precomputed_index: Option<HashMap<[u8; 20], usize>>,
+        loaded_limit: Option<usize>,
     ) {
         let preferred_search_oid = self.commit_search_match_oid();
         let refs_fingerprint = self
@@ -397,11 +492,17 @@ impl RepoTab {
         ) {
             self.diff_generation += 1;
         }
+        let history_is_complete = history.is_complete();
         let review = self.review_mut();
         review.history_loaded = true;
         review.history_head = history.head;
         review.history_refs = refs_fingerprint;
         review.loaded_history_visibility = Some(review.history_visibility.clone());
+        review.loaded_history_limit = if history_is_complete {
+            None
+        } else {
+            loaded_limit
+        };
 
         // Only check the small set of active/selected OIDs instead of allocating
         // a full HashSet over every commit on the main thread.
@@ -551,7 +652,14 @@ impl RepoTab {
         }
         if cfg!(test) || commit_count <= 5_000 || review.commit_search_query.trim().is_empty() {
             review.refresh_commit_search(preferred_search_oid);
+            if preferred_search_oid.is_none()
+                && !review.commit_search_query.trim().is_empty()
+                && let Some(oid) = review.active_commit_search_oid()
+            {
+                self.select_commit(oid);
+            }
         }
+        let review = self.review_mut();
         review.refresh_commit_author_filter();
         if diff_invalidated {
             self.clear_active_diff();
