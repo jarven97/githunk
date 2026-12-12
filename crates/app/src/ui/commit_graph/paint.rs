@@ -1211,14 +1211,14 @@ pub(super) fn paint_history(
 
     if let (Some(wip), Some(details_left)) = (paint_wip_row, details_left) {
         let row_bounds = history_row_bounds(bounds, 0, row_height, offset_y);
-        let wip_color = if wip.merge_parent.is_some() {
+        let wip_color = if wip.is_merging {
             colors.warning
         } else {
             lane_color(wip.color, &lane_palette)
         };
         let wip_label = text_cache.get_or_fit_wip_label(
             wip.change_count,
-            wip.merge_parent.is_some(),
+            wip.is_merging,
             column_widths,
             rem_size,
             wip_color,

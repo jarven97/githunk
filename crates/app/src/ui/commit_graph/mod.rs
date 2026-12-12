@@ -139,6 +139,9 @@ pub(crate) struct WipRowState {
     pub(crate) head_lane: LaneIndex,
     pub(crate) color: usize,
     pub(crate) change_count: usize,
+    /// True whenever `.git/MERGE_HEAD` is present (even if that commit sits
+    /// outside the loaded history window).
+    pub(crate) is_merging: bool,
     /// Second parent commit from `.git/MERGE_HEAD` during a merge or pull
     /// conflict, drawn with a dashed connector into the WIP node (GitKraken-style).
     pub(crate) merge_parent: Option<MergeParentState>,
@@ -258,6 +261,7 @@ pub(crate) fn wip_row_for(
         head_lane,
         color,
         change_count: working_tree_change_count,
+        is_merging: merge_head.is_some(),
         merge_parent,
     })
 }
