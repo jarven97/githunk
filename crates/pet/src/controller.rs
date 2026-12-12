@@ -406,6 +406,7 @@ impl PetController {
             PetGitEvent::MergeConflict => Some(self.labels.event_conflict.to_string()),
             PetGitEvent::OperationFailed => Some(self.labels.stumble_default_message.to_string()),
             PetGitEvent::LevelUpOrUnlock => Some(self.labels.event_level_up.to_string()),
+            _ => None,
         };
         self.runtime
             .trigger_git_event(event, msg, self.growth.mood, now);
@@ -621,9 +622,7 @@ impl PetController {
                 ));
                 self.ensure_ticker(cx);
                 cx.notify();
-            } else if self.runtime.cursor_chase {
-                self.ensure_ticker(cx);
-            } else if self.runtime.physics.is_animating_actively() {
+            } else if self.runtime.cursor_chase || self.runtime.physics.is_animating_actively() {
                 self.ensure_ticker(cx);
             }
         }

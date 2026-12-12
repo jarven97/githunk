@@ -899,9 +899,11 @@ mod tests {
     }
 
     fn make_test_controller(cx: &mut App) -> Entity<githunk_pet::PetController> {
-        let mut settings = githunk_pet::PetSettings::default();
-        settings.species = githunk_pet::PetSpecies::Cat;
-        settings.habitat = githunk_pet::PetHabitatMode::FreeRoam;
+        let settings = githunk_pet::PetSettings {
+            species: githunk_pet::PetSpecies::Cat,
+            habitat: githunk_pet::PetHabitatMode::FreeRoam,
+            ..Default::default()
+        };
         cx.new(|_| {
             githunk_pet::PetController::new(
                 settings,

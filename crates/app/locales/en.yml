@@ -83,6 +83,9 @@ pet.accessory.cape: Mini Cape
 pet.accessory.goggles: Goggles
 pet.accessory.halo: Halo
 pet.accessory.crown: Crown
+pet.accessory.glasses: Round Glasses
+pet.accessory.bowtie: Bowtie
+pet.accessory.hard_hat: Hard Hat
 pet.action.undock: Let out to roam
 pet.action.dock: Return to status bar
 pet.action.toggle_wander: Allow autonomous wandering

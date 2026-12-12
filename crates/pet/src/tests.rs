@@ -6,10 +6,11 @@ use crate::painter::Affine2D;
 use crate::{
     ACTIVE_TICK_INTERVAL, BubbleHorizontalAlign, CURSOR_AVOID_RADIUS_PX, CURSOR_LOOK_RADIUS_PX,
     IDLE_TICK_INTERVAL, PetAccessory, PetAchievement, PetActivityDay, PetActivitySummary,
-    PetFacing, PetGitEvent, PetHabitatMode, PetInteractionLabels, PetMicroAction, PetMood,
-    PetMotion, PetPhysicsState, PetPointerReleaseOutcome, PetRuntimeState, PetSettings, PetSpecies,
-    PetStage, PetTouchZone, PetWanderZone, Spring1D, bubble_horizontal_align, compute_pet_growth,
-    detect_touch_zone, evaluate_rig,
+    PetBondState, PetBondTier, PetDailyJournal, PetFacing, PetFocusState, PetFocusStatus,
+    PetGitEvent, PetHabitatMode, PetInteractionLabels, PetMicroAction, PetMood, PetMotion,
+    PetPhysicsState, PetPointerReleaseOutcome, PetRuntimeState, PetSettings, PetSpecies, PetStage,
+    PetTouchZone, PetWanderZone, Spring1D, bubble_horizontal_align, compute_achievement_progress,
+    compute_pet_growth, detect_touch_zone, evaluate_rig,
 };
 
 fn date(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -1015,11 +1016,9 @@ fn floating_pet_window_visibility_pauses_and_resumes_ticks(cx: &mut gpui_kit::Te
 }
 
 #[gpui_kit::test]
-fn floating_pet_tooltip_clears_when_pointer_leaves_or_dragging(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    use std::rc::Rc;
+fn floating_pet_tooltip_clears_when_pointer_leaves_or_dragging(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::{AppContext as _, Modifiers, VisualTestContext};
+    use std::rc::Rc;
 
     cx.update(|cx| {
         gpui_kit::init(cx);
@@ -1241,4 +1240,128 @@ fn eating_and_trick_rigs_have_smooth_continuous_curves_without_snaps() {
             "{species:?} trick must settle smoothly back to rest at t=1.0"
         );
     }
+}
+
+#[test]
+fn bond_state_respects_daily_cap_and_upgrades_tier() {
+    let mut bond = PetBondState::default();
+    assert_eq!(bond.tier(), PetBondTier::Acquaintance);
+
+    let (added, upgraded) = bond.add_points(80, "2026-12-11");
+    assert_eq!(added, 80);
+    assert!(!upgraded);
+    assert_eq!(bond.tier(), PetBondTier::Acquaintance);
+
+    // Second add on same day is capped at remaining 40 (total 120 today), upgrading to Familiar.
+    let (added2, upgraded2) = bond.add_points(90, "2026-12-11");
+    assert_eq!(added2, 40);
+    assert!(upgraded2);
+    assert_eq!(bond.total_points, 120);
+    assert_eq!(bond.tier(), PetBondTier::Familiar);
+
+    // Same day further additions yield 0.
+    assert_eq!(bond.add_points(10, "2026-12-11"), (0, false));
+
+    // Next day resets today_points cap.
+    let (added3, _) = bond.add_points(120, "2026-12-12");
+    assert_eq!(added3, 120);
+    assert_eq!(bond.total_points, 240);
+
+    let (added4, upgraded4) = bond.add_points(120, "2026-12-13");
+    assert_eq!(added4, 120);
+    assert!(upgraded4);
+    assert_eq!(bond.tier(), PetBondTier::Synced);
+}
+
+#[test]
+fn daily_journal_resets_across_days() {
+    let mut journal = PetDailyJournal::default();
+    journal.record_commit("2026-12-11");
+    journal.record_file_reviewed("2026-12-11");
+    journal.record_focus_minutes(25, "2026-12-11");
+    journal.record_interaction("2026-12-11");
+    assert_eq!(journal.commits, 1);
+    assert_eq!(journal.files_reviewed, 1);
+    assert_eq!(journal.focus_minutes, 25);
+    assert_eq!(journal.interactions, 1);
+
+    journal.record_commit("2026-12-12");
+    assert_eq!(journal.date, "2026-12-12");
+    assert_eq!(journal.commits, 1);
+    assert_eq!(journal.files_reviewed, 0);
+    assert_eq!(journal.focus_minutes, 0);
+    assert_eq!(journal.interactions, 0);
+}
+
+#[test]
+fn focus_state_lifecycle_counts_down_pauses_and_completes() {
+    let mut focus = PetFocusState::default();
+    assert!(!focus.is_active());
+    focus.start(25);
+    assert_eq!(focus.status, PetFocusStatus::Running);
+    assert_eq!(focus.formatted_remaining(), "25:00");
+    assert!(!focus.tick(60.0));
+    assert_eq!(focus.formatted_remaining(), "24:00");
+
+    focus.pause();
+    assert_eq!(focus.status, PetFocusStatus::Paused);
+    assert!(!focus.tick(120.0));
+    assert_eq!(focus.formatted_remaining(), "24:00");
+
+    focus.resume();
+    assert_eq!(focus.status, PetFocusStatus::Running);
+    assert!(focus.tick(1500.0));
+    assert_eq!(focus.status, PetFocusStatus::Completed);
+    assert_eq!(focus.progress_ratio(), 1.0);
+}
+
+#[test]
+fn v3_achievements_unlock_new_accessories_and_progress_reports_all_twelve() {
+    let mut settings = PetSettings::default();
+    settings.bond.total_points = 360;
+    settings.bond.focus_sessions_completed = 3;
+    settings.bond.conflicts_resolved = 5;
+    settings.bond.reviews_completed = 5;
+
+    let snap = compute_pet_growth(
+        &PetActivitySummary::default(),
+        &settings,
+        date(2026, 12, 11),
+    );
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::FocusCompanion)
+    );
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::BondSynced)
+    );
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::ConflictSolver)
+    );
+    assert!(
+        snap.unlocked_achievements
+            .contains(&PetAchievement::ReviewMentor)
+    );
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::Glasses));
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::Bowtie));
+    assert!(snap.unlocked_accessories.contains(&PetAccessory::HardHat));
+
+    let progress = compute_achievement_progress(&PetActivitySummary::default(), &settings, &snap);
+    assert_eq!(progress.len(), 12);
+    assert!(progress.iter().all(|p| p.target > 0));
+}
+
+#[test]
+fn legacy_v1_pet_settings_json_deserializes_with_v3_defaults() {
+    let legacy = r#"{"species":"dog","nickname":"Biscuit","habitat":"docked"}"#;
+    let parsed: PetSettings = serde_json::from_str(legacy).expect("legacy json should parse");
+    assert_eq!(parsed.species, PetSpecies::Dog);
+    assert!(parsed.typing_accompaniment);
+    assert!(parsed.workspace_awareness);
+    assert!(!parsed.quiet_mode);
+    assert!(!parsed.reduced_motion);
+    assert_eq!(parsed.bond, PetBondState::default());
+    assert_eq!(parsed.journal, PetDailyJournal::default());
 }

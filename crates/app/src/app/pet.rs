@@ -41,6 +41,9 @@ impl GitHunk {
             accessory_goggles: t!("pet.accessory.goggles").to_string().into(),
             accessory_halo: t!("pet.accessory.halo").to_string().into(),
             accessory_crown: t!("pet.accessory.crown").to_string().into(),
+            accessory_glasses: t!("pet.accessory.glasses").to_string().into(),
+            accessory_bowtie: t!("pet.accessory.bowtie").to_string().into(),
+            accessory_hard_hat: t!("pet.accessory.hard_hat").to_string().into(),
             action_undock: t!("pet.action.undock").to_string().into(),
             action_dock: t!("pet.action.dock").to_string().into(),
             action_toggle_wander: t!("pet.action.toggle_wander").to_string().into(),
@@ -260,13 +263,15 @@ pub(crate) fn scan_pet_activity_with_cache(
     let empty_stats = HashMap::new();
     let inputs: Vec<githunk_activity::model::RepoActivityInput<'_>> = scanned
         .iter()
-        .map(|(ctx, name, scan)| githunk_activity::model::RepoActivityInput {
-            common_dir: ctx.common_dir.as_path(),
-            work_dir: ctx.work_dir.as_path(),
-            display_name: name.as_str(),
-            scan: scan.as_ref(),
-            line_stats: &empty_stats,
-        })
+        .map(
+            |(ctx, name, scan)| githunk_activity::model::RepoActivityInput {
+                common_dir: ctx.common_dir.as_path(),
+                work_dir: ctx.work_dir.as_path(),
+                display_name: name.as_str(),
+                scan: scan.as_ref(),
+                line_stats: &empty_stats,
+            },
+        )
         .collect();
     let scope_set = scope_repo.map(|path| HashSet::from([path.clone()]));
     let summary = githunk_activity::build_pet_activity_summary(
@@ -372,7 +377,6 @@ impl GitHunk {
                 .ok();
         }));
     }
-
 
     pub(crate) fn sync_pet_runtime(&mut self, window: &Window, cx: &mut Context<Self>) {
         let viewport = window.viewport_size();
