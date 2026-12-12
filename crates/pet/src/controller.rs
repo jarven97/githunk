@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::{Context, EventEmitter};
 
 use crate::model::{
-    PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetLabels, PetScene, PetSettings, PetSpecies,
-    PetWeatherMode,
+    PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetScene,
+    PetSettings, PetSpecies, PetTouchZone, PetWeatherMode,
 };
 use crate::runtime::{
     PetMotion, PetPointerReleaseOutcome, PetRuntimeState, SPEECH_BUBBLE_DURATION,
@@ -25,6 +25,7 @@ pub struct PetController {
     pub growth: PetGrowthSnapshot,
     pub runtime: PetRuntimeState,
     pub labels: PetLabels,
+    pub interaction_labels: PetInteractionLabels,
     pub window_size_px: (f32, f32),
     pub rem_scale: f32,
     pub cursor_px: Option<(f32, f32)>,
@@ -44,6 +45,7 @@ impl PetController {
             growth,
             runtime,
             labels,
+            interaction_labels: PetInteractionLabels::default(),
             window_size_px: (1280.0, 800.0),
             rem_scale: 1.0,
             cursor_px: None,
@@ -96,6 +98,11 @@ impl PetController {
         cx.notify();
     }
 
+    pub fn set_interaction_labels(&mut self, labels: PetInteractionLabels, cx: &mut Context<Self>) {
+        self.interaction_labels = labels;
+        cx.notify();
+    }
+
     /// Synchronizes window geometry, modal flag, and busy status using dirty checks
     /// so calling this during parent render never causes redundant notifications.
     pub fn sync_window_and_busy(
@@ -111,10 +118,18 @@ impl PetController {
         let prev_motion = self.runtime.motion;
         let prev_busy = self.runtime.is_busy;
         let prev_label = self.runtime.busy_label.clone();
+        let mut cursor_chase_cancelled = false;
 
         self.window_size_px = window_size_px;
         self.rem_scale = rem_scale;
         self.modal_open = modal_open;
+        if modal_open && self.runtime.cursor_chase {
+            self.runtime.cursor_chase = false;
+            self.runtime.cursor_chase_until = None;
+            self.runtime.cursor_chase_moving = false;
+            self.runtime.laser_dot_px = None;
+            cursor_chase_cancelled = true;
+        }
         self.runtime
             .sync_busy(is_busy, busy_label, self.growth.mood, now);
         self.runtime
@@ -128,6 +143,7 @@ impl PetController {
         if prev_motion != self.runtime.motion
             || prev_busy != self.runtime.is_busy
             || prev_label != self.runtime.busy_label
+            || cursor_chase_cancelled
         {
             cx.notify();
         }
@@ -219,6 +235,8 @@ impl PetController {
             PetGitEvent::PullUpdated => Some(self.labels.event_pull.to_string()),
             PetGitEvent::MergeSuccess => Some(self.labels.event_merge.to_string()),
             PetGitEvent::BranchSwitched => Some(self.labels.event_branch_switch.to_string()),
+            PetGitEvent::StashSaved => Some(self.interaction_labels.event_stash.to_string()),
+            PetGitEvent::TagCreated => Some(self.interaction_labels.event_tag.to_string()),
             PetGitEvent::MergeConflict => Some(self.labels.event_conflict.to_string()),
             PetGitEvent::OperationFailed => Some(self.labels.stumble_default_message.to_string()),
             PetGitEvent::LevelUpOrUnlock => Some(self.labels.event_level_up.to_string()),
@@ -239,17 +257,13 @@ impl PetController {
         cx.notify();
     }
 
-    pub fn handle_click(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.species.is_visible() {
-            return;
-        }
-        let now = Instant::now();
+    fn click_head_message(&self, now: Instant) -> String {
         let is_combo = self.runtime.pet_combo_count >= 2
             && self.runtime.last_petted_at.is_some_and(|prev| {
                 now.saturating_duration_since(prev) <= crate::runtime::PET_COMBO_WINDOW
             });
 
-        let msg = if is_combo {
+        if is_combo {
             self.labels.combo_delight_message.to_string()
         } else if self.growth.today_commits > 0 {
             format!(
@@ -258,8 +272,98 @@ impl PetController {
             )
         } else {
             self.labels.petted_idle_message.to_string()
-        };
-        self.runtime.trigger_petted(msg, self.growth.mood, now);
+        }
+    }
+
+    pub fn handle_click(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        let msg = self.click_head_message(now);
+        self.runtime.trigger_zone_touch(
+            PetTouchZone::Head,
+            msg,
+            &self.interaction_labels,
+            self.growth.mood,
+            now,
+        );
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn handle_zone_click(&mut self, zone: PetTouchZone, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        let msg = self.click_head_message(now);
+        self.runtime
+            .trigger_zone_touch(zone, msg, &self.interaction_labels, self.growth.mood, now);
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn feed_treat(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        self.runtime.trigger_feed_treat(
+            self.settings.species,
+            &self.interaction_labels,
+            self.growth.mood,
+            now,
+        );
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn do_trick(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        self.runtime.trigger_trick(
+            self.settings.species,
+            &self.interaction_labels,
+            self.growth.mood,
+            now,
+        );
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn handle_double_click(&mut self, cx: &mut Context<Self>) {
+        self.do_trick(cx);
+    }
+
+    pub fn toggle_cursor_chase(&mut self, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        let was_docked = self.settings.habitat == PetHabitatMode::Docked;
+        let next = !self.runtime.cursor_chase;
+        if next && was_docked {
+            self.settings.habitat = PetHabitatMode::FreeRoam;
+            self.runtime
+                .set_habitat(PetHabitatMode::FreeRoam, self.growth.mood, now);
+            cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
+        }
+        self.runtime
+            .set_cursor_chase(next, &self.interaction_labels, self.growth.mood, now);
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    pub fn handle_scroll_tickle(&mut self, delta_y: f32, cx: &mut Context<Self>) {
+        if !self.settings.species.is_visible() {
+            return;
+        }
+        let now = Instant::now();
+        self.runtime
+            .trigger_scroll_tickle(delta_y, self.growth.mood, now);
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -281,9 +385,38 @@ impl PetController {
         cx.notify();
     }
 
+    pub fn handle_docked_mouse_down_with_clicks(
+        &mut self,
+        origin_px: (f32, f32),
+        click_count: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if click_count >= 2 {
+            self.do_trick(cx);
+            return;
+        }
+        self.handle_docked_mouse_down(origin_px, cx);
+    }
+
     pub fn handle_roam_mouse_down(&mut self, origin_px: (f32, f32), cx: &mut Context<Self>) {
         self.runtime.begin_roam_press(origin_px);
         cx.notify();
+    }
+
+    pub fn handle_roam_mouse_down_with_meta(
+        &mut self,
+        origin_px: (f32, f32),
+        click_count: usize,
+        zone: PetTouchZone,
+        cx: &mut Context<Self>,
+    ) {
+        if click_count >= 2 {
+            self.runtime.pending_click_zone = None;
+            self.do_trick(cx);
+            return;
+        }
+        self.runtime.pending_click_zone = Some(zone);
+        self.handle_roam_mouse_down(origin_px, cx);
     }
 
     pub fn handle_window_mouse_move(
@@ -348,22 +481,31 @@ impl PetController {
         );
         match outcome {
             PetPointerReleaseOutcome::Clicked => {
-                self.handle_click(cx);
+                let zone = self
+                    .runtime
+                    .pending_click_zone
+                    .take()
+                    .unwrap_or(PetTouchZone::Head);
+                self.handle_zone_click(zone, cx);
             }
             PetPointerReleaseOutcome::DockedInStatusBar => {
+                self.runtime.pending_click_zone = None;
                 self.settings.habitat = PetHabitatMode::Docked;
                 cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
                 self.ensure_ticker(cx);
                 cx.notify();
             }
             PetPointerReleaseOutcome::DroppedInWindow(norm) => {
+                self.runtime.pending_click_zone = None;
                 self.settings.habitat = PetHabitatMode::FreeRoam;
                 self.settings.roam_pos = norm;
                 cx.emit(PetControllerEvent::SettingsChanged(self.settings.clone()));
                 self.ensure_ticker(cx);
                 cx.notify();
             }
-            PetPointerReleaseOutcome::None => {}
+            PetPointerReleaseOutcome::None => {
+                self.runtime.pending_click_zone = None;
+            }
         }
     }
 

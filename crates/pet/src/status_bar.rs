@@ -6,19 +6,26 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, Subscription, Window, div, px,
+    AnyElement, App, Context, Entity, MouseButton, MouseDownEvent, ScrollDelta, ScrollEvent,
+    Subscription, Window, div, px,
 };
 
 use crate::controller::PetController;
-use crate::model::{PetGrowthSnapshot, PetHabitatMode, PetLabels, PetSettings, PetSpecies};
+use crate::model::{
+    PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetSettings, PetSpecies,
+};
 use crate::runtime::{PetFacing, PetRuntimeState};
 use crate::sprites::{PetSpriteParams, render_minimal_busy_indicator, render_pet_canvas};
 
 pub type StatusBarMouseDownFn = Rc<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type StatusBarActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type StatusBarScrollFn = Rc<dyn Fn(f32, &mut Window, &mut App)>;
 
 pub struct StatusBarPetCallbacks {
     pub on_mouse_down: StatusBarMouseDownFn,
+    pub on_scroll_tickle: StatusBarScrollFn,
+    pub on_feed_treat: StatusBarActionFn,
+    pub on_do_trick: StatusBarActionFn,
     pub on_undock: StatusBarActionFn,
     pub on_throw_toy: StatusBarActionFn,
     pub on_open_card: StatusBarActionFn,
@@ -52,11 +59,37 @@ impl Render for PetStatusBarView {
             on_mouse_down: Rc::new({
                 let c = controller_weak.clone();
                 move |event, _, cx| {
+                    let pos = (f32::from(event.position.x), f32::from(event.position.y));
+                    let click_count = event.click_count;
                     c.update(cx, |this, cx| {
-                        this.handle_docked_mouse_down(
-                            (f32::from(event.position.x), f32::from(event.position.y)),
-                            cx,
-                        );
+                        this.handle_docked_mouse_down_with_clicks(pos, click_count, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_scroll_tickle: Rc::new({
+                let c = controller_weak.clone();
+                move |delta_y, _, cx| {
+                    c.update(cx, |this, cx| {
+                        this.handle_scroll_tickle(delta_y, cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_feed_treat: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.feed_treat(cx);
+                    })
+                    .ok();
+                }
+            }),
+            on_do_trick: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| {
+                        this.do_trick(cx);
                     })
                     .ok();
                 }
@@ -114,6 +147,7 @@ impl Render for PetStatusBarView {
             &ctrl.growth,
             &ctrl.runtime,
             &ctrl.labels,
+            &ctrl.interaction_labels,
             callbacks,
             window,
             cx,
@@ -135,11 +169,13 @@ impl Render for PetStatusBarView {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_status_bar_pet_slot(
     settings: &PetSettings,
     growth: &PetGrowthSnapshot,
     runtime: &PetRuntimeState,
     labels: &PetLabels,
+    ilabels: &PetInteractionLabels,
     callbacks: StatusBarPetCallbacks,
     window: &Window,
     cx: &App,
@@ -241,12 +277,17 @@ pub fn render_status_bar_pet_slot(
     let sprite_h = px((22.0 * rem_scale).round());
 
     let on_mouse_down = callbacks.on_mouse_down;
+    let on_scroll_tickle = callbacks.on_scroll_tickle;
+    let on_feed_treat = callbacks.on_feed_treat;
+    let on_do_trick = callbacks.on_do_trick;
     let on_undock = callbacks.on_undock;
     let on_throw_toy = callbacks.on_throw_toy;
     let on_open_card = callbacks.on_open_card;
     let on_open_settings = callbacks.on_open_settings;
     let on_hide = callbacks.on_hide;
 
+    let label_feed_treat = ilabels.action_feed_treat.clone();
+    let label_do_trick = ilabels.action_do_trick.clone();
     let label_undock = labels.action_undock.clone();
     let label_throw_toy = labels.action_throw_toy.clone();
     let label_open_card = labels.action_open_card.clone();
@@ -265,6 +306,8 @@ pub fn render_status_bar_pet_slot(
         physics: runtime.physics.clone(),
         elapsed_secs: runtime.elapsed_secs,
         frame_tick: runtime.anim_tick,
+        treat_progress: runtime.active_treat.map(|t| t.progress),
+        trick_progress: runtime.trick_progress,
         ..PetSpriteParams::default()
     });
 
@@ -285,17 +328,38 @@ pub fn render_status_bar_pet_slot(
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 on_mouse_down(event, window, cx);
             })
+            .on_scroll(move |event: &ScrollEvent, window, cx| {
+                let delta_y = match event.delta {
+                    ScrollDelta::Lines(delta) => delta.y,
+                    ScrollDelta::Pixels(delta) => f32::from(delta.y) / 24.0,
+                };
+                on_scroll_tickle(delta_y, window, cx);
+                cx.stop_propagation();
+            })
             .context_menu(move |menu, _window, _cx| {
+                let on_feed_treat = on_feed_treat.clone();
+                let on_do_trick = on_do_trick.clone();
                 let on_undock = on_undock.clone();
                 let on_throw_toy = on_throw_toy.clone();
                 let on_open_card = on_open_card.clone();
                 let on_open_settings = on_open_settings.clone();
                 let on_hide = on_hide.clone();
-                menu.item(PopupMenuItem::new(label_undock.clone()).on_click(
+                menu.item(PopupMenuItem::new(label_feed_treat.clone()).on_click(
                     move |_, window, cx| {
-                        on_undock(window, cx);
+                        on_feed_treat(window, cx);
                     },
                 ))
+                .item(
+                    PopupMenuItem::new(label_do_trick.clone()).on_click(move |_, window, cx| {
+                        on_do_trick(window, cx);
+                    }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new(label_undock.clone()).on_click(move |_, window, cx| {
+                        on_undock(window, cx);
+                    }),
+                )
                 .item(
                     PopupMenuItem::new(label_throw_toy.clone()).on_click(move |_, window, cx| {
                         on_throw_toy(window, cx);

@@ -7,23 +7,27 @@ use gpui_kit::component::tag::Tag;
 use gpui_kit::component::{ActiveTheme, Selectable as _, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, FontWeight, MouseButton, Pixels, SharedString,
-    Subscription, Window, div, px, relative,
+    AnyElement, App, Bounds, Context, Entity, FontWeight, MouseButton, Pixels, ScrollDelta,
+    ScrollEvent, SharedString, Subscription, Window, div, px, relative,
 };
 
 use crate::controller::PetController;
 use crate::model::{
-    PetGrowthSnapshot, PetHabitatMode, PetLabels, PetMood, PetPreviewPose, PetSettings, PetSpecies,
-    PetWeather,
+    PetGrowthSnapshot, PetHabitatMode, PetInteractionLabels, PetLabels, PetMood, PetPreviewPose,
+    PetSettings, PetSpecies, PetTouchZone, PetWeather,
 };
 use crate::physics::PetPhysicsState;
-use crate::runtime::{PetFacing, PetMicroAction, PetMotion};
+use crate::runtime::{
+    EATING_DURATION, PetFacing, PetMicroAction, PetMotion, TRICK_DURATION, detect_touch_zone,
+};
 use crate::sprites::{PetSpriteParams, render_pet_canvas};
 
 pub type PetCardActionFn = Rc<dyn Fn(&mut Window, &mut App)>;
 
 pub struct PetGrowthCardCallbacks {
     pub on_pet_click: PetCardActionFn,
+    pub on_feed_treat: PetCardActionFn,
+    pub on_do_trick: PetCardActionFn,
     pub on_toggle_habitat: PetCardActionFn,
     pub on_open_settings: PetCardActionFn,
 }
@@ -56,6 +60,18 @@ impl Render for PetGrowthCardView {
                     c.update(cx, |this, cx| this.handle_click(cx)).ok();
                 }
             }),
+            on_feed_treat: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| this.feed_treat(cx)).ok();
+                }
+            }),
+            on_do_trick: Rc::new({
+                let c = controller_weak.clone();
+                move |_, cx| {
+                    c.update(cx, |this, cx| this.do_trick(cx)).ok();
+                }
+            }),
             on_toggle_habitat: Rc::new({
                 let c = controller_weak.clone();
                 move |_, cx| {
@@ -78,7 +94,10 @@ impl Render for PetGrowthCardView {
             &ctrl.runtime.physics,
             ctrl.runtime.elapsed_secs,
             ctrl.runtime.anim_tick,
+            ctrl.runtime.active_treat.map(|t| t.progress),
+            ctrl.runtime.trick_progress,
             &ctrl.labels,
+            &ctrl.interaction_labels,
             callbacks,
             window,
             cx,
@@ -99,6 +118,10 @@ pub struct PetPreviewStageView {
     last_click_at: Option<Instant>,
     transient_until: Option<Instant>,
     transient_motion: Option<PetMotion>,
+    treat_started_at: Option<Instant>,
+    treat_progress: Option<f32>,
+    trick_started_at: Option<Instant>,
+    trick_progress: f32,
     stage_bounds: Option<Bounds<Pixels>>,
     ticker_running: bool,
     last_tick_at: Option<Instant>,
@@ -122,6 +145,10 @@ impl PetPreviewStageView {
             last_click_at: None,
             transient_until: None,
             transient_motion: None,
+            treat_started_at: None,
+            treat_progress: None,
+            trick_started_at: None,
+            trick_progress: 0.0,
             stage_bounds: None,
             ticker_running: false,
             last_tick_at: None,
@@ -170,23 +197,43 @@ impl PetPreviewStageView {
                         if this.transient_until.is_some_and(|u| now >= u) {
                             this.transient_until = None;
                             this.transient_motion = None;
+                            this.treat_started_at = None;
+                            this.treat_progress = None;
+                            this.trick_started_at = None;
+                            this.trick_progress = 0.0;
+                        }
+                        if let Some(started) = this.treat_started_at {
+                            let elapsed = now.saturating_duration_since(started).as_secs_f32();
+                            this.treat_progress =
+                                Some((elapsed / EATING_DURATION.as_secs_f32()).clamp(0.0, 1.0));
+                        }
+                        if let Some(started) = this.trick_started_at {
+                            let elapsed = now.saturating_duration_since(started).as_secs_f32();
+                            this.trick_progress =
+                                (elapsed / TRICK_DURATION.as_secs_f32()).clamp(0.0, 1.0);
                         }
                         let motion = this.effective_motion(now);
                         let sleeping = motion == PetMotion::Sleep;
                         let tail_speed = match motion {
-                            PetMotion::Sleep => 1.1,
+                            PetMotion::Sleep | PetMotion::TummyFull => 1.1,
                             PetMotion::Celebrate
                             | PetMotion::ComboDelight
                             | PetMotion::Petted
-                            | PetMotion::Rubbing => 11.5,
-                            PetMotion::Busy => 10.5,
+                            | PetMotion::Rubbing
+                            | PetMotion::Trick
+                            | PetMotion::BellyTickle => 11.5,
+                            PetMotion::Busy | PetMotion::Eating => 10.5,
                             _ => 3.2,
                         };
                         let (tilt, nod, ear_l, ear_r) = match motion {
-                            PetMotion::Petted | PetMotion::Rubbing => (0.08, 0.10, -0.32, -0.32),
-                            PetMotion::Celebrate | PetMotion::ComboDelight => {
+                            PetMotion::Petted | PetMotion::Rubbing | PetMotion::BellyTickle => {
+                                (0.08, 0.10, -0.32, -0.32)
+                            }
+                            PetMotion::Celebrate | PetMotion::ComboDelight | PetMotion::Trick => {
                                 (0.0, -0.06, 0.16, 0.16)
                             }
+                            PetMotion::Eating => (0.04, 0.14, 0.08, 0.08),
+                            PetMotion::TailPoke => (-0.20, -0.08, -0.35, -0.35),
                             _ => (
                                 this.physics.look_x * 0.14,
                                 this.physics.look_y * 0.08,
@@ -226,26 +273,93 @@ impl PetPreviewStageView {
         }
     }
 
-    fn handle_stage_click(&mut self, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let in_window = self.last_click_at.is_some_and(|prev| {
-            now.saturating_duration_since(prev) <= Duration::from_millis(2_000)
-        });
-        self.combo_count = if in_window {
-            self.combo_count.saturating_add(1)
-        } else {
-            1
-        };
-        self.last_click_at = Some(now);
-        self.physics.trigger_pet_squish();
-        if self.combo_count >= 3 {
-            self.transient_motion = Some(PetMotion::ComboDelight);
-            self.transient_until = Some(now + Duration::from_millis(1_500));
-            self.physics.trigger_jump(1.1);
-        } else {
-            self.transient_motion = Some(PetMotion::Petted);
-            self.transient_until = Some(now + Duration::from_millis(1_100));
+    fn handle_stage_mouse_down(
+        &mut self,
+        click_count: usize,
+        pos_px: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        if click_count >= 2 {
+            self.trigger_local_trick(cx);
+            return;
         }
+        let zone = self
+            .stage_bounds
+            .map(|b| {
+                let rel_x = ((pos_px.0 - f32::from(b.left())) / f32::from(b.size.width).max(1.0))
+                    .clamp(0.0, 1.0);
+                let rel_y = ((pos_px.1 - f32::from(b.top())) / f32::from(b.size.height).max(1.0))
+                    .clamp(0.0, 1.0);
+                detect_touch_zone(rel_x, rel_y, PetFacing::Right)
+            })
+            .unwrap_or(PetTouchZone::Head);
+        let now = Instant::now();
+        match zone {
+            PetTouchZone::Head => {
+                let in_window = self.last_click_at.is_some_and(|prev| {
+                    now.saturating_duration_since(prev) <= Duration::from_millis(2_000)
+                });
+                self.combo_count = if in_window {
+                    self.combo_count.saturating_add(1)
+                } else {
+                    1
+                };
+                self.last_click_at = Some(now);
+                self.physics.trigger_pet_squish();
+                if self.combo_count >= 3 {
+                    self.transient_motion = Some(PetMotion::ComboDelight);
+                    self.transient_until = Some(now + Duration::from_millis(1_500));
+                    self.physics.trigger_jump(1.1);
+                } else {
+                    self.transient_motion = Some(PetMotion::Petted);
+                    self.transient_until = Some(now + Duration::from_millis(1_100));
+                }
+            }
+            PetTouchZone::Belly => {
+                self.treat_started_at = None;
+                self.treat_progress = None;
+                self.trick_started_at = None;
+                self.transient_motion = Some(PetMotion::BellyTickle);
+                self.transient_until = Some(now + Duration::from_millis(1_200));
+                self.physics.trigger_belly_wiggle();
+            }
+            PetTouchZone::Tail => {
+                self.treat_started_at = None;
+                self.treat_progress = None;
+                self.trick_started_at = None;
+                self.transient_motion = Some(PetMotion::TailPoke);
+                self.transient_until = Some(now + Duration::from_millis(1_100));
+                self.physics.trigger_tail_startle();
+            }
+        }
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    fn trigger_local_feed(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.trick_started_at = None;
+        self.trick_progress = 0.0;
+        self.treat_started_at = Some(now);
+        self.treat_progress = Some(0.0);
+        self.transient_motion = Some(PetMotion::Eating);
+        self.transient_until = Some(now + EATING_DURATION);
+        self.physics.trigger_munch_nod();
+        self.controller.update(cx, |ctrl, cx| ctrl.feed_treat(cx));
+        self.ensure_ticker(cx);
+        cx.notify();
+    }
+
+    fn trigger_local_trick(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.treat_started_at = None;
+        self.treat_progress = None;
+        self.trick_started_at = Some(now);
+        self.trick_progress = 0.0;
+        self.transient_motion = Some(PetMotion::Trick);
+        self.transient_until = Some(now + TRICK_DURATION);
+        self.physics.trigger_trick_spin();
+        self.controller.update(cx, |ctrl, cx| ctrl.do_trick(cx));
         self.ensure_ticker(cx);
         cx.notify();
     }
@@ -259,6 +373,7 @@ impl Render for PetPreviewStageView {
         let settings = &ctrl.settings;
         let growth = &ctrl.growth;
         let labels = &ctrl.labels;
+        let ilabels = &ctrl.interaction_labels;
 
         let theme = cx.theme();
         let colors = theme.colors;
@@ -296,6 +411,8 @@ impl Render for PetPreviewStageView {
             elapsed_secs: self.elapsed_secs,
             frame_tick: self.frame_tick,
             opacity: 1.0,
+            treat_progress: self.treat_progress,
+            trick_progress: self.trick_progress,
             ..PetSpriteParams::default()
         });
 
@@ -325,8 +442,29 @@ impl Render for PetPreviewStageView {
             })
             .on_mouse_down(MouseButton::Left, {
                 let view = view_weak.clone();
-                move |_, _, cx| {
-                    view.update(cx, |this, cx| this.handle_stage_click(cx)).ok();
+                move |event, _, cx| {
+                    let pos = (f32::from(event.position.x), f32::from(event.position.y));
+                    let click_count = event.click_count;
+                    view.update(cx, |this, cx| {
+                        this.handle_stage_mouse_down(click_count, pos, cx)
+                    })
+                    .ok();
+                }
+            })
+            .on_scroll({
+                let view = view_weak.clone();
+                move |event: &ScrollEvent, _, cx| {
+                    let delta_y = match event.delta {
+                        ScrollDelta::Lines(delta) => delta.y,
+                        ScrollDelta::Pixels(delta) => f32::from(delta.y) / 24.0,
+                    };
+                    view.update(cx, |this, cx| {
+                        this.physics.trigger_scroll_hop(delta_y >= 0.0);
+                        this.ensure_ticker(cx);
+                        cx.notify();
+                    })
+                    .ok();
+                    cx.stop_propagation();
                 }
             })
             .on_mouse_move({
@@ -453,10 +591,25 @@ impl Render for PetPreviewStageView {
                                     PetPreviewPose::Sleep,
                                     labels.preview_sleep.clone(),
                                 ))
-                                .child(pose_btn(
-                                    PetPreviewPose::Rainy,
-                                    labels.preview_rain.clone(),
-                                )),
+                                .child(pose_btn(PetPreviewPose::Rainy, labels.preview_rain.clone()))
+                                .child(
+                                    Button::new("settings-pet-feed-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .label(ilabels.action_feed_treat.clone())
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.trigger_local_feed(cx);
+                                        })),
+                                )
+                                .child(
+                                    Button::new("settings-pet-trick-btn")
+                                        .xsmall()
+                                        .ghost()
+                                        .label(ilabels.action_do_trick.clone())
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.trigger_local_trick(cx);
+                                        })),
+                                ),
                         ),
                 ),
             )
@@ -475,6 +628,7 @@ pub fn render_pet_growth_card(
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
+    let ilabels = PetInteractionLabels::default();
     render_pet_growth_card_with_physics(
         settings,
         growth,
@@ -483,7 +637,10 @@ pub fn render_pet_growth_card(
         &PetPhysicsState::default(),
         frame_tick as f32 * 0.016,
         frame_tick,
+        None,
+        0.0,
         labels,
+        &ilabels,
         callbacks,
         window,
         cx,
@@ -499,7 +656,10 @@ pub fn render_pet_growth_card_with_physics(
     physics: &PetPhysicsState,
     elapsed_secs: f32,
     frame_tick: u32,
+    treat_progress: Option<f32>,
+    trick_progress: f32,
     labels: &PetLabels,
+    ilabels: &PetInteractionLabels,
     callbacks: PetGrowthCardCallbacks,
     window: &Window,
     cx: &App,
@@ -562,6 +722,8 @@ pub fn render_pet_growth_card_with_physics(
         physics: physics.clone(),
         elapsed_secs,
         frame_tick,
+        treat_progress,
+        trick_progress,
         ..PetSpriteParams::default()
     });
 
@@ -572,6 +734,8 @@ pub fn render_pet_growth_card_with_physics(
     };
 
     let on_pet_click = callbacks.on_pet_click;
+    let on_feed_treat = callbacks.on_feed_treat;
+    let on_do_trick = callbacks.on_do_trick;
     let on_toggle_habitat = callbacks.on_toggle_habitat;
     let on_open_settings = callbacks.on_open_settings;
 
@@ -672,6 +836,26 @@ pub fn render_pet_growth_card_with_physics(
                     .flex_shrink_0()
                     .items_center()
                     .gap_2()
+                    .child(
+                        Button::new("activity-pet-feed-btn")
+                            .debug_selector(|| "activity-pet-feed-btn".into())
+                            .label(ilabels.action_feed_treat.clone())
+                            .small()
+                            .ghost()
+                            .on_click(move |_, window, cx| {
+                                on_feed_treat(window, cx);
+                            }),
+                    )
+                    .child(
+                        Button::new("activity-pet-trick-btn")
+                            .debug_selector(|| "activity-pet-trick-btn".into())
+                            .label(ilabels.action_do_trick.clone())
+                            .small()
+                            .ghost()
+                            .on_click(move |_, window, cx| {
+                                on_do_trick(window, cx);
+                            }),
+                    )
                     .child(
                         Button::new("activity-pet-toggle-habitat")
                             .debug_selector(|| "activity-pet-toggle-habitat".into())

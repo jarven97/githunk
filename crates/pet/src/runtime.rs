@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use chrono::{Local, Timelike};
 
 use crate::model::{
-    PetGitEvent, PetHabitatMode, PetMood, PetScene, PetSettings, PetSpecies, PetWanderZone,
-    PetWeather, PetWeatherMode, default_roam_pos,
+    PetGitEvent, PetHabitatMode, PetInteractionLabels, PetMood, PetScene, PetSettings, PetSpecies,
+    PetTouchZone, PetWanderZone, PetWeather, PetWeatherMode, default_roam_pos,
 };
 use crate::physics::PetPhysicsState;
 
@@ -26,6 +26,13 @@ pub const PET_COMBO_WINDOW: Duration = Duration::from_millis(2_200);
 pub const SPEECH_BUBBLE_DURATION: Duration = Duration::from_millis(2_600);
 pub const LIGHTNING_FLASH_DURATION: Duration = Duration::from_millis(280);
 pub const TOY_PLAY_DURATION: Duration = Duration::from_millis(3_400);
+pub const EATING_DURATION: Duration = Duration::from_millis(2_400);
+pub const TUMMY_FULL_DURATION: Duration = Duration::from_millis(2_200);
+pub const TRICK_DURATION: Duration = Duration::from_millis(1_800);
+pub const BELLY_TICKLE_DURATION: Duration = Duration::from_millis(1_200);
+pub const TAIL_POKE_DURATION: Duration = Duration::from_millis(1_100);
+pub const CURSOR_CHASE_MAX_DURATION: Duration = Duration::from_secs(30);
+pub const FEED_COMBO_WINDOW: Duration = Duration::from_secs(25);
 
 pub const ACTIVE_TICK_INTERVAL: Duration = Duration::from_millis(16);
 pub const AMBIENT_FX_TICK_INTERVAL: Duration = Duration::from_millis(33);
@@ -56,6 +63,35 @@ pub enum PetMotion {
     BeachSunbathe,
     NightSleep,
     Mischief,
+    Eating,
+    TummyFull,
+    Trick,
+    BellyTickle,
+    TailPoke,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PetTreat {
+    pub progress: f32,
+    pub expires_at: Instant,
+    next_munch_stage: u8,
+}
+
+pub fn detect_touch_zone(rel_x: f32, rel_y: f32, facing: PetFacing) -> PetTouchZone {
+    let rx = rel_x.clamp(0.0, 1.0);
+    let ry = rel_y.clamp(0.0, 1.0);
+    if ry < 0.44 {
+        return PetTouchZone::Head;
+    }
+    let front_x = match facing {
+        PetFacing::Right => rx,
+        PetFacing::Left => 1.0 - rx,
+    };
+    if front_x < 0.30 {
+        PetTouchZone::Tail
+    } else {
+        PetTouchZone::Belly
+    }
 }
 
 /// Spontaneous idle micro-behaviors so the pet feels alive even when parked.
@@ -144,6 +180,20 @@ pub struct PetRuntimeState {
     pub pet_combo_count: u8,
     pub last_petted_at: Option<Instant>,
     pub active_toy: Option<PetToy>,
+    pub active_treat: Option<PetTreat>,
+    pub feed_combo_count: u8,
+    pub last_fed_at: Option<Instant>,
+    pub cursor_chase: bool,
+    pub cursor_chase_until: Option<Instant>,
+    pub cursor_chase_moving: bool,
+    pub laser_dot_px: Option<(f32, f32)>,
+    pub toss_vx_px: f32,
+    last_drag_sample: Option<(f32, Instant)>,
+    last_drag_vx_px: f32,
+    pub trick_progress: f32,
+    pub session_interactions: u32,
+    pub pending_click_zone: Option<PetTouchZone>,
+    last_scroll_at: Option<Instant>,
     pub physics: PetPhysicsState,
     pub anim_tick: u32,
     pub elapsed_secs: f32,
@@ -191,6 +241,20 @@ impl PetRuntimeState {
             pet_combo_count: 0,
             last_petted_at: None,
             active_toy: None,
+            active_treat: None,
+            feed_combo_count: 0,
+            last_fed_at: None,
+            cursor_chase: false,
+            cursor_chase_until: None,
+            cursor_chase_moving: false,
+            laser_dot_px: None,
+            toss_vx_px: 0.0,
+            last_drag_sample: None,
+            last_drag_vx_px: 0.0,
+            trick_progress: 0.0,
+            session_interactions: 0,
+            pending_click_zone: None,
+            last_scroll_at: None,
             physics: PetPhysicsState::new(),
             anim_tick: 0,
             elapsed_secs: 0.0,
@@ -269,7 +333,9 @@ impl PetRuntimeState {
                 PetScene::None => PetMotion::Idle,
             };
         }
-        if self.habitat == PetHabitatMode::FreeRoam && self.target_norm.is_some() {
+        if self.habitat == PetHabitatMode::FreeRoam
+            && (self.target_norm.is_some() || (self.cursor_chase && self.cursor_chase_moving))
+        {
             return PetMotion::Walk;
         }
         if mood.is_sleep_state() {
@@ -289,6 +355,10 @@ impl PetRuntimeState {
         self.busy_label = if is_busy { busy_label } else { None };
         if is_busy {
             self.target_norm = None;
+            self.cursor_chase = false;
+            self.cursor_chase_until = None;
+            self.cursor_chase_moving = false;
+            self.toss_vx_px = 0.0;
             self.clear_scene();
             self.micro_action = PetMicroAction::None;
         }
@@ -518,6 +588,159 @@ impl PetRuntimeState {
         self.motion = self.resolve_motion(mood, now);
     }
 
+    pub fn trigger_feed_treat(
+        &mut self,
+        species: PetSpecies,
+        ilabels: &PetInteractionLabels,
+        mood: PetMood,
+        now: Instant,
+    ) {
+        self.clear_scene();
+        self.micro_action = PetMicroAction::None;
+        self.target_norm = None;
+        self.active_toy = None;
+        self.toss_vx_px = 0.0;
+
+        let in_window = self
+            .last_fed_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) <= FEED_COMBO_WINDOW);
+        if in_window {
+            self.feed_combo_count = self.feed_combo_count.saturating_add(1);
+        } else {
+            self.feed_combo_count = 1;
+        }
+        self.last_fed_at = Some(now);
+        self.session_interactions = self.session_interactions.saturating_add(1);
+
+        if self.feed_combo_count >= 3 {
+            self.feed_combo_count = 0;
+            self.active_treat = None;
+            self.transient_motion = Some((PetMotion::TummyFull, now + TUMMY_FULL_DURATION));
+            self.physics.trigger_belly_wiggle();
+            self.speech_bubble =
+                Some((ilabels.feed_full.to_string(), now + SPEECH_BUBBLE_DURATION));
+        } else {
+            self.active_treat = Some(PetTreat {
+                progress: 0.0,
+                expires_at: now + EATING_DURATION,
+                next_munch_stage: 0,
+            });
+            self.transient_motion = Some((PetMotion::Eating, now + EATING_DURATION));
+            self.physics.trigger_munch_nod();
+            self.speech_bubble = Some((
+                ilabels.feed_message(species).to_string(),
+                now + SPEECH_BUBBLE_DURATION,
+            ));
+        }
+        self.motion = self.resolve_motion(mood, now);
+    }
+
+    pub fn trigger_trick(
+        &mut self,
+        species: PetSpecies,
+        ilabels: &PetInteractionLabels,
+        mood: PetMood,
+        now: Instant,
+    ) {
+        self.clear_scene();
+        self.micro_action = PetMicroAction::None;
+        self.target_norm = None;
+        self.toss_vx_px = 0.0;
+        self.session_interactions = self.session_interactions.saturating_add(1);
+        self.trick_progress = 0.0;
+        self.transient_motion = Some((PetMotion::Trick, now + TRICK_DURATION));
+        self.physics.trigger_trick_spin();
+        self.speech_bubble = Some((
+            ilabels.trick_message(species).to_string(),
+            now + SPEECH_BUBBLE_DURATION,
+        ));
+        self.motion = self.resolve_motion(mood, now);
+    }
+
+    pub fn trigger_zone_touch(
+        &mut self,
+        zone: PetTouchZone,
+        head_message: String,
+        ilabels: &PetInteractionLabels,
+        mood: PetMood,
+        now: Instant,
+    ) {
+        self.session_interactions = self.session_interactions.saturating_add(1);
+        match zone {
+            PetTouchZone::Head => {
+                self.trigger_petted(head_message, mood, now);
+            }
+            PetTouchZone::Belly => {
+                self.clear_scene();
+                self.micro_action = PetMicroAction::None;
+                self.transient_motion = Some((PetMotion::BellyTickle, now + BELLY_TICKLE_DURATION));
+                self.physics.trigger_belly_wiggle();
+                self.speech_bubble = Some((
+                    ilabels.belly_tickle.to_string(),
+                    now + SPEECH_BUBBLE_DURATION,
+                ));
+                self.motion = self.resolve_motion(mood, now);
+            }
+            PetTouchZone::Tail => {
+                self.clear_scene();
+                self.micro_action = PetMicroAction::None;
+                self.facing = match self.facing {
+                    PetFacing::Left => PetFacing::Right,
+                    PetFacing::Right => PetFacing::Left,
+                };
+                self.transient_motion = Some((PetMotion::TailPoke, now + TAIL_POKE_DURATION));
+                self.physics.trigger_tail_startle();
+                self.speech_bubble =
+                    Some((ilabels.tail_poke.to_string(), now + SPEECH_BUBBLE_DURATION));
+                self.motion = self.resolve_motion(mood, now);
+            }
+        }
+    }
+
+    pub fn set_cursor_chase(
+        &mut self,
+        enabled: bool,
+        ilabels: &PetInteractionLabels,
+        mood: PetMood,
+        now: Instant,
+    ) {
+        self.cursor_chase = enabled;
+        self.cursor_chase_moving = false;
+        self.cursor_chase_until = enabled.then(|| now + CURSOR_CHASE_MAX_DURATION);
+        if enabled {
+            self.clear_scene();
+            self.micro_action = PetMicroAction::None;
+            self.target_norm = None;
+            self.active_toy = None;
+            self.toss_vx_px = 0.0;
+            self.physics.trigger_ear_twitch(true);
+            self.physics.trigger_ear_twitch(false);
+            self.speech_bubble = Some((
+                ilabels.chase_start.to_string(),
+                now + SPEECH_BUBBLE_DURATION,
+            ));
+        } else {
+            self.speech_bubble =
+                Some((ilabels.chase_stop.to_string(), now + SPEECH_BUBBLE_DURATION));
+        }
+        self.motion = self.resolve_motion(mood, now);
+    }
+
+    pub fn trigger_scroll_tickle(&mut self, delta_y: f32, mood: PetMood, now: Instant) {
+        if self
+            .last_scroll_at
+            .is_some_and(|prev| now.saturating_duration_since(prev) < Duration::from_millis(90))
+        {
+            return;
+        }
+        self.last_scroll_at = Some(now);
+        self.clear_scene();
+        self.micro_action = PetMicroAction::None;
+        self.session_interactions = self.session_interactions.saturating_add(1);
+        self.physics.trigger_scroll_hop(delta_y >= 0.0);
+        self.motion = self.resolve_motion(mood, now);
+    }
+
     pub fn trigger_git_event(
         &mut self,
         event: PetGitEvent,
@@ -527,15 +750,25 @@ impl PetRuntimeState {
     ) {
         self.micro_action = PetMicroAction::None;
         match event {
-            PetGitEvent::CommitSuccess | PetGitEvent::PushSuccess | PetGitEvent::MergeSuccess => {
+            PetGitEvent::CommitSuccess
+            | PetGitEvent::PushSuccess
+            | PetGitEvent::MergeSuccess
+            | PetGitEvent::StashSaved
+            | PetGitEvent::TagCreated => {
                 self.clear_scene();
-                self.transient_motion = Some((PetMotion::Celebrate, now + CELEBRATE_DURATION));
-                self.physics
-                    .trigger_jump(if event == PetGitEvent::PushSuccess {
+                let dur = if event == PetGitEvent::TagCreated {
+                    Duration::from_millis(2_000)
+                } else {
+                    CELEBRATE_DURATION
+                };
+                self.transient_motion = Some((PetMotion::Celebrate, now + dur));
+                self.physics.trigger_jump(
+                    if event == PetGitEvent::PushSuccess || event == PetGitEvent::TagCreated {
                         1.55
                     } else {
                         1.25
-                    });
+                    },
+                );
             }
             PetGitEvent::PullUpdated | PetGitEvent::BranchSwitched => {
                 self.clear_scene();
@@ -569,6 +802,10 @@ impl PetRuntimeState {
         self.hovering_dock_zone = false;
         self.target_norm = None;
         self.active_toy = None;
+        self.cursor_chase = false;
+        self.cursor_chase_until = None;
+        self.cursor_chase_moving = false;
+        self.toss_vx_px = 0.0;
         self.micro_action = PetMicroAction::None;
         self.physics.clear_drag_tracking();
         if habitat == PetHabitatMode::FreeRoam {
@@ -588,6 +825,9 @@ impl PetRuntimeState {
         self.drag_origin_px = Some(origin_px);
         self.drag_moved_past_threshold = false;
         self.hovering_dock_zone = false;
+        self.toss_vx_px = 0.0;
+        self.last_drag_sample = Some((origin_px.0, Instant::now()));
+        self.last_drag_vx_px = 0.0;
     }
 
     pub fn begin_roam_press(&mut self, origin_px: (f32, f32)) {
@@ -597,6 +837,12 @@ impl PetRuntimeState {
         self.drag_moved_past_threshold = false;
         self.target_norm = None;
         self.active_toy = None;
+        self.cursor_chase = false;
+        self.cursor_chase_until = None;
+        self.cursor_chase_moving = false;
+        self.toss_vx_px = 0.0;
+        self.last_drag_sample = Some((origin_px.0, Instant::now()));
+        self.last_drag_vx_px = 0.0;
         self.micro_action = PetMicroAction::None;
     }
 
@@ -642,7 +888,19 @@ impl PetRuntimeState {
         }
 
         if self.dragging {
-            self.physics.record_drag_cursor_x(cursor_px.0, 0.016);
+            let mut sample_dt = 0.016f32;
+            if let Some((prev_x, prev_at)) = self.last_drag_sample {
+                let dt_s = now.saturating_duration_since(prev_at).as_secs_f32();
+                if dt_s >= 0.002 {
+                    sample_dt = dt_s.min(0.1);
+                    let raw_vx = ((cursor_px.0 - prev_x) / dt_s).clamp(-900.0, 900.0);
+                    self.last_drag_vx_px = self.last_drag_vx_px * 0.45 + raw_vx * 0.55;
+                    self.last_drag_sample = Some((cursor_px.0, now));
+                }
+            } else {
+                self.last_drag_sample = Some((cursor_px.0, now));
+            }
+            self.physics.record_drag_cursor_x(cursor_px.0, sample_dt);
             let new_norm = Self::pixel_to_norm(cursor_px, window_size_px);
             if (new_norm.0 - self.pos_norm.0).abs() > 0.002 {
                 self.facing = if new_norm.0 < self.pos_norm.0 {
@@ -719,11 +977,15 @@ impl PetRuntimeState {
         let snap_to_dock = self.hovering_dock_zone || dist_from_bottom < DOCK_SNAP_BOTTOM_PX;
         self.hovering_dock_zone = false;
 
+        let release_vx = self.last_drag_vx_px;
+        self.last_drag_sample = None;
+        self.last_drag_vx_px = 0.0;
         if snap_to_dock {
             self.habitat = PetHabitatMode::Docked;
             self.target_norm = None;
             self.next_wander_at = None;
             self.active_toy = None;
+            self.toss_vx_px = 0.0;
             self.clear_scene();
             self.facing = PetFacing::Right;
             self.physics.trigger_drop_bounce();
@@ -733,6 +995,11 @@ impl PetRuntimeState {
             self.habitat = PetHabitatMode::FreeRoam;
             self.pos_norm = Self::pixel_to_norm(cursor_px, window_size_px);
             self.target_norm = None;
+            if release_vx.abs() >= 140.0 {
+                self.toss_vx_px = (release_vx * 0.55).clamp(-420.0, 420.0);
+            } else {
+                self.toss_vx_px = 0.0;
+            }
             self.physics.trigger_drop_bounce();
             self.schedule_next_wander(mood, now);
             self.schedule_next_micro(mood, now);
@@ -765,7 +1032,13 @@ impl PetRuntimeState {
                 None
             };
         }
-        if self.physics.is_animating_actively() || self.hovering_pet || self.active_toy.is_some() {
+        if self.physics.is_animating_actively()
+            || self.hovering_pet
+            || self.active_toy.is_some()
+            || self.active_treat.is_some()
+            || self.cursor_chase
+            || self.toss_vx_px.abs() > 8.0
+        {
             return Some(ACTIVE_TICK_INTERVAL);
         }
         match self.motion {
@@ -779,7 +1052,12 @@ impl PetRuntimeState {
             | PetMotion::ComboDelight
             | PetMotion::ToyChase
             | PetMotion::LevelUp
-            | PetMotion::Mischief => Some(ACTIVE_TICK_INTERVAL),
+            | PetMotion::Mischief
+            | PetMotion::Eating
+            | PetMotion::TummyFull
+            | PetMotion::Trick
+            | PetMotion::BellyTickle
+            | PetMotion::TailPoke => Some(ACTIVE_TICK_INTERVAL),
             PetMotion::BeachSunbathe | PetMotion::NightSleep => Some(AMBIENT_FX_TICK_INTERVAL),
             PetMotion::Sleep => {
                 if self.habitat == PetHabitatMode::FreeRoam && self.weather != PetWeather::Sunny {
@@ -1024,6 +1302,133 @@ impl PetRuntimeState {
 
         let mut pos_changed = false;
 
+        // Active treat drop + eating progress
+        if let Some(mut treat) = self.active_treat {
+            if now >= treat.expires_at {
+                self.active_treat = None;
+                self.physics.trigger_pet_squish();
+                self.physics.trigger_jump(0.75);
+            } else {
+                let total = EATING_DURATION.as_secs_f32().max(0.01);
+                let remaining = treat
+                    .expires_at
+                    .saturating_duration_since(now)
+                    .as_secs_f32();
+                treat.progress = (1.0 - remaining / total).clamp(0.0, 1.0);
+                let milestones = [0.25f32, 0.55, 0.80];
+                if let Some(&threshold) = milestones.get(treat.next_munch_stage as usize)
+                    && treat.progress >= threshold
+                {
+                    treat.next_munch_stage = treat.next_munch_stage.saturating_add(1);
+                    self.physics.trigger_munch_nod();
+                }
+                self.active_treat = Some(treat);
+            }
+        }
+
+        // Advance species trick progress while Trick transient is active
+        if self
+            .transient_motion
+            .is_some_and(|(m, until)| m == PetMotion::Trick && now < until)
+        {
+            self.trick_progress =
+                (self.trick_progress + dt / TRICK_DURATION.as_secs_f32()).clamp(0.0, 1.0);
+        } else {
+            self.trick_progress = 0.0;
+        }
+
+        // Toss horizontal glide momentum with exponential damping and safe-area clamping
+        if !self.dragging && self.toss_vx_px.abs() > 8.0 && self.habitat == PetHabitatMode::FreeRoam
+        {
+            let pet_size = (
+                ROAM_PET_BASE_W_PX * rem_scale,
+                ROAM_PET_BASE_H_PX * rem_scale,
+            );
+            let (min_x, max_x, _min_y, _max_y) = Self::safe_area_px(window_size_px, pet_size);
+            let span_x = (max_x - min_x).max(1.0);
+            let cur_px = self.clamped_pixel_pos(window_size_px, pet_size);
+            let raw_next_x = cur_px.0 + self.toss_vx_px * dt;
+            if (self.toss_vx_px).abs() > 12.0 {
+                self.facing = if self.toss_vx_px < 0.0 {
+                    PetFacing::Left
+                } else {
+                    PetFacing::Right
+                };
+            }
+            let clamped_x = raw_next_x.clamp(min_x, max_x);
+            self.pos_norm.0 = ((clamped_x - min_x) / span_x).clamp(0.0, 1.0);
+            if (clamped_x - raw_next_x).abs() > 0.5 {
+                self.toss_vx_px = 0.0;
+                self.physics.trigger_drop_bounce();
+            } else {
+                self.toss_vx_px *= (-5.5 * dt).exp();
+                if self.toss_vx_px.abs() <= 8.0 {
+                    self.toss_vx_px = 0.0;
+                }
+            }
+            pos_changed = true;
+        }
+
+        // Cursor-chase laser pointer mode
+        if self.cursor_chase {
+            let expired = self.cursor_chase_until.is_some_and(|until| now >= until);
+            if modal_open
+                || self.is_busy
+                || self.dragging
+                || self.habitat != PetHabitatMode::FreeRoam
+                || expired
+            {
+                self.cursor_chase = false;
+                self.cursor_chase_until = None;
+                self.cursor_chase_moving = false;
+                self.laser_dot_px = None;
+            } else if let Some(cursor) = cursor_px {
+                self.laser_dot_px = Some(cursor);
+                let pet_size = (
+                    ROAM_PET_BASE_W_PX * rem_scale,
+                    ROAM_PET_BASE_H_PX * rem_scale,
+                );
+                let (min_x, max_x, min_y, max_y) = Self::safe_area_px(window_size_px, pet_size);
+                let span_x = (max_x - min_x).max(1.0);
+                let span_y = (max_y - min_y).max(1.0);
+                let cur_px = self.clamped_pixel_pos(window_size_px, pet_size);
+                let center_x = cur_px.0 + pet_size.0 * 0.5;
+                let center_y = cur_px.1 + pet_size.1 * 0.5;
+                let dx = cursor.0 - center_x;
+                let dy = cursor.1 - center_y;
+                let dist = dx.hypot(dy);
+                if dx.abs() > 2.0 {
+                    self.facing = if dx < 0.0 {
+                        PetFacing::Left
+                    } else {
+                        PetFacing::Right
+                    };
+                }
+                let stop_radius = 48.0 * rem_scale;
+                if dist > stop_radius && self.transient_motion.is_none() {
+                    let sprint_px = 210.0 * rem_scale * dt;
+                    let step_len = sprint_px.min(dist - stop_radius);
+                    let ratio = step_len / dist.max(1.0);
+                    let next_x = (cur_px.0 + dx * ratio).clamp(min_x, max_x);
+                    let next_y = (cur_px.1 + dy * ratio).clamp(min_y, max_y);
+                    self.pos_norm = (
+                        ((next_x - min_x) / span_x).clamp(0.0, 1.0),
+                        ((next_y - min_y) / span_y).clamp(0.0, 1.0),
+                    );
+                    self.cursor_chase_moving = true;
+                    pos_changed = true;
+                } else {
+                    self.cursor_chase_moving = false;
+                }
+            } else {
+                self.cursor_chase_moving = false;
+                self.laser_dot_px = None;
+            }
+        } else {
+            self.cursor_chase_moving = false;
+            self.laser_dot_px = None;
+        }
+
         // Toy arc + chase behavior
         if let Some(mut toy) = self.active_toy {
             if now >= toy.expires_at {
@@ -1090,6 +1495,8 @@ impl PetRuntimeState {
             && self.transient_motion.is_none()
             && self.active_scene == PetScene::None
             && self.active_toy.is_none()
+            && !self.cursor_chase
+            && self.toss_vx_px.abs() <= 8.0
             && !self.physics.is_rubbing_active()
         {
             if !settings.allow_wander || mood.is_sleep_state() {
@@ -1221,22 +1628,30 @@ impl PetRuntimeState {
             PetMotion::Sleep | PetMotion::NightSleep | PetMotion::BeachSunbathe
         );
         let tail_speed = match resolved {
-            PetMotion::Sleep | PetMotion::NightSleep => 1.1,
+            PetMotion::Sleep | PetMotion::NightSleep | PetMotion::TummyFull => 1.5,
             PetMotion::Celebrate
             | PetMotion::LevelUp
             | PetMotion::ComboDelight
             | PetMotion::Petted
-            | PetMotion::Rubbing => 11.5,
-            PetMotion::Busy | PetMotion::ToyChase => 10.5,
+            | PetMotion::Rubbing
+            | PetMotion::Trick
+            | PetMotion::BellyTickle => 11.5,
+            PetMotion::Busy | PetMotion::ToyChase | PetMotion::Eating => 10.0,
             PetMotion::Walk => 7.5,
             _ if self.hovering_pet || self.physics.cursor_near => 5.8,
             _ => 2.8,
         };
         let (target_tilt, target_nod, target_ear_l, target_ear_r) = match resolved {
-            PetMotion::Rubbing | PetMotion::Petted => (0.08, 0.10, -0.34, -0.34),
-            PetMotion::ComboDelight | PetMotion::Celebrate | PetMotion::LevelUp => {
-                (0.0, -0.06, 0.16, 0.16)
+            PetMotion::Rubbing | PetMotion::Petted | PetMotion::BellyTickle => {
+                (0.08, 0.10, -0.34, -0.34)
             }
+            PetMotion::ComboDelight
+            | PetMotion::Celebrate
+            | PetMotion::LevelUp
+            | PetMotion::Trick => (0.0, -0.06, 0.16, 0.16),
+            PetMotion::Eating => (0.04, 0.14, 0.08, 0.08),
+            PetMotion::TummyFull => (-0.06, 0.10, -0.22, -0.22),
+            PetMotion::TailPoke => (-0.20, -0.08, -0.35, -0.35),
             PetMotion::PickedUp => (0.0, 0.12, -0.28, -0.28),
             PetMotion::Stumble => (-0.12, -0.06, 0.24, -0.18),
             PetMotion::Mischief => (-0.15, 0.05, 0.10, -0.12),

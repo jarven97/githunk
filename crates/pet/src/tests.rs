@@ -6,9 +6,10 @@ use crate::painter::Affine2D;
 use crate::{
     ACTIVE_TICK_INTERVAL, BubbleHorizontalAlign, CURSOR_AVOID_RADIUS_PX, CURSOR_LOOK_RADIUS_PX,
     IDLE_TICK_INTERVAL, PetAccessory, PetAchievement, PetActivityDay, PetActivitySummary,
-    PetFacing, PetGitEvent, PetHabitatMode, PetMicroAction, PetMood, PetMotion, PetPhysicsState,
-    PetPointerReleaseOutcome, PetRuntimeState, PetSettings, PetSpecies, PetStage, PetWanderZone,
-    Spring1D, bubble_horizontal_align, compute_pet_growth, evaluate_rig,
+    PetFacing, PetGitEvent, PetHabitatMode, PetInteractionLabels, PetMicroAction, PetMood,
+    PetMotion, PetPhysicsState, PetPointerReleaseOutcome, PetRuntimeState, PetSettings, PetSpecies,
+    PetStage, PetTouchZone, PetWanderZone, Spring1D, bubble_horizontal_align, compute_pet_growth,
+    detect_touch_zone, evaluate_rig,
 };
 
 fn date(y: i32, m: u32, d: u32) -> NaiveDate {
@@ -294,6 +295,11 @@ fn rig_evaluates_cleanly_for_all_species_motions_and_lods() {
         PetMotion::BeachSunbathe,
         PetMotion::NightSleep,
         PetMotion::Mischief,
+        PetMotion::Eating,
+        PetMotion::TummyFull,
+        PetMotion::Trick,
+        PetMotion::BellyTickle,
+        PetMotion::TailPoke,
     ];
     for &species in &PetSpecies::ALL_ANIMALS {
         for motion in motions {
@@ -307,6 +313,7 @@ fn rig_evaluates_cleanly_for_all_species_motions_and_lods() {
                     1.25,
                     side,
                     false,
+                    0.5,
                 );
                 assert_eq!(rig.lod_mini, side <= 30.0);
                 assert!(rig.body_scale.0.is_finite() && rig.body_scale.1.is_finite());
@@ -547,4 +554,282 @@ fn weather_modes_and_scenes_drive_motion_and_tick_intervals() {
     );
     assert_eq!(rt.active_scene, crate::PetScene::None);
     assert_eq!(rt.motion, PetMotion::Walk);
+}
+
+#[test]
+fn feed_treat_sets_eating_and_triple_feed_triggers_tummy_full() {
+    let mut now = Instant::now();
+    let ilabels = PetInteractionLabels::default();
+    let settings = PetSettings::default();
+    let mut rt = PetRuntimeState::default();
+
+    rt.trigger_feed_treat(PetSpecies::Cat, &ilabels, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Eating);
+    assert!(rt.active_treat.is_some());
+    assert_eq!(rt.feed_combo_count, 1);
+    assert_eq!(
+        rt.active_speech_bubble(now),
+        Some(ilabels.feed_cat.as_ref())
+    );
+
+    // Step midway through eating and confirm treat progress advances cleanly
+    now += Duration::from_millis(800);
+    rt.step(
+        0.016,
+        (1280.0, 800.0),
+        1.0,
+        &settings,
+        PetMood::Chill,
+        None,
+        false,
+        now,
+    );
+    assert!(
+        rt.active_treat
+            .is_some_and(|t| t.progress > 0.25 && t.progress < 0.9)
+    );
+
+    // Second feed inside combo window keeps Eating; third feed triggers TummyFull
+    now += Duration::from_millis(500);
+    rt.trigger_feed_treat(PetSpecies::Cat, &ilabels, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::Eating);
+    assert_eq!(rt.feed_combo_count, 2);
+
+    now += Duration::from_millis(400);
+    rt.trigger_feed_treat(PetSpecies::Cat, &ilabels, PetMood::Chill, now);
+    assert_eq!(rt.motion, PetMotion::TummyFull);
+    assert!(rt.active_treat.is_none());
+    assert_eq!(rt.feed_combo_count, 0);
+    assert_eq!(
+        rt.active_speech_bubble(now),
+        Some(ilabels.feed_full.as_ref())
+    );
+}
+
+#[test]
+fn species_tricks_advance_progress_and_evaluate_distinct_rigs_for_all_species() {
+    let mut now = Instant::now();
+    let ilabels = PetInteractionLabels::default();
+    let settings = PetSettings::default();
+
+    for &species in &PetSpecies::ALL_ANIMALS {
+        let mut rt = PetRuntimeState::default();
+        rt.trigger_trick(species, &ilabels, PetMood::OnFire, now);
+        assert_eq!(rt.motion, PetMotion::Trick);
+        assert_eq!(
+            rt.active_speech_bubble(now),
+            Some(ilabels.trick_message(species).as_ref())
+        );
+
+        for _ in 0..20 {
+            now += Duration::from_millis(40);
+            rt.step(
+                0.04,
+                (1280.0, 800.0),
+                1.0,
+                &settings,
+                PetMood::OnFire,
+                None,
+                false,
+                now,
+            );
+        }
+        assert!(rt.trick_progress > 0.2 && rt.trick_progress <= 1.0);
+
+        let rig = evaluate_rig(
+            species,
+            PetMotion::Trick,
+            PetMicroAction::None,
+            PetMood::OnFire,
+            &rt.physics,
+            rt.elapsed_secs,
+            68.0,
+            false,
+            0.5,
+        );
+        assert!(rig.body_tilt.is_finite() && rig.head_tilt.is_finite());
+        assert!(rig.tail_angle.is_finite());
+    }
+}
+
+#[test]
+fn detect_touch_zone_respects_head_belly_tail_for_both_facings() {
+    assert_eq!(
+        detect_touch_zone(0.5, 0.2, PetFacing::Right),
+        PetTouchZone::Head
+    );
+    assert_eq!(
+        detect_touch_zone(0.1, 0.3, PetFacing::Left),
+        PetTouchZone::Head
+    );
+
+    // Facing Right: left side (< 0.30) is rear/tail; middle/front (>= 0.30) is belly
+    assert_eq!(
+        detect_touch_zone(0.15, 0.72, PetFacing::Right),
+        PetTouchZone::Tail
+    );
+    assert_eq!(
+        detect_touch_zone(0.55, 0.72, PetFacing::Right),
+        PetTouchZone::Belly
+    );
+
+    // Facing Left: right side (> 0.70 => front_x < 0.30) is rear/tail
+    assert_eq!(
+        detect_touch_zone(0.85, 0.72, PetFacing::Left),
+        PetTouchZone::Tail
+    );
+    assert_eq!(
+        detect_touch_zone(0.45, 0.72, PetFacing::Left),
+        PetTouchZone::Belly
+    );
+}
+
+#[test]
+fn zone_petting_triggers_belly_tickle_and_tail_poke_facing_flip() {
+    let now = Instant::now();
+    let ilabels = PetInteractionLabels::default();
+    let mut rt = PetRuntimeState::default();
+    assert_eq!(rt.facing, PetFacing::Right);
+
+    rt.trigger_zone_touch(
+        PetTouchZone::Belly,
+        "head".into(),
+        &ilabels,
+        PetMood::Chill,
+        now,
+    );
+    assert_eq!(rt.motion, PetMotion::BellyTickle);
+    assert_eq!(
+        rt.active_speech_bubble(now),
+        Some(ilabels.belly_tickle.as_ref())
+    );
+
+    rt.trigger_zone_touch(
+        PetTouchZone::Tail,
+        "head".into(),
+        &ilabels,
+        PetMood::Chill,
+        now + Duration::from_millis(50),
+    );
+    assert_eq!(rt.motion, PetMotion::TailPoke);
+    assert_eq!(rt.facing, PetFacing::Left);
+    assert_eq!(
+        rt.active_speech_bubble(now + Duration::from_millis(50)),
+        Some(ilabels.tail_poke.as_ref())
+    );
+}
+
+#[test]
+fn cursor_chase_approaches_stops_at_safe_distance_and_cancels_on_modal() {
+    let mut now = Instant::now();
+    let ilabels = PetInteractionLabels::default();
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        ..Default::default()
+    };
+    let win = (1280.0, 800.0);
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.1, 0.5));
+    rt.set_cursor_chase(true, &ilabels, PetMood::Chill, now);
+    assert!(rt.cursor_chase);
+
+    let cursor = (900.0, 420.0);
+    for _ in 0..260 {
+        now += Duration::from_millis(16);
+        rt.step(
+            0.016,
+            win,
+            1.0,
+            &settings,
+            PetMood::Chill,
+            Some(cursor),
+            false,
+            now,
+        );
+    }
+    let pet_size = (crate::ROAM_PET_BASE_W_PX, crate::ROAM_PET_BASE_H_PX);
+    let (px, py) = rt.clamped_pixel_pos(win, pet_size);
+    let dist = ((px + pet_size.0 * 0.5) - cursor.0).hypot((py + pet_size.1 * 0.5) - cursor.1);
+    assert!(
+        (46.0..=72.0).contains(&dist),
+        "expected safe chase distance near 48px, got {dist}"
+    );
+
+    // Opening a modal auto-cancels cursor chase cleanly
+    now += Duration::from_millis(16);
+    rt.step(
+        0.016,
+        win,
+        1.0,
+        &settings,
+        PetMood::Chill,
+        Some(cursor),
+        true,
+        now,
+    );
+    assert!(!rt.cursor_chase);
+}
+
+#[test]
+fn scroll_tickle_and_toss_momentum_stay_within_safe_area() {
+    let mut now = Instant::now();
+    let win = (960.0, 640.0);
+    let settings = PetSettings {
+        habitat: PetHabitatMode::FreeRoam,
+        ..Default::default()
+    };
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    rt.trigger_scroll_tickle(1.0, PetMood::Chill, now);
+    assert_eq!(rt.session_interactions, 1);
+    assert!(rt.physics.jump_vel > 0.0);
+
+    // Simulate a fast rightward drag and toss near the right edge
+    rt.begin_roam_press((700.0, 320.0));
+    now += Duration::from_millis(16);
+    assert!(rt.update_pointer_move((760.0, 320.0), win, PetMood::Chill, now));
+    now += Duration::from_millis(16);
+    assert!(rt.update_pointer_move((830.0, 320.0), win, PetMood::Chill, now));
+    let outcome = rt.finish_pointer_up((830.0, 320.0), win, PetMood::Chill, now);
+    assert!(matches!(
+        outcome,
+        PetPointerReleaseOutcome::DroppedInWindow(_)
+    ));
+    assert!(rt.toss_vx_px > 0.0);
+
+    for _ in 0..40 {
+        now += Duration::from_millis(16);
+        rt.step(0.016, win, 1.0, &settings, PetMood::Chill, None, false, now);
+        assert!(rt.pos_norm.0 >= 0.0 && rt.pos_norm.0 <= 1.0);
+        assert!(rt.pos_norm.1 >= 0.0 && rt.pos_norm.1 <= 1.0);
+    }
+}
+
+#[test]
+fn git_events_stash_saved_and_tag_created_celebrate_with_labels() {
+    let now = Instant::now();
+    let ilabels = PetInteractionLabels::default();
+    let mut rt = PetRuntimeState::default();
+
+    rt.trigger_git_event(
+        PetGitEvent::StashSaved,
+        Some(ilabels.event_stash.to_string()),
+        PetMood::Chill,
+        now,
+    );
+    assert_eq!(rt.motion, PetMotion::Celebrate);
+    assert_eq!(
+        rt.active_speech_bubble(now),
+        Some(ilabels.event_stash.as_ref())
+    );
+
+    rt.trigger_git_event(
+        PetGitEvent::TagCreated,
+        Some(ilabels.event_tag.to_string()),
+        PetMood::Chill,
+        now + Duration::from_millis(100),
+    );
+    assert_eq!(rt.motion, PetMotion::Celebrate);
+    assert_eq!(
+        rt.active_speech_bubble(now + Duration::from_millis(100)),
+        Some(ilabels.event_tag.as_ref())
+    );
 }
