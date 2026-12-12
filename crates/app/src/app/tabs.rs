@@ -478,6 +478,9 @@ impl GitHunk {
     }
 
     pub(crate) fn persisted_tab_path_fast(tab: &RepoTab) -> PathBuf {
+        if let Some(root) = tab.parent_stack.first() {
+            return root.clone();
+        }
         tab.snapshot
             .as_ref()
             .and_then(|snapshot| {
