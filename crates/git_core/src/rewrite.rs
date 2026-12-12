@@ -366,7 +366,16 @@ pub fn rebase_in_progress(context: &RepoContext) -> bool {
 }
 
 pub fn abort_rebase(cli: &GitCli, context: &RepoContext) -> Result<(), CliError> {
-    cli.run(&context.work_dir, &["rebase", "--abort"])
+    let prev_branches = crate::operations::snapshot_submodule_branches(context);
+    cli.run(&context.work_dir, &["rebase", "--abort"])?;
+    let current_branch = crate::operations::current_local_branch(&context.work_dir);
+    crate::operations::attach_submodules_to_branches_with_previous(
+        cli,
+        context,
+        current_branch.as_deref(),
+        &prev_branches,
+    );
+    Ok(())
 }
 
 fn scratch_dir() -> std::io::Result<PathBuf> {
