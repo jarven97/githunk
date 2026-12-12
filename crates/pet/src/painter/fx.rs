@@ -1,0 +1,451 @@
+use std::f32::consts::TAU;
+
+use gpui_kit::{Hsla, Window};
+
+use crate::model::{PetScene, PetSpecies, PetStage, PetWeather};
+use crate::painter::{DrawCtx, PetRenderParams};
+use crate::rig::EvaluatedRig;
+use crate::runtime::PetMotion;
+
+fn paint_heart(ctx: &DrawCtx, window: &mut Window, cx: f32, cy: f32, r: f32, color: Hsla) {
+    ctx.circle(window, cx - r * 0.42, cy - r * 0.12, r * 0.48, color);
+    ctx.circle(window, cx + r * 0.42, cy - r * 0.12, r * 0.48, color);
+    ctx.poly(
+        window,
+        &[
+            (cx - r * 0.86, cy + r * 0.04),
+            (cx + r * 0.86, cy + r * 0.04),
+            (cx, cy + r * 0.96),
+        ],
+        color,
+    );
+}
+
+fn paint_sparkle(ctx: &DrawCtx, window: &mut Window, cx: f32, cy: f32, r: f32, color: Hsla) {
+    ctx.poly(
+        window,
+        &[
+            (cx, cy - r),
+            (cx + r * 0.34, cy - r * 0.34),
+            (cx + r, cy),
+            (cx + r * 0.34, cy + r * 0.34),
+            (cx, cy + r),
+            (cx - r * 0.34, cy + r * 0.34),
+            (cx - r, cy),
+            (cx - r * 0.34, cy - r * 0.34),
+        ],
+        color,
+    );
+}
+
+fn paint_z_glyph(ctx: &DrawCtx, window: &mut Window, cx: f32, cy: f32, s: f32, color: Hsla) {
+    ctx.stroke_cubic(
+        window,
+        (cx - s, cy - s),
+        &[
+            ((cx, cy - s), (cx + s, cy - s), (cx + s, cy - s)),
+            ((cx, cy), (cx - s, cy + s), (cx - s, cy + s)),
+            ((cx, cy + s), (cx + s, cy + s), (cx + s, cy + s)),
+        ],
+        0.016,
+        color,
+    );
+}
+
+pub fn paint_back_stage_fx(
+    ctx: &DrawCtx,
+    params: &PetRenderParams,
+    rig: &EvaluatedRig,
+    window: &mut Window,
+) {
+    if rig.lod_mini {
+        return;
+    }
+
+    // Night lights-off cozy stage backdrop (soft dark moonlit halo + twinkling stars)
+    if params.motion == PetMotion::NightSleep || params.scene == PetScene::NightSleep {
+        ctx.raw_oval(window, 0.50, 0.56, 0.46, 0.42, ctx.col(0x0F172A, 0.44));
+        ctx.raw_oval(window, 0.50, 0.58, 0.36, 0.32, ctx.col(0x1E293B, 0.30));
+        ctx.raw_circle(window, 0.20, 0.20, 0.075, ctx.col(0xFDE68A, 0.92));
+        ctx.raw_circle(window, 0.23, 0.175, 0.064, ctx.col(0x0F172A, 0.85));
+        let tw = 0.45 + 0.45 * (params.elapsed_secs * 2.4).sin();
+        paint_sparkle(ctx, window, 0.35, 0.16, 0.025, ctx.col(0xFEF08A, tw));
+        paint_sparkle(ctx, window, 0.78, 0.18, 0.028, ctx.col(0xE0E7FF, 1.2 - tw));
+    }
+
+    // Beach sunbathing warm striped beach mat & gentle sun halo
+    if params.motion == PetMotion::BeachSunbathe || params.scene == PetScene::BeachSunbathe {
+        ctx.raw_circle(window, 0.18, 0.17, 0.12, ctx.col(0xFDE047, 0.22));
+        ctx.raw_circle(window, 0.18, 0.17, 0.068, ctx.col(0xFACC15, 0.86));
+        ctx.raw_oval(window, 0.50, 0.84, 0.40, 0.10, ctx.col(0xFDE68A, 0.65));
+        ctx.ellipse_path(
+            window,
+            0.50,
+            0.80,
+            0.34,
+            0.095,
+            ctx.grad(90.0, 0x38BDF8, 0x7DD3FC, 0.88),
+            Some((0.016, ctx.col(0x0284C7, 0.55))),
+        );
+        ctx.raw_oval(window, 0.50, 0.80, 0.12, 0.088, ctx.col(0xFFFBEB, 0.88));
+    }
+
+    // Legend golden aura & LevelUp burst ring
+    if params.motion == PetMotion::LevelUp {
+        let p = (params.elapsed_secs * 2.0) % 1.0;
+        ctx.raw_circle(
+            window,
+            0.50,
+            0.52,
+            0.28 + p * 0.20,
+            ctx.col(0xFACC15, (1.0 - p) * 0.45),
+        );
+    } else if params.stage == PetStage::Legend
+        && !matches!(params.motion, PetMotion::Sleep | PetMotion::NightSleep)
+    {
+        let pulse = 0.11 + 0.06 * (params.elapsed_secs * 3.0).sin();
+        ctx.raw_circle(window, 0.50, 0.52, 0.42, ctx.col(0xFACC15, pulse));
+    }
+
+    // Soft dust puffs behind feet when walking, sprinting, or landing from drop
+    if matches!(
+        params.motion,
+        PetMotion::Walk | PetMotion::Busy | PetMotion::ToyChase
+    ) || params.physics.landing_dust_timer > 0.0
+    {
+        let dust_col = if params.stage == PetStage::Legend {
+            ctx.col(0xFDE047, 0.55)
+        } else {
+            ctx.col(0xCBD5E1, 0.55)
+        };
+        if params.physics.landing_dust_timer > 0.0 {
+            let p = 1.0 - (params.physics.landing_dust_timer / 0.45).clamp(0.0, 1.0);
+            let a = (1.0 - p) * 0.65;
+            let c = ctx.col(0xCBD5E1, a);
+            ctx.raw_circle(
+                window,
+                0.30 - p * 0.12,
+                0.84 - p * 0.04,
+                0.042 * (1.0 - p * 0.3),
+                c,
+            );
+            ctx.raw_circle(
+                window,
+                0.70 + p * 0.12,
+                0.84 - p * 0.04,
+                0.042 * (1.0 - p * 0.3),
+                c,
+            );
+        } else {
+            let shift = (params.elapsed_secs * 3.0) % 1.0;
+            ctx.circle(
+                window,
+                0.22 - shift * 0.10,
+                0.83,
+                0.036 * (1.0 - shift * 0.4),
+                dust_col,
+            );
+            ctx.circle(
+                window,
+                0.28 - shift * 0.08,
+                0.80,
+                0.024 * (1.0 - shift * 0.4),
+                dust_col,
+            );
+        }
+    }
+}
+
+pub fn paint_front_fx_and_weather(
+    ctx: &DrawCtx,
+    params: &PetRenderParams,
+    rig: &EvaluatedRig,
+    window: &mut Window,
+) {
+    let sleeping = matches!(params.motion, PetMotion::Sleep | PetMotion::NightSleep);
+
+    // 1. Weather particles & cozy pastel yellow umbrella (roam & preview stages)
+    if params.show_weather_fx && !rig.lod_mini {
+        match params.weather {
+            PetWeather::Sunny => {
+                let tw = 0.028 + 0.010 * (params.elapsed_secs * 3.5).sin();
+                paint_sparkle(ctx, window, 0.16, 0.16, tw, ctx.col(0xFACC15, 0.82));
+            }
+            PetWeather::Rainy | PetWeather::Thunder => {
+                if !sleeping && params.motion != PetMotion::BeachSunbathe {
+                    // Tilt umbrella gently with body motion
+                    let u_ctx = ctx.with_transform(
+                        (0.52, 0.56),
+                        (1.0, 1.0),
+                        rig.body_tilt * 0.6,
+                        (0.0, 0.0),
+                    );
+                    u_ctx.stroke_line(
+                        window,
+                        (0.64, 0.62),
+                        (0.54, 0.16),
+                        0.020,
+                        u_ctx.col(0x64748B, 0.92),
+                    );
+                    u_ctx.fill_and_stroke_cubic(
+                        window,
+                        (0.28, 0.20),
+                        &[
+                            ((0.36, 0.05), (0.70, 0.05), (0.78, 0.20)),
+                            ((0.68, 0.17), (0.60, 0.17), (0.53, 0.20)),
+                            ((0.46, 0.17), (0.36, 0.17), (0.28, 0.20)),
+                        ],
+                        u_ctx.grad(180.0, 0xFDE047, 0xF59E0B, 0.92),
+                        Some((0.016, u_ctx.col(0x92400E, 0.72))),
+                    );
+                }
+                let drop_col = ctx.col(0x60A5FA, 0.78);
+                for i in 0..6u32 {
+                    let phase = (params.elapsed_secs * 1.9 + i as f32 * 0.23) % 1.0;
+                    let rx = 0.10 + (i as f32) * 0.16;
+                    let ry = 0.04 + phase * 0.84;
+                    ctx.raw_line(window, (rx, ry), (rx - 0.028, ry + 0.082), 0.016, drop_col);
+                    if phase > 0.85 {
+                        let rp = (phase - 0.85) / 0.15;
+                        ctx.raw_oval(
+                            window,
+                            rx - 0.02,
+                            0.89,
+                            0.02 + rp * 0.035,
+                            0.008,
+                            ctx.col(0x93C5FD, (1.0 - rp) * 0.65),
+                        );
+                    }
+                }
+                if params.weather == PetWeather::Thunder && params.lightning_flash {
+                    ctx.raw_oval(window, 0.50, 0.50, 0.50, 0.50, ctx.col(0xFEF9C3, 0.36));
+                    ctx.poly(
+                        window,
+                        &[
+                            (0.24, 0.04),
+                            (0.14, 0.24),
+                            (0.22, 0.24),
+                            (0.15, 0.42),
+                            (0.30, 0.20),
+                            (0.22, 0.20),
+                        ],
+                        ctx.col(0xFACC15, 0.98),
+                    );
+                }
+            }
+            PetWeather::Snowy => {
+                for i in 0..7u32 {
+                    let phase = (params.elapsed_secs * 0.55 + i as f32 * 0.19) % 1.0;
+                    let sway = (phase * TAU + i as f32).sin() * 0.045;
+                    let sx = (0.10 + (i as f32) * 0.135 + sway).clamp(0.04, 0.96);
+                    let sy = 0.04 + phase * 0.86;
+                    let r = if i % 2 == 0 { 0.024 } else { 0.017 };
+                    ctx.raw_circle(window, sx, sy, r, ctx.col(0xFFFFFF, 0.92));
+                    ctx.raw_circle(window, sx, sy, r * 1.45, ctx.col(0xBAE6FD, 0.35));
+                }
+                // Warm breath puff in cold snow!
+                if !sleeping {
+                    let bp = (params.elapsed_secs * 0.9) % 1.0;
+                    ctx.circle(
+                        window,
+                        0.60 + bp * 0.08,
+                        0.48 - bp * 0.04,
+                        0.020 + bp * 0.018,
+                        ctx.col(0xF8FAFC, (1.0 - bp) * 0.55),
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. Expressive motion particles (Zzz curves, snot bubble, hearts, sparkles, sweat drop)
+    match params.motion {
+        PetMotion::Sleep | PetMotion::NightSleep => {
+            if !rig.lod_mini {
+                // Translucent highlighted sleep bubble pulsing gently with breath
+                let breath = 0.5 + 0.5 * params.physics.breath_phase.sin();
+                let br = 0.032 + breath * 0.026;
+                let bx = 0.38;
+                let by = 0.62;
+                ctx.circle(window, bx, by, br, ctx.col(0xBAE6FD, 0.55));
+                ctx.circle(
+                    window,
+                    bx - br * 0.25,
+                    by - br * 0.25,
+                    br * 0.28,
+                    ctx.col(0xFFFFFF, 0.78),
+                );
+
+                // Floating vector Zzz curves
+                let zp = (params.elapsed_secs * 0.7) % 1.0;
+                paint_z_glyph(
+                    ctx,
+                    window,
+                    0.74,
+                    0.34 - zp * 0.10,
+                    0.026,
+                    ctx.col(0x93C5FD, (1.0 - zp * 0.4) * 0.90),
+                );
+                paint_z_glyph(
+                    ctx,
+                    window,
+                    0.83,
+                    0.22 - zp * 0.08,
+                    0.034,
+                    ctx.col(0xBAE6FD, (1.0 - zp * 0.5) * 0.85),
+                );
+            }
+        }
+        PetMotion::Petted | PetMotion::Rubbing => {
+            let p = (params.elapsed_secs * 1.4) % 1.0;
+            let hy = 0.18 - p * 0.10;
+            paint_heart(
+                ctx,
+                window,
+                0.82,
+                hy,
+                0.058,
+                ctx.col(0xFB7185, 1.0 - p * 0.45),
+            );
+        }
+        PetMotion::ComboDelight => {
+            let p = (params.elapsed_secs * 1.8) % 1.0;
+            paint_heart(
+                ctx,
+                window,
+                0.20,
+                0.20 - p * 0.10,
+                0.056,
+                ctx.col(0xFB7185, 1.0 - p * 0.4),
+            );
+            paint_heart(
+                ctx,
+                window,
+                0.82,
+                0.16 - p * 0.12,
+                0.062,
+                ctx.col(0xF43F5E, 1.0 - p * 0.4),
+            );
+            paint_sparkle(ctx, window, 0.50, 0.10, 0.042, ctx.col(0xFACC15, 0.95));
+        }
+        PetMotion::Celebrate | PetMotion::LevelUp => {
+            let tw = 0.042 + 0.015 * (params.elapsed_secs * 9.0).sin();
+            paint_sparkle(ctx, window, 0.16, 0.18, tw, ctx.col(0xFACC15, 0.98));
+            paint_sparkle(ctx, window, 0.84, 0.16, tw * 0.9, ctx.col(0xFB7185, 0.95));
+            if params.motion == PetMotion::LevelUp {
+                paint_sparkle(ctx, window, 0.50, 0.08, tw * 1.1, ctx.col(0xFDE047, 0.98));
+            }
+        }
+        PetMotion::Mischief => {
+            let tw = 0.036 + 0.012 * (params.elapsed_secs * 6.0).sin();
+            paint_sparkle(ctx, window, 0.84, 0.20, tw, ctx.col(0xF472B6, 0.95));
+            paint_sparkle(ctx, window, 0.18, 0.24, tw * 0.8, ctx.col(0xA78BFA, 0.90));
+        }
+        PetMotion::Stumble => {
+            let p = (params.elapsed_secs * 2.4) % 1.0;
+            ctx.circle(
+                window,
+                0.82,
+                0.20 + p * 0.08,
+                0.036,
+                ctx.col(0x38BDF8, 1.0 - p * 0.35),
+            );
+        }
+        _ => {}
+    }
+
+    // 3. Tossed species-themed toy helper (also used by standalone overlay canvas)
+    if let (Some(toy), Some((dx_norm, dy_norm))) = (params.toy, params.toy_rel_offset) {
+        let tx = 0.50 + dx_norm;
+        let arc_lift = if toy.arc_progress < 1.0 {
+            -(toy.arc_progress * std::f32::consts::PI).sin() * 0.55
+        } else {
+            0.0
+        };
+        let ty = 0.76 + dy_norm + arc_lift;
+        paint_standalone_toy_in_ctx(ctx, params.species, tx, ty, toy.spin, window);
+    }
+}
+
+/// Paints a standalone, unclipped species-themed toy centered in `bounds`.
+pub fn paint_standalone_toy(
+    species: PetSpecies,
+    spin: f32,
+    is_dark: bool,
+    bounds: gpui_kit::Bounds<gpui_kit::Pixels>,
+    window: &mut Window,
+) {
+    let ctx = DrawCtx::new(bounds, false, 1.0, is_dark);
+    paint_standalone_toy_in_ctx(&ctx, species, 0.50, 0.50, spin, window);
+}
+
+fn paint_standalone_toy_in_ctx(
+    ctx: &DrawCtx,
+    species: PetSpecies,
+    tx: f32,
+    ty: f32,
+    spin: f32,
+    window: &mut Window,
+) {
+    let ink = ctx.col(0x533423, 0.94);
+    let toy_ctx = ctx.with_transform((tx, ty), (1.0, 1.0), spin * 0.35, (0.0, 0.0));
+    match species {
+        PetSpecies::Cat => {
+            toy_ctx.ellipse_path(
+                window,
+                tx,
+                ty,
+                0.34,
+                0.34,
+                toy_ctx.grad(135.0, 0xFDA4AF, 0xF43F5E, 1.0),
+                Some((0.09, ink)),
+            );
+            toy_ctx.stroke_cubic(
+                window,
+                (tx - 0.18, ty - 0.08),
+                &[(
+                    (tx - 0.04, ty - 0.18),
+                    (tx + 0.08, ty + 0.04),
+                    (tx + 0.20, ty - 0.06),
+                )],
+                0.06,
+                toy_ctx.col(0xFFE4E6, 0.85),
+            );
+        }
+        PetSpecies::Dog | PetSpecies::Shiba => {
+            toy_ctx.ellipse_path(
+                window,
+                tx,
+                ty,
+                0.33,
+                0.33,
+                toy_ctx.grad(135.0, 0xFEF08A, 0xEAB308, 1.0),
+                Some((0.09, ink)),
+            );
+            toy_ctx.stroke_cubic(
+                window,
+                (tx - 0.20, ty - 0.05),
+                &[(
+                    (tx - 0.06, ty + 0.10),
+                    (tx + 0.06, ty + 0.10),
+                    (tx + 0.20, ty - 0.05),
+                )],
+                0.06,
+                toy_ctx.col(0xFFFFFF, 0.85),
+            );
+        }
+        PetSpecies::Fox | PetSpecies::Dino => {
+            toy_ctx.ellipse_path(
+                window,
+                tx,
+                ty,
+                0.33,
+                0.33,
+                toy_ctx.grad(135.0, 0x7DD3FC, 0x0284C7, 1.0),
+                Some((0.09, ink)),
+            );
+            paint_sparkle(&toy_ctx, window, tx, ty, 0.18, toy_ctx.col(0xFEF08A, 0.96));
+        }
+        PetSpecies::None => {}
+    }
+}

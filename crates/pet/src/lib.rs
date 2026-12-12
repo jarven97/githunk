@@ -1,0 +1,40 @@
+pub mod card;
+pub mod controller;
+pub mod growth;
+pub mod model;
+pub mod overlay;
+pub mod painter;
+pub mod physics;
+pub mod rig;
+pub mod runtime;
+pub mod sprites;
+pub mod status_bar;
+
+#[cfg(test)]
+mod tests;
+
+pub use card::{
+    PetGrowthCardCallbacks, PetGrowthCardView, PetPreviewStageView, render_pet_growth_card,
+    render_pet_growth_card_with_physics, render_pet_preview_card,
+};
+pub use controller::{PetController, PetControllerEvent};
+pub use growth::compute_pet_growth;
+pub use model::{
+    PetAccessory, PetAchievement, PetActivityDay, PetActivityScope, PetActivitySummary,
+    PetGitEvent, PetGrowthSnapshot, PetHabitatMode, PetLabels, PetMood, PetPreviewPose, PetScene,
+    PetSettings, PetSpecies, PetStage, PetWanderZone, PetWeather, PetWeatherMode, default_roam_pos,
+};
+pub use overlay::{
+    PetRoamOverlayCallbacks, PetRoamOverlayView, render_pet_roam_overlay,
+    render_pet_roam_overlay_with_toy,
+};
+pub use physics::{CURSOR_LOOK_RADIUS_PX, PetPhysicsState, Spring1D};
+pub use rig::{EvaluatedRig, EyeStyle, MouthStyle, evaluate_rig};
+pub use runtime::{
+    ACTIVE_TICK_INTERVAL, AMBIENT_FX_TICK_INTERVAL, BubbleHorizontalAlign, CURSOR_AVOID_RADIUS_PX,
+    DOCK_DRAG_OUT_THRESHOLD_PX, DOCK_SNAP_BOTTOM_PX, IDLE_TICK_INTERVAL, PET_COMBO_WINDOW,
+    PetFacing, PetMicroAction, PetMotion, PetPointerReleaseOutcome, PetRuntimeState, PetToy,
+    ROAM_PET_BASE_H_PX, ROAM_PET_BASE_W_PX, bubble_horizontal_align,
+};
+pub use sprites::{PetSpriteParams, render_minimal_busy_indicator, render_pet_canvas};
+pub use status_bar::{PetStatusBarView, StatusBarPetCallbacks, render_status_bar_pet_slot};
