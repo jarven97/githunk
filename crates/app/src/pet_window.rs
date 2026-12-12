@@ -158,7 +158,7 @@ impl PetFloatingWindowManager {
                         if let githunk_pet::PetControllerEvent::FloatingPointerOverChanged(_) =
                             event
                         {
-                            this.apply_pointer_passthrough(cx);
+                            this.schedule_sync(cx);
                         }
                     },
                 ),
@@ -313,13 +313,30 @@ impl PetFloatingWindowManager {
             return;
         }
         self.sync_scheduled = true;
-        let weak = cx.entity().downgrade();
-        cx.defer(move |cx| {
-            let _ = weak.update(cx, |this, cx| {
+        // Yield once before calling `this.update` so `sync_now` always runs
+        // after the outer `App::update` drops its `RefCell` borrow; `cx.spawn`
+        // polls synchronously up to the first `.await`, and `cx.defer` runs
+        // inside `App::finish_update` while `App` is still borrowed (causing
+        // `setFrame:` -> `windowDidMove:` -> `handle.update` to fail with
+        // `RefCell already borrowed`).
+        cx.spawn(async move |this, cx| {
+            let mut yielded = false;
+            std::future::poll_fn(|task_cx| {
+                if yielded {
+                    std::task::Poll::Ready(())
+                } else {
+                    yielded = true;
+                    task_cx.waker().wake_by_ref();
+                    std::task::Poll::Pending
+                }
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
                 this.sync_scheduled = false;
                 this.sync_now(cx);
             });
-        });
+        })
+        .detach();
     }
 
     fn main_window_open(&self, cx: &App) -> bool {
@@ -642,20 +659,6 @@ impl PetFloatingWindowManager {
         }
     }
 
-    fn apply_pointer_passthrough(&mut self, cx: &mut Context<Self>) {
-        let Some(pet_win) = self.pet_window else {
-            return;
-        };
-        let ignores_mouse = self.desired_ignores_mouse(self.last_visible, cx);
-        if self.last_ignores_mouse == Some(ignores_mouse) {
-            return;
-        }
-        self.last_ignores_mouse = Some(ignores_mouse);
-        let _ = cx.update_window(pet_win.into(), |_, pet_window, _| {
-            pet_window_platform::set_pet_window_ignores_mouse(pet_window, ignores_mouse);
-        });
-    }
-
     fn set_overlay_floating(&self, active: bool, cx: &mut Context<Self>) {
         self.pet_overlay.update(cx, |overlay, cx| {
             overlay.set_floating_window_active(active, cx);
@@ -923,6 +926,52 @@ mod tests {
                 !overlay.read(cx).is_floating_window_active(),
                 "overlay must stay active when native floating window is not confirmed visible"
             );
+        });
+    }
+
+    #[test]
+    fn floating_pet_sync_runs_outside_active_app_borrow() {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+        });
+        let main_window = cx.add_window(|window, cx| {
+            let empty = cx.new(|_| EmptyView);
+            gpui_kit::base::Root::new(empty, window, cx)
+        });
+        let (controller, overlay, _host, manager) = cx.update(|cx| {
+            let controller = make_test_controller(cx);
+            let overlay = cx.new(|cx| githunk_pet::PetRoamOverlayView::new(controller.clone(), cx));
+            let host = cx.new(|_| PetContextMenuHost::new(controller.clone()));
+            let manager = PetFloatingWindowManager::install(
+                main_window,
+                controller.clone(),
+                overlay.clone(),
+                host.clone(),
+                cx,
+            );
+            (controller, overlay, host, manager)
+        });
+        cx.run_until_parked();
+
+        // Trigger a controller notification: `cx.observe` runs during
+        // `finish_update`, queueing `schedule_sync` onto the foreground
+        // executor rather than running `sync_now` inside `cx.defer` while
+        // `App` is still mutably borrowed.
+        cx.update(|cx| {
+            controller.update(cx, |_, cx| cx.notify());
+        });
+        cx.read(|cx| {
+            assert!(
+                manager.read(cx).sync_scheduled,
+                "sync_now must stay queued until the foreground executor polls"
+            );
+        });
+
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(!manager.read(cx).sync_scheduled);
+            let _ = overlay.read(cx);
         });
     }
 }
