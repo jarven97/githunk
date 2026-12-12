@@ -128,9 +128,12 @@ pub(crate) struct PetFloatingWindowManager {
     popup_menu_batch: u64,
     popup_batch_advance_scheduled: bool,
     #[cfg(test)]
-    test_apply_hook: Option<Rc<dyn Fn(&mut gpui_kit::AsyncApp)>>,
+    test_apply_hook: Option<TestApplyHook>,
     _subscriptions: Vec<Subscription>,
 }
+
+#[cfg(test)]
+type TestApplyHook = Rc<dyn Fn(&mut gpui_kit::AsyncApp)>;
 
 async fn yield_once() {
     let mut yielded = false;
@@ -155,7 +158,7 @@ struct PendingPetSync {
     remove_after_apply: bool,
     update_overlay_from_visibility: bool,
     #[cfg(test)]
-    test_apply_hook: Option<Rc<dyn Fn(&mut gpui_kit::AsyncApp)>>,
+    test_apply_hook: Option<TestApplyHook>,
 }
 
 impl PendingPetSync {
@@ -176,7 +179,7 @@ impl PendingPetSync {
             }
         };
         if self.remove_after_apply {
-            let _ = cx.update(|cx| {
+            cx.update(|cx| {
                 PetFloatingWindowManager::remove_window(self.pet_win, cx);
             });
             return;
