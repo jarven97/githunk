@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use chrono::{Local, Timelike};
 
 use crate::model::{
-    PetCompanionLabels, PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode,
+    PetBondTier, PetCompanionLabels, PetFocusState, PetFocusStatus, PetGitEvent, PetHabitatMode,
     PetInteractionLabels, PetLabels, PetMood, PetRepoAlertState, PetReviewVerdict, PetScene,
     PetSettings, PetSpecies, PetTouchZone, PetWanderZone, PetWeather, PetWeatherMode,
     PetWorkspaceContext, default_roam_pos,
@@ -218,6 +218,7 @@ pub struct PetRuntimeState {
     pub lgtm_stamp_until: Option<Instant>,
     pub focus: PetFocusState,
     pub pending_focus_completed_minutes: Option<u32>,
+    pub bond_tier: PetBondTier,
     pub reduced_motion: bool,
     pub quiet_mode: bool,
     pub physics: PetPhysicsState,
@@ -288,6 +289,7 @@ impl PetRuntimeState {
             lgtm_stamp_until: None,
             focus: PetFocusState::default(),
             pending_focus_completed_minutes: None,
+            bond_tier: PetBondTier::Acquaintance,
             reduced_motion: false,
             quiet_mode: false,
             physics: PetPhysicsState::new(),
@@ -304,6 +306,7 @@ impl PetRuntimeState {
         }
         state.reduced_motion = settings.reduced_motion;
         state.quiet_mode = settings.quiet_mode;
+        state.bond_tier = settings.bond.tier();
         state
     }
 
@@ -1950,6 +1953,7 @@ impl PetRuntimeState {
             resolved,
             PetMotion::Sleep | PetMotion::NightSleep | PetMotion::BeachSunbathe
         );
+        let bonded_near = self.bond_tier >= PetBondTier::Synced && self.physics.cursor_near;
         let tail_speed = match resolved {
             PetMotion::Sleep | PetMotion::NightSleep | PetMotion::TummyFull => 1.5,
             PetMotion::Celebrate
@@ -1962,6 +1966,7 @@ impl PetRuntimeState {
             PetMotion::Busy | PetMotion::ToyChase | PetMotion::Eating | PetMotion::Typing => 10.0,
             PetMotion::Walk | PetMotion::Alert => 7.5,
             PetMotion::Focusing | PetMotion::EdgePerch => 2.2,
+            _ if bonded_near => 7.2,
             _ if self.hovering_pet || self.physics.cursor_near => 5.8,
             _ => 2.8,
         };
@@ -1988,6 +1993,12 @@ impl PetRuntimeState {
                 let s = (self.elapsed_secs * 3.0).sin();
                 (s * 0.16, 0.0, s * 0.08, -s * 0.08)
             }
+            _ if bonded_near => (
+                self.physics.look_x * 0.14 + 0.06,
+                (self.physics.look_y * 0.08).max(0.02),
+                0.0,
+                0.0,
+            ),
             _ => (
                 self.physics.look_x * 0.14,
                 self.physics.look_y * 0.08,

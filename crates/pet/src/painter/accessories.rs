@@ -295,9 +295,140 @@ pub fn paint_front_accessory(
                 body_ctx.col(0xCBD5E1, (1.0 - steam_phase) * 0.85),
             );
         }
-        PetAccessory::Cape
-        | PetAccessory::Glasses
-        | PetAccessory::Bowtie
-        | PetAccessory::HardHat => {}
+        PetAccessory::Glasses => {
+            let cy = if rig.curled_sleep { 0.42 } else { 0.405 };
+            let cx = 0.50;
+            let frame_col = head_ctx.col(0x334155, 0.95);
+            let lens_bg = head_ctx.grad(135.0, 0xE0F2FE, 0xBAE6FD, 0.38);
+            let lens_r = if rig.lod_mini { 0.062 } else { 0.056 };
+            // Thin bridge and side temples
+            head_ctx.stroke_line(
+                window,
+                (cx - 0.036, cy),
+                (cx + 0.036, cy),
+                stroke_w * 0.75,
+                frame_col,
+            );
+            if !rig.lod_mini {
+                head_ctx.stroke_line(
+                    window,
+                    (cx - 0.148, cy - 0.008),
+                    (cx - 0.195, cy - 0.018),
+                    stroke_w * 0.65,
+                    frame_col,
+                );
+                head_ctx.stroke_line(
+                    window,
+                    (cx + 0.148, cy - 0.008),
+                    (cx + 0.195, cy - 0.018),
+                    stroke_w * 0.65,
+                    frame_col,
+                );
+            }
+            for lx in [cx - 0.092, cx + 0.092] {
+                head_ctx.ellipse_path(
+                    window,
+                    lx,
+                    cy,
+                    lens_r,
+                    lens_r * 0.92,
+                    lens_bg,
+                    Some((stroke_w * 0.85, frame_col)),
+                );
+                if !rig.lod_mini {
+                    head_ctx.stroke_line(
+                        window,
+                        (lx - 0.025, cy - 0.018),
+                        (lx - 0.008, cy + 0.006),
+                        0.009,
+                        head_ctx.col(0xFFFFFF, 0.68),
+                    );
+                }
+            }
+        }
+        PetAccessory::Bowtie => {
+            if rig.curled_sleep {
+                return;
+            }
+            let (_, ny) = rig.anchor_neck;
+            let cx = 0.50;
+            let by = ny + 0.024;
+            let bow_grad = body_ctx.grad(180.0, 0xFB7185, 0xE11D48, 1.0);
+            let s = if rig.lod_mini { 1.15 } else { 1.0 };
+            body_ctx.poly(
+                window,
+                &[
+                    (cx, by),
+                    (cx - 0.075 * s, by - 0.042 * s),
+                    (cx - 0.075 * s, by + 0.042 * s),
+                ],
+                body_ctx.col(0xE11D48, 0.98),
+            );
+            body_ctx.poly(
+                window,
+                &[
+                    (cx, by),
+                    (cx + 0.075 * s, by - 0.042 * s),
+                    (cx + 0.075 * s, by + 0.042 * s),
+                ],
+                body_ctx.col(0xE11D48, 0.98),
+            );
+            body_ctx.ellipse_path(
+                window,
+                cx,
+                by,
+                0.024 * s,
+                0.022 * s,
+                bow_grad,
+                Some((stroke_w * 0.8, ink)),
+            );
+        }
+        PetAccessory::HardHat => {
+            let (cx, cy) = rig.anchor_head_top;
+            let s = if rig.lod_mini { 1.12 } else { 1.0 };
+            let hat_grad = head_ctx.grad(180.0, 0xFDE047, 0xF59E0B, 1.0);
+            // Yellow safety dome
+            head_ctx.fill_and_stroke_cubic(
+                window,
+                (cx - 0.140 * s, cy + 0.020 * s),
+                &[
+                    (
+                        (cx - 0.135 * s, cy - 0.085 * s),
+                        (cx - 0.065 * s, cy - 0.135 * s),
+                        (cx, cy - 0.135 * s),
+                    ),
+                    (
+                        (cx + 0.065 * s, cy - 0.135 * s),
+                        (cx + 0.135 * s, cy - 0.085 * s),
+                        (cx + 0.140 * s, cy + 0.020 * s),
+                    ),
+                    (
+                        (cx + 0.060 * s, cy + 0.032 * s),
+                        (cx - 0.060 * s, cy + 0.032 * s),
+                        (cx - 0.140 * s, cy + 0.020 * s),
+                    ),
+                ],
+                hat_grad,
+                Some((stroke_w * 0.95, ink)),
+            );
+            // Top protective rib + visor brim
+            head_ctx.stroke_line(
+                window,
+                (cx, cy - 0.130 * s),
+                (cx, cy - 0.012 * s),
+                0.022 * s,
+                head_ctx.col(0xFEF08A, 0.92),
+            );
+            head_ctx.ellipse_path(
+                window,
+                cx + 0.012 * s,
+                cy + 0.022 * s,
+                0.165 * s,
+                0.030 * s,
+                head_ctx.col(0xD97706, 0.98),
+                Some((stroke_w * 0.85, ink)),
+            );
+        }
+        PetAccessory::Cape => {}
     }
 }
