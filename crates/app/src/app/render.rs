@@ -5410,6 +5410,7 @@ impl GitHunk {
                                             .id(SharedString::from(format!(
                                                 "tabbar-ws-group:{ws_id}"
                                             )))
+                                            .debug_selector(|| "tabbar-ws-group-pill".into())
                                             .flex()
                                             .flex_shrink_0()
                                             .items_center()
@@ -5534,16 +5535,17 @@ impl GitHunk {
                                                 entries.iter().any(|(_, id, _, _)| *id == target)
                                             });
                                         if collapsed {
-                                            let pill_el = if group_has_pending_target {
-                                                div()
-                                                    .relative()
-                                                    .flex_shrink_0()
-                                                    .child(pill)
-                                                    .child(make_reveal_probe())
-                                                    .into_any_element()
-                                            } else {
-                                                pill.into_any_element()
-                                            };
+                                            let pill_el = div()
+                                                .relative()
+                                                .flex()
+                                                .flex_shrink_0()
+                                                .h_9()
+                                                .items_center()
+                                                .child(pill)
+                                                .when(group_has_pending_target, |el| {
+                                                    el.child(make_reveal_probe())
+                                                })
+                                                .into_any_element();
                                             rendered_elements.push(pill_el);
                                             continue;
                                         }
