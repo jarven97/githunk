@@ -2323,8 +2323,11 @@ impl GitHunk {
             } else {
                 state.read(cx).mode()
             };
+            let fp = ui::files_fingerprint_fast(
+                state.read(cx).files(),
+                patch.as_deref().map(String::as_str),
+            );
             let files = state.read(cx).files().to_vec();
-            let fp = ui::files_fingerprint(&files);
             self.search_inputs.diff_search.sync_for_files(
                 fp,
                 mode,
@@ -2480,9 +2483,11 @@ impl GitHunk {
             .wrapping_add(1);
         let debounce_gen = self.search_inputs.diff_search_debounce_gen[side_ix];
         if cfg!(test) || query.is_empty() {
+            self.search_inputs.diff_search_pending[side_ix] = false;
             self.recompute_and_scroll_diff_search(side, cx);
             return;
         }
+        self.search_inputs.diff_search_pending[side_ix] = true;
         cx.spawn(async move |app, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(DIFF_SEARCH_DEBOUNCE_MS))
@@ -2532,6 +2537,11 @@ impl GitHunk {
         side: gpui_kit::component::diff::DiffSide,
         cx: &mut Context<Self>,
     ) {
+        let side_ix = match side {
+            gpui_kit::component::diff::DiffSide::Original => 0,
+            gpui_kit::component::diff::DiffSide::Modified => 1,
+        };
+        self.search_inputs.diff_search_pending[side_ix] = false;
         let patch = self.active_diff_patch(cx);
         let blame_enabled = self.file_tree_diff.diff_blame_enabled;
         if let Some(state) = self.active_diff_state(cx) {
@@ -2540,8 +2550,11 @@ impl GitHunk {
             } else {
                 state.read(cx).mode()
             };
+            let fp = ui::files_fingerprint_fast(
+                state.read(cx).files(),
+                patch.as_deref().map(String::as_str),
+            );
             let files = state.read(cx).files().to_vec();
-            let fp = ui::files_fingerprint(&files);
             self.search_inputs.diff_search.sync_for_files(
                 fp,
                 mode,
@@ -2576,6 +2589,18 @@ impl GitHunk {
         forward: bool,
         cx: &mut Context<Self>,
     ) {
+        let side_ix = match side {
+            gpui_kit::component::diff::DiffSide::Original => 0,
+            gpui_kit::component::diff::DiffSide::Modified => 1,
+        };
+        if self.search_inputs.diff_search_pending[side_ix] {
+            self.search_inputs.diff_search_debounce_gen[side_ix] = self
+                .search_inputs
+                .diff_search_debounce_gen[side_ix]
+                .wrapping_add(1);
+            self.recompute_and_scroll_diff_search(side, cx);
+            return;
+        }
         if let Some(pos) = self
             .search_inputs
             .diff_search
@@ -2616,8 +2641,11 @@ impl GitHunk {
         let mode = state.read(cx).mode();
         let selected = state.read(cx).selected_text(cx);
         let selected_side_hint = state.read(cx).selected_lines().map(|r| r.side());
+        let fp = ui::files_fingerprint_fast(
+            state.read(cx).files(),
+            patch.as_deref().map(String::as_str),
+        );
         let files = state.read(cx).files().to_vec();
-        let fp = ui::files_fingerprint(&files);
         self.search_inputs.diff_search.sync_for_files(
             fp,
             mode,

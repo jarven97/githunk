@@ -1042,7 +1042,7 @@ impl GitHunk {
             )
         };
         if self.search_inputs.commit_search_input_scope.as_ref() != Some(&scope) {
-            return;
+            self.search_inputs.commit_search_input_scope = Some(scope.clone());
         }
         self.search_inputs.commit_search_debounce_gen = self
             .search_inputs
@@ -1138,6 +1138,22 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return;
         };
+        let input_query = self
+            .search_inputs
+            .commit_search_input
+            .read(cx)
+            .value()
+            .to_string();
+        if tab.read(cx).commit_search_query() != input_query.as_str() {
+            self.search_inputs.commit_search_debounce_gen = self
+                .search_inputs
+                .commit_search_debounce_gen
+                .wrapping_add(1);
+            self.search_inputs.commit_search_last_synced_query = input_query.clone();
+            let oid = tab.update(cx, |tab, _| tab.set_commit_search_query(input_query));
+            self.activate_commit_search_match(tab, oid, cx);
+            return;
+        }
         let oid = tab.update(cx, |tab, _| tab.step_commit_search(forward));
         self.activate_commit_search_match(tab, oid, cx);
     }
@@ -1367,7 +1383,7 @@ impl GitHunk {
             (tab.id, tab.active_worktree.clone(), group)
         };
         if self.search_inputs.sidebar_search_input_scope.as_ref() != Some(&scope) {
-            return;
+            self.search_inputs.sidebar_search_input_scope = Some(scope.clone());
         }
         self.search_inputs.sidebar_search_debounce_gen = self
             .search_inputs
