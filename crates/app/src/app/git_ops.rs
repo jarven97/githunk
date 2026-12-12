@@ -1,6 +1,9 @@
 use super::*;
 
 fn resolve_head_hex(cli: &GitCli, context: &githunk_git_core::RepoContext) -> Option<String> {
+    if let Some(hex) = githunk_git_core::resolve_head_hex(context) {
+        return Some(hex);
+    }
     cli.output(&context.work_dir, &["rev-parse", "HEAD"], None)
         .ok()
         .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
@@ -13,6 +16,9 @@ fn resolve_branch_oid(
     branch: &str,
 ) -> Option<String> {
     let reference = format!("refs/heads/{branch}");
+    if let Some(hex) = githunk_git_core::resolve_ref_hex(context, &reference) {
+        return Some(hex);
+    }
     cli.output(
         &context.work_dir,
         &["rev-parse", "--verify", &reference],

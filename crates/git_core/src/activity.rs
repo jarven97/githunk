@@ -297,7 +297,14 @@ pub fn compute_activity_refs_fingerprint(
 pub fn read_configured_user_emails(repo_dirs: &[PathBuf], cli: &GitCli) -> HashSet<String> {
     let mut emails = HashSet::new();
 
-    if let Ok(output) = cli.output_unchecked(
+    if let Ok(global_config) = gix::config::File::from_globals() {
+        if let Some(email) = global_config.string("user.email") {
+            let normalized = email.to_str_lossy().trim().to_lowercase();
+            if !normalized.is_empty() {
+                emails.insert(normalized);
+            }
+        }
+    } else if let Ok(output) = cli.output_unchecked(
         &std::env::temp_dir(),
         &["config", "--global", "--get", "user.email"],
         None,

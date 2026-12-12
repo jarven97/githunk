@@ -2700,3 +2700,89 @@ fn abort_merge_reattaches_submodule_branch_and_restores_incoming_resolution() {
         );
     }
 }
+
+#[test]
+fn gix_resolve_head_and_ref_hex_matches_cli() {
+    let dir = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&dir);
+
+    let cli_head = String::from_utf8_lossy(
+        &cli.output(&dir.0, &["rev-parse", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .trim()
+    .to_owned();
+    assert_eq!(resolve_head_hex(&ctx).as_deref(), Some(cli_head.as_str()));
+
+    let branch = String::from_utf8_lossy(
+        &cli.output(&dir.0, &["symbolic-ref", "--short", "HEAD"], None)
+            .unwrap()
+            .stdout,
+    )
+    .trim()
+    .to_owned();
+    let ref_name = format!("refs/heads/{branch}");
+    assert_eq!(
+        resolve_ref_hex(&ctx, &ref_name).as_deref(),
+        Some(cli_head.as_str())
+    );
+    assert_eq!(resolve_ref_hex(&ctx, "refs/heads/does-not-exist"), None);
+}
+
+#[test]
+fn gix_tag_annotation_reads_annotated_and_skips_lightweight() {
+    let dir = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&dir);
+
+    let head = resolve_head_hex(&ctx).unwrap();
+    create_tag(
+        &cli,
+        &ctx,
+        "v1.0-annotated",
+        &head,
+        Some("Release 1.0\n\nNotes"),
+    )
+    .unwrap();
+    create_tag(&cli, &ctx, "v1.0-lightweight", &head, None).unwrap();
+
+    assert_eq!(
+        tag_annotation(&cli, &ctx, "v1.0-annotated").unwrap(),
+        Some("Release 1.0\n\nNotes".to_owned())
+    );
+    assert_eq!(tag_annotation(&cli, &ctx, "v1.0-lightweight").unwrap(), None);
+    assert_eq!(tag_annotation(&cli, &ctx, "v1.0-missing").unwrap(), None);
+}
+
+#[test]
+fn gix_load_commit_template_reads_configured_file_and_strips_comments() {
+    let dir = TestRepo::new(true);
+    let cli = GitCli::default();
+    let ctx = context(&dir);
+
+    assert_eq!(load_commit_template(&cli, &ctx).unwrap(), None);
+
+    let template_path = dir.0.join(".gitmessage");
+    std::fs::write(
+        &template_path,
+        "# Comment line\nfeat: \n\n# Another comment\nRefs: #123\n",
+    )
+    .unwrap();
+    cli.run(
+        &dir.0,
+        &[
+            "config",
+            "commit.template",
+            template_path.to_str().unwrap(),
+        ],
+    )
+    .unwrap();
+
+    assert_eq!(
+        load_commit_template(&cli, &ctx).unwrap(),
+        Some("feat: \n\nRefs: #123".to_owned())
+    );
+}
+

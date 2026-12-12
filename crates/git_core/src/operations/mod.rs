@@ -125,19 +125,27 @@ pub fn load_commit_template(
     cli: &GitCli,
     context: &RepoContext,
 ) -> Result<Option<String>, CliError> {
-    let output = cli.output_unchecked(
-        &context.work_dir,
-        &["config", "--path", "--get", "commit.template"],
-        None,
-    )?;
-    if !output.status.success() {
-        return Ok(None);
-    }
-    let raw_path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if raw_path.is_empty() {
-        return Ok(None);
-    }
-    let path = PathBuf::from(&raw_path);
+    let path = if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+        match repo.config_snapshot().trusted_path("commit.template") {
+            Ok(Some(path)) if !path.as_os_str().is_empty() => path,
+            Ok(_) => return Ok(None),
+            Err(_) => return Ok(None),
+        }
+    } else {
+        let output = cli.output_unchecked(
+            &context.work_dir,
+            &["config", "--path", "--get", "commit.template"],
+            None,
+        )?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let raw_path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if raw_path.is_empty() {
+            return Ok(None);
+        }
+        PathBuf::from(raw_path)
+    };
     let resolved = if path.is_absolute() {
         path
     } else {
@@ -914,6 +922,23 @@ pub fn tag_annotation(
 ) -> Result<Option<String>, CliError> {
     let reference = format!("refs/tags/{tag}");
     validate_full_ref_name(&reference)?;
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir) {
+        let Some(ref_obj) = repo.try_find_reference(&reference).ok().flatten() else {
+            return Ok(None);
+        };
+        let Ok(object) = ref_obj.id().object() else {
+            return Ok(None);
+        };
+        let Ok(tag_obj) = object.try_into_tag() else {
+            return Ok(None);
+        };
+        let Ok(decoded) = tag_obj.decode() else {
+            return Ok(None);
+        };
+        let contents = String::from_utf8_lossy(decoded.message.as_ref());
+        let trimmed = contents.trim();
+        return Ok((!trimmed.is_empty()).then(|| trimmed.to_owned()));
+    }
     let output = cli.output(
         &context.work_dir,
         &[
@@ -936,6 +961,21 @@ pub fn tag_annotation(
     } else {
         Ok(Some(trimmed.to_owned()))
     }
+}
+
+/// Resolves `HEAD` to its 40-char hex commit OID via `gix` without spawning a subprocess.
+pub fn resolve_head_hex(context: &RepoContext) -> Option<String> {
+    let repo = crate::open_repo_cached(&context.work_dir).ok()?;
+    let id = repo.head_id().ok()?;
+    Some(id.to_string())
+}
+
+/// Resolves a full reference name (e.g. `refs/heads/main`) to its peeled hex OID via `gix`.
+pub fn resolve_ref_hex(context: &RepoContext, reference: &str) -> Option<String> {
+    let repo = crate::open_repo_cached(&context.work_dir).ok()?;
+    let mut found = repo.try_find_reference(reference).ok()??;
+    let id = found.peel_to_id().ok()?;
+    Some(id.to_string())
 }
 
 /// Rebases the current branch onto `target` (branch, tag, or commit OID).

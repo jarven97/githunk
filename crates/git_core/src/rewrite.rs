@@ -289,6 +289,12 @@ fn todo_for(commits: &[String], oid: &str, operation: Rewrite) -> Vec<String> {
 }
 
 fn is_merge_free(cli: &GitCli, context: &RepoContext, oid: &str) -> Result<bool, CliError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
+        && let Ok(spec) = repo.rev_parse_single(oid)
+        && let Ok(commit) = spec.object().and_then(|obj| obj.peel_to_commit().map_err(Into::into))
+    {
+        return Ok(commit.parent_ids().count() <= 1);
+    }
     let output = cli.output(
         &context.work_dir,
         &["rev-list", "--parents", "-n", "1", oid],
@@ -306,6 +312,12 @@ fn first_parent(
     context: &RepoContext,
     oid: &str,
 ) -> Result<Option<String>, CliError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
+        && let Ok(spec) = repo.rev_parse_single(oid)
+        && let Ok(commit) = spec.object().and_then(|obj| obj.peel_to_commit().map_err(Into::into))
+    {
+        return Ok(commit.parent_ids().next().map(|id| id.to_string()));
+    }
     let output = cli.output(
         &context.work_dir,
         &["rev-list", "--parents", "-n", "1", oid],
@@ -318,6 +330,11 @@ fn first_parent(
 }
 
 fn resolve(cli: &GitCli, context: &RepoContext, reference: &str) -> Result<String, CliError> {
+    if let Ok(repo) = crate::open_repo_cached(&context.work_dir)
+        && let Ok(spec) = repo.rev_parse_single(reference)
+    {
+        return Ok(spec.detach().to_string());
+    }
     let output = cli.output(
         &context.work_dir,
         &["rev-parse", "--verify", reference],
