@@ -36,6 +36,8 @@ pub(crate) struct RepoTab {
     /// True while a background repository refresh is in flight (plus a brief
     /// visual spin floor so fast refreshes still give clear feedback).
     pub(crate) refreshing: bool,
+    /// True only when the in-flight refresh was explicitly triggered by the user.
+    pub(crate) manual_refreshing: bool,
     /// True between the head-only bootstrap snapshot and the working-tree scan.
     working_tree_loading: bool,
     /// True between the head-only bootstrap snapshot and `git for-each-ref refs/heads`.
@@ -496,6 +498,7 @@ impl RepoTab {
             snapshot_cache: LruCache::new(NonZeroUsize::new(8).unwrap_or(NonZeroUsize::MIN)),
             loading: true,
             refreshing: false,
+            manual_refreshing: false,
             working_tree_loading: false,
             local_refs_loading: false,
             remote_refs_loading: false,
@@ -583,6 +586,7 @@ impl RepoTab {
         self.reviews.clear();
         self.loading = false;
         self.refreshing = false;
+        self.manual_refreshing = false;
         self.working_tree_loading = false;
         self.local_refs_loading = false;
         self.remote_refs_loading = false;
@@ -777,6 +781,7 @@ impl RepoTab {
         self.ref_metadata_cache = OnceLock::new();
         self.loading = self.snapshot.is_none();
         self.refreshing = false;
+        self.manual_refreshing = false;
         self.busy = None;
         self.active_toolbar_op = None;
         self.error = None;

@@ -1005,7 +1005,7 @@ pub(crate) struct TitlebarProgressState {
 
 pub(crate) struct GitHunk {
     pub(crate) tab_state: TabState,
-    pub(crate) titlebar_progress: TitlebarProgressState,
+    pub(crate) titlebar_progress: HashMap<u64, TitlebarProgressState>,
     pub(crate) graph_ui: CommitGraphUiState,
     pub(crate) file_tree_diff: FileTreeDiffState,
     pub(crate) search_inputs: SearchInputState,
@@ -1434,7 +1434,7 @@ impl GitHunk {
         };
         Self {
             tab_state: TabState::new_with(recent_repositories, workspaces),
-            titlebar_progress: TitlebarProgressState::default(),
+            titlebar_progress: HashMap::new(),
             graph_ui,
             file_tree_diff,
             search_inputs,
@@ -1462,17 +1462,45 @@ impl GitHunk {
         }
     }
 
-    pub(crate) fn sync_titlebar_progress(&mut self, should_be_active: bool, cx: &mut Context<Self>) {
+    pub(crate) fn sync_all_titlebar_progress(&mut self, cx: &mut Context<Self>) {
+        let repo_tabs: Vec<(u64, bool)> = self
+            .tab_state
+            .tabs
+            .iter()
+            .filter_map(|app_tab| {
+                let repo = app_tab.repository.as_ref()?.read(cx);
+                Some((repo.id, repo.busy.is_some() || repo.manual_refreshing))
+            })
+            .collect();
+        self.titlebar_progress
+            .retain(|tab_id, _| repo_tabs.iter().any(|(id, _)| id == tab_id));
+        for (tab_id, should_be_active) in repo_tabs {
+            self.sync_titlebar_progress_for_tab(tab_id, should_be_active, cx);
+        }
+    }
+
+    pub(crate) fn sync_titlebar_progress_for_tab(
+        &mut self,
+        tab_id: u64,
+        should_be_active: bool,
+        cx: &mut Context<Self>,
+    ) {
         if should_be_active {
-            if !self.titlebar_progress.active || self.titlebar_progress.finishing {
-                self.titlebar_progress.active = true;
-                self.titlebar_progress.finishing = false;
-                if self.titlebar_progress.progress < 0.08 || self.titlebar_progress.progress >= 1.0
-                {
-                    self.titlebar_progress.progress = 0.08;
+            let (spawn_ticker, generation) = {
+                let state = self.titlebar_progress.entry(tab_id).or_default();
+                if !state.active || state.finishing {
+                    state.active = true;
+                    state.finishing = false;
+                    if state.progress < 0.08 || state.progress >= 1.0 {
+                        state.progress = 0.08;
+                    }
+                    state.generation += 1;
+                    (true, state.generation)
+                } else {
+                    (false, state.generation)
                 }
-                self.titlebar_progress.generation += 1;
-                let generation = self.titlebar_progress.generation;
+            };
+            if spawn_ticker {
                 cx.spawn(async move |app, cx| {
                     loop {
                         cx.background_executor()
@@ -1480,16 +1508,24 @@ impl GitHunk {
                             .await;
                         let keep_going = app
                             .update(cx, |app, cx| {
-                                if app.titlebar_progress.generation != generation
-                                    || !app.titlebar_progress.active
-                                    || app.titlebar_progress.finishing
+                                let Some(state) = app.titlebar_progress.get_mut(&tab_id) else {
+                                    return false;
+                                };
+                                if state.generation != generation
+                                    || !state.active
+                                    || state.finishing
                                 {
                                     return false;
                                 }
-                                let current = app.titlebar_progress.progress;
+                                let current = state.progress;
                                 let next = current + (0.92 - current) * 0.12;
-                                app.titlebar_progress.progress = next.min(0.92);
-                                cx.notify();
+                                state.progress = next.min(0.92);
+                                if app
+                                    .active_tab()
+                                    .is_some_and(|tab| tab.read(cx).id == tab_id)
+                                {
+                                    cx.notify();
+                                }
                                 true
                             })
                             .unwrap_or(false);
@@ -1500,23 +1536,30 @@ impl GitHunk {
                 })
                 .detach();
             }
-        } else if self.titlebar_progress.active && !self.titlebar_progress.finishing {
-            self.titlebar_progress.finishing = true;
-            self.titlebar_progress.progress = 1.0;
-            self.titlebar_progress.generation += 1;
-            let generation = self.titlebar_progress.generation;
+        } else if let Some(state) = self.titlebar_progress.get_mut(&tab_id)
+            && state.active
+            && !state.finishing
+        {
+            state.finishing = true;
+            state.progress = 1.0;
+            state.generation += 1;
+            let generation = state.generation;
             cx.spawn(async move |app, cx| {
                 cx.background_executor()
                     .timer(Duration::from_millis(160))
                     .await;
                 let _ = app.update(cx, |app, cx| {
-                    if app.titlebar_progress.generation == generation
-                        && app.titlebar_progress.finishing
-                    {
-                        app.titlebar_progress.active = false;
-                        app.titlebar_progress.finishing = false;
-                        app.titlebar_progress.progress = 0.0;
-                        cx.notify();
+                    let should_remove = app.titlebar_progress.get(&tab_id).is_some_and(|state| {
+                        state.generation == generation && state.finishing
+                    });
+                    if should_remove {
+                        app.titlebar_progress.remove(&tab_id);
+                        if app
+                            .active_tab()
+                            .is_some_and(|tab| tab.read(cx).id == tab_id)
+                        {
+                            cx.notify();
+                        }
                     }
                 });
             })
