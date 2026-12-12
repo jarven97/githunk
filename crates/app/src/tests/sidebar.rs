@@ -1637,7 +1637,10 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
             });
             with_app(cx, |cx| {
                 let tab = tab.read(cx);
-                assert_eq!(tab.sidebar_search_query(SidebarGroup::Submodules), "sub-only");
+                assert_eq!(
+                    tab.sidebar_search_query(SidebarGroup::Submodules),
+                    "sub-only"
+                );
                 assert_eq!(tab.sidebar_search_query(SidebarGroup::Local), "");
                 assert_eq!(tab.sidebar_search_query(SidebarGroup::Tags), "v100");
             });
@@ -1707,7 +1710,10 @@ fn sidebar_fuzzy_search_filters_counts_expands_and_restores_groups() {
             assert!(element_exists(cx, feature_entry));
             with_app(cx, |cx| {
                 assert_eq!(tab.read(cx).sidebar_search_query(SidebarGroup::Tags), "");
-                assert_eq!(tab.read(cx).sidebar_search_query(SidebarGroup::Submodules), "sub-only");
+                assert_eq!(
+                    tab.read(cx).sidebar_search_query(SidebarGroup::Submodules),
+                    "sub-only"
+                );
                 assert!(tab.read(cx).is_sidebar_group_collapsed(SidebarGroup::Tags));
             });
 
@@ -2370,6 +2376,60 @@ fn double_clicking_diverged_remote_branch_prompts_and_resets_local_like_gitkrake
     with_test_context(
         "double_clicking_diverged_remote_branch_prompts_and_resets_local_like_gitkraken",
         run_double_clicking_diverged_remote_branch_prompts_and_resets_local,
+    );
+}
+
+fn run_double_clicking_behind_remote_branch_with_clean_worktree_fast_forwards_without_prompt(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    rust_i18n::set_locale("en");
+    let mut repo = test_repo_with_remote();
+    let cli = GitCli::default();
+    let parent_oid = repo.history.commits[1].oid;
+    let parent_hex = githunk_git_core::oid_hex(&parent_oid);
+    let remote_oid = repo.history.head.expect("HEAD exists");
+    cli.run(&repo.path, &["reset", "--hard", &parent_hex])
+        .unwrap();
+    reload_test_repo(&mut repo);
+    assert_eq!(repo.history.head, Some(parent_oid));
+    assert!(repo.snapshot.changes.is_empty());
+
+    let (app, cx) = mount_repo_with_root(cx, &repo);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+    let tab = with_app(cx, |cx| app.read(cx).active_tab().unwrap());
+    let tab_id = with_app(cx, |cx| tab.read(cx).id);
+
+    let remote_entry = sidebar_entry(tab_id, "Remote", "origin/main");
+    double_click_element(cx, remote_entry);
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.draw(cx).clear(cx);
+    });
+
+    assert!(
+        cx.debug_bounds("remote-checkout-diverged-dialog").is_none(),
+        "clean fast-forwardable local branch should not show the diverged prompt"
+    );
+    with_app(cx, |cx| {
+        let tab = tab.read(cx);
+        assert!(tab.error.is_none(), "fast-forward failed: {:?}", tab.error);
+        let snapshot = tab.snapshot.as_ref().expect("snapshot reloaded");
+        assert_eq!(snapshot.branch, "main");
+        assert_eq!(snapshot.head, Some(remote_oid));
+    });
+}
+
+#[test]
+fn double_clicking_behind_remote_branch_with_clean_worktree_fast_forwards_without_prompt() {
+    with_test_context(
+        "double_clicking_behind_remote_branch_with_clean_worktree_fast_forwards_without_prompt",
+        run_double_clicking_behind_remote_branch_with_clean_worktree_fast_forwards_without_prompt,
     );
 }
 
