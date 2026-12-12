@@ -2522,6 +2522,93 @@ fn resolve_submodule_conflict_preserves_and_reattaches_submodule_branches() {
             Some("theirs-sub")
         );
     }
+
+    // 4. Multiple local branches point to `theirs_oid`: Incoming attaches to `master` instead of detaching.
+    {
+        let (parent, _sub, _ours_oid, theirs_oid) = setup_divergent_submodule_repo(&cli);
+        let sub_dir = parent.0.join("vendor/lib");
+        cli.run(&sub_dir, &["branch", "master", &theirs_oid])
+            .unwrap();
+        cli.run(&sub_dir, &["branch", "release", &theirs_oid])
+            .unwrap();
+        let ctx = context(&parent);
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success());
+
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Incoming,
+        )
+        .unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), theirs_oid);
+        assert_eq!(
+            submodule_head_branch(&cli, &sub_dir).as_deref(),
+            Some("master")
+        );
+    }
+
+    // 5. Only remote-tracking `origin/incoming-sub` points to `theirs_oid`: Incoming creates & attaches local tracking branch.
+    {
+        let (parent, _sub, _ours_oid, theirs_oid) = setup_divergent_submodule_repo(&cli);
+        let sub_dir = parent.0.join("vendor/lib");
+        cli.run(
+            &sub_dir,
+            &["update-ref", "refs/remotes/origin/incoming-sub", &theirs_oid],
+        )
+        .unwrap();
+        let ctx = context(&parent);
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success());
+
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Incoming,
+        )
+        .unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), theirs_oid);
+        assert_eq!(
+            submodule_head_branch(&cli, &sub_dir).as_deref(),
+            Some("incoming-sub")
+        );
+    }
+
+    // 6. Remote-tracking `origin/main` is at `theirs_oid` while local `main` is behind (ancestor): Incoming fast-forwards `main`.
+    {
+        let (parent, _sub, _ours_oid, theirs_oid) = setup_divergent_submodule_repo(&cli);
+        let sub_dir = parent.0.join("vendor/lib");
+        // In setup_divergent_submodule_repo, `main` is still at `base_oid` (ancestor of `theirs_oid`).
+        cli.run(
+            &sub_dir,
+            &["update-ref", "refs/remotes/origin/main", &theirs_oid],
+        )
+        .unwrap();
+        let ctx = context(&parent);
+        let merge = cli
+            .output_unchecked(&parent.0, &["merge", "theirs"], None)
+            .unwrap();
+        assert!(!merge.status.success());
+
+        resolve_submodule_conflict(
+            &cli,
+            &ctx,
+            Path::new("vendor/lib"),
+            SubmoduleConflictResolution::Incoming,
+        )
+        .unwrap();
+        assert_eq!(submodule_head_oid(&cli, &sub_dir), theirs_oid);
+        assert_eq!(
+            submodule_head_branch(&cli, &sub_dir).as_deref(),
+            Some("main")
+        );
+    }
 }
 
 #[test]

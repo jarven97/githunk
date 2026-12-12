@@ -422,6 +422,41 @@ fn submodule_gitlink_oids(
     oids
 }
 
+fn select_preferred_branch(
+    candidates: &[String],
+    previous_branch: Option<&str>,
+    preferred_branch: Option<&str>,
+    configured_branch: Option<&str>,
+) -> Option<String> {
+    if candidates.is_empty() {
+        return None;
+    }
+    previous_branch
+        .filter(|prev| candidates.iter().any(|b| b == prev))
+        .map(str::to_owned)
+        .or_else(|| {
+            preferred_branch
+                .filter(|pb| candidates.iter().any(|b| b == pb))
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            configured_branch
+                .filter(|cb| candidates.iter().any(|b| b == cb))
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            ["main", "master"]
+                .into_iter()
+                .find(|default| candidates.iter().any(|b| b == default))
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            let mut sorted = candidates.to_vec();
+            sorted.sort();
+            sorted.into_iter().next()
+        })
+}
+
 fn find_matching_submodule_branch(
     sub_dir: &Path,
     target_oid: gix::ObjectId,
@@ -449,20 +484,164 @@ fn find_matching_submodule_branch(
             matching.push(branch_name);
         }
     }
-    previous_branch
-        .filter(|prev| matching.iter().any(|b| b == prev))
-        .map(str::to_owned)
-        .or_else(|| {
-            preferred_branch
-                .filter(|pb| matching.iter().any(|b| b == pb))
-                .map(str::to_owned)
-        })
-        .or_else(|| {
-            configured_branch
-                .filter(|cb| matching.iter().any(|b| b == cb))
-                .map(str::to_owned)
-        })
-        .or_else(|| (matching.len() == 1).then(|| matching[0].clone()))
+    select_preferred_branch(
+        &matching,
+        previous_branch,
+        preferred_branch,
+        configured_branch,
+    )
+}
+
+fn find_matching_submodule_remote_branch(
+    sub_dir: &Path,
+    target_oid: gix::ObjectId,
+    previous_branch: Option<&str>,
+    preferred_branch: Option<&str>,
+    configured_branch: Option<&str>,
+) -> Option<(String, String)> {
+    let sub_repo = gix::open(sub_dir).ok()?;
+    let refs = sub_repo.references().ok()?;
+    let all_refs = refs.all().ok()?;
+    let mut matches: Vec<(String, String)> = Vec::new();
+    for mut reference in all_refs.flatten() {
+        let Some((remote, branch)) = reference
+            .name()
+            .as_bstr()
+            .strip_prefix(b"refs/remotes/")
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|rest| rest.split_once('/'))
+            .filter(|(_, branch)| *branch != "HEAD" && !branch.is_empty())
+            .map(|(remote, branch)| (remote.to_owned(), branch.to_owned()))
+        else {
+            continue;
+        };
+        if let Ok(commit) = reference.peel_to_commit()
+            && commit.id == target_oid
+        {
+            matches.push((remote, branch));
+        }
+    }
+    if matches.is_empty() {
+        return None;
+    }
+    let mut branch_names: Vec<String> = matches.iter().map(|(_, b)| b.clone()).collect();
+    branch_names.sort();
+    branch_names.dedup();
+    let chosen_branch = select_preferred_branch(
+        &branch_names,
+        previous_branch,
+        preferred_branch,
+        configured_branch,
+    )?;
+    let chosen_remote = matches
+        .iter()
+        .find(|(r, b)| b == &chosen_branch && r == "origin")
+        .or_else(|| matches.iter().find(|(_, b)| b == &chosen_branch))
+        .map(|(r, _)| r.clone())?;
+    Some((format!("{chosen_remote}/{chosen_branch}"), chosen_branch))
+}
+
+fn local_branch_exists(sub_dir: &Path, branch: &str) -> bool {
+    gix::open(sub_dir)
+        .is_ok_and(|repo| repo.find_reference(&format!("refs/heads/{branch}")).is_ok())
+}
+
+fn is_git_ancestor(cli: &GitCli, dir: &Path, ancestor: &str, descendant: &str) -> bool {
+    cli.output_unchecked(dir, &["merge-base", "--is-ancestor", ancestor, descendant], None)
+        .is_ok_and(|out| out.status.success())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attach_submodule_to_target_branch(
+    cli: &GitCli,
+    sub_dir: &Path,
+    target_oid: gix::ObjectId,
+    oid_hex: &str,
+    previous_branch: Option<&str>,
+    preferred_branch: Option<&str>,
+    configured_branch: Option<&str>,
+    force_checkout: bool,
+) -> bool {
+    if let Some(target_branch) = find_matching_submodule_branch(
+        sub_dir,
+        target_oid,
+        previous_branch,
+        preferred_branch,
+        configured_branch,
+    ) {
+        let args: &[&str] = if force_checkout {
+            &["switch", "--force", "--quiet", "--", &target_branch]
+        } else {
+            &["switch", "--quiet", "--", &target_branch]
+        };
+        if cli
+            .output_unchecked(sub_dir, args, None)
+            .is_ok_and(|out| out.status.success())
+        {
+            return true;
+        }
+    }
+
+    if let Some((remote_ref, local_branch)) = find_matching_submodule_remote_branch(
+        sub_dir,
+        target_oid,
+        previous_branch,
+        preferred_branch,
+        configured_branch,
+    ) {
+        if !local_branch_exists(sub_dir, &local_branch) {
+            let args: &[&str] = if force_checkout {
+                &[
+                    "switch",
+                    "--force",
+                    "--quiet",
+                    "-c",
+                    &local_branch,
+                    "--track",
+                    &remote_ref,
+                ]
+            } else {
+                &["switch", "--quiet", "-c", &local_branch, "--track", &remote_ref]
+            };
+            if cli
+                .output_unchecked(sub_dir, args, None)
+                .is_ok_and(|out| out.status.success())
+            {
+                return true;
+            }
+        } else if is_git_ancestor(cli, sub_dir, &format!("refs/heads/{local_branch}"), oid_hex) {
+            let args: &[&str] = if force_checkout {
+                &["checkout", "--force", "--quiet", "-B", &local_branch, oid_hex]
+            } else {
+                &["checkout", "--quiet", "-B", &local_branch, oid_hex]
+            };
+            if cli
+                .output_unchecked(sub_dir, args, None)
+                .is_ok_and(|out| out.status.success())
+            {
+                return true;
+            }
+        }
+    }
+
+    if let Some(prev) = previous_branch
+        && local_branch_exists(sub_dir, prev)
+        && is_git_ancestor(cli, sub_dir, &format!("refs/heads/{prev}"), oid_hex)
+    {
+        let args: &[&str] = if force_checkout {
+            &["checkout", "--force", "--quiet", "-B", prev, oid_hex]
+        } else {
+            &["checkout", "--quiet", "-B", prev, oid_hex]
+        };
+        if cli
+            .output_unchecked(sub_dir, args, None)
+            .is_ok_and(|out| out.status.success())
+        {
+            return true;
+        }
+    }
+
+    false
 }
 
 fn attach_submodule_to_branch(
@@ -479,14 +658,28 @@ fn attach_submodule_to_branch(
     let Some(head_oid) = cur_oid else {
         return;
     };
-    if let Some(target_branch) = find_matching_submodule_branch(
+    let oid_hex = head_oid.to_string();
+    if !attach_submodule_to_target_branch(
+        cli,
         sub_dir,
         head_oid,
+        &oid_hex,
         previous_branch,
         preferred_branch,
         configured_branch,
+        false,
     ) {
-        let _ = cli.output_unchecked(sub_dir, &["switch", "--quiet", "--", &target_branch], None);
+        githunk_logger::app_log::info(
+            "git",
+            "submodule-attach-skipped",
+            format!(
+                "{} stays detached at {} (preferred={:?}, configured={:?})",
+                sub_dir.display(),
+                &oid_hex[..oid_hex.len().min(10)],
+                preferred_branch,
+                configured_branch,
+            ),
+        );
     }
 }
 
@@ -1541,22 +1734,17 @@ pub fn resolve_submodule_conflict(
                     );
                 }
             } else {
-                let matching_branch = target_oid.and_then(|target| {
-                    find_matching_submodule_branch(
+                let switched_to_branch = target_oid.is_some_and(|target| {
+                    attach_submodule_to_target_branch(
+                        cli,
                         &sub_dir,
                         target,
+                        &oid,
                         cur_branch.as_deref(),
                         superproject_branch.as_deref(),
                         configured_branch.as_deref(),
+                        true,
                     )
-                });
-                let switched_to_branch = matching_branch.as_deref().is_some_and(|branch| {
-                    cli.output_unchecked(
-                        &sub_dir,
-                        &["switch", "--force", "--quiet", "--", branch],
-                        None,
-                    )
-                    .is_ok_and(|out| out.status.success())
                 });
                 if !switched_to_branch {
                     let checked_out = cli
