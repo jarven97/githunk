@@ -10,21 +10,29 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyView, App, AppContext, Context, Entity, ExternalPaths, InteractiveElement, IntoElement,
-    ParentElement, Render, Styled, Window, div,
+    App, AppContext, Context, Entity, ExternalPaths, InteractiveElement, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, StyleRefinement, Styled,
+    Window, div,
 };
 
 type DropCallback = Rc<RefCell<Box<dyn FnMut(&[PathBuf], &mut App)>>>;
 
 /// A full-window drop target that owns the application content it wraps.
 ///
-/// Construct it with [`install`] and mount it as the `Root`'s only child.
-pub(crate) struct DropTarget {
-    content: AnyView,
+/// Construct it with [`install`] or [`install_with_pet_overlay`] and mount it
+/// as the `Root`'s only child. The main application view is wrapped in
+/// `.cached(size_full())` so sibling overlays (such as the free-roaming pet
+/// layer) can animate at 60fps without re-rendering or re-laying out the main
+/// workspace tree.
+pub(crate) struct DropTarget<V: Render> {
+    content: Entity<V>,
+    pet_controller: Option<Entity<githunk_pet::PetController>>,
+    pet_overlay: Option<Entity<githunk_pet::PetRoamOverlayView>>,
     on_drop: DropCallback,
 }
 
-/// Wraps `content` in a window-wide external-folder drop target.
+/// Wraps `content` in a window-wide external-folder drop target and mounts the
+/// free-roam pet overlay as a sibling of the cached `content` view.
 ///
 /// GPUI performs native drag registration when the window opens, including on
 /// macOS and Windows; no platform-specific setup or extra dependencies are needed.
@@ -33,19 +41,31 @@ pub(crate) struct DropTarget {
 ///
 /// Keep the returned entity alive as the window's root content. Install it before
 /// rendering the window, rather than from a later `update` or a render pass.
-pub(crate) fn install<V: Render>(
+pub(crate) fn install_with_pet_overlay<V: Render>(
     content: Entity<V>,
+    pet_controller: Entity<githunk_pet::PetController>,
+    pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
     _window: &mut Window,
     cx: &mut App,
     on_drop: impl FnMut(&[PathBuf], &mut App) + 'static,
-) -> Entity<DropTarget> {
-    cx.new(|_| DropTarget {
-        content: content.into(),
-        on_drop: Rc::new(RefCell::new(Box::new(on_drop))),
-    })
+) -> Entity<DropTarget<V>> {
+    cx.new(|_| DropTarget::new_with_pet_overlay(content, pet_controller, pet_overlay, on_drop))
 }
 
-impl DropTarget {
+impl<V: Render> DropTarget<V> {
+    pub(crate) fn new_with_pet_overlay(
+        content: Entity<V>,
+        pet_controller: Entity<githunk_pet::PetController>,
+        pet_overlay: Entity<githunk_pet::PetRoamOverlayView>,
+        on_drop: impl FnMut(&[PathBuf], &mut App) + 'static,
+    ) -> Self {
+        Self {
+            content,
+            pet_controller: Some(pet_controller),
+            pet_overlay: Some(pet_overlay),
+            on_drop: Rc::new(RefCell::new(Box::new(on_drop))),
+        }
+    }
     fn handle_drop(&mut self, paths: &ExternalPaths, _: &mut Window, cx: &mut Context<Self>) {
         let paths = paths.paths().to_vec();
         let on_drop = self.on_drop.clone();
@@ -67,14 +87,81 @@ impl DropTarget {
         })
         .detach();
     }
+
+    fn handle_pet_mouse_move(
+        &mut self,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pet_controller) = self.pet_controller.as_ref() else {
+            return;
+        };
+        let should_track = {
+            let ctrl = pet_controller.read(cx);
+            ctrl.runtime.is_pointer_tracking()
+                || (ctrl.settings.species.is_visible()
+                    && ctrl.settings.habitat == githunk_pet::PetHabitatMode::FreeRoam)
+        };
+        if !should_track {
+            return;
+        }
+        let cursor = (f32::from(position.x), f32::from(position.y));
+        let viewport = window.viewport_size();
+        let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+        pet_controller.update(cx, |ctrl, cx| {
+            ctrl.handle_window_mouse_move(cursor, win_size, cx);
+        });
+    }
+
+    fn handle_pet_mouse_up(
+        &mut self,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pet_controller) = self.pet_controller.as_ref() else {
+            return;
+        };
+        if !pet_controller.read(cx).runtime.is_pointer_tracking() {
+            return;
+        }
+        let cursor = (f32::from(position.x), f32::from(position.y));
+        let viewport = window.viewport_size();
+        let win_size = (f32::from(viewport.width), f32::from(viewport.height));
+        pet_controller.update(cx, |ctrl, cx| {
+            ctrl.handle_window_mouse_up(cursor, win_size, cx);
+        });
+    }
 }
 
-impl Render for DropTarget {
+impl<V: Render> Render for DropTarget<V> {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let mut root = div()
             .size_full()
+            .relative()
             .on_drop(cx.listener(Self::handle_drop))
-            .child(self.content.clone())
+            .child(
+                self.content
+                    .clone()
+                    .cached(StyleRefinement::default().size_full()),
+            );
+        if self.pet_controller.is_some() {
+            root = root
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                    this.handle_pet_mouse_move(event.position, window, cx);
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                        this.handle_pet_mouse_up(event.position, window, cx);
+                    }),
+                );
+        }
+        if let Some(overlay) = self.pet_overlay.clone() {
+            root = root.child(overlay);
+        }
+        root
     }
 }
 

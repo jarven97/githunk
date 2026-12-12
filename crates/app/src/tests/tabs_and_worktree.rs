@@ -1938,7 +1938,25 @@ fn settings_desktop_pet_persists_habitat_and_fallback_spinner(cx: &mut gpui_kit:
         gpui_kit::init(cx);
         Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
     });
-    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let mut app_slot = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let app = cx.new(|cx| GitHunk::new(window, cx));
+        let (pet_controller, pet_overlay) = {
+            let app_ref = app.read(cx);
+            (
+                app_ref.pet_controller.clone(),
+                app_ref.pet_roam_overlay_view.clone(),
+            )
+        };
+        app_slot = Some(app.clone());
+        crate::drag_drop::DropTarget::new_with_pet_overlay(
+            app,
+            pet_controller,
+            pet_overlay,
+            |_, _| {},
+        )
+    });
+    let app = app_slot.expect("GitHunk mounted inside DropTarget");
     let path = std::env::temp_dir().join(format!(
         "githunk-desktop-pet-{}-{}.json",
         std::process::id(),

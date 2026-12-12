@@ -6,6 +6,16 @@ use githunk_pet::{
 
 use super::*;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PetRuntimeSyncKey {
+    win_w_bits: u32,
+    win_h_bits: u32,
+    rem_scale_bits: u32,
+    is_busy: bool,
+    busy_label: Option<String>,
+    modal_open: bool,
+}
+
 impl GitHunk {
     pub(crate) fn pet_labels() -> PetLabels {
         PetLabels {
@@ -155,6 +165,7 @@ impl GitHunk {
         self.recompute_pet_growth(cx);
     }
 
+
     pub(crate) fn sync_pet_runtime(&mut self, window: &Window, cx: &mut Context<Self>) {
         let viewport = window.viewport_size();
         let win_size = (f32::from(viewport.width), f32::from(viewport.height));
@@ -183,6 +194,19 @@ impl GitHunk {
             || self.pending_push_rejected.is_some()
             || self.pending_remote_branch_prompt.is_some();
 
+        let sync_key = PetRuntimeSyncKey {
+            win_w_bits: win_size.0.to_bits(),
+            win_h_bits: win_size.1.to_bits(),
+            rem_scale_bits: rem_scale.to_bits(),
+            is_busy,
+            busy_label: busy_label.clone(),
+            modal_open,
+        };
+        if self.last_pet_runtime_sync.as_ref() == Some(&sync_key) {
+            return;
+        }
+        self.last_pet_runtime_sync = Some(sync_key);
+
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.sync_window_and_busy(win_size, rem_scale, is_busy, busy_label, modal_open, cx);
         });
@@ -191,46 +215,6 @@ impl GitHunk {
     pub(crate) fn pet_git_event(&mut self, event: PetGitEvent, cx: &mut Context<Self>) {
         self.pet_controller.update(cx, |ctrl, cx| {
             ctrl.trigger_git_event(event, cx);
-        });
-    }
-
-    pub(crate) fn handle_pet_window_mouse_move(
-        &mut self,
-        position: gpui_kit::Point<Pixels>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let should_track = {
-            let ctrl = self.pet_controller.read(cx);
-            ctrl.runtime.is_pointer_tracking()
-                || (ctrl.settings.species.is_visible()
-                    && ctrl.settings.habitat == PetHabitatMode::FreeRoam)
-        };
-        if !should_track {
-            return;
-        }
-        let cursor = (f32::from(position.x), f32::from(position.y));
-        let viewport = window.viewport_size();
-        let win_size = (f32::from(viewport.width), f32::from(viewport.height));
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.handle_window_mouse_move(cursor, win_size, cx);
-        });
-    }
-
-    pub(crate) fn handle_pet_window_mouse_up(
-        &mut self,
-        position: gpui_kit::Point<Pixels>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.pet_controller.read(cx).runtime.is_pointer_tracking() {
-            return;
-        }
-        let cursor = (f32::from(position.x), f32::from(position.y));
-        let viewport = window.viewport_size();
-        let win_size = (f32::from(viewport.width), f32::from(viewport.height));
-        self.pet_controller.update(cx, |ctrl, cx| {
-            ctrl.handle_window_mouse_up(cursor, win_size, cx);
         });
     }
 

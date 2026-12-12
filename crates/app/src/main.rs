@@ -123,12 +123,26 @@ fn create_main_window(
         .open_window(options, |window, cx| {
             let startup = startup.take().unwrap_or_else(StartupConfig::load);
             let app = cx.new(|cx| GitHunk::new_with_startup_config(startup, window, cx));
+            let (pet_controller, pet_overlay) = {
+                let app_ref = app.read(cx);
+                (
+                    app_ref.pet_controller.clone(),
+                    app_ref.pet_roam_overlay_view.clone(),
+                )
+            };
             let app_for_drop = app.downgrade();
-            let drop_target = drag_drop::install(app.clone(), window, cx, move |paths, cx| {
-                if let Some(app) = app_for_drop.upgrade() {
-                    app.update(cx, |app, cx| app.open_repositories(paths.to_vec(), cx));
-                }
-            });
+            let drop_target = drag_drop::install_with_pet_overlay(
+                app.clone(),
+                pet_controller,
+                pet_overlay,
+                window,
+                cx,
+                move |paths, cx| {
+                    if let Some(app) = app_for_drop.upgrade() {
+                        app.update(cx, |app, cx| app.open_repositories(paths.to_vec(), cx));
+                    }
+                },
+            );
             app_view = Some(app);
             let root = cx.new(|cx| gpui_kit::base::Root::new(drop_target, window, cx));
             window.activate_window();
