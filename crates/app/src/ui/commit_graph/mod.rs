@@ -134,7 +134,7 @@ pub(crate) struct MergeParentState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WipRowState {
-    pub(crate) head_commit_index: usize,
+    pub(crate) head_commit_index: Option<usize>,
     pub(crate) lane: LaneIndex,
     pub(crate) head_lane: LaneIndex,
     pub(crate) color: usize,
@@ -207,19 +207,38 @@ pub(crate) fn wip_row_for(
     if working_tree_change_count == 0 && merge_head.is_none() {
         return None;
     }
+    if history.commits.is_empty() {
+        return None;
+    }
     let head = history.head?;
     let head_commit_index = history
         .commits
         .iter()
-        .position(|commit| commit.oid == head)?;
-    let row = layout.rows.get(head_commit_index)?;
-    let (lane, color) = if let Some(wip_graph_row) = layout.wip_row.as_ref() {
-        (wip_graph_row.lane, usize::from(wip_graph_row.color))
+        .position(|commit| commit.oid == head);
+    let (lane, head_lane, color) = if let Some(head_index) = head_commit_index {
+        let row = layout.rows.get(head_index)?;
+        let (lane, color) = if let Some(wip_graph_row) = layout.wip_row.as_ref() {
+            (wip_graph_row.lane, usize::from(wip_graph_row.color))
+        } else {
+            (
+                pick_unoccupied_wip_lane(layout, head_index, row.lane),
+                usize::from(row.color),
+            )
+        };
+        (lane, row.lane, color)
+    } else if history.truncated || layout.wip_row.is_some() {
+        if let Some(wip_graph_row) = layout.wip_row.as_ref() {
+            (
+                wip_graph_row.lane,
+                wip_graph_row.lane,
+                usize::from(wip_graph_row.color),
+            )
+        } else {
+            let lane = pick_unoccupied_wip_lane(layout, layout.rows.len(), 0);
+            (lane, lane, 0)
+        }
     } else {
-        (
-            pick_unoccupied_wip_lane(layout, head_commit_index, row.lane),
-            usize::from(row.color),
-        )
+        return None;
     };
     let merge_parent = merge_head.filter(|oid| *oid != head).and_then(|merge_oid| {
         let commit_index = history
@@ -236,7 +255,7 @@ pub(crate) fn wip_row_for(
     Some(WipRowState {
         head_commit_index,
         lane,
-        head_lane: row.lane,
+        head_lane,
         color,
         change_count: working_tree_change_count,
         merge_parent,

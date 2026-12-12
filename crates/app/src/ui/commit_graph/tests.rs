@@ -3513,14 +3513,14 @@ fn wip_row_tracks_head_lane_only_when_working_tree_has_changes() {
     );
     assert_eq!(wip_row_for(&history, &layout, 0, None), None);
     let wip = wip_row_for(&history, &layout, 3, None).expect("wip row");
-    assert_eq!(wip.head_commit_index, 1);
+    assert_eq!(wip.head_commit_index, Some(1));
     assert_eq!(wip.lane, layout.rows[1].lane);
     assert_eq!(wip.change_count, 3);
     assert_eq!(wip.merge_parent, None);
 
     let merge_wip =
         wip_row_for(&history, &layout, 2, Some(history.commits[0].oid)).expect("merge wip row");
-    assert_eq!(merge_wip.head_commit_index, 1);
+    assert_eq!(merge_wip.head_commit_index, Some(1));
     assert_eq!(
         merge_wip.merge_parent,
         Some(MergeParentState {
@@ -3546,7 +3546,7 @@ fn wip_row_picks_unoccupied_lane_when_head_lane_is_busy_above_head() {
     assert_eq!(layout.rows[0].lane, 0);
     assert_eq!(layout.rows[1].lane, 0);
     let wip = wip_row_for(&history, &layout, 2, None).expect("wip row");
-    assert_eq!(wip.head_commit_index, 1);
+    assert_eq!(wip.head_commit_index, Some(1));
     assert_eq!(wip.head_lane, 0);
     assert_ne!(
         wip.lane, 0,
@@ -4132,7 +4132,7 @@ fn wip_row_for_uses_unified_layout_wip_row_on_straight_lane() {
     let layout = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
 
     let wip = wip_row_for(&history, &layout, 2, None).expect("wip row");
-    assert_eq!(wip.head_commit_index, 1);
+    assert_eq!(wip.head_commit_index, Some(1));
     assert_eq!(wip.lane, 0);
     assert_eq!(wip.head_lane, 0);
     assert_eq!(
@@ -4143,4 +4143,58 @@ fn wip_row_for_uses_unified_layout_wip_row_on_straight_lane() {
         layout.rows[0].lane, 0,
         "commit above HEAD must not collide with WIP's straight lane"
     );
+}
+
+#[test]
+fn wip_row_stays_visible_when_head_is_outside_truncated_history_window() {
+    let mut history = test_history();
+    history.commits[0].parents = vec![history.commits[1].oid].into();
+    history.commits[1].parents = vec![history.commits[2].oid].into();
+    // HEAD points to an older commit outside the loaded truncated window.
+    history.head = Some([99; 20]);
+    history.truncated = true;
+
+    let layout = crate::app::layout_history_graph_with_colors(&history, false, true, None, None);
+    let wip_graph_row = layout
+        .wip_row
+        .as_ref()
+        .expect("truncated window must still emit a unified WIP row when HEAD is unloaded");
+    assert!(
+        wip_graph_row
+            .dashed_outgoing_lanes()
+            .contains(&wip_graph_row.lane),
+        "WIP outgoing lane toward unloaded HEAD must be dashed"
+    );
+    for row in &layout.rows {
+        assert!(
+            row.dashed_lanes().contains(&wip_graph_row.lane),
+            "WIP dashed lane must continue straight down through the truncated window"
+        );
+    }
+
+    let wip = wip_row_for(&history, &layout, 1, None).expect("wip row visible in truncated window");
+    assert_eq!(wip.head_commit_index, None);
+    assert_eq!(wip.lane, wip_graph_row.lane);
+    assert_eq!(wip.head_lane, wip_graph_row.lane);
+    assert_eq!(wip.change_count, 1);
+
+    // Fallback path when unified WIP layout has not been computed yet.
+    let plain_layout = crate::app::layout_history_graph_with_colors(&history, false, false, None, None);
+    assert!(plain_layout.wip_row.is_none());
+    let fallback_wip =
+        wip_row_for(&history, &plain_layout, 1, None).expect("fallback wip row visible");
+    assert_eq!(fallback_wip.head_commit_index, None);
+    assert_eq!(fallback_wip.change_count, 1);
+}
+
+#[test]
+fn wip_row_stays_hidden_when_head_is_filtered_out_of_complete_history() {
+    let mut history = test_history();
+    // Complete history (truncated = false) where HEAD is absent (e.g. Solo/Hide filter).
+    history.head = Some([99; 20]);
+    history.truncated = false;
+
+    let layout = crate::app::layout_history_graph_with_colors(&history, true, true, None, None);
+    assert!(layout.wip_row.is_none());
+    assert_eq!(wip_row_for(&history, &layout, 1, None), None);
 }

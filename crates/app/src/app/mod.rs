@@ -1338,13 +1338,14 @@ pub(crate) fn layout_history_graph_with_colors(
 ) -> githunk_review_model::GraphLayout {
     let mut wip_parents: Vec<[u8; 20]> = Vec::with_capacity(2);
     if reserve_wip_lane
+        && !history.commits.is_empty()
         && let Some(head) = history.head
-        && history.commits.iter().any(|commit| commit.oid == head)
+        && (!complete || history.commits.iter().any(|commit| commit.oid == head))
     {
         wip_parents.push(head);
         if let Some(merge_oid) = merge_head
             && merge_oid != head
-            && history.commits.iter().any(|commit| commit.oid == merge_oid)
+            && (!complete || history.commits.iter().any(|commit| commit.oid == merge_oid))
         {
             wip_parents.push(merge_oid);
         }
