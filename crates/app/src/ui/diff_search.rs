@@ -809,6 +809,7 @@ pub(crate) fn files_fingerprint_fast(files: &[DiffFile], patch: Option<&str>) ->
     hasher.finish()
 }
 
+#[cfg(test)]
 pub(crate) fn files_fingerprint(files: &[DiffFile]) -> u64 {
     files_fingerprint_fast(files, None)
 }

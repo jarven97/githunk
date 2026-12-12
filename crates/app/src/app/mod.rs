@@ -659,6 +659,7 @@ pub(crate) struct SearchInputState {
     pub(crate) diff_search_left_input: Entity<InputState>,
     pub(crate) diff_search_right_input: Entity<InputState>,
     pub(crate) diff_search_debounce_gen: [u64; 2],
+    pub(crate) diff_search_pending: [bool; 2],
     pub(crate) diff_search: ui::DiffSearchState,
     pub(crate) pointer_in_left_sidebar: bool,
     pub(crate) commit_author_filter_comboboxes:
@@ -810,6 +811,7 @@ impl SearchInputState {
             diff_search_left_input,
             diff_search_right_input,
             diff_search_debounce_gen: [0, 0],
+            diff_search_pending: [false, false],
             diff_search: ui::DiffSearchState::default(),
             pointer_in_left_sidebar: false,
             commit_author_filter_comboboxes: HashMap::new(),
@@ -1226,6 +1228,7 @@ impl GitHunk {
             KeyBinding::new("ctrl-shift-f", FocusBranchSearch, Some("GitHunk")),
             KeyBinding::new("cmd-shift-f", FocusBranchSearch, Some("GitHunk")),
             KeyBinding::new("cmd-d", DiffSelectNextMatch, Some("GitHunk")),
+            KeyBinding::new("ctrl-d", DiffSelectNextMatch, Some("GitHunk")),
             KeyBinding::new("cmd-shift-a", OpenActivity, Some("GitHunk")),
             KeyBinding::new("cmd-k", OpenCommandPalette, None),
             KeyBinding::new("cmd-shift-p", OpenCommandPalette, None),

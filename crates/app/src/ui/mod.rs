@@ -60,7 +60,7 @@ pub(crate) use conflict_editor::{
 };
 pub(crate) use diff_search::{
     DiffSearchBarCallbacks, DiffSearchOverlayProps, DiffSearchPaneProps, DiffSearchState,
-    files_fingerprint, files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
+    files_fingerprint_fast, normalize_selection_term, render_diff_search_overlays,
 };
 pub(crate) use diff_viewer::{
     AddAnnotationCallback, BlameViewLayer, ConflictViewLayer, DeleteAnnotationCallback,
