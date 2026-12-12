@@ -914,7 +914,13 @@ fn run_repository_tabs_scroll_and_reorder(cx: &mut gpui_kit::TestAppContext) {
     let root_bounds = cx.update(|window, _| window.find("title-bar").bounds());
     assert_eq!(
         tab_bar_bounds.origin.y,
-        root_bounds.origin.y + gpui_kit::px(0.5)
+        root_bounds.origin.y + gpui_kit::px(3.0)
+    );
+    assert_eq!(tab_bar_bounds.size.height, gpui_kit::px(36.0));
+    let tab_close_bounds = cx.update(|window, _| window.find(("close-app-tab", 1_u64)).bounds());
+    assert!(
+        tab_close_bounds.right() - tab_bar_bounds.left() >= gpui_kit::px(120.0),
+        "repo tab should have comfortable minimum width: label={tab_bar_bounds:?}, close={tab_close_bounds:?}"
     );
 
     let viewport = cx.update(|window, _| window.find("title-bar").bounds());
