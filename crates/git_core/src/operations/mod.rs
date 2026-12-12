@@ -1256,6 +1256,104 @@ pub fn add_submodule(
     cli.run(&context.work_dir, &args)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubmoduleConflictResolution {
+    Current,
+    Incoming,
+    WorkingTree,
+}
+
+pub fn resolve_submodule_conflict(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+    resolution: SubmoduleConflictResolution,
+) -> Result<(), CliError> {
+    validate_relative_submodule_path(path)?;
+    let sub_dir =
+        crate::resolve_worktree_path(&context.work_dir, path).map_err(|err| CliError::Output {
+            program: format!("resolve submodule {}", path.display()),
+            source: err,
+        })?;
+    let target_stage = match resolution {
+        SubmoduleConflictResolution::Current => gix::index::entry::Stage::Ours,
+        SubmoduleConflictResolution::Incoming => gix::index::entry::Stage::Theirs,
+        SubmoduleConflictResolution::WorkingTree => {
+            if !sub_dir.join(".git").exists() {
+                return Err(CliError::Output {
+                    program: format!("resolve submodule {}", path.display()),
+                    source: std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "submodule working tree is not initialized",
+                    ),
+                });
+            }
+            return stage_file(cli, context, path);
+        }
+    };
+
+    let normalized = path.to_string_lossy().replace('\\', "/");
+    let repo = crate::open_repo_cached(&context.work_dir).map_err(|err| CliError::Output {
+        program: format!("open repo {}", context.work_dir.display()),
+        source: std::io::Error::other(err),
+    })?;
+    let index = repo.index_or_empty().map_err(|err| CliError::Output {
+        program: format!("read index {}", context.work_dir.display()),
+        source: std::io::Error::other(err),
+    })?;
+    let entry_oid = index
+        .entries()
+        .iter()
+        .find(|entry| entry.path(&index) == normalized.as_bytes() && entry.stage() == target_stage)
+        .map(|entry| entry.id.to_string());
+
+    if let Some(oid) = entry_oid {
+        let cacheinfo = format!("160000,{oid},{normalized}");
+        cli.run(
+            &context.work_dir,
+            &[
+                OsStr::new("update-index"),
+                OsStr::new("--add"),
+                OsStr::new("--cacheinfo"),
+                OsStr::new(&cacheinfo),
+            ],
+        )?;
+        if sub_dir.join(".git").exists() {
+            let checked_out = cli
+                .output_unchecked(&sub_dir, &["checkout", "--force", "--detach", &oid], None)
+                .is_ok_and(|out| out.status.success());
+            if !checked_out {
+                let _ = cli.output_unchecked(
+                    &context.work_dir,
+                    &[
+                        OsStr::new("submodule"),
+                        OsStr::new("update"),
+                        OsStr::new("--force"),
+                        OsStr::new("--"),
+                        path.as_os_str(),
+                    ],
+                    None,
+                );
+            }
+        }
+    } else {
+        cli.run(
+            &context.work_dir,
+            &[
+                OsStr::new("--literal-pathspecs"),
+                OsStr::new("update-index"),
+                OsStr::new("--force-remove"),
+                OsStr::new("--"),
+                path.as_os_str(),
+            ],
+        )?;
+        if sub_dir.exists() {
+            let _ = std::fs::remove_dir_all(&sub_dir);
+        }
+    }
+    Ok(())
+}
+
 pub fn stash_push(
     cli: &GitCli,
     context: &RepoContext,
