@@ -59,8 +59,12 @@ files.view_list: List
 files.view_tree: Tree
 files.unstaged: Unstaged Files
 files.staged: Staged Files
+files.conflicted: Conflicted Files
+files.resolved: Resolved Files
 files.empty_unstaged: No unstaged changes
 files.empty_staged: No staged changes
+files.empty_conflicted: No conflicted files
+files.empty_resolved: No resolved files
 files.expand_all: Expand All
 files.collapse_all: Collapse All
 files.stage_all: Stage all
@@ -222,6 +226,7 @@ sidebar.worktrees: Worktrees
 sidebar.submodules: Submodules
 sidebar.submodule_uninitialized: Uninitialized
 sidebar.submodule_uncommitted: Uncommitted
+sidebar.submodule_conflicted: Conflicted
 sidebar.collapse: Collapse sidebar
 sidebar.expand: Expand sidebar
 sidebar.collapse_group: Collapse
@@ -1054,6 +1059,9 @@ conflict.manual_edited: Edited
 conflict.sync_from_choices: Reset Edits
 conflict.rebase_banner_conflicts: "Rebase in progress · %{count} conflicted"
 conflict.rebase_banner_ready: "Rebase ready — all conflicts resolved"
+conflict.submodule_banner: "Submodule conflict — choose which commit to stage"
+conflict.submodule_use_worktree: Stage Working Tree
+conflict.submodule_resolved: "Resolved submodule conflict for %{path}"
 hub.clone: Clone repository
 hub.init: Initialize repository
 repo_dialog.browse: Browse…

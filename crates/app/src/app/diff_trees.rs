@@ -4642,6 +4642,12 @@ pub(crate) fn load_worktree_changes_diff(
 ) -> Result<(FileDiff, Vec<DiffFile>), String> {
     if changes.len() == 1 && changes[0].is_conflict() {
         let change = &changes[0];
+        if let Some(submodule_diff) =
+            githunk_git_core::load_submodule_conflict_diff(context, &change.path)
+                .map_err(|error| error.to_string())?
+        {
+            return combine_change_diffs(target, vec![submodule_diff]);
+        }
         let preview = githunk_git_core::load_repo_file_content(context, &change.path)
             .map_err(|error| error.to_string())?;
         if let githunk_git_core::RepoFilePreviewContent::Text { text, .. } = preview.content {

@@ -738,6 +738,36 @@ impl GitHunk {
         );
     }
 
+    pub(crate) fn resolve_submodule_conflict(
+        &mut self,
+        path: PathBuf,
+        resolution: githunk_git_core::SubmoduleConflictResolution,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.active_tab() else {
+            return;
+        };
+        let log_detail = format!("resolve-submodule {} ({resolution:?})", path.display());
+        let notice = t!(
+            "conflict.submodule_resolved",
+            path = path.display().to_string()
+        )
+        .to_string();
+        self.run_toolbar_git_operation_full(
+            tab,
+            Some(state::ActiveToolbarOperation::SaveResolved),
+            t!("conflict.saving_resolved").to_string(),
+            log_detail,
+            move |cli, context| {
+                githunk_git_core::resolve_submodule_conflict(cli, context, &path, resolution)
+            },
+            Some(notice),
+            false,
+            None,
+            cx,
+        );
+    }
+
     pub(crate) fn stage_selected(&mut self, cx: &mut Context<Self>) {
         let Some((path, unstage)) = self.active_tab().and_then(|tab| {
             let tab = tab.read(cx);
@@ -3761,6 +3791,9 @@ impl GitHunk {
                 }
                 SidebarGitAction::AddSubmodule { url, path } => {
                     add_submodule(cli, context, &url, path.as_deref())
+                }
+                SidebarGitAction::ResolveSubmoduleConflict { path, resolution } => {
+                    githunk_git_core::resolve_submodule_conflict(cli, context, &path, resolution)
                 }
             },
             Some(success_message),

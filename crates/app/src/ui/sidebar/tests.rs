@@ -492,6 +492,7 @@ fn sidebar_cache_search_filters_counts_and_preserves_ancestor_folders() {
         Some(SubmoduleEntryMeta {
             initialized: false,
             dirty: false,
+            conflicted: false,
         })
     );
 

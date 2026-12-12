@@ -656,9 +656,7 @@ fn log_panel_minimize_preserves_terminals_and_close_confirms_running_tasks() {
     );
 }
 
-fn run_status_bar_zoom_controls_and_actions_scale_ui_and_reset(
-    cx: &mut gpui_kit::TestAppContext,
-) {
+fn run_status_bar_zoom_controls_and_actions_scale_ui_and_reset(cx: &mut gpui_kit::TestAppContext) {
     use gpui_kit::component::ActiveTheme as _;
 
     let repo = test_repo();
@@ -678,9 +676,7 @@ fn run_status_bar_zoom_controls_and_actions_scale_ui_and_reset(
     let log_toggle = cx
         .debug_bounds("status-bar-log-toggle")
         .expect("status bar console toggle");
-    let status_bar = cx
-        .debug_bounds("app-status-bar")
-        .expect("app status bar");
+    let status_bar = cx.debug_bounds("app-status-bar").expect("app status bar");
     assert!(
         zoom_control.center().x > status_bar.center().x,
         "zoom control should sit on the right side of the status bar: zoom={zoom_control:?} bar={status_bar:?}"
@@ -727,9 +723,8 @@ fn run_status_bar_zoom_controls_and_actions_scale_ui_and_reset(
     cx.simulate_click(zoom_reset_btn.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
 
-    let (zoom_after_reset, rem_after_reset) = cx.update(|window, cx| {
-        (app.read(cx).ui_zoom(), window.rem_size())
-    });
+    let (zoom_after_reset, rem_after_reset) =
+        cx.update(|window, cx| (app.read(cx).ui_zoom(), window.rem_size()));
     assert!((zoom_after_reset - 1.0).abs() < 0.001);
     assert!((f32::from(rem_after_reset) - 16.0).abs() < 0.05);
 
@@ -739,9 +734,8 @@ fn run_status_bar_zoom_controls_and_actions_scale_ui_and_reset(
     cx.simulate_click(zoom_out_btn.center(), gpui_kit::Modifiers::default());
     draw_frames(cx);
 
-    let (zoom_after_out, rem_after_out) = cx.update(|window, cx| {
-        (app.read(cx).ui_zoom(), window.rem_size())
-    });
+    let (zoom_after_out, rem_after_out) =
+        cx.update(|window, cx| (app.read(cx).ui_zoom(), window.rem_size()));
     assert!((zoom_after_out - 0.9).abs() < 0.001);
     assert!((f32::from(rem_after_out) - 14.4).abs() < 0.05);
 }
@@ -751,5 +745,453 @@ fn status_bar_zoom_controls_and_actions_scale_ui_and_reset() {
     with_test_context(
         "status_bar_zoom_controls_and_actions_scale_ui_and_reset",
         run_status_bar_zoom_controls_and_actions_scale_ui_and_reset,
+    );
+}
+
+#[test]
+fn conflict_error_messages_are_recognized_without_false_positives() {
+    use crate::app::is_conflict_error_message;
+
+    for conflict_msg in [
+        "merge conflicts require a dedicated conflict view",
+        "CONFLICT (content): Merge conflict in src/lib.rs",
+        "CONFLICT (submodule): Merge conflict in vendor/lib",
+        "Automatic merge failed; fix conflicts and then commit the result.",
+        "error: Committing is not possible because you have unmerged files.",
+        "U\tvendor/lib\nvendor/lib: needs merge",
+        "Failed to merge submodule vendor/lib",
+        "error: could not apply 1234567... feature commit",
+        "Resolve all conflicts manually, mark them as resolved",
+        "无法加载差异：合并冲突",
+    ] {
+        assert!(
+            is_conflict_error_message(conflict_msg),
+            "expected conflict error to be detected: {conflict_msg:?}"
+        );
+    }
+
+    for non_conflict_msg in [
+        "fatal: not a git repository (or any of the parent directories): .git",
+        "! [rejected] main -> main (fetch first)",
+        "error: Your local changes to the following files would be overwritten by merge",
+        "error: patch failed: src/lib.rs:10",
+        "Permission denied (publickey).",
+    ] {
+        assert!(
+            !is_conflict_error_message(non_conflict_msg),
+            "expected non-conflict error not to match: {non_conflict_msg:?}"
+        );
+    }
+}
+
+fn run_sync_repo_error_to_console_ignores_conflict_errors_and_opens_on_non_conflict_errors(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    let (app, cx) = mount_repo(cx, &repo);
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    draw_frames(cx);
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+
+    // Conflict error on a tab without conflict UI state yet must NOT open the log panel.
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.error = Some(
+                "CONFLICT (submodule): Merge conflict in vendor/lib\nAutomatic merge failed; fix conflicts and then commit the result."
+                    .to_owned(),
+            );
+            cx.notify();
+        });
+    });
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        assert!(
+            !app.read(cx).bottom_panel.log_panel_open,
+            "conflict error must not auto-open the log panel"
+        );
+    });
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+
+    // A non-conflict error must still auto-open the log panel.
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.error =
+                Some("fatal: repository 'https://example.invalid/repo.git' not found".to_owned());
+            cx.notify();
+        });
+    });
+    draw_frames(cx);
+    with_app(cx, |cx| {
+        assert!(
+            app.read(cx).bottom_panel.log_panel_open,
+            "non-conflict error should auto-open the log panel"
+        );
+    });
+    assert!(cx.debug_bounds("log-panel").is_some());
+}
+
+#[test]
+fn sync_repo_error_to_console_ignores_conflict_errors_and_opens_on_non_conflict_errors() {
+    with_test_context(
+        "sync_repo_error_to_console_ignores_conflict_errors_and_opens_on_non_conflict_errors",
+        run_sync_repo_error_to_console_ignores_conflict_errors_and_opens_on_non_conflict_errors,
+    );
+}
+
+fn run_conflicted_submodule_loads_submodule_diff_without_error_or_opening_log_panel(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut repo = submodule_repo();
+    let cli = GitCli::default();
+    let sub_work = repo.path.join("vendor/lib");
+    let commit_in_sub = |content: &str, msg: &str| -> String {
+        fs::write(sub_work.join("module.txt"), content).expect("write submodule file");
+        cli.run(&sub_work, &["add", "module.txt"])
+            .expect("stage submodule file");
+        cli.output(
+            &sub_work,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                msg,
+            ],
+            None,
+        )
+        .expect("commit in submodule");
+        let out = cli
+            .output(&sub_work, &["rev-parse", "HEAD"], None)
+            .expect("read submodule HEAD");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+
+    cli.run(&repo.path, &["checkout", "-b", "side"])
+        .expect("create side branch");
+    let theirs_oid = commit_in_sub("theirs\n", "Theirs submodule commit");
+    cli.run(&repo.path, &["add", "vendor/lib"])
+        .expect("stage side submodule");
+    cli.output(
+        &repo.path,
+        &[
+            "-c",
+            "user.name=GitHunk Tests",
+            "-c",
+            "user.email=githunk@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Advance submodule on side",
+        ],
+        None,
+    )
+    .expect("commit side submodule");
+
+    cli.run(&repo.path, &["checkout", "main"])
+        .expect("checkout main");
+    cli.run(&repo.path, &["submodule", "update", "--force"])
+        .expect("reset submodule to main");
+    let ours_oid = commit_in_sub("ours\n", "Ours submodule commit");
+    cli.run(&repo.path, &["add", "vendor/lib"])
+        .expect("stage main submodule");
+    cli.output(
+        &repo.path,
+        &[
+            "-c",
+            "user.name=GitHunk Tests",
+            "-c",
+            "user.email=githunk@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Advance submodule on main",
+        ],
+        None,
+    )
+    .expect("commit main submodule");
+
+    let merge_res = cli.run(&repo.path, &["merge", "side"]);
+    assert!(
+        merge_res.is_err(),
+        "merging diverging submodule pointers should conflict"
+    );
+
+    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload conflicted repo snapshot");
+    let (app, cx) = mount_repo(cx, &repo);
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+
+    app.update(cx, |app, cx| {
+        app.select_path(PathBuf::from("vendor/lib"), false, cx);
+    });
+    draw_frames(cx);
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            !app_ref.bottom_panel.log_panel_open,
+            "submodule conflict must not open the log panel"
+        );
+        let tab = app_ref.active_tab().expect("active tab").read(cx);
+        assert_eq!(
+            tab.error, None,
+            "selecting conflicted submodule must not fail to load diff"
+        );
+        let diff = tab
+            .diff()
+            .expect("submodule conflict diff should be loaded");
+        let sub = diff
+            .submodule
+            .as_ref()
+            .expect("submodule metadata should be populated");
+        assert_eq!(sub.before_oid.as_deref(), Some(ours_oid.as_str()));
+        assert_eq!(sub.after_oid.as_deref(), Some(theirs_oid.as_str()));
+    });
+
+    assert!(
+        cx.debug_bounds("diff-submodule-view").is_some(),
+        "conflicted submodule should render diff-submodule-view"
+    );
+    assert!(
+        cx.debug_bounds("diff-submodule-conflict-bar").is_some(),
+        "conflicted submodule should render resolution bar"
+    );
+    assert!(
+        cx.debug_bounds("submodule-conflict-accept-current")
+            .is_some()
+    );
+    let incoming_btn = cx
+        .debug_bounds("submodule-conflict-accept-incoming")
+        .expect("incoming resolution button should be visible");
+    assert!(cx.debug_bounds("submodule-conflict-use-worktree").is_some());
+    assert_eq!(
+        cx.debug_bounds("diff-error"),
+        None,
+        "conflicted submodule must not render diff-error"
+    );
+    assert_eq!(
+        cx.debug_bounds("conflict-workspace-2plus1"),
+        None,
+        "conflicted submodule must not render 3-way text conflict workspace"
+    );
+    assert_eq!(cx.debug_bounds("log-panel"), None);
+
+    // Clicking "Accept Incoming" stages the incoming submodule OID, updates the
+    // submodule checkout to `theirs_oid`, and leaves no conflict or log panel open.
+    cx.simulate_click(incoming_btn.center(), gpui_kit::Modifiers::default());
+    draw_frames(cx);
+
+    with_app(cx, |cx| {
+        let app_ref = app.read(cx);
+        assert!(
+            !app_ref.bottom_panel.log_panel_open,
+            "resolving submodule conflict must not open the log panel"
+        );
+        let tab = app_ref.active_tab().expect("active tab").read(cx);
+        assert_eq!(tab.error, None);
+        assert!(
+            !tab.changes()
+                .iter()
+                .any(|c| c.path == PathBuf::from("vendor/lib") && c.is_conflict()),
+            "submodule conflict should be resolved after accepting incoming"
+        );
+    });
+    assert_eq!(cx.debug_bounds("diff-submodule-conflict-bar"), None);
+    let sub_head_out = cli
+        .output(&sub_work, &["rev-parse", "HEAD"], None)
+        .expect("read submodule HEAD after resolve");
+    assert_eq!(
+        String::from_utf8_lossy(&sub_head_out.stdout).trim(),
+        theirs_oid
+    );
+}
+
+#[test]
+fn conflicted_submodule_loads_submodule_diff_without_error_or_opening_log_panel() {
+    with_test_context(
+        "conflicted_submodule_loads_submodule_diff_without_error_or_opening_log_panel",
+        run_conflicted_submodule_loads_submodule_diff_without_error_or_opening_log_panel,
+    );
+}
+
+fn run_conflicted_submodule_sidebar_menu_resolves_conflict(cx: &mut gpui_kit::TestAppContext) {
+    rust_i18n::set_locale("en");
+    let mut repo = submodule_repo();
+    let cli = GitCli::default();
+    let sub_work = repo.path.join("vendor/lib");
+    let commit_in_sub = |content: &str, msg: &str| {
+        fs::write(sub_work.join("module.txt"), content).expect("write submodule file");
+        cli.run(&sub_work, &["add", "module.txt"])
+            .expect("stage submodule file");
+        cli.output(
+            &sub_work,
+            &[
+                "-c",
+                "user.name=GitHunk Tests",
+                "-c",
+                "user.email=githunk@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-m",
+                msg,
+            ],
+            None,
+        )
+        .expect("commit in submodule");
+    };
+
+    cli.run(&repo.path, &["checkout", "-b", "side"])
+        .expect("create side branch");
+    commit_in_sub("theirs\n", "Theirs submodule commit");
+    cli.run(&repo.path, &["add", "vendor/lib"])
+        .expect("stage side submodule");
+    cli.output(
+        &repo.path,
+        &[
+            "-c",
+            "user.name=GitHunk Tests",
+            "-c",
+            "user.email=githunk@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Advance submodule on side",
+        ],
+        None,
+    )
+    .expect("commit side submodule");
+
+    cli.run(&repo.path, &["checkout", "main"])
+        .expect("checkout main");
+    cli.run(&repo.path, &["submodule", "update", "--force"])
+        .expect("reset submodule to main");
+    commit_in_sub("ours\n", "Ours submodule commit");
+    cli.run(&repo.path, &["add", "vendor/lib"])
+        .expect("stage main submodule");
+    cli.output(
+        &repo.path,
+        &[
+            "-c",
+            "user.name=GitHunk Tests",
+            "-c",
+            "user.email=githunk@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-m",
+            "Advance submodule on main",
+        ],
+        None,
+    )
+    .expect("commit main submodule");
+
+    let merge_res = cli.run(&repo.path, &["merge", "side"]);
+    assert!(
+        merge_res.is_err(),
+        "merging diverging submodule pointers should conflict"
+    );
+
+    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload conflicted repo snapshot");
+    let (app, cx) = mount_repo(cx, &repo);
+    cx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(760.)));
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+    draw_frames(cx);
+
+    let tab_id = with_app(cx, |cx| app.read(cx).active_tab().unwrap().read(cx).id);
+    cx.update(|window, cx| window.click("activity-bar-submodules", cx));
+    draw_frames(cx);
+
+    right_click_element(cx, sidebar_entry(tab_id, "Submodules", "vendor/lib"));
+    let accept_incoming = crate::t!("conflict.accept_incoming").to_string();
+    assert!(
+        menu_has_label(cx, &accept_incoming),
+        "conflicted submodule sidebar context menu should include Accept Incoming"
+    );
+    click_label(cx, &accept_incoming);
+    draw_frames(cx);
+
+    with_app(cx, |cx| {
+        let tab = app.read(cx).active_tab().unwrap().read(cx);
+        assert_eq!(tab.error, None);
+        assert!(
+            !tab.changes()
+                .iter()
+                .any(|c| c.path == PathBuf::from("vendor/lib") && c.is_conflict()),
+            "submodule conflict should be resolved from sidebar context menu"
+        );
+    });
+}
+
+#[test]
+fn conflicted_submodule_sidebar_menu_resolves_conflict() {
+    with_test_context(
+        "conflicted_submodule_sidebar_menu_resolves_conflict",
+        run_conflicted_submodule_sidebar_menu_resolves_conflict,
+    );
+}
+
+fn run_non_conflict_submodule_diff_hides_conflict_resolution_bar(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut repo = submodule_repo();
+    let cli = GitCli::default();
+    let sub_work = repo.path.join("vendor/lib");
+    fs::write(sub_work.join("dirty.txt"), "dirty\n").expect("write dirty submodule file");
+    repo.snapshot = load_snapshot(&repo.path, &cli).expect("reload repo snapshot");
+
+    let (app, cx) = mount_repo(cx, &repo);
+    let draw_frames = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.draw(cx).clear(cx);
+        });
+    };
+
+    app.update(cx, |app, cx| {
+        app.select_path(PathBuf::from("vendor/lib"), false, cx);
+    });
+    draw_frames(cx);
+
+    assert!(cx.debug_bounds("diff-submodule-view").is_some());
+    assert_eq!(
+        cx.debug_bounds("diff-submodule-conflict-bar"),
+        None,
+        "non-conflict dirty submodule must not show conflict resolution bar"
+    );
+}
+
+#[test]
+fn non_conflict_submodule_diff_hides_conflict_resolution_bar() {
+    with_test_context(
+        "non_conflict_submodule_diff_hides_conflict_resolution_bar",
+        run_non_conflict_submodule_diff_hides_conflict_resolution_bar,
     );
 }

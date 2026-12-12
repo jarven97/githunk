@@ -222,7 +222,9 @@ pub fn commit_expansion_ids(files: &[FileChange]) -> HashSet<SharedString> {
 
 pub fn commit_items_all_expanded(files: &[FileChange], expanded: &HashSet<SharedString>) -> bool {
     if expanded.is_empty() {
-        return !files.iter().any(|f| f.path.parent().is_some_and(|p| !p.as_os_str().is_empty()));
+        return !files
+            .iter()
+            .any(|f| f.path.parent().is_some_and(|p| !p.as_os_str().is_empty()));
     }
     let mut buf = String::with_capacity(64);
     for file in files {
@@ -528,7 +530,8 @@ impl ChangedFilesIndex {
                             if let Some(count) = unstaged_folder_counts.get_mut(id_buf.as_str()) {
                                 *count += 1;
                             } else {
-                                unstaged_folder_counts.insert(SharedString::from(id_buf.as_str()), 1);
+                                unstaged_folder_counts
+                                    .insert(SharedString::from(id_buf.as_str()), 1);
                             }
                         }
                     }
@@ -560,9 +563,7 @@ impl ChangedFilesIndex {
                 && unstaged_folder_counts
                     .keys()
                     .all(|id| expanded.contains(id))
-                && staged_folder_counts
-                    .keys()
-                    .all(|id| expanded.contains(id))
+                && staged_folder_counts.keys().all(|id| expanded.contains(id))
         } else {
             all_file_items_expanded(changes, expanded)
         };
@@ -746,16 +747,18 @@ pub(crate) fn section_from_path_id(id: &str) -> Option<ChangeSection> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChangeStatus {
     Staged,
     Unstaged,
+    Conflicted,
 }
 
 impl ChangeStatus {
-    pub(crate) fn for_section(section: ChangeSection) -> Self {
+    pub(crate) fn for_section(section: ChangeSection, is_conflicted: bool) -> Self {
         match section {
             ChangeSection::Staged => Self::Staged,
+            ChangeSection::Unstaged if is_conflicted => Self::Conflicted,
             ChangeSection::Unstaged => Self::Unstaged,
         }
     }
@@ -764,6 +767,28 @@ impl ChangeStatus {
         match self {
             Self::Staged => "S",
             Self::Unstaged => "U",
+            Self::Conflicted => "!",
         }
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::{ChangeSection, ChangeStatus};
+
+    #[test]
+    fn change_status_marks_conflicted_unstaged_entries_with_bang() {
+        assert_eq!(
+            ChangeStatus::for_section(ChangeSection::Unstaged, true).label(),
+            "!"
+        );
+        assert_eq!(
+            ChangeStatus::for_section(ChangeSection::Unstaged, false).label(),
+            "U"
+        );
+        assert_eq!(
+            ChangeStatus::for_section(ChangeSection::Staged, true).label(),
+            "S"
+        );
     }
 }
