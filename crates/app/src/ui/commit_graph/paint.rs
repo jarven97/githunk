@@ -98,12 +98,8 @@ pub(super) fn paint_wip_connector_line(
         );
         return;
     };
-    let head_bounds = history_row_bounds(
-        bounds,
-        head_commit_index + wip_offset,
-        row_height,
-        offset_y,
-    );
+    let head_bounds =
+        history_row_bounds(bounds, head_commit_index + wip_offset, row_height, offset_y);
     let (head_top_y, head_center_y, _) =
         graph_row_geometry(head_bounds, graph_metrics, scale_factor);
     if (f32::from(wip_x) - f32::from(head_x)).abs() <= 0.5 {

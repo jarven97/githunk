@@ -107,7 +107,10 @@ fn graph_history(count: usize) -> githunk_git_core::CommitHistory {
                         Vec::new()
                     }
                     .into(),
-                    author: githunk_git_core::CompactAuthor::new("A commit author whose complete name must remain available", "author@example.com"),
+                    author: githunk_git_core::CompactAuthor::new(
+                        "A commit author whose complete name must remain available",
+                        "author@example.com",
+                    ),
                     authored_at: "2026-12-06T12:00:00Z".into(),
                     subject: format!(
                         "Commit {index} with a long subject that must truncate safely"
@@ -4184,7 +4187,8 @@ fn wip_row_stays_visible_when_head_is_outside_truncated_history_window() {
     assert_eq!(wip.change_count, 1);
 
     // Fallback path when unified WIP layout has not been computed yet.
-    let plain_layout = crate::app::layout_history_graph_with_colors(&history, false, false, None, None);
+    let plain_layout =
+        crate::app::layout_history_graph_with_colors(&history, false, false, None, None);
     assert!(plain_layout.wip_row.is_none());
     let fallback_wip =
         wip_row_for(&history, &plain_layout, 1, None).expect("fallback wip row visible");

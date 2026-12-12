@@ -677,8 +677,8 @@ pub(crate) fn render_diff(
         .as_ref()
         .map(|c| c.mode)
         .unwrap_or(crate::settings::ConflictViewMode::Inline);
-    let showing_structured_conflict = is_conflict_view
-        && conflict.as_ref().and_then(|c| c.model.as_ref()).is_some();
+    let showing_structured_conflict =
+        is_conflict_view && conflict.as_ref().and_then(|c| c.model.as_ref()).is_some();
     let showing_markdown_preview =
         has_diff && has_markdown && markdown_preview_active && !is_conflict_view;
     let showing_image_visual = has_diff && has_image;
@@ -1365,11 +1365,13 @@ pub(crate) fn render_diff(
                             {
                                 return;
                             }
-                            let divider_x = clip_bounds.left() + clip_bounds.size.width * split_ratio;
+                            let divider_x =
+                                clip_bounds.left() + clip_bounds.size.width * split_ratio;
                             let (left, right) = match side {
-                                SplitEmptySide::Left => {
-                                    (clip_bounds.left(), (divider_x - px(1.0)).max(clip_bounds.left()))
-                                }
+                                SplitEmptySide::Left => (
+                                    clip_bounds.left(),
+                                    (divider_x - px(1.0)).max(clip_bounds.left()),
+                                ),
                                 SplitEmptySide::Right => (
                                     divider_x,
                                     (clip_bounds.right() - scrollbar_width).max(divider_x),

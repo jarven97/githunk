@@ -379,9 +379,10 @@ impl ThreeWayConflictModel {
     }
 
     pub(crate) fn toggle_side(&mut self, hunk_index: usize, side: ConflictSide) {
-        let found = self.segments.iter().any(|seg| {
-            matches!(seg, ConflictSegment::Conflict(hunk) if hunk.index == hunk_index)
-        });
+        let found = self
+            .segments
+            .iter()
+            .any(|seg| matches!(seg, ConflictSegment::Conflict(hunk) if hunk.index == hunk_index));
         if !found {
             return;
         }
@@ -425,9 +426,10 @@ impl ThreeWayConflictModel {
 
     pub(crate) fn apply_all(&mut self, choice: ConflictHunkChoice) {
         let changed = self.manual_override.is_some()
-            || self.segments.iter().any(|seg| {
-                matches!(seg, ConflictSegment::Conflict(hunk) if hunk.choice != choice)
-            });
+            || self
+                .segments
+                .iter()
+                .any(|seg| matches!(seg, ConflictSegment::Conflict(hunk) if hunk.choice != choice));
         if !changed {
             return;
         }
@@ -2158,11 +2160,11 @@ fn render_inline_pane(
     let digits = max_line_no.max(1).to_string().len().max(2);
     let char_width = f32::from(font_size) * 0.62;
     let line_number_width = px((digits as f32 * char_width + 18.0).ceil());
-    let content_min_width = px(
-        (f32::from(line_number_width) + max_line_chars as f32 * char_width + 48.0)
-            .ceil()
-            .max(320.0),
-    );
+    let content_min_width = px((f32::from(line_number_width)
+        + max_line_chars as f32 * char_width
+        + 48.0)
+        .ceil()
+        .max(320.0));
 
     type SearchSpanList = Vec<(Range<usize>, Option<gpui_kit::Hsla>)>;
     let mut current_search: HashMap<usize, SearchSpanList> = HashMap::new();
@@ -2409,7 +2411,8 @@ fn render_inline_pane(
                                                 })
                                                 .child(choose_btn(
                                                     "inline-accept-current",
-                                                    crate::t!("conflict.accept_current").to_string(),
+                                                    crate::t!("conflict.accept_current")
+                                                        .to_string(),
                                                     ConflictHunkChoice::Current,
                                                     *choice == ConflictHunkChoice::Current,
                                                 ))
@@ -3566,24 +3569,36 @@ mod tests {
 
         let (rows_no_base, _, _) =
             inline_display_rows_for(false, &model, &empty_ranges, &empty_ranges);
-        assert_eq!(conflict_inline_row_index_for_hunk(&model, false, 0), Some(1));
-        assert!(rows_no_base
-            .iter()
-            .any(|r| matches!(r, InlineDisplayRow::HunkHeader { hunk_index: 0, .. })));
-        assert!(!rows_no_base
-            .iter()
-            .any(|r| matches!(r, InlineDisplayRow::BaseLine { .. })));
+        assert_eq!(
+            conflict_inline_row_index_for_hunk(&model, false, 0),
+            Some(1)
+        );
+        assert!(
+            rows_no_base
+                .iter()
+                .any(|r| matches!(r, InlineDisplayRow::HunkHeader { hunk_index: 0, .. }))
+        );
+        assert!(
+            !rows_no_base
+                .iter()
+                .any(|r| matches!(r, InlineDisplayRow::BaseLine { .. }))
+        );
 
         let (rows_with_base, _, _) =
             inline_display_rows_for(true, &model, &empty_ranges, &empty_ranges);
-        assert!(rows_with_base
-            .iter()
-            .any(|r| matches!(r, InlineDisplayRow::BaseLine { .. })));
+        assert!(
+            rows_with_base
+                .iter()
+                .any(|r| matches!(r, InlineDisplayRow::BaseLine { .. }))
+        );
 
         model.set_choice(0, ConflictHunkChoice::Incoming);
         let (resolved_rows, _, _) =
             inline_display_rows_for(false, &model, &empty_ranges, &empty_ranges);
-        assert_eq!(conflict_inline_row_index_for_hunk(&model, false, 0), Some(1));
+        assert_eq!(
+            conflict_inline_row_index_for_hunk(&model, false, 0),
+            Some(1)
+        );
         assert!(resolved_rows.iter().any(|r| matches!(
             r,
             InlineDisplayRow::ResolvedLine { side: ConflictSide::Incoming, text, .. }

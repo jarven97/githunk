@@ -214,10 +214,7 @@ pub(crate) fn wip_row_for(
         return None;
     }
     let head = history.head?;
-    let head_commit_index = history
-        .commits
-        .iter()
-        .position(|commit| commit.oid == head);
+    let head_commit_index = history.commits.iter().position(|commit| commit.oid == head);
     let (lane, head_lane, color) = if let Some(head_index) = head_commit_index {
         let row = layout.rows.get(head_index)?;
         let (lane, color) = if let Some(wip_graph_row) = layout.wip_row.as_ref() {

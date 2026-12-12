@@ -110,8 +110,10 @@ impl Render for ChangedFilesSectionView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let app = self.app.clone();
         let section = self.section;
-        app.update(cx, |app, cx| app.render_changed_files_section_body(section, cx))
-            .unwrap_or_else(|_| div().into_any_element())
+        app.update(cx, |app, cx| {
+            app.render_changed_files_section_body(section, cx)
+        })
+        .unwrap_or_else(|_| div().into_any_element())
     }
 }
 
@@ -1210,8 +1212,7 @@ impl GitHunk {
                         .sync_key(ui::image_view_key_for_diff(img_diff));
                 }
                 let change_is_conflict = change.as_ref().is_some_and(|c| c.is_conflict());
-                let is_submodule_diff =
-                    active_diff.as_ref().is_some_and(|d| d.submodule.is_some());
+                let is_submodule_diff = active_diff.as_ref().is_some_and(|d| d.submodule.is_some());
                 let is_text_conflict = is_worktree && change_is_conflict && !is_submodule_diff;
                 if is_text_conflict && let Some(diff) = active_diff.as_ref() {
                     self.sync_conflict_editor_state(tab_id, &worktree, diff, window, cx);
@@ -1250,12 +1251,8 @@ impl GitHunk {
                 }
                 let preview_editor = self.sync_file_preview_editor_state(window, cx);
                 let diff_state = self.file_tree_diff.empty_diff_state.clone();
-                let key = self.file_preview_center_cache_key(
-                    &tab,
-                    preview_editor.as_ref(),
-                    window,
-                    cx,
-                );
+                let key =
+                    self.file_preview_center_cache_key(&tab, preview_editor.as_ref(), window, cx);
                 let search_left = self.search_inputs.diff_search_left_input.clone();
                 let search_right = self.search_inputs.diff_search_right_input.clone();
                 let view = self.file_tree_diff.diff_center_view.clone();
@@ -1333,8 +1330,9 @@ impl GitHunk {
             if blame_enabled {
                 self.active_code_selection_range(cx)
             } else {
-                path.as_ref()
-                    .and_then(|p| self.file_preview_selected_line_range(&p.display().to_string(), cx))
+                path.as_ref().and_then(|p| {
+                    self.file_preview_selected_line_range(&p.display().to_string(), cx)
+                })
             }
         } else {
             None
@@ -1592,7 +1590,6 @@ impl GitHunk {
         .into_any_element()
     }
 
-
     fn diff_center_cache_key(
         &self,
         tab: &Entity<RepoTab>,
@@ -1782,7 +1779,10 @@ impl GitHunk {
             side.regex_error.hash(&mut h);
         }
         ds_search.selection_term.hash(&mut h);
-        ds_search.selection_side.map(|s| std::mem::discriminant(&s)).hash(&mut h);
+        ds_search
+            .selection_side
+            .map(|s| std::mem::discriminant(&s))
+            .hash(&mut h);
         ds_search.multi_selected.len().hash(&mut h);
         ds_search.multi_cursor.hash(&mut h);
 
@@ -1855,9 +1855,7 @@ impl GitHunk {
             preview.path.hash(&mut h);
             match &preview.content {
                 githunk_git_core::RepoFilePreviewContent::Text {
-                    text,
-                    is_markdown,
-                    ..
+                    text, is_markdown, ..
                 } => {
                     1u8.hash(&mut h);
                     (text.as_ptr() as usize).hash(&mut h);
@@ -2155,10 +2153,8 @@ impl GitHunk {
                 on_toggle_inline_editing: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |_, window, cx| {
-                        app.update(cx, |app, cx| {
-                            app.toggle_conflict_inline_editing(window, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.toggle_conflict_inline_editing(window, cx))
+                            .ok();
                     }
                 }),
                 on_undo: std::rc::Rc::new({
@@ -2281,10 +2277,8 @@ impl GitHunk {
                 removed,
                 diff_state,
                 busy,
-                staging_selected: active_op
-                    == Some(state::ActiveToolbarOperation::StageSelected),
-                saving_resolved: active_op
-                    == Some(state::ActiveToolbarOperation::SaveResolved),
+                staging_selected: active_op == Some(state::ActiveToolbarOperation::StageSelected),
+                saving_resolved: active_op == Some(state::ActiveToolbarOperation::SaveResolved),
                 viewed,
                 submodule: active_diff.as_ref().and_then(|d| d.submodule.clone()),
                 submodule_exists,
@@ -2292,9 +2286,7 @@ impl GitHunk {
                 markdown_preview: active_diff
                     .as_ref()
                     .and_then(|d| d.markdown_preview.clone()),
-                markdown_before: active_diff
-                    .as_ref()
-                    .and_then(|d| d.markdown_before.clone()),
+                markdown_before: active_diff.as_ref().and_then(|d| d.markdown_before.clone()),
                 patch: active_diff.as_ref().map(|d| Arc::clone(&d.patch)),
                 overview_patch: active_patch_arc,
                 active_hunk_index: self.file_tree_diff.active_hunk_index,
@@ -2324,10 +2316,8 @@ impl GitHunk {
                 on_set_split_ratio: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |ratio, persist, _, cx| {
-                        app.update(cx, |app, cx| {
-                            app.set_diff_split_ratio(ratio, persist, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.set_diff_split_ratio(ratio, persist, cx))
+                            .ok();
                     }
                 }),
                 on_toggle_markdown_preview: std::rc::Rc::new({
@@ -2347,10 +2337,8 @@ impl GitHunk {
                 on_set_inline_mode: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |state, mode, _, cx| {
-                        app.update(cx, |app, cx| {
-                            app.set_diff_inline_mode(&state, mode, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.set_diff_inline_mode(&state, mode, cx))
+                            .ok();
                     }
                 }),
                 on_toggle_search: std::rc::Rc::new({
@@ -2370,10 +2358,8 @@ impl GitHunk {
                 on_line_click: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |pos, window, cx| {
-                        app.update(cx, |app, cx| {
-                            app.record_diff_line_click(pos, window, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.record_diff_line_click(pos, window, cx))
+                            .ok();
                     }
                 }),
                 pointer: Self::code_pointer_callbacks(
@@ -2384,9 +2370,7 @@ impl GitHunk {
                             let Some(app) = app.upgrade() else {
                                 return menu;
                             };
-                            app.update(cx, |app, cx| {
-                                app.build_diff_context_menu(menu, window, cx)
-                            })
+                            app.update(cx, |app, cx| app.build_diff_context_menu(menu, window, cx))
                         }
                     })),
                 ),
@@ -2449,10 +2433,8 @@ impl GitHunk {
                 on_discard_patch: std::rc::Rc::new({
                     let app = app_weak.clone();
                     move |patch, window, cx| {
-                        app.update(cx, |app, cx| {
-                            app.confirm_discard_patch(patch, window, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.confirm_discard_patch(patch, window, cx))
+                            .ok();
                     }
                 }),
                 on_save_resolved: std::rc::Rc::new({
@@ -4009,7 +3991,10 @@ impl GitHunk {
         for tab in self.repository_tabs() {
             Self::persisted_tab_path_fast(tab.read(cx)).hash(&mut hasher);
         }
-        self.tab_state.workspaces.repository_paths().hash(&mut hasher);
+        self.tab_state
+            .workspaces
+            .repository_paths()
+            .hash(&mut hasher);
         hasher.finish()
     }
 
@@ -4684,10 +4669,8 @@ impl GitHunk {
                 on_set_pet_typing_accompaniment: std::rc::Rc::new({
                     let app = app_entity.clone();
                     move |enabled, cx| {
-                        app.update(cx, |app, cx| {
-                            app.set_pet_typing_accompaniment(enabled, cx)
-                        })
-                        .ok();
+                        app.update(cx, |app, cx| app.set_pet_typing_accompaniment(enabled, cx))
+                            .ok();
                     }
                 }),
                 on_set_pet_workspace_awareness: std::rc::Rc::new({
@@ -5061,12 +5044,7 @@ impl GitHunk {
             .into_any_element()
     }
 
-    fn titlebar_cache_key(
-        &self,
-        active: Option<AppTabId>,
-        window: &Window,
-        cx: &App,
-    ) -> u64 {
+    fn titlebar_cache_key(&self, active: Option<AppTabId>, window: &Window, cx: &App) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         active.hash(&mut h);
