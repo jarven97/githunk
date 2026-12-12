@@ -44,6 +44,8 @@ pub(crate) struct RepoTab {
     local_refs_loading: bool,
     /// True between the head-only bootstrap snapshot and `git for-each-ref refs/remotes refs/tags`.
     remote_refs_loading: bool,
+    pub(crate) last_git_stamp: Option<u64>,
+    pub(crate) last_git_meta_stamp: Option<u64>,
     pub(crate) busy: Option<String>,
     pub(crate) active_toolbar_op: Option<ActiveToolbarOperation>,
     pub(crate) error: Option<String>,
@@ -504,6 +506,8 @@ impl RepoTab {
             working_tree_loading: false,
             local_refs_loading: false,
             remote_refs_loading: false,
+            last_git_stamp: None,
+            last_git_meta_stamp: None,
             busy: None,
             active_toolbar_op: None,
             error: None,
@@ -608,6 +612,8 @@ impl RepoTab {
         self.working_tree_loading = false;
         self.local_refs_loading = false;
         self.remote_refs_loading = false;
+        self.last_git_stamp = None;
+        self.last_git_meta_stamp = None;
         self.active_toolbar_op = None;
         self.error = None;
         self.notice = None;
@@ -800,6 +806,8 @@ impl RepoTab {
         self.loading = self.snapshot.is_none();
         self.refreshing = false;
         self.manual_refreshing = false;
+        self.last_git_stamp = None;
+        self.last_git_meta_stamp = None;
         self.busy = None;
         self.active_toolbar_op = None;
         self.error = None;
@@ -853,6 +861,8 @@ impl RepoTab {
         self.working_tree_loading = true;
         self.local_refs_loading = true;
         self.remote_refs_loading = true;
+        self.last_git_stamp = None;
+        self.last_git_meta_stamp = None;
         self.error = None;
     }
 

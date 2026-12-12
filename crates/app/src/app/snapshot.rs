@@ -1,5 +1,24 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+struct AutoRefreshProbe {
+    watcher_active: bool,
+    prev_git_stamp: Option<u64>,
+    prev_meta_stamp: Option<u64>,
+}
+
+enum RefreshSnapshotOutcome {
+    Unchanged {
+        git_stamp: Option<u64>,
+        meta_stamp: Option<u64>,
+    },
+    Snapshot {
+        snapshot: Box<RepoSnapshot>,
+        git_stamp: Option<u64>,
+        meta_stamp: Option<u64>,
+    },
+}
+
 impl GitHunk {
     pub(crate) fn start_repository_load(
         &mut self,
@@ -155,14 +174,23 @@ impl GitHunk {
                         return None;
                     }
                     Some(
-                        githunk_executor::MutationGate::global()
-                            .with_read(&common_dir, || load_working_tree_snapshot(snapshot, &cli)),
+                        githunk_executor::MutationGate::global().with_read(&common_dir, || {
+                            let result = load_working_tree_snapshot(snapshot, &cli);
+                            let stamps = result.as_ref().ok().map(|snap| {
+                                (
+                                    githunk_git_core::git_index_and_metadata_stamp(&snap.context),
+                                    githunk_git_core::git_metadata_stamp(&snap.context),
+                                )
+                            });
+                            (result, stamps)
+                        }),
                     )
                 })
                 .await
             else {
                 return;
             };
+            let (full, stamps) = full;
             app.update(cx, |app, cx| {
                 app.tab_state.pending_repositories.remove(&full_path);
                 let scan_elapsed = started.elapsed();
@@ -182,7 +210,7 @@ impl GitHunk {
                             ),
                             started,
                         );
-                        app.apply_working_tree_snapshot(id, snapshot, cx);
+                        app.apply_working_tree_snapshot(id, snapshot, stamps, cx);
                     }
                     // The tab is already on screen with its graph; a working
                     // tree that cannot be read only costs it the change list.
@@ -257,12 +285,19 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let Some(Some(result)) =
+            let Some(Some((result, stamps))) =
                 run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
                     if cancel.is_cancelled() {
                         return None;
                     }
-                    Some(githunk_git_core::load_local_refs(&context, &cli))
+                    let result = githunk_git_core::load_local_refs(&context, &cli);
+                    let stamps = result.is_ok().then(|| {
+                        (
+                            githunk_git_core::git_index_and_metadata_stamp(&context),
+                            githunk_git_core::git_metadata_stamp(&context),
+                        )
+                    });
+                    Some((result, stamps))
                 })
                 .await
             else {
@@ -285,6 +320,10 @@ impl GitHunk {
                         );
                         tab.update(cx, |tab, cx| {
                             tab.apply_local_refs(local);
+                            if let Some((git_stamp, meta_stamp)) = stamps {
+                                tab.last_git_stamp = git_stamp;
+                                tab.last_git_meta_stamp = meta_stamp;
+                            }
                             cx.notify();
                         });
                     }
@@ -323,12 +362,19 @@ impl GitHunk {
         let cli = self.cli.clone();
         let app = cx.entity();
         cx.spawn(async move |_, cx| {
-            let Some(Some(result)) =
+            let Some(Some((result, stamps))) =
                 run_git_task(cx, githunk_executor::GitExecutorPool::RepoLoad, move || {
                     if cancel.is_cancelled() {
                         return None;
                     }
-                    Some(githunk_git_core::load_remote_and_tag_refs(&context, &cli))
+                    let result = githunk_git_core::load_remote_and_tag_refs(&context, &cli);
+                    let stamps = result.is_ok().then(|| {
+                        (
+                            githunk_git_core::git_index_and_metadata_stamp(&context),
+                            githunk_git_core::git_metadata_stamp(&context),
+                        )
+                    });
+                    Some((result, stamps))
                 })
                 .await
             else {
@@ -356,6 +402,10 @@ impl GitHunk {
                         );
                         tab.update(cx, |tab, cx| {
                             tab.apply_remote_and_tag_refs(remote_tags);
+                            if let Some((git_stamp, meta_stamp)) = stamps {
+                                tab.last_git_stamp = git_stamp;
+                                tab.last_git_meta_stamp = meta_stamp;
+                            }
                             cx.notify();
                         });
                     }
@@ -384,6 +434,7 @@ impl GitHunk {
         &mut self,
         id: u64,
         snapshot: RepoSnapshot,
+        stamps: Option<(Option<u64>, Option<u64>)>,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.repository_tab(id, cx) else {
@@ -397,6 +448,10 @@ impl GitHunk {
         }
         tab.update(cx, |tab, cx| {
             tab.merge_working_tree_snapshot(snapshot);
+            if let Some((git_stamp, meta_stamp)) = stamps {
+                tab.last_git_stamp = git_stamp;
+                tab.last_git_meta_stamp = meta_stamp;
+            }
             cx.notify();
         });
         self.dispatch_wip_relayout_if_needed(tab.clone(), cx);
@@ -553,6 +608,7 @@ impl GitHunk {
             scan_other_worktrees,
             true,
             false,
+            None,
         );
     }
 
@@ -604,17 +660,28 @@ impl GitHunk {
         let Some(tab) = self.active_tab() else {
             return false;
         };
-        let idle = {
+        let (idle, active_worktree, prev_git_stamp, prev_meta_stamp) = {
             let tab_ref = tab.read(cx);
-            tab_ref.snapshot.is_some()
+            let idle = tab_ref.snapshot.is_some()
                 && !tab_ref.loading
                 && !tab_ref.refreshing
                 && tab_ref.busy.is_none()
+                && !tab_ref.is_working_tree_loading()
+                && !tab_ref.is_local_refs_loading()
+                && !tab_ref.is_remote_refs_loading();
+            (
+                idle,
+                tab_ref.active_worktree.clone(),
+                tab_ref.last_git_stamp,
+                tab_ref.last_git_meta_stamp,
+            )
         };
         if !idle {
             return false;
         }
         let scan_other_worktrees = self.active_sidebar_panel == settings::SidebarPanel::Worktrees;
+        let watcher_active = self.watcher._watcher.is_some()
+            && self.watcher.watched_worktree.as_deref() == Some(active_worktree.as_path());
         self.refresh_tab_with_options(
             tab,
             cx,
@@ -625,6 +692,11 @@ impl GitHunk {
             scan_other_worktrees,
             false,
             false,
+            Some(AutoRefreshProbe {
+                watcher_active,
+                prev_git_stamp,
+                prev_meta_stamp,
+            }),
         );
         true
     }
@@ -649,6 +721,7 @@ impl GitHunk {
             scan_other_worktrees,
             false,
             false,
+            None,
         );
     }
 
@@ -658,7 +731,7 @@ impl GitHunk {
         if tab.read(cx).repo_files_loaded() && !tab.read(cx).repo_files_loading() {
             self.load_repo_files(tab.clone(), cx);
         }
-        self.refresh_tab_with_options(tab, cx, true, false, true, None, true, true, true);
+        self.refresh_tab_with_options(tab, cx, true, false, true, None, true, true, true, None);
     }
 
     /// Top-right toolbar refresh button & `Cmd+R`: syncs remote tracking
@@ -771,6 +844,7 @@ impl GitHunk {
                         true,
                         true,
                         true,
+                        None,
                     );
                 }
                 cx.notify();
@@ -800,6 +874,7 @@ impl GitHunk {
             scan_other_worktrees,
             true,
             false,
+            None,
         );
     }
 
@@ -822,6 +897,7 @@ impl GitHunk {
             scan_other_worktrees,
             true,
             false,
+            None,
         );
     }
 
@@ -837,6 +913,7 @@ impl GitHunk {
         scan_other_worktrees: bool,
         show_progress: bool,
         enforce_min_spin: bool,
+        auto_refresh_probe: Option<AutoRefreshProbe>,
     ) {
         let (id, path, parent_stack, generation, previous_snapshot) = tab.update(cx, |tab, _| {
             if invalidate_generation {
@@ -850,6 +927,10 @@ impl GitHunk {
                 tab.snapshot.clone(),
             )
         });
+        let silent_start = !show_progress
+            && !invalidate_generation
+            && keep_messages
+            && previous_snapshot.is_some();
         tab.update(cx, |tab, cx| {
             tab.loading = tab.snapshot.is_none();
             tab.refreshing = true;
@@ -870,9 +951,13 @@ impl GitHunk {
                     tab.finish_history_load();
                 }
             }
-            cx.notify();
+            if !silent_start {
+                cx.notify();
+            }
         });
-        cx.notify();
+        if !silent_start {
+            cx.notify();
+        }
         let started = Instant::now();
         let refresh_path = path.clone();
         let gate_dir = tab
@@ -901,7 +986,38 @@ impl GitHunk {
                     }
                     Some(
                         githunk_executor::MutationGate::global().with_read(&gate_dir, || {
-                            match (previous_snapshot, scope) {
+                            let mut effective_scope = scope;
+                            if let (Some(probe), Some(prev)) =
+                                (auto_refresh_probe, previous_snapshot.as_ref())
+                                && prev.context.work_dir == path
+                            {
+                                let current_meta_stamp =
+                                    githunk_git_core::git_metadata_stamp(&prev.context);
+                                let current_git_stamp =
+                                    githunk_git_core::git_index_and_metadata_stamp(&prev.context);
+                                if probe.watcher_active
+                                    && probe.prev_git_stamp.is_some()
+                                    && current_git_stamp == probe.prev_git_stamp
+                                {
+                                    return Ok::<
+                                        RefreshSnapshotOutcome,
+                                        githunk_git_core::SnapshotError,
+                                    >(
+                                        RefreshSnapshotOutcome::Unchanged {
+                                            git_stamp: current_git_stamp,
+                                            meta_stamp: current_meta_stamp,
+                                        },
+                                    );
+                                }
+                                if !scan_other_worktrees
+                                    && probe.prev_meta_stamp.is_some()
+                                    && current_meta_stamp == probe.prev_meta_stamp
+                                {
+                                    effective_scope =
+                                        Some(githunk_git_core::WatchScope::WORKTREE_FILES);
+                                }
+                            }
+                            let snapshot = match (previous_snapshot, effective_scope) {
                                 (Some(prev), Some(watch_scope))
                                     if prev.context.work_dir == path =>
                                 {
@@ -910,7 +1026,7 @@ impl GitHunk {
                                         watch_scope,
                                         scan_other_worktrees,
                                         &cli,
-                                    )
+                                    )?
                                 }
                                 (Some(prev), None)
                                     if !scan_other_worktrees && prev.context.work_dir == path =>
@@ -920,10 +1036,19 @@ impl GitHunk {
                                         githunk_git_core::WatchScope::ALL,
                                         false,
                                         &cli,
-                                    )
+                                    )?
                                 }
-                                _ => load_snapshot_with_parents(&path, parent_stack, &cli),
-                            }
+                                _ => load_snapshot_with_parents(&path, parent_stack, &cli)?,
+                            };
+                            let git_stamp =
+                                githunk_git_core::git_index_and_metadata_stamp(&snapshot.context);
+                            let meta_stamp =
+                                githunk_git_core::git_metadata_stamp(&snapshot.context);
+                            Ok(RefreshSnapshotOutcome::Snapshot {
+                                snapshot: Box::new(snapshot),
+                                git_stamp,
+                                meta_stamp,
+                            })
                         }),
                     )
                 },
@@ -941,10 +1066,30 @@ impl GitHunk {
                 let Some(current) = app.repository_tab(id, cx) else {
                     return;
                 };
+                if let Ok(RefreshSnapshotOutcome::Unchanged {
+                    git_stamp,
+                    meta_stamp,
+                }) = result
+                {
+                    current.update(cx, |tab, _| {
+                        if tab.generation != generation {
+                            return;
+                        }
+                        if remaining_spin.is_none() {
+                            tab.refreshing = false;
+                            tab.manual_refreshing = false;
+                        }
+                        tab.last_git_stamp = git_stamp;
+                        tab.last_git_meta_stamp = meta_stamp;
+                    });
+                    return;
+                }
                 let mut applied = false;
+                let mut unchanged_snapshot = false;
                 let mut refreshed_common_dir = None;
                 let mut had_conflicts = false;
                 let mut had_merge = false;
+                let mut should_notify = show_progress;
                 current.update(cx, |tab, cx| {
                     if tab.generation != generation {
                         cx.notify();
@@ -958,22 +1103,44 @@ impl GitHunk {
                         tab.manual_refreshing = false;
                     }
                     match result {
-                        Ok(snapshot) => {
-                            app_log::timed(
-                                "repo",
-                                "refresh-snapshot",
-                                format!(
-                                    "{} (branch={}, changes={})",
-                                    refresh_path.display(),
-                                    snapshot.branch,
-                                    snapshot.changes.len()
-                                ),
-                                started,
-                            );
-                            refreshed_common_dir = Some(snapshot.context.common_dir.clone());
-                            tab.apply_snapshot(snapshot);
+                        Ok(RefreshSnapshotOutcome::Snapshot {
+                            snapshot: mut_snapshot,
+                            git_stamp,
+                            meta_stamp,
+                        }) => {
+                            let mut snapshot = *mut_snapshot;
+                            snapshot
+                                .changes
+                                .sort_by(|a, b| githunk_file_tree::compare_paths(&a.path, &b.path));
+                            tab.last_git_stamp = git_stamp;
+                            tab.last_git_meta_stamp = meta_stamp;
+                            let unchanged = !force_history_reload
+                                && tab
+                                    .snapshot
+                                    .as_ref()
+                                    .is_some_and(|prev| prev.is_equivalent_to(&snapshot));
+                            if unchanged {
+                                unchanged_snapshot = true;
+                            } else {
+                                should_notify = true;
+                                app_log::timed(
+                                    "repo",
+                                    "refresh-snapshot",
+                                    format!(
+                                        "{} (branch={}, changes={})",
+                                        refresh_path.display(),
+                                        snapshot.branch,
+                                        snapshot.changes.len()
+                                    ),
+                                    started,
+                                );
+                                refreshed_common_dir = Some(snapshot.context.common_dir.clone());
+                                tab.apply_snapshot(snapshot);
+                            }
                         }
+                        Ok(RefreshSnapshotOutcome::Unchanged { .. }) => unreachable!(),
                         Err(error) => {
+                            should_notify = true;
                             app_log::timed_level(
                                 app_log::AppLogLevel::Error,
                                 "repo",
@@ -985,12 +1152,31 @@ impl GitHunk {
                             tab.error = Some(error.to_string());
                         }
                     }
-                    cx.notify();
+                    if should_notify {
+                        cx.notify();
+                    }
                 });
                 if let Some(common_dir) = refreshed_common_dir {
                     app.invalidate_activity_repo(&common_dir, cx);
                 }
-                if applied {
+                if applied && unchanged_snapshot {
+                    if scope
+                        .is_none_or(|s| s.intersects(githunk_git_core::WatchScope::WORKTREE_FILES))
+                    {
+                        app.record_worktree_scan_duration(started.elapsed());
+                    }
+                    let reload_worktree_diff = {
+                        let tab_ref = current.read(cx);
+                        !tab_ref.changes().is_empty()
+                            && matches!(tab_ref.active_diff(), Some(ActiveDiff::Worktree { .. }))
+                    };
+                    if reload_worktree_diff {
+                        app.load_active_diff(current.clone(), cx);
+                    }
+                    if current.read(cx).history_needs_load() {
+                        app.load_history(current, cx);
+                    }
+                } else if applied {
                     if scope
                         .is_none_or(|s| s.intersects(githunk_git_core::WatchScope::WORKTREE_FILES))
                     {
@@ -1024,7 +1210,9 @@ impl GitHunk {
                         app.load_history(current, cx);
                     }
                 }
-                cx.notify();
+                if should_notify {
+                    cx.notify();
+                }
             });
             if let Some(delay) = remaining_spin {
                 cx.background_executor().timer(delay).await;
