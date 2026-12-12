@@ -1809,40 +1809,6 @@ impl GitHunk {
                     .ok();
             }
         });
-        let on_set_severity: ui::ReviewSeverityCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |severity, cx| {
-                app.update(cx, |app, cx| app.set_pending_severity(severity, cx))
-                    .ok();
-            }
-        });
-        let on_set_category: ui::ReviewCategoryCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |category, cx| {
-                app.update(cx, |app, cx| app.set_pending_category(category, cx))
-                    .ok();
-            }
-        });
-        let on_save_comment: ui::ReviewWindowActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |window, cx| {
-                app.update(cx, |app, cx| app.save_review_comment(window, cx))
-                    .ok();
-            }
-        });
-        let on_cancel_comment: ui::ReviewActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |cx| {
-                app.update(cx, |app, cx| app.cancel_review_comment(cx)).ok();
-            }
-        });
-        let on_begin_comment: ui::ReviewWindowActionCallback = std::rc::Rc::new({
-            let app = app_weak.clone();
-            move |window, cx| {
-                app.update(cx, |app, cx| app.begin_review_comment_from_panel(window, cx))
-                    .ok();
-            }
-        });
         let on_jump_comment: ui::ReviewStringWindowCallback = std::rc::Rc::new({
             let app = app_weak.clone();
             move |id, window, cx| {
@@ -1929,12 +1895,6 @@ impl GitHunk {
             collapsed: self.commit_box_collapsed,
             verdict: state.verdict,
             summary_input: state.summary_input,
-            comment_input: state.comment_input,
-            pending_label: state.pending_label,
-            pending_in_popover: state.pending_in_popover,
-            add_target_label: state.add_target_label,
-            pending_severity: state.pending_severity,
-            pending_category: state.pending_category,
             blockers: state.blockers,
             majors: state.majors,
             suggestions: state.suggestions,
@@ -1948,7 +1908,6 @@ impl GitHunk {
             has_content: state.has_content,
             is_editing_record: state.is_editing_record,
             update_existing_record: state.update_existing_record,
-            is_editing_comment: state.is_editing_comment,
             finish_tab_active: state.finish_popover_open,
             comment_filter: state.comment_filter,
             annotations_visible: state.annotations_visible,
@@ -1961,11 +1920,6 @@ impl GitHunk {
                 on_set_finish_tab,
                 on_set_filter,
                 on_set_verdict,
-                on_set_severity,
-                on_set_category,
-                on_save_comment,
-                on_cancel_comment,
-                on_begin_comment,
                 on_jump_comment,
                 on_edit_comment,
                 on_toggle_resolved,

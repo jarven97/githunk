@@ -394,10 +394,11 @@ fn review_gutter_drag_preserves_selection_without_auto_popup_and_opens_via_conte
 }
 
 #[test]
-fn review_bar_add_button_defaults_to_cursor_line_and_opens_code_popover() {
+fn review_bar_omits_add_button_and_displays_comments_created_from_code_menu() {
     with_test_context(
-        "review_bar_add_button_defaults_to_cursor_line_and_opens_code_popover",
+        "review_bar_omits_add_button_and_displays_comments_created_from_code_menu",
         |cx| {
+            rust_i18n::set_locale("en");
             let repo = review_commit_repo();
             let oid = repo.history.head.expect("head oid");
             let (app, cx) = mount_repo_with_root(cx, &repo);
@@ -410,23 +411,35 @@ fn review_bar_add_button_defaults_to_cursor_line_and_opens_code_popover() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
-            // Click code line 3 to place active cursor on L3.
-            cx.update(|window, cx| {
-                window.within(("new", 2usize)).click("source", cx);
-            });
-            cx.run_until_parked();
-            cx.update(|window, cx| window.render_frame(cx));
-
-            assert_eq!(
-                with_app(cx, |cx| app.read(cx).active_code_cursor(cx)),
-                Some(DiffLinePosition::new("src/app.rs", DiffSide::Modified, 3))
+            // Right-side ReviewBar must NOT render the old Add Comment button or inline form.
+            assert!(
+                cx.debug_bounds("review-bar-add-comment").is_none(),
+                "ReviewBar should no longer render an Add Comment button"
+            );
+            assert!(
+                cx.update(|window, _| window.try_find("review-comment-input").is_none()),
+                "ReviewBar should not render an inline comment input"
             );
 
-            // Click right-side ReviewBar Add Comment button -> opens floating Popover on L3.
-            let add_btn = cx
-                .debug_bounds("review-bar-add-comment")
-                .expect("review bar add button");
-            cx.simulate_click(add_btn.center(), gpui_kit::Modifiers::default());
+            // Right-click code line 3 -> open context menu -> Add comment (L3).
+            let line3_pt = cx
+                .update(|window, _| window.within(("new", 2usize)).find("source").bounds())
+                .center();
+            cx.simulate_mouse_move(line3_pt, None, gpui_kit::Modifiers::default());
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.pointer_down(line3_pt, gpui_kit::MouseButton::Right, cx);
+                window.pointer_up(line3_pt, gpui_kit::MouseButton::Right, cx);
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            let add_label = crate::t!("code_menu.add_comment_range", range = "L3").to_string();
+            let add_bounds = cx.update(|window, _| window.find_by_label(&add_label).bounds());
+            cx.simulate_mouse_move(add_bounds.center(), None, gpui_kit::Modifiers::default());
+            cx.simulate_click(add_bounds.center(), gpui_kit::Modifiers::default());
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
 
@@ -463,6 +476,21 @@ fn review_bar_add_button_defaults_to_cursor_line_and_opens_code_popover() {
             cx.run_until_parked();
             cx.update(|window, cx| window.render_frame(cx));
             assert!(cx.debug_bounds("review-popover-content").is_some());
+
+            // Deleting comment removes it from ReviewBar list.
+            cx.update(|window, cx| {
+                window.click(
+                    gpui_kit::ElementId::Name(format!("review-nav-del:{saved_id}").into()),
+                    cx,
+                );
+            });
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
+            with_app(cx, |cx| {
+                let app = app.read(cx);
+                let key = app.review_context(cx).expect("review context").key;
+                assert!(app.review.drafts[&key].comments.is_empty());
+            });
         },
     );
 }
@@ -804,21 +832,27 @@ fn review_code_text_multiline_drag_resolves_full_range_and_displays_in_popovers(
                     app.file_tree_diff.code_text_drag_anchor,
                     app.file_tree_diff.code_text_drag_focus,
                 );
-                assert_eq!(
-                    app.review_add_target_label(cx).as_deref(),
-                    Some("L2–L4"),
-                    "review target label should display full range instead of L4"
-                );
             });
 
-            // Trigger panel comment creation while the code-text selection is active
-            // (real UI menu/action triggers without an intervening Left-click outside Diff).
+            // Open compose popover via right-click context menu while code-text selection is active.
+            rust_i18n::set_locale("en");
+            cx.simulate_mouse_move(end_pt, None, gpui_kit::Modifiers::default());
             cx.update(|window, cx| {
-                app.update(cx, |app, cx| {
-                    app.begin_review_comment_from_panel(window, cx)
-                });
                 window.render_frame(cx);
+                window.pointer_down(end_pt, gpui_kit::MouseButton::Right, cx);
+                window.pointer_up(end_pt, gpui_kit::MouseButton::Right, cx);
             });
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.draw(cx).clear(cx);
+            });
+            let add_label = crate::t!("code_menu.add_comment_range", range = "L2–L4").to_string();
+            let add_bounds = cx.update(|window, _| window.find_by_label(&add_label).bounds());
+            cx.simulate_mouse_move(add_bounds.center(), None, gpui_kit::Modifiers::default());
+            cx.simulate_click(add_bounds.center(), gpui_kit::Modifiers::default());
+            cx.run_until_parked();
+            cx.update(|window, cx| window.render_frame(cx));
 
             assert!(cx.debug_bounds("review-popover-content").is_some());
             assert!(cx.debug_bounds("review-popover-compose-target").is_some());

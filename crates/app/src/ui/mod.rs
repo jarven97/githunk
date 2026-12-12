@@ -39,10 +39,9 @@ pub(crate) use commit_box::{
 };
 pub(crate) use commit_detail::{
     CommitDetailCallbacks, CommitDetailProps, ReviewActionCallback, ReviewBarCallbacks,
-    ReviewBarProps, ReviewBoolCallback, ReviewCategoryCallback, ReviewFilterCallback,
-    ReviewSeverityCallback, ReviewStringCallback, ReviewStringWindowCallback,
-    ReviewVerdictCallback, ReviewWindowActionCallback, render as render_commit_detail,
-    render_review_bar_pane_parts,
+    ReviewBarProps, ReviewBoolCallback, ReviewFilterCallback, ReviewStringCallback,
+    ReviewStringWindowCallback, ReviewVerdictCallback, ReviewWindowActionCallback,
+    render as render_commit_detail, render_review_bar_pane_parts,
 };
 pub(crate) use commit_graph::{
     AuthorFilterComboboxState, AuthorFilterStore, CommitGraphBodyHost, CommitGraphBodyView,
