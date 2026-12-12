@@ -1939,3 +1939,30 @@ fn growth_card_v3_toggles_achievement_atlas_panel(cx: &mut gpui_kit::TestAppCont
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("activity-pet-atlas-panel").is_some());
 }
+
+#[test]
+fn is_visually_animating_respects_quiet_reduced_motion_and_stationary_chase() {
+    let now = Instant::now();
+    let mut rt = PetRuntimeState::new(PetHabitatMode::FreeRoam, (0.5, 0.5));
+    rt.sync_weather_mode(crate::PetWeatherMode::Rainy, now);
+    assert!(rt.is_visually_animating());
+
+    // Quiet mode and reduced motion suppress ambient weather and rainbow redraws.
+    rt.quiet_mode = true;
+    rt.rainbow_until = Some(now + Duration::from_secs(10));
+    assert!(!rt.is_visually_animating());
+    rt.quiet_mode = false;
+    rt.reduced_motion = true;
+    assert!(!rt.is_visually_animating());
+    rt.reduced_motion = false;
+    rt.rainbow_until = None;
+    rt.sync_weather_mode(crate::PetWeatherMode::Sunny, now);
+    assert!(!rt.is_visually_animating());
+
+    // Stationary cursor chase does not spam redraws; moving cursor chase does.
+    rt.cursor_chase = true;
+    rt.cursor_chase_moving = false;
+    assert!(!rt.is_visually_animating());
+    rt.cursor_chase_moving = true;
+    assert!(rt.is_visually_animating());
+}
