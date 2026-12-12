@@ -12,11 +12,11 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{DiffSide, DiffSpanHighlight};
 use gpui_kit::component::input::{Editor, EditorState};
 use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
-use gpui_kit::component::scroll::{ScrollableMask, Scrollbar};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, ThemeColor};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Axis, ClickEvent, Entity, MouseButton, Pixels, ScrollHandle, SharedString,
+    AnyElement, App, ClickEvent, Entity, MouseButton, Pixels, ScrollHandle, SharedString,
     UniformListScrollHandle, Window, div, px,
 };
 
@@ -1205,9 +1205,30 @@ fn render_side_pane(
                         .size_full()
                         .overflow_x_hidden()
                         .track_scroll(&horizontal_scroll)
-                        .on_scroll(move |event, window, _| {
-                            if event.delta.pixel_delta(px(16.0)).x != px(0.0) {
-                                window.refresh();
+                        .on_scroll({
+                            let horizontal_scroll = horizontal_scroll.clone();
+                            let vertical_scroll = vertical_scroll.clone();
+                            move |event, window, _| {
+                                let delta = event.delta.pixel_delta(px(16.0));
+                                if delta.x != px(0.0) {
+                                    if delta.y == px(0.0) {
+                                        let inner = vertical_scroll.0.borrow();
+                                        let v_off = inner.base_handle.offset();
+                                        let max_y = inner.base_handle.max_offset().y;
+                                        inner.base_handle.set_offset(gpui_kit::point(
+                                            v_off.x,
+                                            (v_off.y - delta.x).clamp(-max_y, px(0.0)),
+                                        ));
+                                    }
+                                    let max_x = horizontal_scroll.max_offset().x;
+                                    let current = horizontal_scroll.offset();
+                                    let next_x = (current.x + delta.x).clamp(-max_x, px(0.0));
+                                    if next_x != current.x {
+                                        horizontal_scroll
+                                            .set_offset(gpui_kit::point(next_x, current.y));
+                                        window.refresh();
+                                    }
+                                }
                             }
                         })
                         .child(
@@ -1589,17 +1610,8 @@ fn render_side_pane(
                             .track_scroll(&vertical_scroll),
                         ),
                 )
-                .child(
-                    ScrollableMask::new(Axis::Horizontal, &horizontal_scroll)
-                        .id(format!("{pane_id}-hwheel")),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .child(Scrollbar::vertical(&vertical_scroll)),
-                )
-                .child(Scrollbar::horizontal(&horizontal_scroll)),
+                .vertical_scrollbar(&vertical_scroll)
+                .horizontal_scrollbar(&horizontal_scroll),
         )
         .into_any_element()
 }
@@ -2155,6 +2167,7 @@ mod tests {
             delta: ScrollDelta::Pixels(point(px(0.0), px(180.0))),
             ..Default::default()
         });
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
         vcx.simulate_event(gpui_kit::ScrollEvent {
             position: current_bounds.center(),
             delta: ScrollDelta::Pixels(point(px(-300.0), px(0.0))),
@@ -2165,6 +2178,12 @@ mod tests {
             current_scroll.horizontal.offset().x < px(0.0),
             "current pane must scroll horizontally for long lines, got {:?}",
             current_scroll.horizontal.offset()
+        );
+        let current_y_back = current_scroll.vertical.0.borrow().base_handle.offset().y;
+        assert_eq!(
+            current_y_back,
+            px(0.0),
+            "vertical scroll should return to top, got {current_y_back:?}"
         );
         let toggle_after = vcx
             .debug_bounds("conflict-pane-current-toggle-0")
