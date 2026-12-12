@@ -1219,6 +1219,7 @@ command_palette.action.open_settings_general: 打开通用设置
 command_palette.action.open_settings_activity: 打开活跃度设置
 command_palette.action.theme: "主题：%{name}"
 command_palette.action.pet_wake: 唤出桌面宠物
+command_palette.action.pet_toggle_focus: 开始/结束专注（25 分钟）
 conflict.progress: "已解决 %{resolved} / %{total} 处冲突"
 conflict.all_resolved: "全部 %{count} 处冲突已解决 — 可以保存并暂存"
 conflict.no_markers: "未检测到冲突标记 — 可以直接暂存"

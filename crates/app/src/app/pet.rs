@@ -238,7 +238,10 @@ impl GitHunk {
         if self.pet_activity_summary == summary {
             return;
         }
-        self.pet_activity_summary = summary;
+        self.pet_activity_summary = summary.clone();
+        self.pet_controller.update(cx, |ctrl, cx| {
+            ctrl.set_activity_summary(summary, cx);
+        });
         self.recompute_pet_growth(cx);
     }
 }

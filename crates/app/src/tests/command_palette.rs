@@ -82,6 +82,7 @@ fn sample_snapshot() -> CommandPaletteSnapshot {
             habitat: githunk_pet::PetHabitatMode::Docked,
             quiet_mode: false,
             cursor_chase: false,
+            focus_running: false,
         },
         mru_keys: vec!["git.push".into(), "terminal.open".into()],
     }
@@ -361,6 +362,7 @@ fn command_palette_exposes_pet_commands_for_visible_and_hidden_pet() {
         .collect();
     assert!(visible_actions.contains(&CommandPaletteAction::PetFeedTreat));
     assert!(visible_actions.contains(&CommandPaletteAction::PetDoTrick));
+    assert!(visible_actions.contains(&CommandPaletteAction::PetToggleFocus25));
     assert!(visible_actions.contains(&CommandPaletteAction::PetToggleQuietMode));
     assert!(!visible_actions.contains(&CommandPaletteAction::PetWake));
 

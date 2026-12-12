@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 
 use gpui_kit::{Hsla, Window};
 
-use crate::model::{PetRepoAlertState, PetScene, PetSpecies, PetStage, PetWeather};
+use crate::model::{PetAccessory, PetRepoAlertState, PetScene, PetSpecies, PetStage, PetWeather};
 use crate::painter::{DrawCtx, PetRenderParams};
 use crate::rig::EvaluatedRig;
 use crate::runtime::PetMotion;
@@ -505,6 +505,30 @@ pub fn paint_front_fx_and_weather(
                 );
             }
         }
+    }
+
+    // 2.25 Calm focus session halo when focusing without eyewear
+    if params.motion == PetMotion::Focusing
+        && !rig.lod_mini
+        && !matches!(
+            params.accessory,
+            Some(PetAccessory::Glasses | PetAccessory::Goggles)
+        )
+    {
+        let alpha = if params.reduced_motion {
+            0.55
+        } else {
+            0.48 + 0.22 * (params.elapsed_secs * 2.2).sin()
+        };
+        ctx.ellipse_path(
+            window,
+            0.50,
+            0.14,
+            0.12,
+            0.032,
+            ctx.col(0x38BDF8, alpha * 0.22),
+            Some((0.014, ctx.col(0x38BDF8, alpha))),
+        );
     }
 
     // 2.3 LGTM approval stamp badge
