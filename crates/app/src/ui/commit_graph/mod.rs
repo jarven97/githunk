@@ -138,11 +138,58 @@ pub(crate) struct MergeParentState {
 pub(crate) struct WipRowState {
     pub(crate) head_commit_index: usize,
     pub(crate) lane: LaneIndex,
+    pub(crate) head_lane: LaneIndex,
     pub(crate) color: usize,
     pub(crate) change_count: usize,
     /// Second parent commit from `.git/MERGE_HEAD` during a merge or pull
     /// conflict, drawn with a dashed connector into the WIP node (GitKraken-style).
     pub(crate) merge_parent: Option<MergeParentState>,
+}
+
+fn pick_unoccupied_wip_lane(layout: &GraphLayout, head_commit_index: usize, head_lane: LaneIndex) -> LaneIndex {
+    if head_commit_index == 0 || layout.lane_count == 0 {
+        return head_lane;
+    }
+    let lane_count = layout.lane_count;
+    let mut occupied = vec![false; lane_count];
+    for row in &layout.rows[..head_commit_index] {
+        if let Some(slot) = occupied.get_mut(usize::from(row.lane)) {
+            *slot = true;
+        }
+        for &lane in &row.incoming_lanes {
+            if let Some(slot) = occupied.get_mut(usize::from(lane)) {
+                *slot = true;
+            }
+        }
+        for &lane in &row.outgoing_lanes {
+            if let Some(slot) = occupied.get_mut(usize::from(lane)) {
+                *slot = true;
+            }
+        }
+    }
+    if let Some(head_row) = layout.rows.get(head_commit_index) {
+        for &lane in &head_row.incoming_lanes {
+            if let Some(slot) = occupied.get_mut(usize::from(lane)) {
+                *slot = true;
+            }
+        }
+    }
+    let max_lane = (lane_count - 1) as LaneIndex;
+    layout.for_each_visible_through_lanes(0..head_commit_index, 0..=max_lane, |_, lanes| {
+        for &lane in lanes {
+            if let Some(slot) = occupied.get_mut(usize::from(lane)) {
+                *slot = true;
+            }
+        }
+    });
+    if !occupied.get(usize::from(head_lane)).copied().unwrap_or(false) {
+        return head_lane;
+    }
+    occupied
+        .iter()
+        .position(|&busy| !busy)
+        .map(|ix| ix as LaneIndex)
+        .unwrap_or(lane_count as LaneIndex)
 }
 
 pub(crate) fn wip_row_for(
@@ -160,6 +207,7 @@ pub(crate) fn wip_row_for(
         .iter()
         .position(|commit| commit.oid == head)?;
     let row = layout.rows.get(head_commit_index)?;
+    let lane = pick_unoccupied_wip_lane(layout, head_commit_index, row.lane);
     let merge_parent = merge_head.filter(|oid| *oid != head).and_then(|merge_oid| {
         let commit_index = history
             .commits
@@ -174,7 +222,8 @@ pub(crate) fn wip_row_for(
     });
     Some(WipRowState {
         head_commit_index,
-        lane: row.lane,
+        lane,
+        head_lane: row.lane,
         color: usize::from(row.color),
         change_count: working_tree_change_count,
         merge_parent,

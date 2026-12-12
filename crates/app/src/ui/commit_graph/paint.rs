@@ -72,13 +72,16 @@ pub(super) fn paint_wip_connector_line(
     window: &mut gpui_kit::Window,
     bounds: Bounds<gpui_kit::Pixels>,
     wip: WipRowState,
-    x: gpui_kit::Pixels,
+    wip_x: gpui_kit::Pixels,
+    head_x: gpui_kit::Pixels,
     color: gpui_kit::Hsla,
     offset_y: gpui_kit::Pixels,
     row_height: gpui_kit::Pixels,
     wip_offset: usize,
     graph_metrics: GraphMetrics,
     scale_factor: f32,
+    vis_left: gpui_kit::Pixels,
+    vis_right: gpui_kit::Pixels,
 ) {
     let wip_bounds = history_row_bounds(bounds, 0, row_height, offset_y);
     let (_, wip_center_y, _) = graph_row_geometry(wip_bounds, graph_metrics, scale_factor);
@@ -88,16 +91,54 @@ pub(super) fn paint_wip_connector_line(
         row_height,
         offset_y,
     );
-    let (_, head_center_y, _) = graph_row_geometry(head_bounds, graph_metrics, scale_factor);
-    paint_phase_aligned_dashed_vertical(
-        window,
-        bounds,
-        x,
-        wip_center_y + graph_metrics.node_radius,
-        head_center_y,
-        color,
-        graph_metrics,
-    );
+    let (head_top_y, head_center_y, _) =
+        graph_row_geometry(head_bounds, graph_metrics, scale_factor);
+    if (f32::from(wip_x) - f32::from(head_x)).abs() <= 0.5 {
+        paint_phase_aligned_dashed_vertical(
+            window,
+            bounds,
+            wip_x,
+            wip_center_y + graph_metrics.node_radius,
+            head_center_y,
+            color,
+            graph_metrics,
+        );
+        return;
+    }
+    if wip_x >= vis_left - px(1.0) && wip_x <= vis_right + px(1.0) {
+        paint_phase_aligned_dashed_vertical(
+            window,
+            bounds,
+            wip_x,
+            wip_center_y + graph_metrics.node_radius,
+            head_top_y,
+            color,
+            graph_metrics,
+        );
+    }
+    let from = point(wip_x, head_top_y);
+    let to = point(head_x, head_center_y);
+    match plan_bend_draw(from, to, graph_metrics, false, vis_left, vis_right) {
+        BendDraw::Skip => {}
+        BendDraw::HorizontalBridge { left, right, y } => {
+            paint_dashed_horizontal_line(
+                window,
+                left,
+                right,
+                y,
+                color,
+                graph_metrics.line_width,
+                graph_metrics.dash,
+            );
+        }
+        BendDraw::ClippedPath { from, bend, to } => {
+            let mut path = gpui_kit::PathBuilder::stroke(graph_metrics.line_width);
+            push_dashed_bend(&mut path, from, bend, to, graph_metrics.dash);
+            if let Ok(built) = path.build() {
+                window.paint_path(built, color);
+            }
+        }
+    }
 }
 
 /// Draws the GitKraken-style dashed merge connector from the incoming
@@ -570,6 +611,7 @@ pub(super) fn paint_history(
                 if let Some((wip, placement)) = wip_rail_placement
                     && placement.edge.is_none()
                     && lane_in_interior(wip.lane)
+                    && lane_in_interior(wip.head_lane)
                 {
                     let wip_lane_color = lane_color(wip.color, &lane_palette);
                     paint_wip_connector_line(
@@ -577,12 +619,15 @@ pub(super) fn paint_history(
                         bounds,
                         wip,
                         lane_x(wip.lane),
+                        lane_x(wip.head_lane),
                         wip_lane_color,
                         offset_y,
                         row_height,
                         wip_offset,
                         graph_metrics,
                         scale_factor,
+                        clamp_min_x,
+                        clamp_max_x,
                     );
                 }
                 if let Some((wip, placement)) = wip_rail_placement
@@ -961,7 +1006,7 @@ pub(super) fn paint_history(
                     window,
                 );
                 if let Some((wip, placement)) = wip_rail_placement
-                    && placement.edge.is_some()
+                    && (placement.edge.is_some() || !lane_in_interior(wip.head_lane))
                 {
                     let wip_lane_color = lane_color(wip.color, &lane_palette);
                     paint_wip_connector_line(
@@ -969,12 +1014,15 @@ pub(super) fn paint_history(
                         bounds,
                         wip,
                         placement.x,
+                        clamped_lane_x(wip.head_lane),
                         wip_lane_color,
                         offset_y,
                         row_height,
                         wip_offset,
                         graph_metrics,
                         scale_factor,
+                        clamp_min_x,
+                        clamp_max_x,
                     );
                 }
                 // Paint all commit nodes (interior and edge-clamped) after every
