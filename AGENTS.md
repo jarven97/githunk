@@ -7,12 +7,12 @@
 GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台桌面 Git 客户端，当前面向 macOS 和 Windows。
 
 - Rust edition：2024
-- Rust toolchain：由 `rust-toolchain.toml` 锁定为 1.99.1
-- UI：`gpui-kit =0.11.0`
-- Git 库：`gix =0.90.0`
-- 当前版本：0.0.1
-- 许可证：Apache-2.0
-- unsafe code：workspace 禁止
+- Rust toolchain：由 `rust-toolchain.toml` 锁定为 `1.100.0`
+- UI：`gpui-kit =0.13.0`（启用 `tree-sitter-languages`）
+- Git 库：`gix =0.91.0`
+- 当前版本：`0.0.1-beta.1`
+- 许可证：`Apache-2.0`
+- unsafe code：workspace 禁止（`unsafe_code = "forbid"`）
 
 ## 开始工作前
 
@@ -27,15 +27,23 @@ GitHunk 是一个使用 Rust、GPUI Kit 和 gix 开发的跨平台桌面 Git 客
 | Crate | 包名 | 职责 |
 | --- | --- | --- |
 | `crates/logger` | `githunk-logger` | 共享应用日志 (`app_log`) 与仓库操作日志 (`oplog`) |
+| `crates/executor` | `githunk-executor` | 后台任务池、取消令牌 (`CancellationToken`)、`LatestTaskSlot` 与写操作互斥门控 |
+| `crates/external_apps` | `githunk-external-apps` | 检测与调用外部编辑器、终端和系统文件管理器 |
 | `crates/review_model` | `githunk-review-model` | 与 UI 解耦的 diff 行模型、diff 引擎、提交图布局和审阅会话 |
-| `crates/git_core` | `githunk-git-core` | 仓库发现、状态、历史、diff、暂存/提交、Git CLI 和文件监听 |
-| `crates/terminal` | `githunk-terminal` | 内嵌 PTY 终端视图与会话管理 |
+| `crates/review_ledger` | `githunk-review-ledger` | 持久化审阅账本、已阅文件状态、评论存储与 Markdown 导出 |
+| `crates/file_tree` | `githunk-file-tree` | 变更文件树与仓库文件树构建、排序与语言图标映射 |
+| `crates/git_core` | `githunk-git-core` | 仓库发现、状态、进程内 `gix` 历史与 diff、暂存/提交、Git CLI 和事件驱动文件监听 |
+| `crates/terminal` | `githunk-terminal` | 内嵌 PTY 终端视图与会话管理（基于 `alacritty_terminal`） |
 | `crates/updater` | `githunk-updater` | 版本检查、下载校验与更新安装编排 |
-| `crates/app` | `githunk` | GPUI Kit 桌面应用、状态编排、界面、设置、国际化和系统集成 |
+| `crates/pet` | `githunk-pet` | 桌面宠物模型、状态机、骨骼/物理动画、成长系统、独立浮窗与状态栏视图 |
+| `crates/activity` | `githunk-activity` | 跨仓库提交扫描、二进制缓存、热力图、统计图表、月度报告与 Activity 视图 |
+| `crates/app` | `githunk` | GPUI Kit 桌面应用、状态编排、工作区/标签组、命令面板、界面、设置、国际化和系统集成 |
 
-保持依赖方向：`githunk -> githunk-git-core -> githunk-review-model`，同时 `githunk` 可直接依赖 `githunk-review-model`。不要把 GPUI 类型放进 `githunk-logger`、`githunk-git-core` 或 `githunk-review-model`。
+保持清晰的依赖边界：
 
-应用只通过 `gpui-kit` 使用 GPUI，不要新增直接的 `gpui` 依赖。共享依赖和版本集中在根 `Cargo.toml` 的 `[workspace.dependencies]`；不要绕过 workspace 配置，也不要手动编辑 `Cargo.lock`。
+- `githunk-logger`、`githunk-executor`、`githunk-external-apps`、`githunk-review-model`、`githunk-review-ledger`、`githunk-git-core`、`githunk-updater` 保持与 GPUI 解耦，不要将 GPUI 类型放进这些 crate。
+- 应用及 UI crate（`githunk`、`githunk-file-tree`、`githunk-terminal`、`githunk-pet`、`githunk-activity`）只通过 `gpui-kit` 使用 GPUI，不要新增直接的 `gpui` 依赖。
+- 共享依赖和版本集中在根 `Cargo.toml` 的 `[workspace.dependencies]`；不要绕过 workspace 配置，也不要手动编辑 `Cargo.lock`。
 
 ## 常用命令
 
@@ -58,10 +66,16 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 
 # 按 crate 快速迭代
 cargo test --locked -p githunk-logger
+cargo test --locked -p githunk-executor
+cargo test --locked -p githunk-external-apps
 cargo test --locked -p githunk-review-model
+cargo test --locked -p githunk-review-ledger
+cargo test --locked -p githunk-file-tree
 cargo test --locked -p githunk-git-core
 cargo test --locked -p githunk-terminal
 cargo test --locked -p githunk-updater
+cargo test --locked -p githunk-pet
+cargo test --locked -p githunk-activity
 cargo test --locked -p githunk
 ```
 
@@ -84,26 +98,39 @@ scripts/bundle.sh windows
 
 ## 核心架构约束
 
-### 仓库与 Worktree
+### 仓库、Worktree 与工作区
 
 - `RepoContext` 同时保存 `work_dir`、`git_dir`、`common_dir` 和父仓库栈；仓库入口需要支持嵌套目录、符号链接、linked worktree 和子模块。
 - 应用以 `common_dir` 标识一个仓库标签页。切换 `git worktree` 应在同一标签页内更新活动上下文，不要创建重复仓库标签页。
 - `Working Tree` 是暂存/未暂存变更的审阅来源；`Worktree` 专指 `git worktree`，两者不得混用。
-- 文件选择、diff、提交草稿、已审阅状态和历史结果必须按 worktree 或异步代次隔离，避免旧请求覆盖新状态。
+- 文件选择、diff、提交草稿、已审阅状态和历史结果必须按 worktree 或异步代次（`generation`）隔离，避免旧请求覆盖新状态。
+- Hub 页为固定入口，承载 Workspaces 与嵌入式 Activity；仓库标签支持工作区折叠分组。
 
 ### 异步与 Git 操作
 
-- 文件监听、仓库读取、历史和 diff 加载使用 GPUI 后台执行器，不在渲染路径执行阻塞 I/O。
-- 异步结果写回前检查标签页、worktree 和 generation 是否仍然有效，参考 `crates/app/src/main.rs` 中的刷新与历史加载逻辑。
-- 复用 `GitCli` 执行 Git 命令。它负责清理可能污染仓库上下文的环境变量、检查退出码并保留 stderr；不要在应用层直接用 shell 拼接命令或绕过它。
-- 优先复用 `git_core` 和 `review_model` 的现有能力，新增跨 crate 能力时保持错误类型和公共 API 边界清晰。
+- 文件监听、仓库读取、历史和 diff 加载使用后台执行器（`githunk-executor` / GPUI background executor），不在渲染路径执行阻塞 I/O。
+- 异步结果写回前必须检查标签页、worktree 和 `generation` 是否仍然有效。
+- 复用 `GitCli` 执行外部 Git 命令。它负责清理可能污染仓库上下文的环境变量、检查退出码并保留 stderr；不要在应用层直接用 shell 拼接命令或绕过它。
+- 提交历史优先走进程内 `gix` `rev_walk`，减少子进程启动开销。
+- 优先复用 `git_core`、`review_model` 和 `review_ledger` 的现有能力，新增跨 crate 能力时保持错误类型和公共 API 边界清晰。
+
+### 性能与空闲资源约束
+
+- **空闲零空转**：不得引入高频主线程轮询定时器。文件监听必须使用事件驱动通道；窗口失焦或视图隐藏时，宠物环境动画与观察者通知必须暂停或抑制。
+- **视图可见性门控**：任何 `cx.observe(...)` 订阅后台控制器或高频状态源的子视图（如 `PetOverlayView`、`PetFloatingWindowView`、`PetStatusBarView`、`PetGrowthCardView`、`ActivityView`），在不可见时必须跳过 `cx.notify()` 或仅标脏待可见时合并刷新。
+- **缓存必须有界且可回收**：
+  - 非活跃仓库标签默认 `WARM_INACTIVE_REPO_BUDGET = 0`，切换标签时立即 park（有未提交草稿或进行中任务时受保护），并调用 `evict_tab_ui_caches` 与 `evict_cached_repo` 释放快照、历史、UI 缓存与 `gix` 句柄。
+  - 隐藏的 `ActivityView` 不得在后台触发全量扫描（使用 `mark_repo_dirty` 延迟刷新），并在超过 `ACTIVITY_VIEW_IDLE_TTL` 后自动释放。
+  - 宠物活动摘要缓存仅保留轻量 digest，不在常驻内存中保留完整提交数组。
+  - 终端高频 PTY 输出按 16ms 帧率合并通知，并限制默认回滚行数（`DEFAULT_SCROLLBACK_LINES = 3_000`）。
+- **渲染热路径避免重复分配**：`GitHunk::render` 及其同步辅助（如 `sync_pet_runtime`）在状态未变化时应通过轻量标量/指针键零分配短路，复杂区域保持独立缓存子视图隔离。
 
 ## 界面与产品约束
 
 GitHunk 的信息架构遵循 GitKraken 的功能模型，而不是仅模仿外观：
 
 - 左侧 Sidebar：Tags、Stashes、Remote、Local、Worktrees、Submodules，各组独立折叠。
-- 中央区域：默认显示提交历史图谱；选择文件后切换到 Diff。
+- 中央区域：默认显示提交历史图谱；选择文件后切换到 Diff、只读文件预览或内联冲突编辑器。
 - 右侧 Inspector：变更文件树和提交面板；提交详情与双提交比较使用对应详情视图。
 - 三列通过原生 resizable panel 分隔，保持连续的窗口工作区，不要引入空白断层或重新增加 Changes/History 模式切换。
 - 提交搜索是在完整图谱中实时匹配、导航并揭示选中提交，不过滤或重排图谱。
@@ -125,7 +152,7 @@ GitHunk 的信息架构遵循 GitKraken 的功能模型，而不是仅模仿外�
 - 遵守仓库规范：不写注释来解释显而易见的代码，只在约束或原因不易理解时添加简短说明。
 - 不添加任务不需要的抽象、兼容层、配置项或错误处理。
 - 公共数据结构、错误和 API 应保持窄而明确；避免暴露内部实现细节。
-- 新增行为同时添加回归测试。纯模型和 Git 逻辑使用普通 `#[test]`；GPUI 上下文或交互测试遵循本地 gpui-kit testing guide。
+- 新增行为或修复 bug 时必须同时添加回归单元测试。纯模型和 Git 逻辑使用普通 `#[test]`；GPUI 上下文或交互测试使用 `#[gpui_kit::test]` 并遵循本地 gpui-kit testing guide。
 - Git 测试使用系统临时目录中的独立仓库，并在结束时清理；不要操作用户的真实仓库。
 - 修改设置或最近仓库逻辑时，保留平台路径约定：macOS 使用 `~/Library/Application Support/dev.GitHunk.GitHunk`，Windows 使用 `%APPDATA%/GitHunk`；Linux 暂不支持。
 
@@ -145,6 +172,7 @@ GitHunk 的信息架构遵循 GitKraken 的功能模型，而不是仅模仿外�
 ## Git 操作
 
 - 不要自动提交、推送、创建 PR 或改写历史；用户明确要求后再执行。
-- 不要 force push。
+- 保持 `main` 分支线性提交历史，按功能/步骤做原子提交；不要引入无必要的 merge commit。
+- 不要在未经确认的情况下 force push。
 - 修改文件前检查工作区；遇到冲突或陌生改动先调查，不要用 reset、clean 或 checkout 丢弃。
 - 发布 tag 使用 `v` 前缀并与 workspace 版本一致；工具链始终读取 `rust-toolchain.toml`，不要浮动版本。
