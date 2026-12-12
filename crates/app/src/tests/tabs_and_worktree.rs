@@ -1910,6 +1910,60 @@ fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
 }
 
 #[gpui_kit::test]
+fn collapsed_workspace_pill_stays_vertically_centered_in_titlebar(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let ws_id = app.update(cx, |app, cx| {
+        app.open_repository(repo.path.clone(), cx);
+        app.settings_form.settings.tab_bar_display_mode =
+            crate::settings::TabBarDisplayMode::WorkspaceGroups;
+        let ws_id = app.tab_state.workspaces.create_workspace(
+            "Group A".to_owned(),
+            crate::workspaces::WorkspaceColor::Blue,
+            None,
+            vec![repo.path.clone()],
+        );
+        app.tab_state.workspaces.create_workspace(
+            "Group B".to_owned(),
+            crate::workspaces::WorkspaceColor::Green,
+            None,
+            vec![PathBuf::from("/tmp/other-workspace-repo")],
+        );
+        cx.notify();
+        ws_id
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let expanded_bounds = cx
+        .debug_bounds("tabbar-ws-group-pill")
+        .expect("expanded workspace pill bounds");
+
+    app.update(cx, |app, cx| {
+        app.toggle_workspace_tabbar_collapsed(&ws_id, cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let collapsed_bounds = cx
+        .debug_bounds("tabbar-ws-group-pill")
+        .expect("collapsed workspace pill bounds");
+    assert_eq!(
+        collapsed_bounds.origin.y, expanded_bounds.origin.y,
+        "collapsed workspace pill should stay vertically centered at the same Y as when expanded"
+    );
+    assert_eq!(
+        collapsed_bounds.size.height, expanded_bounds.size.height,
+        "collapsed workspace pill height should match expanded pill height"
+    );
+}
+
+#[gpui_kit::test]
 fn watcher_scoped_refresh_does_not_trigger_titlebar_progress(cx: &mut gpui_kit::TestAppContext) {
     let repo = test_repo();
     cx.update(|cx| {
