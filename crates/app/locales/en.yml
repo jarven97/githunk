@@ -32,6 +32,12 @@ settings.appearance.description: Choose how GitHunk looks.
 settings.theme.system: System
 settings.theme.light: Light
 settings.theme.dark: Dark
+settings.progress_pet: Progress pet
+settings.progress_pet.description: Choose an animated companion that follows the titlebar loading progress bar.
+settings.progress_pet.cat: Running cat
+settings.progress_pet.dog: Running dog
+settings.progress_pet.rocket: Rocket
+settings.progress_pet.none: Off
 settings.language: Language
 settings.language.description: Choose the language used by GitHunk.
 settings.language.auto: Auto

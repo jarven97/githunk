@@ -32,6 +32,12 @@ settings.appearance.description: 选择 GitHunk 的外观。
 settings.theme.system: 跟随系统
 settings.theme.light: 浅色
 settings.theme.dark: 深色
+settings.progress_pet: 加载宠物
+settings.progress_pet.description: 选择跟随顶部加载进度条移动的小动画形象。
+settings.progress_pet.cat: 奔跑小猫
+settings.progress_pet.dog: 奔跑小狗
+settings.progress_pet.rocket: 小火箭
+settings.progress_pet.none: 关闭
 settings.language: 语言
 settings.language.description: 选择 GitHunk 使用的语言。
 settings.language.auto: 自动

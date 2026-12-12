@@ -1580,6 +1580,12 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(cx.debug_bounds("toolbar-busy-indicator").is_none());
     assert!(
@@ -1587,12 +1593,13 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
         "titlebar progress bar should be hidden while idle"
     );
     assert!(
-        cx.debug_bounds("titlebar-nprogress-spinner").is_none(),
-        "titlebar spinner should be hidden while idle"
+        cx.debug_bounds("titlebar-nprogress-pet").is_none(),
+        "titlebar pet should be hidden while idle"
     );
+    assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
     let settings_before = cx.update(|window, _| window.find("titlebar-settings").bounds());
 
-    // 1. Branch switch (tab.busy) triggers bottom progress bar + in-place settings spinner, with zero layout shift.
+    // 1. Branch switch (tab.busy) triggers bottom progress bar + pet follower, keeping settings static.
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active repository tab");
         tab.update(cx, |tab, cx| {
@@ -1604,27 +1611,31 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(cx.debug_bounds("toolbar-busy-indicator").is_none());
+    assert!(
+        cx.debug_bounds("titlebar-nprogress-spinner").is_none(),
+        "settings icon must no longer spin during nprogress"
+    );
     let titlebar = cx
         .debug_bounds("app-titlebar")
         .expect("app titlebar bounds");
     let bar = cx
         .debug_bounds("titlebar-nprogress-bar")
         .expect("nprogress bar must render at bottom of titlebar");
-    let spinner = cx
-        .debug_bounds("titlebar-nprogress-spinner")
-        .expect("nprogress spinner must render inside settings button");
+    let pet = cx
+        .debug_bounds("titlebar-nprogress-pet")
+        .expect("nprogress pet must render along the progress bar");
     let settings_during = cx.update(|window, _| window.find("titlebar-settings").bounds());
     assert_eq!(
         settings_during, settings_before,
-        "settings button bounds must not shift when spinner activates"
+        "settings button bounds must not shift when progress activates"
     );
     assert!(
-        (f32::from(bar.bottom()) - f32::from(titlebar.bottom())).abs() <= 1.0,
-        "nprogress bar should sit at titlebar bottom: bar={bar:?}, titlebar={titlebar:?}"
+        (f32::from(bar.bottom()) - (f32::from(titlebar.bottom()) - 1.0)).abs() <= 0.5,
+        "nprogress bar should align to y=37..39px (1px above titlebar bottom): bar={bar:?}, titlebar={titlebar:?}"
     );
     assert!(
-        spinner.left() >= settings_during.left() && spinner.right() <= settings_during.right(),
-        "nprogress spinner should sit inside settings button: spinner={spinner:?}, settings={settings_during:?}"
+        pet.bottom() <= bar.top() + gpui_kit::px(0.5),
+        "nprogress pet should sit above the progress bar: pet={pet:?}, bar={bar:?}"
     );
 
     // 2. Completing operation hides the nprogress bar & spinner after finish hold.
@@ -1643,7 +1654,7 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
+    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
 
     // 3. Background/automatic refreshing alone does NOT trigger titlebar progress.
     app.update(cx, |app, cx| {
@@ -1658,7 +1669,7 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-    assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
+    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
     app.update(cx, |app, cx| {
         let tab = app.active_tab().expect("active repository tab");
         tab.update(cx, |tab, cx| {
@@ -1696,7 +1707,7 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
-        assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_some());
+        assert!(cx.debug_bounds("titlebar-nprogress-pet").is_some());
 
         app.update(cx, |app, cx| {
             let tab = app.active_tab().expect("active repository tab");
@@ -1715,7 +1726,7 @@ fn titlebar_nprogress_renders_for_branch_switch_refresh_pull_and_push(
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
-        assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_none());
+        assert!(cx.debug_bounds("titlebar-nprogress-pet").is_none());
     }
 }
 
@@ -1768,6 +1779,12 @@ fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
     });
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(
         cx.debug_bounds("tabbar-ws-group-underline").is_some(),
@@ -1793,10 +1810,13 @@ fn titlebar_nprogress_keeps_workspace_group_underline_and_tab_border(
         .debug_bounds("titlebar-nprogress-bar")
         .expect("nprogress bar must render when busy");
     assert_eq!(bar.size.height, gpui_kit::px(2.0));
-    assert!((f32::from(bar.bottom()) - f32::from(titlebar.bottom())).abs() <= 0.5);
+    assert!((f32::from(bar.bottom()) - (f32::from(titlebar.bottom()) - 1.0)).abs() <= 0.5);
+    let underline = cx
+        .debug_bounds("tabbar-ws-group-underline")
+        .expect("workspace group underline should stay visible while progress bar is active");
     assert!(
-        cx.debug_bounds("tabbar-ws-group-underline").is_some(),
-        "workspace group underline should stay visible while progress bar is active"
+        (f32::from(bar.bottom()) - f32::from(underline.bottom())).abs() <= 0.5,
+        "nprogress bar and workspace group underline must align vertically: bar={bar:?}, underline={underline:?}"
     );
 
     app.update(cx, |app, cx| {
@@ -1831,6 +1851,12 @@ fn watcher_scoped_refresh_does_not_trigger_titlebar_progress(cx: &mut gpui_kit::
     app.update(cx, |app, cx| {
         app.open_repository(repo.path.clone(), cx);
     });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(200));
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
@@ -1937,7 +1963,7 @@ fn titlebar_nprogress_is_isolated_per_tab_across_tab_switches(cx: &mut gpui_kit:
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
-    assert!(cx.debug_bounds("titlebar-nprogress-spinner").is_some());
+    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_some());
     app.read_with(cx, |app, _| {
         let state = app
             .titlebar_progress
@@ -2024,5 +2050,165 @@ fn titlebar_nprogress_fades_in_glides_and_fades_out_smoothly(cx: &mut gpui_kit::
     app.read_with(cx, |app, _| {
         assert!(app.titlebar_progress.get(&tab_id).is_none());
     });
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+}
+
+#[gpui_kit::test]
+fn settings_progress_pet_persists_and_toggles_pet_on_nprogress_bar(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+    let path = std::env::temp_dir().join(format!(
+        "githunk-progress-pet-{}-{}.json",
+        std::process::id(),
+        NEXT_REPO.fetch_add(1, Ordering::Relaxed)
+    ));
+    app.update(cx, |app, cx| {
+        app.settings_form.settings_path = Some(path.clone());
+        app.open_repository(repo.path.clone(), cx);
+        app.open_settings(cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+
+    cx.update(|window, cx| window.click("settings-progress-pet-rocket", cx));
+    cx.run_until_parked();
+    with_app(cx, |cx| {
+        assert_eq!(
+            app.read(cx).settings_form.settings.progress_pet,
+            crate::settings::ProgressPet::Rocket
+        );
+    });
+    assert_eq!(
+        crate::settings::AppSettings::load(&path).progress_pet,
+        crate::settings::ProgressPet::Rocket
+    );
+
+    cx.update(|window, cx| window.click("settings-progress-pet-none", cx));
+    cx.run_until_parked();
+    app.update(cx, |app, cx| {
+        let index = app
+            .app_tab_index(AppTabId::Repository(1))
+            .expect("repository tab index");
+        app.activate_app_tab(index, cx);
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.busy = Some("Pulling…".to_owned());
+            cx.notify();
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+    assert!(
+        cx.debug_bounds("titlebar-nprogress-pet").is_none(),
+        "pet must be hidden when ProgressPet::None is selected"
+    );
+
+    app.update(cx, |app, cx| {
+        app.set_progress_pet(crate::settings::ProgressPet::Dog, cx);
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("titlebar-nprogress-pet").is_some());
+
+    fs::remove_file(path).expect("remove progress pet settings fixture");
+}
+
+#[gpui_kit::test]
+fn titlebar_nprogress_tracks_repository_loading_stages(cx: &mut gpui_kit::TestAppContext) {
+    let repo = test_repo();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+    });
+    let (app, cx) = cx.add_window_view(GitHunk::new);
+
+    // 1. Opening a repository immediately activates titlebar progress while `tab.loading` is true.
+    app.update(cx, |app, cx| {
+        app.open_repository(repo.path.clone(), cx);
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(
+        cx.debug_bounds("titlebar-nprogress-bar").is_some(),
+        "titlebar progress must appear while initial repository load is in flight"
+    );
+
+    // Once initial load settles and finish fade completes, progress hides.
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+
+    // 2. Head-only bootstrap (working_tree_loading + local/remote refs loading) keeps progress active
+    // until all three concurrent scans finish.
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.apply_head_only_snapshot(repo.snapshot.clone());
+            assert!(tab.shows_titlebar_progress());
+            cx.notify();
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.finish_working_tree_load();
+            tab.finish_local_refs_load();
+            assert!(
+                tab.shows_titlebar_progress(),
+                "progress stays active while remote refs are still loading"
+            );
+            tab.finish_remote_refs_load();
+            assert!(!tab.shows_titlebar_progress());
+            cx.notify();
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
+
+    // 3. Full-repo file tree scan (`repo_files_loading`) activates titlebar progress.
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.set_repo_files_loading(true);
+            assert!(tab.shows_titlebar_progress());
+            cx.notify();
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(cx.debug_bounds("titlebar-nprogress-bar").is_some());
+
+    app.update(cx, |app, cx| {
+        let tab = app.active_tab().expect("active tab");
+        tab.update(cx, |tab, cx| {
+            tab.set_repo_files_loading(false);
+            assert!(!tab.shows_titlebar_progress());
+            cx.notify();
+        });
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
     assert!(cx.debug_bounds("titlebar-nprogress-bar").is_none());
 }

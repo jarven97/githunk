@@ -830,6 +830,16 @@ pub(crate) enum TabBarDisplayMode {
     Flat,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ProgressPet {
+    #[default]
+    Cat,
+    Dog,
+    Rocket,
+    None,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct AppSettings {
     #[serde(default = "settings_version")]
@@ -881,6 +891,8 @@ pub(crate) struct AppSettings {
     pub(crate) log_retention_days: Option<u32>,
     #[serde(default)]
     pub(crate) tab_bar_display_mode: TabBarDisplayMode,
+    #[serde(default)]
+    pub(crate) progress_pet: ProgressPet,
     #[serde(default = "default_ui_zoom", skip_serializing_if = "is_default_ui_zoom")]
     pub(crate) ui_zoom: f32,
 }
@@ -932,6 +944,8 @@ struct AppSettingsWire {
     log_retention_days: Option<u32>,
     #[serde(default)]
     tab_bar_display_mode: TabBarDisplayMode,
+    #[serde(default)]
+    progress_pet: ProgressPet,
     #[serde(default = "default_ui_zoom")]
     ui_zoom: f32,
 }
@@ -981,6 +995,7 @@ impl<'de> Deserialize<'de> for AppSettings {
                 .collect(),
             log_retention_days: wire.log_retention_days.filter(|&days| days > 0),
             tab_bar_display_mode: wire.tab_bar_display_mode,
+            progress_pet: wire.progress_pet,
             ui_zoom: sanitize_ui_zoom(wire.ui_zoom),
         })
     }
@@ -1011,6 +1026,7 @@ impl Default for AppSettings {
             command_palette_mru: Vec::new(),
             log_retention_days: None,
             tab_bar_display_mode: TabBarDisplayMode::default(),
+            progress_pet: ProgressPet::default(),
             ui_zoom: UI_ZOOM_DEFAULT,
         }
     }
