@@ -4,11 +4,10 @@
 
 ## 核心一致性原则
 
-1. **同一分支在任意入口右键菜单完全一致**：
+1. **同一分支在引用入口的右键菜单完全一致**：
    - 左侧栏「分支」面板中的本地分支 / 远程分支行
    - Graph 视图「分支栏（Ref）」的分支徽章及多引用展开下拉项
-   - Graph 视图中指向该分支顶端的提交行（Graph Line / Description / Date / Author / Commit 列）
-   - 上述三处统一通过 `ui::sidebar::build_unified_ref_context_menu`（内部调用 `ui::commit_menu::build_ref_menu` + `append_branch_review_menu`）构建，保证菜单项、禁用状态和快捷键行为 100% 同步。
+   - 上述两处统一通过 `ui::sidebar::build_unified_ref_context_menu`（内部调用 `ui::commit_menu::build_ref_menu` + `append_branch_review_menu`）构建，保证菜单项、禁用状态和快捷键行为 100% 同步。
 2. **同一储藏（Stash）在左侧栏与 Graph 视图菜单一致**：
    - 统一通过 `ui::sidebar::build_stash_context_menu` 构建（应用、恢复、丢弃）。
 3. **同一标签（Tag）在左侧栏与 Graph 视图菜单一致**：
@@ -19,16 +18,16 @@
 ## 各区域右键菜单一览
 
 ### 1. 分支右键菜单（本地分支 / 远程分支）
-- **触发位置**：左侧栏本地/远程分支、Graph 分支栏徽章、Graph 分支展开浮层、Graph 分支顶端提交行
+- **触发位置**：左侧栏本地/远程分支、Graph 分支栏徽章、Graph 分支展开浮层
 - **实现位置**：`crates/app/src/ui/commit_menu/ref_menus.rs`、`crates/app/src/ui/sidebar/menu.rs`
 - **主要菜单项**：
   - **本地分支**：检出分支、拉取（快进/合并/变基）、推送、设置上游、合并到当前分支、变基到当前分支、创建分支、重命名、复制分支名、仅显示（Solo）/ 隐藏（Hide）、删除分支、分支评审书签（增量评审 / 与基准对比 / 清除书签）。
   - **远程分支**：检出并跟踪、合并到当前分支、变基到当前分支、创建分支、复制分支名、仅显示（Solo）/ 隐藏（Hide）、删除远程分支、分支评审书签。
 
-### 2. 普通提交右键菜单（无分支指向的提交行）
-- **触发位置**：Graph 视图中未挂载分支徽章的提交行
+### 2. 提交行正文右键菜单
+- **触发位置**：Graph 视图中提交行正文列（图形 / 描述 / 日期 / 作者 / 提交列）
 - **实现位置**：`crates/app/src/ui/commit_menu/mod.rs`（`commit_menu::build`）
-- **主要菜单项**：检出提交、创建分支、创建标签、遴选（Cherry-pick）、还原（Revert）、重置当前分支到此提交（Soft / Mixed / Hard）、与工作区对比、复制 SHA / 提交信息。
+- **主要菜单项**：检出提交、创建分支、创建标签、修改提交信息、上移/下移/丢弃提交、遴选（Cherry-pick）、还原（Revert）、重置当前分支到此提交（Soft / Mixed / Hard）、与工作区/默认分支对比、重命名/删除/同步关联分支、Solo / Hide、自定义命令、复制 SHA / 提交信息；处于变基冲突中断时置顶展示继续/跳过/中止变基。
 
 ### 3. 工作区（WIP / 未提交变更）节点右键菜单
 - **触发位置**：Graph 视图顶部未提交变更行

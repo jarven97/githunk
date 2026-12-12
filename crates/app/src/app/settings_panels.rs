@@ -1075,10 +1075,20 @@ impl GitHunk {
                 .spawn(async move { ui::build_repo_log_cache(rev, dirs_for_bg, errs) })
                 .await;
             app.update(cx, |app, cx| {
+                let matches_current_target = app.bottom_panel.log_panel_errors_only == key.2
+                    && app.active_tab_log_directories(cx) == key.1;
+                let not_older_than_cached =
+                    app.bottom_panel.log_panel_cache.as_ref().is_none_or(|c| {
+                        c.revision <= key.0 || c.errors_only != key.2 || c.directories != key.1
+                    });
+                if matches_current_target && not_older_than_cached {
+                    app.bottom_panel.log_panel_cache = Some(built);
+                }
                 if app.bottom_panel.repo_log_loading_key.as_ref() == Some(&key) {
                     app.bottom_panel.repo_log_loading = false;
                     app.bottom_panel.repo_log_loading_key = None;
-                    app.bottom_panel.log_panel_cache = Some(built);
+                }
+                if matches_current_target && not_older_than_cached {
                     cx.notify();
                 }
             })
@@ -1120,10 +1130,20 @@ impl GitHunk {
                 .spawn(async move { ui::build_app_log_cache(current_revision, filter) })
                 .await;
             app.update(cx, |app, cx| {
+                let matches_current_filter = app.bottom_panel.app_log_filter == key.1;
+                let not_older_than_cached = app
+                    .bottom_panel
+                    .app_log_cache
+                    .as_ref()
+                    .is_none_or(|c| c.revision <= key.0 || c.filter != key.1);
+                if matches_current_filter && not_older_than_cached {
+                    app.bottom_panel.app_log_cache = Some(built);
+                }
                 if app.bottom_panel.app_log_loading_key.as_ref() == Some(&key) {
                     app.bottom_panel.app_log_loading = false;
                     app.bottom_panel.app_log_loading_key = None;
-                    app.bottom_panel.app_log_cache = Some(built);
+                }
+                if matches_current_filter && not_older_than_cached {
                     cx.notify();
                 }
             })
