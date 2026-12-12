@@ -918,13 +918,97 @@ pub fn remove_worktree(cli: &GitCli, context: &RepoContext, path: &Path) -> Resu
     )
 }
 
-pub fn update_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+fn validate_relative_submodule_path(path: &Path) -> Result<(), CliError> {
+    if path.as_os_str().is_empty()
+        || path.is_absolute()
+        || path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::Prefix(_)
+                    | std::path::Component::RootDir
+                    | std::path::Component::ParentDir
+            )
+        })
+    {
+        return Err(invalid_remote_input(&format!(
+            "invalid submodule path: {}",
+            path.display()
+        )));
+    }
+    Ok(())
+}
+
+pub fn init_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    validate_relative_submodule_path(path)?;
     cli.run(
         &context.work_dir,
         &[
             OsStr::new("submodule"),
             OsStr::new("update"),
             OsStr::new("--init"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+    )
+}
+
+pub fn update_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    validate_relative_submodule_path(path)?;
+    cli.run(
+        &context.work_dir,
+        &[
+            OsStr::new("submodule"),
+            OsStr::new("update"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+    )
+}
+
+pub fn remove_submodule(cli: &GitCli, context: &RepoContext, path: &Path) -> Result<(), CliError> {
+    validate_relative_submodule_path(path)?;
+    let _ = cli.run(
+        &context.work_dir,
+        &[
+            OsStr::new("submodule"),
+            OsStr::new("deinit"),
+            OsStr::new("-f"),
+            OsStr::new("--"),
+            path.as_os_str(),
+        ],
+    );
+    cli.run(
+        &context.work_dir,
+        &[OsStr::new("rm"), OsStr::new("-f"), OsStr::new("--"), path.as_os_str()],
+    )?;
+    let module_dir = context.common_dir.join("modules").join(path);
+    if module_dir.exists() {
+        let _ = std::fs::remove_dir_all(module_dir);
+    }
+    Ok(())
+}
+
+pub fn commit_submodule(
+    cli: &GitCli,
+    context: &RepoContext,
+    path: &Path,
+    message: &str,
+) -> Result<(), CliError> {
+    validate_relative_submodule_path(path)?;
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err(invalid_remote_input("commit message cannot be empty"));
+    }
+    cli.run(
+        &context.work_dir,
+        &[OsStr::new("add"), OsStr::new("--"), path.as_os_str()],
+    )?;
+    cli.run(
+        &context.work_dir,
+        &[
+            OsStr::new("commit"),
+            OsStr::new("-m"),
+            OsStr::new(trimmed),
             OsStr::new("--"),
             path.as_os_str(),
         ],

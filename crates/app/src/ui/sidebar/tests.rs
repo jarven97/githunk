@@ -368,6 +368,9 @@ fn destructive_git_actions_require_confirmation() {
         .is_dangerous()
     );
     assert!(SidebarGitAction::RemoveWorktree(PathBuf::from("/repo")).is_dangerous());
+    assert!(SidebarGitAction::RemoveSubmodule(PathBuf::from("vendor/lib")).is_dangerous());
+    assert!(!SidebarGitAction::InitSubmodule(PathBuf::from("vendor/lib")).is_dangerous());
+    assert!(!SidebarGitAction::UpdateSubmodule(PathBuf::from("vendor/lib")).is_dangerous());
     assert!(!SidebarGitAction::CheckoutBranch("main".into()).is_dangerous());
     assert!(
         !SidebarGitAction::Stash {
@@ -483,6 +486,13 @@ fn sidebar_cache_search_filters_counts_and_preserves_ancestor_folders() {
     let submodules = &cache.groups[SidebarGroup::Submodules.index()];
     assert_eq!(submodules.filtered_leaf_count, 1);
     assert_eq!(submodules.visible_entries[0].label, "vendor/lib");
+    assert_eq!(
+        submodules.visible_entries[0].submodule_meta,
+        Some(SubmoduleEntryMeta {
+            initialized: false,
+            dirty: false,
+        })
+    );
 
     let ranges = sidebar_highlight_ranges(
         "featSampleItemsPanelSimpleBatchEdit",

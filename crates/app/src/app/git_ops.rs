@@ -3722,7 +3722,16 @@ impl GitHunk {
                     SidebarStashAction::Drop => stash_drop(cli, context, &reference),
                 },
                 SidebarGitAction::RemoveWorktree(path) => remove_worktree(cli, context, &path),
+                SidebarGitAction::InitSubmodule(path) => {
+                    githunk_git_core::init_submodule(cli, context, &path)
+                }
                 SidebarGitAction::UpdateSubmodule(path) => update_submodule(cli, context, &path),
+                SidebarGitAction::CommitSubmodule { path, message } => {
+                    githunk_git_core::commit_submodule(cli, context, &path, &message)
+                }
+                SidebarGitAction::RemoveSubmodule(path) => {
+                    githunk_git_core::remove_submodule(cli, context, &path)
+                }
                 SidebarGitAction::AddSubmodule { url, path } => {
                     add_submodule(cli, context, &url, path.as_deref())
                 }

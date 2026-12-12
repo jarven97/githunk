@@ -104,6 +104,12 @@ pub(super) struct WorktreeEntryMeta {
     pub(super) behind: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SubmoduleEntryMeta {
+    pub(super) initialized: bool,
+    pub(super) dirty: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct SidebarEntry {
     pub(super) id: ElementId,
@@ -114,6 +120,7 @@ pub(super) struct SidebarEntry {
     pub(super) tooltip: Option<SharedString>,
     pub(super) suffix: Option<SharedString>,
     pub(super) worktree_meta: Option<WorktreeEntryMeta>,
+    pub(super) submodule_meta: Option<SubmoduleEntryMeta>,
     pub(super) active: bool,
     pub(super) depth: usize,
     pub(super) folder: Option<SidebarFolderId>,
@@ -146,6 +153,7 @@ pub(crate) enum SidebarTarget {
         work_dir: PathBuf,
         relative: PathBuf,
         initialized: bool,
+        dirty: bool,
     },
 }
 
@@ -196,7 +204,13 @@ pub(crate) enum SidebarGitAction {
         action: SidebarStashAction,
     },
     RemoveWorktree(PathBuf),
+    InitSubmodule(PathBuf),
     UpdateSubmodule(PathBuf),
+    CommitSubmodule {
+        path: PathBuf,
+        message: String,
+    },
+    RemoveSubmodule(PathBuf),
     AddSubmodule {
         url: String,
         path: Option<String>,
@@ -306,7 +320,10 @@ impl SidebarGitAction {
                 SidebarStashAction::Drop => format!("stash drop {reference}"),
             },
             Self::RemoveWorktree(path) => format!("remove worktree {}", path.display()),
+            Self::InitSubmodule(path) => format!("init submodule {}", path.display()),
             Self::UpdateSubmodule(path) => format!("update submodule {}", path.display()),
+            Self::CommitSubmodule { path, .. } => format!("commit submodule {}", path.display()),
+            Self::RemoveSubmodule(path) => format!("remove submodule {}", path.display()),
             Self::AddSubmodule { url, .. } => format!("add submodule {url}"),
         }
     }
@@ -330,7 +347,10 @@ impl SidebarGitAction {
                 ..
             } => crate::t!("sidebar_menu.dropping_stash").to_string(),
             Self::RemoveWorktree(_) => crate::t!("sidebar_menu.removing_worktree").to_string(),
+            Self::InitSubmodule(_) => crate::t!("sidebar_menu.initializing_submodule").to_string(),
             Self::UpdateSubmodule(_) => crate::t!("sidebar_menu.updating_submodule").to_string(),
+            Self::CommitSubmodule { .. } => crate::t!("sidebar_menu.committing_submodule").to_string(),
+            Self::RemoveSubmodule(_) => crate::t!("sidebar_menu.removing_submodule").to_string(),
             Self::AddSubmodule { .. } => crate::t!("sidebar_menu.adding_submodule").to_string(),
         }
     }
@@ -354,7 +374,10 @@ impl SidebarGitAction {
                 ..
             } => crate::t!("sidebar_menu.stash_dropped").to_string(),
             Self::RemoveWorktree(_) => crate::t!("sidebar_menu.worktree_removed").to_string(),
+            Self::InitSubmodule(_) => crate::t!("sidebar_menu.submodule_initialized").to_string(),
             Self::UpdateSubmodule(_) => crate::t!("sidebar_menu.submodule_updated").to_string(),
+            Self::CommitSubmodule { .. } => crate::t!("sidebar_menu.submodule_committed").to_string(),
+            Self::RemoveSubmodule(_) => crate::t!("sidebar_menu.submodule_removed").to_string(),
             Self::AddSubmodule { .. } => crate::t!("sidebar_menu.submodule_added").to_string(),
         }
     }
@@ -368,6 +391,7 @@ impl SidebarGitAction {
                     ..
                 }
                 | Self::RemoveWorktree(_)
+                | Self::RemoveSubmodule(_)
         )
     }
 
@@ -391,6 +415,16 @@ impl SidebarGitAction {
                 )
                 .to_string(),
                 crate::t!("sidebar_menu.remove_worktree").to_string(),
+            ),
+            Self::RemoveSubmodule(path) => (
+                crate::t!("sidebar_menu.remove_submodule_title").to_string(),
+                crate::t!(
+                    "sidebar_menu.remove_submodule_description",
+                    path = path.display().to_string()
+                )
+                .to_string(),
+                crate::t!("sidebar_menu.remove_submodule", path = path.display().to_string())
+                    .to_string(),
             ),
             _ => unreachable!("only destructive sidebar actions have confirmations"),
         }

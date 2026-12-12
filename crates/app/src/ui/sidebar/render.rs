@@ -1303,6 +1303,54 @@ pub(super) fn render_worktree_indicators(
     Some(row.into_any_element())
 }
 
+pub(super) fn render_submodule_indicators(
+    meta: SubmoduleEntryMeta,
+    selected_or_active: bool,
+    colors: ThemeColor,
+) -> Option<gpui_kit::AnyElement> {
+    if meta.initialized && !meta.dirty {
+        return None;
+    }
+    let mut row = div().flex_none().h_full().flex().items_center().gap_1();
+    if !meta.initialized {
+        let color = if selected_or_active {
+            colors.accent_foreground
+        } else {
+            colors.muted_foreground
+        };
+        row = row.child(
+            div()
+                .flex_none()
+                .px_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(colors.border)
+                .text_xs()
+                .text_color(color)
+                .child(crate::t!("sidebar.submodule_uninitialized").to_string()),
+        );
+    }
+    if meta.dirty {
+        let color = if selected_or_active {
+            colors.accent_foreground
+        } else {
+            colors.warning
+        };
+        row = row.child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap_0p5()
+                .text_xs()
+                .text_color(color)
+                .child(Icon::new(AssetIconName::FilePenLine).size_3())
+                .child(crate::t!("sidebar.submodule_uncommitted").to_string()),
+        );
+    }
+    Some(row.into_any_element())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_entry<V: Render>(
     entry: SidebarEntry,
@@ -1563,7 +1611,12 @@ pub(super) fn render_entry<V: Render>(
             let selected_or_active = selected || entry.active;
             let indicators = entry
                 .worktree_meta
-                .and_then(|meta| render_worktree_indicators(meta, selected_or_active, colors));
+                .and_then(|meta| render_worktree_indicators(meta, selected_or_active, colors))
+                .or_else(|| {
+                    entry.submodule_meta.and_then(|meta| {
+                        render_submodule_indicators(meta, selected_or_active, colors)
+                    })
+                });
             this.when_some(indicators, |this, indicators| this.child(indicators))
                 .when_some(suffix, |this, suffix| {
                     let suffix_el = highlighted_sidebar_text(
