@@ -360,6 +360,7 @@ fn append_branch_review_menu(
     menu
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_unified_ref_context_menu(
     menu: PopupMenu,
     host: SidebarHost,

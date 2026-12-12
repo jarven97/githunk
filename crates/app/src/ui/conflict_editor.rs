@@ -686,15 +686,17 @@ pub(crate) fn detect_conflict_language(path: &Path) -> Option<String> {
     }
 }
 
+type SideHighlighterResult = (
+    Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
+    Arc<HashMap<usize, Range<usize>>>,
+    usize,
+);
+
 fn side_highlighter_for(
     path: Option<&Path>,
     side: ConflictSide,
     model: &ThreeWayConflictModel,
-) -> (
-    Option<Arc<gpui_kit::component::highlighter::SyntaxHighlighter>>,
-    Arc<HashMap<usize, Range<usize>>>,
-    usize,
-) {
+) -> SideHighlighterResult {
     let side_id: u8 = match side {
         ConflictSide::Current => 0,
         ConflictSide::Incoming => 1,
@@ -797,17 +799,19 @@ fn side_highlighter_for(
     (hl, line_ranges, max_line_no)
 }
 
+type SideDisplayRowsResult = (
+    Arc<Vec<SideDisplayRow>>,
+    usize,
+    Arc<HashMap<usize, usize>>,
+    Arc<HashMap<usize, usize>>,
+);
+
 fn side_display_rows_for(
     side: ConflictSide,
     show_base: bool,
     model: &ThreeWayConflictModel,
     line_ranges: &HashMap<usize, Range<usize>>,
-) -> (
-    Arc<Vec<SideDisplayRow>>,
-    usize,
-    Arc<HashMap<usize, usize>>,
-    Arc<HashMap<usize, usize>>,
-) {
+) -> SideDisplayRowsResult {
     let side_id: u8 = match side {
         ConflictSide::Current => 0,
         ConflictSide::Incoming => 1,

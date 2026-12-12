@@ -173,33 +173,6 @@ pub(crate) fn default_pull_remote_name(remotes: &[githunk_git_core::RemoteInfo])
         .map(|remote| remote.name.clone())
 }
 
-#[cfg(test)]
-mod pull_no_tracking_tests {
-    use super::default_pull_remote_name;
-    use githunk_git_core::RemoteInfo;
-
-    fn remote(name: &str) -> RemoteInfo {
-        RemoteInfo {
-            name: name.to_owned(),
-            fetch_url: format!("https://example.com/{name}.git"),
-            push_url: None,
-        }
-    }
-
-    #[test]
-    fn default_pull_remote_prefers_origin_then_first() {
-        assert_eq!(default_pull_remote_name(&[]), None);
-        assert_eq!(
-            default_pull_remote_name(&[remote("upstream"), remote("fork")]),
-            Some("upstream".to_owned())
-        );
-        assert_eq!(
-            default_pull_remote_name(&[remote("upstream"), remote("origin")]),
-            Some("origin".to_owned())
-        );
-    }
-}
-
 impl GitHunk {
     pub(crate) fn commit_context_menu(
         &mut self,
@@ -4097,5 +4070,32 @@ impl GitHunk {
                 cx,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod pull_no_tracking_tests {
+    use super::default_pull_remote_name;
+    use githunk_git_core::RemoteInfo;
+
+    fn remote(name: &str) -> RemoteInfo {
+        RemoteInfo {
+            name: name.to_owned(),
+            fetch_url: format!("https://example.com/{name}.git"),
+            push_url: None,
+        }
+    }
+
+    #[test]
+    fn default_pull_remote_prefers_origin_then_first() {
+        assert_eq!(default_pull_remote_name(&[]), None);
+        assert_eq!(
+            default_pull_remote_name(&[remote("upstream"), remote("fork")]),
+            Some("upstream".to_owned())
+        );
+        assert_eq!(
+            default_pull_remote_name(&[remote("upstream"), remote("origin")]),
+            Some("origin".to_owned())
+        );
     }
 }

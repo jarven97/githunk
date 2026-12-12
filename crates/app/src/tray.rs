@@ -72,7 +72,7 @@ pub(crate) fn init_with_recent(recent_paths: Vec<PathBuf>, cx: &mut App) {
     let bg = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         let decoded = bg.spawn(async { tray_icon_rgba() }).await;
-        let _ = cx.update(|cx| {
+        cx.update(|cx| {
             let recent_entries = dock::recent_menu_entries(&recent_paths);
             let recent_paths = recent_entries
                 .iter()
@@ -158,11 +158,11 @@ fn build_menu(recent: &[RecentMenuEntry]) -> Result<Menu> {
     menu.append(&open_item)
         .context("Could not add open repository tray menu item")?;
 
-    let recent_submenu = Submenu::new(crate::t!("tray.recent_repositories").to_string(), true);
+    let recent_submenu = Submenu::new(&*crate::t!("tray.recent_repositories"), true);
     if recent.is_empty() {
         let empty = MenuItem::with_id(
             "recent-repo-empty",
-            crate::t!("tray.no_recent_repositories").to_string(),
+            &*crate::t!("tray.no_recent_repositories"),
             false,
             None,
         );

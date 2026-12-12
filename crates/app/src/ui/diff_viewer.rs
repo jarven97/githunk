@@ -2619,6 +2619,7 @@ pub(crate) fn render_blame_annotation(
 
 /// Renders the full IDEA-style Blame container, handling loading, error/empty,
 /// and loaded states while always keeping search overlays mounted on top.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_idea_blame_container(
     path: Option<&Path>,
     blame: &BlameViewLayer,
@@ -2849,6 +2850,7 @@ fn cached_blame_render(
 /// Blame gutter column (Date + Author + Short SHA with consecutive same-commit
 /// coalescing, commit-age heatmap, revision time-travel breadcrumb, Tree-sitter
 /// syntax highlighting, vertical scrollbar, and search overlays).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_idea_blame_view(
     path: &Path,
     file_blame: &Arc<githunk_git_core::FileBlame>,
@@ -6168,10 +6170,10 @@ mod tests {
 
     #[test]
     fn overview_marker_opacity_is_translucent() {
+        let opacity = std::hint::black_box(super::DIFF_OVERVIEW_MARKER_OPACITY);
         assert!(
-            super::DIFF_OVERVIEW_MARKER_OPACITY > 0.2 && super::DIFF_OVERVIEW_MARKER_OPACITY <= 0.5,
-            "overview marker opacity should be subtly translucent, got {}",
-            super::DIFF_OVERVIEW_MARKER_OPACITY
+            opacity > 0.2 && opacity <= 0.5,
+            "overview marker opacity should be subtly translucent, got {opacity}",
         );
     }
 }

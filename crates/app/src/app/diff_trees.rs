@@ -2599,25 +2599,27 @@ impl GitHunk {
             .as_ref()
             .zip(self.file_tree_diff.code_text_drag_focus.as_ref())
             .filter(|(a, b)| a.path().as_str() == active_path && b.path().as_str() == active_path);
+        type DiffSideLinesSlice<'a> = (
+            &'a [(DiffLinePosition, String)],
+            &'a [(DiffLinePosition, String)],
+        );
         let (orig_owned, mod_owned);
-        let (original_lines, modified_lines): (
-            &[(DiffLinePosition, String)],
-            &[(DiffLinePosition, String)],
-        ) = if side_lines_match_path(&self.search_inputs.diff_search.side_lines, &active_path) {
-            (
-                &self.search_inputs.diff_search.side_lines.original,
-                &self.search_inputs.diff_search.side_lines.modified,
-            )
-        } else {
-            let collected = collect_side_lines_for_path(
-                &active_path,
-                self.active_diff_patch(cx).as_deref().map(String::as_str),
-                files,
-            );
-            orig_owned = collected.original;
-            mod_owned = collected.modified;
-            (&orig_owned, &mod_owned)
-        };
+        let (original_lines, modified_lines): DiffSideLinesSlice<'_> =
+            if side_lines_match_path(&self.search_inputs.diff_search.side_lines, &active_path) {
+                (
+                    &self.search_inputs.diff_search.side_lines.original,
+                    &self.search_inputs.diff_search.side_lines.modified,
+                )
+            } else {
+                let collected = collect_side_lines_for_path(
+                    &active_path,
+                    self.active_diff_patch(cx).as_deref().map(String::as_str),
+                    files,
+                );
+                orig_owned = collected.original;
+                mod_owned = collected.modified;
+                (&orig_owned, &mod_owned)
+            };
         let preferred_side = self
             .search_inputs
             .diff_search

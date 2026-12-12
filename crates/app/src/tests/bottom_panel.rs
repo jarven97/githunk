@@ -1011,7 +1011,7 @@ fn run_conflicted_submodule_loads_submodule_diff_without_error_or_opening_log_pa
         assert!(
             !tab.changes()
                 .iter()
-                .any(|c| c.path == PathBuf::from("vendor/lib") && c.is_conflict()),
+                .any(|c| c.path == *"vendor/lib" && c.is_conflict()),
             "submodule conflict should be resolved after accepting incoming"
         );
     });
@@ -1143,7 +1143,7 @@ fn run_conflicted_submodule_sidebar_menu_resolves_conflict(cx: &mut gpui_kit::Te
         assert!(
             !tab.changes()
                 .iter()
-                .any(|c| c.path == PathBuf::from("vendor/lib") && c.is_conflict()),
+                .any(|c| c.path == *"vendor/lib" && c.is_conflict()),
             "submodule conflict should be resolved from sidebar context menu"
         );
     });

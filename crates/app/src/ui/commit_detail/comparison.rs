@@ -32,7 +32,8 @@ use lru::LruCache;
 use super::*;
 
 fn cached_commit_body(context: &githunk_git_core::RepoContext, oid: [u8; 20]) -> Option<String> {
-    static CACHE: OnceLock<Mutex<LruCache<(PathBuf, [u8; 20]), Option<String>>>> = OnceLock::new();
+    type CommitBodyCache = Mutex<LruCache<(PathBuf, [u8; 20]), Option<String>>>;
+    static CACHE: OnceLock<CommitBodyCache> = OnceLock::new();
     let cache = CACHE.get_or_init(|| {
         Mutex::new(LruCache::new(
             NonZeroUsize::new(64).expect("nonzero commit body cache capacity"),
@@ -161,7 +162,7 @@ pub(super) fn render_comparison_panes(
             .gap_2()
             .child(commit_card(
                 Some("A"),
-                &commit,
+                commit,
                 tab_state,
                 &ref_metadata,
                 colors.info,
