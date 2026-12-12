@@ -3535,6 +3535,29 @@ fn wip_row_tracks_head_lane_only_when_working_tree_has_changes() {
     );
 }
 
+#[test]
+fn wip_row_picks_unoccupied_lane_when_head_lane_is_busy_above_head() {
+    let mut history = test_history();
+    // Make commit[0] -> commit[1] so both sit on lane 0, with HEAD at commit[1].
+    history.commits[0].parents = vec![history.commits[1].oid].into();
+    history.head = Some(history.commits[1].oid);
+    let layout = githunk_review_model::layout_graph(
+        history
+            .commits
+            .iter()
+            .map(|c| (&c.oid, c.parents.as_slice(), c.refs.as_slice())),
+    );
+    assert_eq!(layout.rows[0].lane, 0);
+    assert_eq!(layout.rows[1].lane, 0);
+    let wip = wip_row_for(&history, &layout, 2, None).expect("wip row");
+    assert_eq!(wip.head_commit_index, 1);
+    assert_eq!(wip.head_lane, 0);
+    assert_ne!(
+        wip.lane, 0,
+        "WIP dashed line must move to an unoccupied lane instead of overlapping lane 0"
+    );
+}
+
 #[gpui_kit::test]
 fn ref_slot_tooltip_deduplicates_same_name_remote_and_separates_multiple_branches_with_newlines(
     cx: &mut gpui_kit::TestAppContext,
