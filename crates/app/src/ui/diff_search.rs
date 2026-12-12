@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -185,6 +186,24 @@ fn parse_hunk_header_starts(line: &str) -> Option<(usize, usize)> {
     Some((old_start, new_start))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct DiffHighlightsCacheKey {
+    revision: u64,
+    left_open: bool,
+    left_active: Option<usize>,
+    right_open: bool,
+    right_active: Option<usize>,
+    multi_cursor: Option<usize>,
+    primary: gpui_kit::Hsla,
+    warning: gpui_kit::Hsla,
+}
+
+struct CachedDiffHighlights {
+    key: DiffHighlightsCacheKey,
+    spans: Vec<DiffSpanHighlight>,
+    decorations: Vec<DiffDecoration>,
+}
+
 pub(crate) struct DiffSearchState {
     pub(crate) left: SingleSideSearchState,
     pub(crate) right: SingleSideSearchState,
@@ -196,6 +215,7 @@ pub(crate) struct DiffSearchState {
     pub(crate) selection_side: Option<DiffSide>,
     pub(crate) selection_matches: Vec<DiffSearchMatch>,
     pub(crate) multi_selected: Vec<usize>,
+    multi_selected_set: HashSet<usize>,
     pub(crate) multi_cursor: Option<usize>,
     /// Last pointer text position in the diff (gives exact side, line & byte offset).
     pub(crate) last_pointer_pos: Option<(DiffLinePosition, usize)>,
@@ -204,6 +224,8 @@ pub(crate) struct DiffSearchState {
     pub(crate) viewport_anchor_line: Option<usize>,
     pub(crate) file_fingerprint: u64,
     pub(crate) side_lines: SideLinesCache,
+    highlights_revision: u64,
+    cached_highlights: Option<CachedDiffHighlights>,
 }
 
 impl Default for DiffSearchState {
@@ -217,11 +239,14 @@ impl Default for DiffSearchState {
             selection_side: None,
             selection_matches: Vec::new(),
             multi_selected: Vec::new(),
+            multi_selected_set: HashSet::new(),
             multi_cursor: None,
             last_pointer_pos: None,
             viewport_anchor_line: None,
             file_fingerprint: 0,
             side_lines: SideLinesCache::default(),
+            highlights_revision: 0,
+            cached_highlights: None,
         }
     }
 }
@@ -289,10 +314,26 @@ impl DiffSearchState {
         }
     }
 
+    fn bump_highlights_revision(&mut self) {
+        self.highlights_revision = self.highlights_revision.wrapping_add(1);
+    }
+
+    fn clear_multi_selected_storage(&mut self) {
+        self.multi_selected.clear();
+        self.multi_selected_set.clear();
+    }
+
+    fn push_multi_selected(&mut self, ix: usize) {
+        if self.multi_selected_set.insert(ix) {
+            self.multi_selected.push(ix);
+        }
+    }
+
     fn clamp_open_sides_for_mode(&mut self, mode: DiffMode) {
         if mode != DiffMode::Split {
             self.left.open = false;
             self.left.clear_results();
+            self.bump_highlights_revision();
             return;
         }
         let (has_left, has_right) = self.available_sides();
@@ -305,6 +346,7 @@ impl DiffSearchState {
             self.right.clear_results();
         }
         self.active_side = self.resolve_target_side(self.active_side, mode);
+        self.bump_highlights_revision();
     }
 
     pub(crate) fn needs_sync(
@@ -353,12 +395,13 @@ impl DiffSearchState {
             self.selection_term.clear();
             self.selection_side = None;
             self.selection_matches.clear();
-            self.multi_selected.clear();
+            self.clear_multi_selected_storage();
             self.multi_cursor = None;
             self.last_pointer_pos = None;
             self.viewport_anchor_line = None;
             self.clamp_open_sides_for_mode(mode);
             self.recompute_open_sides(mode, files);
+            self.bump_highlights_revision();
         } else if mode_changed {
             self.last_mode = mode;
             self.clamp_open_sides_for_mode(mode);
@@ -374,9 +417,10 @@ impl DiffSearchState {
                     &self.selection_term,
                     side_filter,
                 );
-                self.multi_selected.clear();
+                self.clear_multi_selected_storage();
                 self.multi_cursor = None;
             }
+            self.bump_highlights_revision();
         }
     }
 
@@ -405,6 +449,7 @@ impl DiffSearchState {
         };
         if query.is_empty() {
             self.side_state_mut(side).clear_results();
+            self.bump_highlights_revision();
             return;
         }
         let side_filter = (mode == DiffMode::Split).then_some(side);
@@ -423,6 +468,7 @@ impl DiffSearchState {
                     .min(state.matches.len().saturating_sub(1)),
             )
         };
+        self.bump_highlights_revision();
     }
 
     pub(crate) fn step_search_side(
@@ -463,8 +509,9 @@ impl DiffSearchState {
                     &self.selection_term,
                     target_side,
                 );
-                self.multi_selected.clear();
+                self.clear_multi_selected_storage();
                 self.multi_cursor = None;
+                self.bump_highlights_revision();
                 true
             }
             None => {
@@ -477,6 +524,7 @@ impl DiffSearchState {
                 self.selection_term.clear();
                 self.selection_side = None;
                 self.selection_matches.clear();
+                self.bump_highlights_revision();
                 true
             }
         }
@@ -513,7 +561,7 @@ impl DiffSearchState {
             self.selection_side = target_side;
             self.selection_matches =
                 find_selection_matches(files, &self.side_lines, &self.selection_term, target_side);
-            self.multi_selected.clear();
+            self.clear_multi_selected_storage();
             self.multi_cursor = None;
         }
 
@@ -530,7 +578,7 @@ impl DiffSearchState {
                     &self.selection_term,
                     target_side,
                 );
-                self.multi_selected.clear();
+                self.clear_multi_selected_storage();
                 self.multi_cursor = None;
             }
         }
@@ -544,7 +592,7 @@ impl DiffSearchState {
             Some(cursor) => (cursor + 1) % len,
             None => {
                 if let Some(anchor_ix) = self.find_anchor_occurrence_index() {
-                    self.multi_selected.push(anchor_ix);
+                    self.push_multi_selected(anchor_ix);
                     self.viewport_anchor_line =
                         Some(self.selection_matches[anchor_ix].position.line());
                     if len > 1 {
@@ -558,10 +606,9 @@ impl DiffSearchState {
             }
         };
 
-        if !self.multi_selected.contains(&next_ix) {
-            self.multi_selected.push(next_ix);
-        }
+        self.push_multi_selected(next_ix);
         self.multi_cursor = Some(next_ix);
+        self.bump_highlights_revision();
 
         let target_pos = self.selection_matches[next_ix].position.clone();
         let should_scroll = self.should_scroll_to_line(target_pos.line());
@@ -607,8 +654,9 @@ impl DiffSearchState {
         if self.multi_selected.is_empty() && self.multi_cursor.is_none() {
             return false;
         }
-        self.multi_selected.clear();
+        self.clear_multi_selected_storage();
         self.multi_cursor = None;
+        self.bump_highlights_revision();
         true
     }
 
@@ -617,22 +665,49 @@ impl DiffSearchState {
     }
 
     pub(crate) fn build_highlights(
-        &self,
+        &mut self,
         colors: ThemeColor,
     ) -> (Vec<DiffSpanHighlight>, Vec<DiffDecoration>) {
-        let mut spans = Vec::new();
+        let has_selection_hl = !self.selection_matches.is_empty()
+            && (self.selection_matches.len() > 1 || !self.multi_selected.is_empty());
+        let has_left_hl = self.left.open && !self.left.matches.is_empty();
+        let has_right_hl = self.right.open && !self.right.matches.is_empty();
+        if !has_selection_hl && !has_left_hl && !has_right_hl {
+            self.cached_highlights = None;
+            return (Vec::new(), Vec::new());
+        }
+
+        let key = DiffHighlightsCacheKey {
+            revision: self.highlights_revision,
+            left_open: self.left.open,
+            left_active: self.left.active_index,
+            right_open: self.right.open,
+            right_active: self.right.active_index,
+            multi_cursor: self.multi_cursor,
+            primary: colors.primary,
+            warning: colors.warning,
+        };
+        if let Some(cached) = self.cached_highlights.as_ref()
+            && cached.key == key
+        {
+            return (cached.spans.clone(), cached.decorations.clone());
+        }
+
+        let mut spans = Vec::with_capacity(
+            usize::from(has_selection_hl) * self.selection_matches.len()
+                + usize::from(has_left_hl) * self.left.matches.len()
+                + usize::from(has_right_hl) * self.right.matches.len(),
+        );
         let mut decorations = Vec::new();
 
         // 1. Selection match highlights (scoped to the selected side in Split mode).
-        if !self.selection_matches.is_empty()
-            && (self.selection_matches.len() > 1 || !self.multi_selected.is_empty())
-        {
+        if has_selection_hl {
             let passive_bg = colors.primary.opacity(0.22);
             let multi_bg = colors.primary.opacity(0.46);
             let cursor_bg = colors.primary.opacity(0.62);
             for (ix, m) in self.selection_matches.iter().enumerate() {
                 let is_cursor = self.multi_cursor == Some(ix);
-                let is_multi = self.multi_selected.contains(&ix);
+                let is_multi = self.multi_selected_set.contains(&ix);
                 let bg = if is_cursor {
                     cursor_bg
                 } else if is_multi {
@@ -696,6 +771,11 @@ impl DiffSearchState {
         push_search_highlights(&self.left, &mut spans, &mut decorations);
         push_search_highlights(&self.right, &mut spans, &mut decorations);
 
+        self.cached_highlights = Some(CachedDiffHighlights {
+            key,
+            spans: spans.clone(),
+            decorations: decorations.clone(),
+        });
         (spans, decorations)
     }
 }
